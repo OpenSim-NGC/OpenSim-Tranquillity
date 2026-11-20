@@ -19787,7 +19787,9 @@ public void llDetachFromAvatar()
                         try
                         {
                             float moon_brightness = (float)param_list.GetLSLFloatItem(n++);
-                            update.sky["moon_brightness"] = Math.Clamp(moon_brightness, 0.0f, 0.0f);
+                            // SL range [0, 1] (wiki LlSetAgentEnvironment); the clamp was
+                            // [0, 0], so every brightness became 0.
+                            update.sky["moon_brightness"] = Math.Clamp(moon_brightness, 0.0f, 1.0f);
                         }
                         catch (InvalidCastException)
                         {
@@ -20166,7 +20168,8 @@ public void llDetachFromAvatar()
                         {
                             Vector3 vec2 = param_list.GetVector3Item(n++);
                             Vector2 wave2_direction = new Vector2(vec2.X, vec2.Y);
-                            update.water["wave1_direction"] = wave2_direction;
+                            // The second vector is small_wave, wave2; it overwrote wave1.
+                            update.water["wave2_direction"] = wave2_direction;
                         }
                         catch (InvalidCastException)
                         {
@@ -20191,7 +20194,9 @@ public void llDetachFromAvatar()
                             var srgb = llLinear2sRGB(vec);
 
                             legacy_haze_ambient["ambient"] = (Vector3)srgb;
-                            update.sky["legacy_haze"] = legacy_haze_ambient;
+                            // Merged into any legacy_haze map an earlier rule made, so SKY_AMBIENT, SKY_BLUE
+                            // and SKY_HAZE in one list no longer replace each other.
+                            MergeLegacyHaze(update, legacy_haze_ambient);
                         }
                         catch (InvalidCastException)
                         {
@@ -20233,7 +20238,9 @@ public void llDetachFromAvatar()
                             return null;
                         }
 
-                        update.sky["legacy_haze"] = legacy_haze_blue;
+                        // Merged into any legacy_haze map an earlier rule made, so SKY_AMBIENT, SKY_BLUE
+                        // and SKY_HAZE in one list no longer replace each other.
+                        MergeLegacyHaze(update, legacy_haze_blue);
 
                         break;
                     case ScriptBaseClass.SKY_HAZE:
@@ -20289,7 +20296,9 @@ public void llDetachFromAvatar()
                             return null;
                         }
 
-                        update.sky["legacy_haze"] = legacy_haze_haze;
+                        // Merged into any legacy_haze map an earlier rule made, so SKY_AMBIENT, SKY_BLUE
+                        // and SKY_HAZE in one list no longer replace each other.
+                        MergeLegacyHaze(update, legacy_haze_haze);
 
                         break;
                     case ScriptBaseClass.SKY_REFLECTION_PROBE_AMBIANCE:
@@ -20321,6 +20330,18 @@ public void llDetachFromAvatar()
         }
 
         return update;
+    }
+
+    // Adds the keys of part to the update's legacy_haze map, making it on first use.
+    private static void MergeLegacyHaze(PartialEnvironmentUpdate update, OSDMap part)
+    {
+        if (update.sky.TryGetValue("legacy_haze", out OSD existing) && existing is OSDMap map)
+        {
+            foreach (KeyValuePair<string, OSD> kv in part)
+                map[kv.Key] = kv.Value;
+        }
+        else
+            update.sky["legacy_haze"] = part;
     }
 
     public LSL_Integer llSetAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_List param_list)
