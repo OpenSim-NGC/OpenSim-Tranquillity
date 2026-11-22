@@ -1194,11 +1194,13 @@
     ;; god sets, and every script can read, so objects can react to the weather. Phlox scripts use
     ;; iwSetWeather and iwGetWeather; YEngine scripts use osSetWeather (threat level High; the
     ;; shipped osslDefaultEnable.ini allows it for estate owners, estate managers and gods) and
-    ;; osGetWeather. Setting the weather already in force (the same name and an intensity less
-    ;; than 0.05 from its target) changes nothing. Values out of range are refused, not clamped.
-    ;; The state is kept in memory only: a region starts, and restarts, with an empty state and
-    ;; intensity 0, so a script that needs the weather reads it in state_entry or on
-    ;; changed(CHANGED_REGION_START). The console command "weather state" shows it.
+    ;; osGetWeather. Each change raises changed(CHANGED_WEATHER) once in every script that handles
+    ;; changed(); setting the weather already in force (the same name and an intensity less than
+    ;; 0.05 from its target) raises nothing. Values out of range are refused, not clamped. The
+    ;; state is kept in memory only: a region starts, and restarts, with an empty state and
+    ;; intensity 0 and raises no CHANGED_WEATHER for it, so a script that needs the weather reads
+    ;; it in state_entry or on changed(CHANGED_REGION_START). The console command "weather state"
+    ;; shows it.
     ;;
     ;; With weather on, osSetWindParam also needs an owner who is the estate owner, an estate
     ;; manager or a god. With weather off, osSetWindParam keeps the permission it always had.
@@ -1231,7 +1233,8 @@
 
     ;# {min_change_interval} {enabled:true} {Seconds between weather state changes?} {} 5
     ;; Seconds that must pass after a change of the weather state before the next change is taken;
-    ;; a change asked for sooner is refused (WEATHER_ERR_THROTTLED). 0 turns the limit off.
+    ;; a change asked for sooner is refused (WEATHER_ERR_THROTTLED). It bounds how often every
+    ;; script in the region is woken by changed(CHANGED_WEATHER). 0 turns the limit off.
     ; min_change_interval = 5
 
     ;# {max_transition} {enabled:true} {Longest weather transition in seconds?} {} 3600
