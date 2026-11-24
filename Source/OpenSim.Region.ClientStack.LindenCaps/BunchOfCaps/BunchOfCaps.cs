@@ -127,6 +127,8 @@ public partial class BunchOfCaps
         processUpload = 3
     }
     private FileAgentInventoryState m_FileAgentInventoryState = FileAgentInventoryState.idle;
+    // the uploader whose path was last handed out, while that upload is waiting; guarded by m_ModelCost
+    private AssetUploader m_waitingUploader;
 
     public BunchOfCaps(Scene scene, UUID agentID, Caps caps, BunchOfCapsConfigOptions configOptions)
     {
@@ -455,13 +457,15 @@ public partial class BunchOfCaps
                     errorResponse.error = resperror;
                     return errorResponse;
                 case FileAgentInventoryState.waitUpload:
-                    // todo stop current uploader server
+                    // this request replaces the upload still waiting: the viewer uses the new path only
+                    m_waitingUploader?.Stop();
                     break;
                 case FileAgentInventoryState.idle:
                 default:
                     break;
             }
 
+            m_waitingUploader = null;
             m_FileAgentInventoryState = FileAgentInventoryState.processRequest;
         }
 
@@ -638,7 +642,10 @@ public partial class BunchOfCaps
         uploader.OnUpLoad += UploadCompleteHandler;
 
         lock (m_ModelCost)
+        {
+            m_waitingUploader = uploader;
             m_FileAgentInventoryState = FileAgentInventoryState.waitUpload;
+        }
 
         return uploadResponse;
     }
@@ -2535,6 +2542,15 @@ public partial class BunchOfCaps
         private void TimedOut(object sender, ElapsedEventArgs args)
         {
             m_log.LogInformation("[CAPS]: Removing URL and handler for timed out mesh upload");
+            httpListener.RemoveStreamHandler("POST", uploaderPath);
+        }
+
+        /// <summary>
+        /// Stops waiting for the upload: the path is removed, so a POST to it is no longer handled.
+        /// </summary>
+        public void Stop()
+        {
+            m_timeoutTimer.Stop();
             httpListener.RemoveStreamHandler("POST", uploaderPath);
         }
 
