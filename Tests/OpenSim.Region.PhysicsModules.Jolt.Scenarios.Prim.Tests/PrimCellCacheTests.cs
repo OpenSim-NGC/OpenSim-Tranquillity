@@ -337,7 +337,7 @@ public class PrimCellCacheTests
         }
         long after = NativeBytes();
         parts.Add(string.Create(CultureInfo.InvariantCulture, $"restarts_x20_kb={(after - before) / 1024} restarts_x20_shapes_left={restartShapesLeft}"));
-        Console.WriteLine("PRIM-CELL-CACHE-MEMORY " + string.Join(" ", parts));
+        _out.WriteLine("PRIM-CELL-CACHE-MEMORY " + string.Join(" ", parts));
     }
 
 #if DEBUG
@@ -380,7 +380,7 @@ public class PrimCellCacheTests
     private static long Value(string line, string key)
         => long.Parse(line.Split(' ').Single(f => f.StartsWith(key + "=", StringComparison.Ordinal)).Substring(key.Length + 1), CultureInfo.InvariantCulture);
 
-    [OpenSim.Tests.Common.KnownFailureFact("Jolt 2.26 update", "Jolt 2.26 behavior differs for 1 scenario(s)")]
+    [Fact]
     public void Two_hundred_identical_prims_and_two_hundred_different_ones_against_no_cache()
     {
         var (exit, output) = RunChild();
