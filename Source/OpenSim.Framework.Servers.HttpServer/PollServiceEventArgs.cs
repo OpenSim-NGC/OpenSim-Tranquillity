@@ -37,6 +37,33 @@ public delegate Hashtable GetEventsMethod(UUID requestID, UUID pId);
 public delegate Hashtable NoEventsMethod(UUID requestID, UUID pId);
 public delegate void DropMethod(UUID requestID, UUID pId);
 
+/// <summary>
+/// Lets an event source have its waiting requests checked as soon as it has something to send, instead of at the
+/// request manager's next periodic recheck. Poll handlers for the same event source can share one instance.
+/// </summary>
+public sealed class PollServiceSignal
+{
+    private int m_count;
+
+    // Set by the request manager when it takes a request that uses this signal.
+    internal volatile PollServiceRequestManager Manager;
+
+    // This signal's requests that have nothing to send yet. The list is kept and reused, so that putting a request
+    // back to wait allocates nothing. Only the request manager uses it, under its own lock.
+    internal readonly List<PollServiceHttpRequest> Waiting = new(1);
+
+    internal int Count => Volatile.Read(ref m_count);
+
+    /// <summary>
+    /// Called by the event source after it has added an event.
+    /// </summary>
+    public void Set()
+    {
+        Interlocked.Increment(ref m_count);
+        Manager?.Wake(this);
+    }
+}
+
 public class PollServiceEventArgs : EventArgs
 {
     public HasEventsMethod HasEvents;
@@ -58,6 +85,13 @@ public class PollServiceEventArgs : EventArgs
     /// Number of requests handled by this poll service.
     /// </summary>
     public int RequestsHandled { get; set; }
+
+    public PollServiceSignal EventSignal { get; init; } = new();
+
+    /// <summary>
+    /// Called by the event source after it has added an event.
+    /// </summary>
+    public void Signal() => EventSignal.Set();
 
     public PollServiceEventArgs(
         RequestMethod pRequest,
