@@ -1589,8 +1589,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 !((ra?.WantsContactEvents ?? false) || (rb?.WantsContactEvents ?? false)))
                 return;
 
-            // The impulse estimate feeds collision sound / damage for a listener. Nobody subscribed
-            // on either side -> nobody reads it, so skip the estimator (it ran for every Begin contact before).
+            // The impulse estimate goes into the report (ContactReport.Impulse) for a listener; nothing in Source reads it
+            // today. Nobody subscribed on either side -> skip the estimator (it ran for every Begin contact before).
             bool listening = (ra?.WantsContactEvents ?? false) || (rb?.WantsContactEvents ?? false);
 
             // Point on body 1, and the manifold normal. Jolt's WorldSpaceNormal points body1 -> body2,

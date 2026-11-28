@@ -404,7 +404,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         public Vector3 Point;
         /// <summary>Points from A toward B.</summary>
         public Vector3 Normal;
-        /// <summary>Newton-seconds. Feeds collision sound volume and damage models.</summary>
+        /// <summary>Newton-seconds: Jolt's estimate of the contact's impulse, made when a body in the pair wants contact
+        /// events; otherwise zero, as on an End report. Nothing in Source reads it today.</summary>
         public float Impulse;
         /// <summary>How fast B moves away from A along <see cref="Normal"/> where they touch (m/s), from their velocities
         /// before the contact acts on them: below zero while they close. The same number for either side, since both its
