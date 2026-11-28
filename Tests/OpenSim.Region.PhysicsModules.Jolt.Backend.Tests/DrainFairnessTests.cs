@@ -110,7 +110,7 @@ public class DrainFairnessTests
 
     // ------------------------------------------------------------------ impulse only when someone listens
 
-    private static float FirstBeginImpulse(bool groundSubscribed, bool boxSubscribed)
+    private static (ContactReport Contact, float BoxMass) FirstBeginContact(bool groundSubscribed, bool boxSubscribed)
     {
         using var t = new JoltTestBackend();
         var groundShape = t.B.CreateBoxShape(new Vector3(64f, 64f, 1f));
@@ -132,20 +132,31 @@ public class DrainFairnessTests
             var r = t.B.Step(Dt, bodies, chars, contacts);
             for (var i = 0; i < r.ContactCount; i++)
                 if (contacts[i].Phase == ContactPhase.Begin && (contacts[i].UserDataA == 42 || contacts[i].UserDataB == 42))
-                    return contacts[i].Impulse;
+                    return (contacts[i], t.B.GetBodyMass(box));
         }
         Assert.Fail("no Begin contact between the box and the ground");
-        return float.NaN;
+        return default;
     }
 
     [Fact]
     public void Begin_impulse_is_zero_between_unsubscribed_bodies()
-        => Assert.Equal(0f, FirstBeginImpulse(groundSubscribed: false, boxSubscribed: false));
+        => Assert.Equal(0f, FirstBeginContact(groundSubscribed: false, boxSubscribed: false).Contact.Impulse);
 
-    [OpenSim.Tests.Common.KnownFailureFact("Jolt 2.26 update", "Jolt 2.26 behavior differs for 1 scenario(s)")]
+    [Fact]
     public void Begin_impulse_is_estimated_when_one_side_is_subscribed()
     {
-        Assert.True(FirstBeginImpulse(groundSubscribed: false, boxSubscribed: true) > 0f);
-        Assert.True(FirstBeginImpulse(groundSubscribed: true, boxSubscribed: false) > 0f);
+        AssertEstimated(FirstBeginContact(groundSubscribed: false, boxSubscribed: true));
+        AssertEstimated(FirstBeginContact(groundSubscribed: true, boxSubscribed: false));
+    }
+
+    // The box strikes ground that cannot move, so the impulse that stops it, and sends it back by the restitution, is
+    // its mass x the closing speed x (1 + restitution). Both bodies keep BodyDesc's default restitution.
+    private void AssertEstimated((ContactReport Contact, float BoxMass) first)
+    {
+        var closingSpeed = -first.Contact.RelativeSpeed;
+        var expected = first.BoxMass * closingSpeed * (1f + BodyDesc.Default.Restitution);
+        _out.WriteLine($"impulse {first.Contact.Impulse} N.s, expected {expected} N.s ({first.BoxMass} kg at {closingSpeed} m/s)");
+        Assert.True(first.Contact.Impulse > 0f);
+        Assert.InRange(first.Contact.Impulse, expected * 0.99f, expected * 1.01f);
     }
 }

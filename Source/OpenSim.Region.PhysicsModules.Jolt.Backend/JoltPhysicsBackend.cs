@@ -1589,8 +1589,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 !((ra?.WantsContactEvents ?? false) || (rb?.WantsContactEvents ?? false)))
                 return;
 
-            // The impulse estimate feeds collision sound / damage for a listener. Nobody subscribed
-            // on either side -> nobody reads it, so skip the estimator (it ran for every Begin contact before).
+            // The impulse estimate goes into the report (ContactReport.Impulse) for a listener; nothing in Source reads it
+            // today. Nobody subscribed on either side -> skip the estimator (it ran for every Begin contact before).
             bool listening = (ra?.WantsContactEvents ?? false) || (rb?.WantsContactEvents ?? false);
 
             // Point on body 1, and the manifold normal. Jolt's WorldSpaceNormal points body1 -> body2,
@@ -1617,13 +1617,11 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             {
                 // Fully qualified: our own namespace is OpenSim.Region.PhysicsModules.Jolt.Backend, which would otherwise shadow
                 // the JoltPhysicsSharp.Jolt static helper class.
-                ContactSettings contactSettings = new()
-                {
-                    CombinedFriction = settings.CombinedFriction,
-                    CombinedRestitution = settings.CombinedRestitution
-                };
+                // It gets the ContactSettings Jolt gave this callback (with CombineMaterials' friction and restitution).
+                // A ContactSettings built here would have its mass and inertia scales at 0, not Jolt's 1, and the
+                // estimate would be 0.
                 CollisionEstimationResult response = JoltPhysicsSharp.Jolt.EstimateCollisionResponse(
-                    in body1, in body2, in manifold, in contactSettings,
+                    in body1, in body2, in manifold, in settings,
                     MinVelocityForRestitution, Math.Max(1, _settings.VelocityIterations));
                 ReadOnlySpan<float> impulses = response.ContactImpulses;
                 for (int i = 0; i < impulses.Length; i++)
