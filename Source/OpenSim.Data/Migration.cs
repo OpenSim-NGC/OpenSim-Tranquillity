@@ -120,8 +120,26 @@ public class Migration
         if (ver <= 0)   // -1 = no table, 0 = no version record
         {
             if (ver < 0)
-                ExecuteScript("create table migrations(name varchar(100), version int)");
-            InsertVersion("migrations", 1);
+            {
+                // Several servers can start at once on a new shared database, and another one may create the table
+                // between the check above and this statement. MySQL/MariaDB, PostgreSQL and SQLite all accept
+                // IF NOT EXISTS. PostgreSQL can still refuse a CREATE that runs at the same moment as another one
+                // (a duplicate key in its catalog), so a failure is only an error if the table is still missing.
+                // Then look again, so that the record the other server added is not doubled.
+                try
+                {
+                    ExecuteScript("create table if not exists migrations(name varchar(100), version int)");
+                }
+                catch (Exception e)
+                {
+                    if (FindVersion(_conn, "migrations") < 0)
+                        throw;
+                    m_log.LogDebug("[MIGRATIONS]: migrations table was created by another server: {0}", e.Message);
+                }
+                ver = FindVersion(_conn, "migrations");
+            }
+            if (ver <= 0)
+                InsertVersion("migrations", 1);
         }
     }
 
@@ -201,10 +219,9 @@ public class Migration
             catch (Exception e)
             {
                 // Some steps copy rows out of tables from older versions (users, userfriends, diva_groups_*,
-                // an attached old inventory), and SQLite AgentPrefs 2 creates the table version 1 made. These
-                // fail on every new database, and the versions after them must still run, so the failed version
-                // is still recorded. The failure is a warning so that an operator upgrading an existing database
-                // can see which change was not made.
+                // an attached old inventory). These fail on every new database, and the versions after them must
+                // still run, so the failed version is still recorded. The failure is a warning so that an operator
+                // upgrading an existing database can see which change was not made.
                 m_log.LogWarning("[MIGRATIONS]: {0} version {1} failed and is recorded as done: {2}", _type, newversion, e.Message.Replace("\r", " ").Replace("\n", " "));
                 m_log.LogWarning("[MIGRATIONS]: On a new database this is expected for steps that copy data out of tables from older versions. On an existing database the change in {0} version {1} was not made and must be fixed by hand. Continuing.", _type, newversion);
                 ExecuteScript("ROLLBACK;");
