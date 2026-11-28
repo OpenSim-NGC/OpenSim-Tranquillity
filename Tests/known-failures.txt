@@ -16,7 +16,6 @@ OpenSim.Region.PhysicsModules.Jolt.Tests :: OpenSim.Region.PhysicsModules.Jolt.T
 OpenSim.Region.PhysicsModules.Jolt.Tests :: OpenSim.Region.PhysicsModules.Jolt.Tests.PhysxSpikeTests.T2_a_basic_box_driven_over_rough_ground(rate: 64, n: 2) # Jolt 2.26: rough-ground box acceleration changed
 
 # Wider Jolt 2.26 scenario baseline
-OpenSim.Region.PhysicsModules.Jolt.Backend.Tests :: OpenSim.Region.PhysicsModules.Jolt.Tests.DrainFairnessTests.Begin_impulse_is_estimated_when_one_side_is_subscribed # Jolt 2.26: scenario behavior changed
 OpenSim.Region.PhysicsModules.Jolt.Harness.Tests :: OpenSim.Region.PhysicsModules.Jolt.Tests.BaselineCheckTests.The_committed_baselines_match_the_run_list_and_the_record # Jolt 2.26: scenario behavior changed
 OpenSim.Region.PhysicsModules.Jolt.Harness.Tests :: OpenSim.Region.PhysicsModules.Jolt.Tests.HarnessTests.Test_car_on_level_ground_at_11_hz # Jolt 2.26: scenario behavior changed
 OpenSim.Region.PhysicsModules.Jolt.Scenarios.Avatar.Tests :: OpenSim.Region.PhysicsModules.Jolt.Tests.FlyingSeatedAndFastLinksetAvatarTests.A_flying_avatar_hit_by_a_box_is_pushed_by_the_rule_for_a_box_and_keeps_flying(physicsHz: 0, kg: 100, speed: 5) # Jolt 2.26: scenario behavior changed
