@@ -867,9 +867,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 return false;
             ShapeId shape = _compoundShape.IsValid ? _compoundShape : _shape;
             SQuaternion orientation = BodyOrientationOf(_orientation);
-            SVector3 centre = ToS(from) + SVector3.Transform(_backend.GetShapeCenterOfMass(shape), orientation);
+            // ShapeCast places the shape's origin, not its centre of mass, at the position it is given; a linkset's origin
+            // is its root, where the body is placed (SetBodyTransform), so the sweep starts there
             QueryFilter filter = _isPhantom ? QueryFilter.Terrain : QueryFilter.Default;
-            return _backend.ShapeCast(shape, centre, orientation, ToS(way), length, filter, out _, _body);
+            return _backend.ShapeCast(shape, ToS(from), orientation, ToS(way), length, filter, out _, _body);
         }
 
         // At the end of the heartbeat (JoltScene.FinishArrivals). True when nothing more is to be done for the arrival.

@@ -969,7 +969,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             QueryFilter filter, Span<BodyId> results);
 
         /// <summary>
-        /// Sweeps a shape, given where its centre of mass starts, and reports the nearest thing it meets. With
+        /// Sweeps a shape, given where its origin starts (a body's position, not its centre of mass), and reports the
+        /// nearest thing it meets. With
         /// <paramref name="movingBody"/> the sweep is that body's own way: the body itself is not counted, and only a
         /// surface that faces the motion is, so what the body rests on or slides along is not a hit.
         /// </summary>
