@@ -3952,13 +3952,17 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             }
         }
 
-        public void SetCharacterCarry(CharacterId character, Vector3 velocity)
+        public void SetCharacterCarry(CharacterId character, Vector3 velocity, float holdSeconds = 0f)
         {
             if (!IsFinite(velocity)) { CountRejectedNonFinite(); return; }
             lock (_characterGate)
             {
                 if (_characters.TryGet(character.Value, out JoltCharacterRecord rec))
+                {
                     rec.Carry = new Vector3(velocity.X, velocity.Y, 0f);
+                    rec.CarryHold = float.IsFinite(holdSeconds) ? MathF.Max(0f, holdSeconds) : 0f;
+                    rec.CarrySince = ArrivalTime.GetTimestamp();
+                }
             }
         }
 
@@ -3969,10 +3973,21 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// </summary>
         internal const float ArrivalCarryFadeSeconds = 0.1f;
 
+        // Every time an arrival's hold reads is on this clock (PhysicsBackendSettings.ArrivalClock).
+        private TimeProvider ArrivalTime => _settings.ArrivalClock ?? TimeProvider.System;
+
         // The velocity an avatar arrived with (SetCharacterCarry), taken to the step's walking intent: it stays as it was in the
         // air, and on walkable ground, and while flying, the part of it beyond the intent fades. Returns the horizontal velocity to move with.
-        private static Vector3 RelaxArrivalCarry(JoltCharacterRecord rec, Vector3 intent, bool onWalkable, float dt)
+        private Vector3 RelaxArrivalCarry(JoltCharacterRecord rec, Vector3 intent, bool onWalkable, float dt)
         {
+            if (rec.CarryHold > 0f)
+            {
+                // The hold is time since the arrival, not a sum of step lengths: the first steps after an arrival can
+                // cover time from before it, when a heartbeat runs several steps at once.
+                if (rec.DesiredVelocity == Vector3.Zero && ArrivalTime.GetElapsedTime(rec.CarrySince).TotalSeconds < rec.CarryHold)
+                    return rec.Carry;
+                rec.CarryHold = 0f;   // the controls have arrived, or the hold is over
+            }
             Vector3 rel = rec.Carry - intent;
             if (onWalkable)
                 rel *= MathF.Exp(-dt / ArrivalCarryFadeSeconds);
@@ -5522,6 +5537,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         public Vector3 Push;
         public float PushAllowance;
         public Vector3 Carry;                  // the horizontal velocity the avatar arrived with that its controls have not yet replaced (SetCharacterCarry)
+        public float CarryHold;                // how long (s) from CarrySince Carry waits for the controls before it fades; 0: no wait
+        public long CarrySince;                // when Carry was given, on the arrival clock
 
         public float Mass;                     // CharacterDesc.Mass: what a loose object striking the avatar meets
         public Vector3 StepVelocity;           // the velocity the avatar moved with in its last step

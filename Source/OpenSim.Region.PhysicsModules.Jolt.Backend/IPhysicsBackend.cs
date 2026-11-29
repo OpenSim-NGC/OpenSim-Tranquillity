@@ -881,8 +881,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// command. The avatar keeps it while it is off the ground; on the ground it gives way to the velocity the avatar's
         /// controls ask for, over a tenth of a second, so an avatar holding a key goes on
         /// at its walking speed and one holding none comes to rest. The vertical part is the controller's own.
+        /// With <paramref name="holdSeconds"/> above zero, for an avatar that has just arrived, the fade first waits for
+        /// the first movement request that is not zero: for that long, measured from this call, and not past the request.
         /// </summary>
-        void SetCharacterCarry(CharacterId character, Vector3 velocity);
+        void SetCharacterCarry(CharacterId character, Vector3 velocity, float holdSeconds = 0f);
 
         void SetCharacterMovement(
             CharacterId character, Vector3 desiredVelocity, bool jump, bool flying);
@@ -1153,6 +1155,12 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// own, so what the budgets admit, refuse and charge can be checked without the machine's timing.
         /// </summary>
         public TimeProvider? RayCastClock;
+
+        /// <summary>
+        /// The clock the hold of an arrival's velocity is measured on (SetCharacterCarry). Null (an unset struct) means
+        /// <see cref="TimeProvider.System"/>. A test passes its own.
+        /// </summary>
+        public TimeProvider? ArrivalClock;
 
         /// <summary>
         /// Pushes on avatars (<see cref="IPhysicsBackend.AddCharacterImpulse"/>): the most speed, in m/s, pushes can
