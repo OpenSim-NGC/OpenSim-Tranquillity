@@ -700,6 +700,11 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 // The body left the engine (CrossingStart on another thread) after this state was taken.
                 if (_away != Away.None || !_body.IsValid)
                     return;
+                // The prim was made non-physical, or was given a new body (a physics toggle, a reshape of a linkset),
+                // after this state was taken: the state is the old body's, and written back it would hand the prim the
+                // speed and place it had before (the new body is created from them).
+                if (!_isPhysical || !s.Body.Equals(_body))
+                    return;
                 if (_isPhysical && (newPos.Z < MinBodyZ || newPos.Z > MaxBodyZ))
                 {
                     LeaveOutOfBounds(newPos, newRot);
@@ -1171,11 +1176,26 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             set
             {
                 if (_isPhysical == value) return;
-                _isPhysical = value;
-                // Out of bounds, core makes the object non-physical (SceneObjectPart.PhysicsOutOfBounds): it gets its
-                // fixed body where it stopped.
-                if (!value && _away == Away.OutOfBounds)
-                    lock (_awayLock) _away = Away.None;
+                lock (_awayLock)
+                {
+                    _isPhysical = value;
+                    if (!value)
+                    {
+                        // A prim made non-physical stops, and made physical again it starts at rest (llSetStatus,
+                        // STATUS_PHYSICS), as in ubODE, whose changePhysicsStatus runs its Stop and zeroes the velocities
+                        // that MakeBody later gives the new body (ODEPrim.changePhysicsStatus, ODEPrim.Stop, ODEPrim.MakeBody).
+                        // Core's Stop() before this call is not enough: the step runs on the heartbeat thread, and its drain
+                        // can hand back the old body's velocity after Stop(). Taken under _awayLock, which the drain holds,
+                        // so a drain either ran before this and is overwritten here, or runs after and is refused.
+                        _velocity = Vector3.Zero;
+                        _rotationalVelocity = Vector3.Zero;
+                        _acceleration = Vector3.Zero;
+                        // Out of bounds, core makes the object non-physical (SceneObjectPart.PhysicsOutOfBounds): it gets its
+                        // fixed body where it stopped.
+                        if (_away == Away.OutOfBounds)
+                            _away = Away.None;
+                    }
+                }
                 // A Static-born body has no MotionProperties and CANNOT be promoted
                 // (SetBodyMotionType throws), so the toggle RECREATES the body. It also re-cooks the shape:
                 // a physical MESH must become a convex hull (mesh Volume=0 -> mass 0), non-physical reverts
