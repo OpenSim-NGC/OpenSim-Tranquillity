@@ -45,8 +45,8 @@ public partial class PhysxSpikeTests
     private static readonly float[] Nudges = { 0f, 0.37e-3f, 0.74e-3f, 1.11e-3f };
     // The vehicle on rough ground at 15 m/s is judged across nudged starts 0.1 mm apart, centred on the line: one run of a
     // chaotic path says little about the path next to it, the distribution over nudged starts does. With edge removal off the
-    // 30 starts from -1.45 mm to +1.45 mm are enough: the cut halves the 90th percentile and leaves fewer starts over a trip
-    // point in every cell. With edge removal on the gap is narrow (in some cells the cut changes the 90th percentile by under
+    // 30 starts from -1.45 mm to +1.45 mm are enough: in every cell the cut takes the 90th percentile to well under the
+    // figure without it (at most 0.86 of it). With edge removal on the gap is narrow (in some cells the cut changes the 90th percentile by under
     // 10%), and 30 or even 90 starts give a statistic that depends on the processor the stock native runs on: Intel and AMD
     // give different figures for the same start, each repeatable. It is judged across 180 starts, -8.95 mm to +8.95 mm.
     private static readonly float[] WideNudges = CentredStarts(30);
