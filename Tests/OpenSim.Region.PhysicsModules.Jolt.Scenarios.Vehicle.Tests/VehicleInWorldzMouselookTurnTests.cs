@@ -52,11 +52,6 @@ public class VehicleInWorldzMouselookTurnTests
     [InlineData("SecondLife", 45.0)]
     public void The_ninety_degree_turn_under_each_behaviour(string behaviour, double physicsRate)
     {
-        OpenSim.Tests.Common.KnownFailure.SkipWhen(
-            behaviour == "InWorldz" && physicsRate == 45.0,
-            "Jolt 2.26 update",
-            "Jolt 2.26 behavior differs for this scenario");
-
         RunResult r = Run(behaviour, physicsRate);
         var hold = r.Samples.Where(s => s.T <= 16.0).ToArray();
         double peak = hold.Max(HeadingDegrees);
@@ -82,7 +77,10 @@ public class VehicleInWorldzMouselookTurnTests
         Assert.InRange(Err(1.0), -25.0, -15.0);
         Assert.True(hold.Where(s => s.T >= 4.0).All(s => Math.Abs(HeadingDegrees(s) - 90.0) < 2.0), $"within two degrees of the camera from 4 s on: errors {string.Join(" ", hold.Where(s => s.T >= 4.0).Select(s => $"{s.T:0.0}:{HeadingDegrees(s) - 90.0:0.00}").Where((x, i) => i % 6 == 0))}");
         Assert.True(hold.Where(s => s.T >= 3.0).All(s => Math.Abs(HeadingDegrees(s) - 90.0) < 2.81), "inside the dead zone from 3 s on");
+        // At 45 Hz it comes to rest about a degree short (Jolt 5.6: 1.08 at 8 s and 0.75 at 16 s on Linux, 0.92 at 16 s on
+        // Windows; 0.68 before 5.6). Contact friction is pinned at 0 here, so that comes from 5.6 making more contact points
+        // per manifold, not from its friction model. The bound, under 1.25 degrees from 5 s on, is KanikaBreed's.
         if (physicsRate > 0)
-            Assert.True(settledInDeadZone < 12.0, $"within a degree of the camera's heading only from {settledInDeadZone} s (half a degree: {settled} s)");
+            Assert.True(hold.Where(s => s.T >= 5.0).All(s => Math.Abs(HeadingDegrees(s) - 90.0) < 1.25), $"within 1.25 degrees of the camera from 5 s on: last more than a degree off at {settledInDeadZone} s (half a degree: {settled} s)");
     }
 }
