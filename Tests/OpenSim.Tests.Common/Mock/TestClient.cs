@@ -400,7 +400,7 @@ public class TestClient : IClientAPI, IClientCore
         get { return FirstName + " " + LastName; }
     }
 
-    public int PingTimeMS { get { return 0; } }
+    public int PingTimeMS { get; set; }
 
     public bool IsActive { get; set; } = true;
 
