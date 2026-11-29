@@ -127,17 +127,44 @@ public class CrossingSampleAgeTests : OpenSimTestCase
     }
 
     [Fact]
-    public void An_object_its_engine_cut_back_crossing_in_one_process_is_placed_further_on_by_the_cut()
+    public void An_object_its_engine_cut_back_crossing_in_one_process_is_where_it_was_sent_when_its_scripts_start_and_its_engine_is_given_the_cut()
     {
         TestHelpers.InMethod();
 
-        var (arrived, _) = CrossInOneProcess(new Vector3(3.25f, 0f, 0f));
+        var (arrived, _, atScriptStart) = CrossInOneProcessSeenByScripts(new Vector3(3.25f, 0f, 0f));
 
-        Assert.Equal(1f + 3.25f, arrived.AbsolutePosition.X, 3);
+        // The physical object is placed where it was sent to; its engine adds the cut once it has swept that way
+        // (PhysicsActor.CrossedIn), so its scripts, the viewers and other objects never see it at a place the sweep then
+        // takes it back from. This recording engine adds nothing.
+        Assert.Equal(1f, atScriptStart.X, 3);
+        Assert.Equal(1f, arrived.AbsolutePosition.X, 3);
         RecordingPrim actor = Assert.IsType<RecordingPrim>(arrived.RootPart.PhysActor);
         Assert.Single(actor.CrossedInAges);
-        Assert.Equal(new Vector3(3.25f, 0f, 0f), Assert.Single(actor.CutsAdded));   // the engine is told how far it was moved on
+        Assert.Equal(new Vector3(3.25f, 0f, 0f), Assert.Single(actor.CutsAdded));   // the engine is given the cut
         Assert.Equal(Vector3.Zero, arrived.CrossingCutOffset);   // used once, on arrival
+    }
+
+    // Two parcels split at x = 4; a physical object is sent to 2 m in and cut back by 3.25 m, through the object message.
+    [Theory]
+    [InlineData(false, 3.25f)]   // nobody aboard: the cut is given to the engine
+    [InlineData(true, 0f)]       // avatars aboard and the cut would cross the parcel line: no cut
+    public void Between_simulators_a_physical_cut_back_object_is_where_it_was_sent_when_its_scripts_start(bool aboard, float cutGiven)
+    {
+        TestHelpers.InMethod();
+        SceneObjectGroup so = SendingObject(0x7ec0);
+        so.RootPart.AddFlag(PrimFlags.Physics);
+        so.CrossingSampleAgeMs = 41.5;
+        so.CrossingCutOffset = new Vector3(3.25f, 0f, 0f);
+        so.CrossingCarriesAvatars = aboard;
+
+        Vector3 atScriptStart = Vector3.Zero;
+        SceneObjectGroup arrived = TakeIn(MessageFor(so), parcelLine: (false, 4f),
+            hook: (g, step) => { if (step == "script-start") atScriptStart = g.AbsolutePosition; });
+
+        Assert.Equal(2f, atScriptStart.X, 3);
+        Assert.Equal(2f, arrived.AbsolutePosition.X, 3);
+        RecordingPrim actor = Assert.IsType<RecordingPrim>(arrived.RootPart.PhysActor);
+        Assert.Equal(new Vector3(cutGiven, 0f, 0f), Assert.Single(actor.CutsAdded));
     }
 
     [Fact]
@@ -251,6 +278,14 @@ public class CrossingSampleAgeTests : OpenSimTestCase
     // An object of sceneA, whose engine reports the given cut, crosses 1 m past the east border into sceneB.
     private static (SceneObjectGroup arrived, List<double> reads) CrossInOneProcess(Vector3 cut, bool receiverApplies = true)
     {
+        var (arrived, reads, _) = CrossInOneProcessSeenByScripts(cut, receiverApplies);
+        return (arrived, reads);
+    }
+
+    // The same, with where the receiving region holds the object when it starts the object's scripts
+    private static (SceneObjectGroup arrived, List<double> reads, Vector3 atScriptStart) CrossInOneProcessSeenByScripts(
+        Vector3 cut, bool receiverApplies = true)
+    {
         EntityTransferModule etmA = new(), etmB = new();
         LocalSimulationConnectorModule lscm = new();
         IConfigSource config = new IniConfigSource();
@@ -269,6 +304,8 @@ public class CrossingSampleAgeTests : OpenSimTestCase
         RecordingEngine engineB = new() { Applies = receiverApplies };
         sceneB.PhysicsScene = engineB;
         sceneB.CrossingClock = () => 1000;   // the receiving region's own clock: its handling time is then 0
+        Vector3 atScriptStart = Vector3.Zero;
+        sceneB.CrossingStepHook = (g, step) => { if (step == "script-start") atScriptStart = g.AbsolutePosition; };
 
         // the sending region's clock: every read is 7 ms later than the one before
         List<double> reads = new();
@@ -284,7 +321,7 @@ public class CrossingSampleAgeTests : OpenSimTestCase
 
         SceneObjectGroup arrived = sceneB.GetSceneObjectGroup(so.UUID);
         Assert.NotNull(arrived);
-        return (arrived, reads);
+        return (arrived, reads, atScriptStart);
     }
 
     [Fact]
@@ -454,7 +491,8 @@ public class CrossingSampleAgeTests : OpenSimTestCase
 
     // The message goes through the object handler into a real region, which takes the object in, held or not.
     private static SceneObjectGroup TakeIn(OSDMap message, bool held = false, bool engineApplies = true,
-        (bool alongY, float at)? parcelLine = null, uint regionSize = 256, bool farParcelRefuses = false)
+        (bool alongY, float at)? parcelLine = null, uint regionSize = 256, bool farParcelRefuses = false,
+        Action<SceneObjectGroup, string> hook = null)
     {
         EntityTransferModule etm = new();
         IConfigSource config = new IniConfigSource();
@@ -468,6 +506,7 @@ public class CrossingSampleAgeTests : OpenSimTestCase
         if (farParcelRefuses)
             scene.Permissions.OnObjectEntry += (_, _, point) => (parcelLine.Value.alongY ? point.Y : point.X) < parcelLine.Value.at;
         scene.CrossingClock = () => 1000;
+        scene.CrossingStepHook = hook;
 
         ISimulationService service = DispatchProxy.Create<ISimulationService, CapturingService>();
         CapturingService capture = (CapturingService)(object)service;

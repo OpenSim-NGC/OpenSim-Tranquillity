@@ -241,11 +241,12 @@ public class CrossingArrivalPositionTests
     [Theory]
     [InlineData(45f)]
     [InlineData(0f)]   // one physics step per heartbeat
-    public void A_cut_that_put_a_body_past_a_thin_wall_is_taken_back_before_it_is_stepped(float rate)
+    public void A_cut_with_a_thin_wall_in_its_way_is_not_added_and_the_body_never_passes_the_wall(float rate)
     {
-        // Sent to x 2 and moved on 5 m by the cut, to 7: the wall at 4.5 lies between. The engine steps it from 2.
+        // Placed where it was sent to, x 2, and given a 5 m cut, to 7: the wall at 4.5 lies between. The engine steps it
+        // from 2.
         const float sentTo = 2f, cut = 5f, wall = 4.5f;
-        using var a = new Arrival(sentTo + cut, new Vector3(60f, 0f, 0f), 0.028f, rate: rate, wallAtX: wall,
+        using var a = new Arrival(sentTo, new Vector3(60f, 0f, 0f), 0.028f, rate: rate, wallAtX: wall,
             cutAdded: new Vector3(cut, 0f, 0f));
 
         for (int i = 0; i < 10; i++)
@@ -275,12 +276,29 @@ public class CrossingArrivalPositionTests
     public void A_cut_with_nothing_in_its_way_stands()
     {
         const float sentTo = 2f, cut = 3.25f, speed = 60f, sampleAge = 0.028f;
-        using var a = new Arrival(sentTo + cut, new Vector3(speed, 0f, 0f), sampleAge, cutAdded: new Vector3(cut, 0f, 0f));
+        // placed where it was sent to: the engine adds the cut before the first step, as nothing is in its way
+        using var a = new Arrival(sentTo, new Vector3(speed, 0f, 0f), sampleAge, cutAdded: new Vector3(cut, 0f, 0f));
 
         a.Heartbeat();
 
         float expected = sentTo + cut + speed * (float)(sampleAge + TakenInAfter);
         Assert.InRange(a.Prim.Position.X, expected - 0.05f, expected + 0.05f);
+    }
+
+    [Fact]
+    public void A_body_moved_by_hand_or_by_a_script_before_its_first_heartbeat_gets_no_cut_and_no_correction()
+    {
+        // Placed where it was sent to and given a cut, then moved to x 40 (a script's llSetRegionPos in changed(), an
+        // edit) before its first heartbeat here: it is where it was put, and steps on from there.
+        const float sentTo = 2f, cut = 3.25f, speed = 60f, movedTo = 40f;
+        using var a = new Arrival(sentTo, new Vector3(speed, 0f, 0f), 0.150f, cutAdded: new Vector3(cut, 0f, 0f));
+        a.Prim.Position = new Vector3(movedTo, Y, Height);
+
+        a.Heartbeat();
+
+        float engine = movedTo + speed * 4f / 45f;
+        _out.WriteLine($"x {a.Prim.Position.X:0.000}, the engine's own step from {movedTo} ends at {engine:0.000}");
+        Assert.InRange(a.Prim.Position.X, engine - 0.1f, engine + 0.1f);
     }
 
     [Fact]

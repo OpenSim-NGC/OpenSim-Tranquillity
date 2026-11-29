@@ -277,7 +277,8 @@ public abstract class PhysicsScene
     /// <summary>
     /// True if the actors of this scene use the age of a crossing object's position and velocity
     /// (<see cref="PhysicsActor.CrossedIn"/>). Only then does the region take that age, and the cut that goes with it,
-    /// from the region the object came from; otherwise the object is placed where it was sent to.
+    /// from the region the object came from; otherwise the object is placed where it was sent to. An engine that applies
+    /// the age also adds the cut its actors are given, as it places a physical object at the sent position.
     /// </summary>
     public virtual bool AppliesCrossingSampleAge => false;
 

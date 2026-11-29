@@ -3111,7 +3111,13 @@ public partial class Scene : SceneBase
         // when the object was handed to this region, for the age of its position and velocity (GiveArrivalAge)
         newObject.CrossingHandedOverAtMs = double.IsFinite(newObject.CrossingSampleAgeMs) ? CrossingClock() : double.NaN;
 
-        newPosition = AddCrossingCut(newObject, newPosition);
+        // The cut is decided here, before the object is placed (AddCrossingCut). A physical object's engine adds it only
+        // once it has swept that way with the object's shape (PhysicsActor.CrossedIn): until then the object stands where
+        // it was sent to, so that nothing (its scripts, the viewers, other objects) finds it at a place the sweep would
+        // then take it back from, past something in its way. Any other object is placed with the cut added.
+        Vector3 withCut = AddCrossingCut(newObject, newPosition);
+        if (!newObject.UsesPhysics)
+            newPosition = withCut;
 
         bool taken;
         try
@@ -3148,13 +3154,14 @@ public partial class Scene : SceneBase
 
     /// <summary>
     /// A sending region that cuts a fast object back to just past its edge sends that position, and with the sample's age
-    /// how far it cut it (SceneObjectGroup.CrossingCutOffset). The object is then placed where it had really got to,
-    /// before its age is applied (GiveArrivalAge), and kept inside this region as an arriving object's position is
-    /// (EntityTransferModule.GetObjectDestination). An object held for its riders is placed where it was sent to:
-    /// carried riders are sent to that position plus their offset. So is an object with avatars aboard that the cut would
-    /// move into another parcel: the sending region checked the avatars' access at the position it sent. And so is any
-    /// object the cut would move into a parcel that refuses it, which would turn the crossing down. On return the
-    /// object's cut is how far it was really moved, which is what its engine is told (PhysicsActor.CrossedIn).
+    /// how far it cut it (SceneObjectGroup.CrossingCutOffset). This decides where the object had really got to, kept
+    /// inside this region as an arriving object's position is (EntityTransferModule.GetObjectDestination), before its
+    /// age is applied (GiveArrivalAge); a physical object's engine adds the cut when nothing is in its way. An object
+    /// held for its riders gets no cut: carried riders are sent to the sent position plus their offset. Nor does an
+    /// object with avatars aboard that the cut would move into another parcel: the sending region checked the avatars'
+    /// access at the position it sent. Nor does any object the cut would move into a parcel that refuses it, which
+    /// would turn the crossing down. On return the
+    /// object's cut is how far it is to be moved, which is what its engine is told (PhysicsActor.CrossedIn).
     /// </summary>
     private Vector3 AddCrossingCut(SceneObjectGroup so, Vector3 sentPosition)
     {

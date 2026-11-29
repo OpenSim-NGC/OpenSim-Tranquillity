@@ -21,9 +21,9 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Tests;
 /// root towards the other part), turned to several yaws, so a sweep started from the centre of mass would run 3 m to
 /// one side of the true way: past a wall the linkset meets, or into one it passes beside.
 ///
-/// Each linkset arrives with a 5 m cut added along +x: it was sent to x <see cref="SentTo"/> and placed 5 m on. A thin
-/// wall across the root's way takes it back to where it was sent; a wall only on the shifted way leaves it where the cut
-/// put it. Serial with the other native tests.
+/// Each linkset arrives with a 5 m cut along +x: it is placed where it was sent to, x <see cref="SentTo"/>, and its engine
+/// adds the cut when nothing is in its way. A thin wall across the root's way keeps it where it was sent; a wall only on
+/// the shifted way does not stop the cut. Serial with the other native tests.
 /// </summary>
 [Collection(JoltNativeSerial.Name)]
 public class CrossingSweepOffCentreTests
@@ -69,7 +69,7 @@ public class CrossingSweepOffCentreTests
                 Quaternion.Identity, false, 901u);
 
             Quaternion turn = Quaternion.CreateFromEulers(0f, 0f, yawDegrees * MathF.PI / 180f);
-            var at = new Vector3(SentTo + Cut, Y, Height);
+            var at = new Vector3(SentTo, Y, Height);   // placed where it was sent to; the engine is given the cut
             Root = Assert.IsType<JoltPrim>(Scene.AddPrimShape("root", PrimitiveBaseShape.CreateBox(), at,
                 new Vector3(1f, 1f, 0.5f), turn, true, 900u));
             Root.Density = 1000f;

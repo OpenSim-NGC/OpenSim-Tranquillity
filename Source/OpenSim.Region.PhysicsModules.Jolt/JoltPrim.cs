@@ -788,9 +788,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         // whose first heartbeat comes more than MaxArrivalAgeSeconds after it was taken in, or that is no longer physical.
         // A hand-over longer than the heartbeat moves the body on by at most MaxArrivalShare times its own step, along the
         // way it went. What the correction adds beyond the engine's own step is swept with the body's shape first: if
-        // something is in that way, the engine's own step stands. The cut the region added to the position the object was
-        // sent with (CrossedIn's cutAdded) is swept the same way before the body's first step; if something is in that way,
-        // the body goes back to the position it was sent with.
+        // something is in that way, the engine's own step stands. The body is placed where the object was sent to; the cut
+        // the region decided on (CrossedIn's cutAdded: how far the sending engine had cut that position back) is swept the
+        // same way before the body's first step and added only if nothing is in that way, so the body never stands past
+        // something it would have met.
         // ---------------------------------------------------------------------
         internal const double MaxArrivalAgeSeconds = 1.0;   // the most time an arrival is placed by
         internal const float MaxArrivalShare = 3f;          // the most an arrival's first heartbeat is stretched
@@ -799,7 +800,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         private Vector3 _arrivalFrom;                       // where the body was placed
         private double _arrivalStepped;                     // seconds of steps the body has had since
         private bool _drained;                              // the engine has reported this body at least once
-        private Vector3 _arrivalCut;                        // added to the sent position, and not yet swept
+        private Vector3 _arrivalCut;                        // to be added to the sent position, not yet swept
 
         public override void CrossedIn(float sampleAgeSeconds, Vector3 cutAdded = default)
         {
@@ -831,31 +832,38 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             {
                 if (double.IsNaN(_arrivalAge) || _away != Away.None || !_body.IsValid || _drained)
                     return;   // a body stepped before this could run is checked at the end of the heartbeat
-                if (!TakeBackBlockedCut(_position))
+                AddCutUnlessBlocked(out bool moved);
+                if (!moved)
                     return;
             }
             RequestPhysicsterseUpdate();
         }
 
-        // Under _awayLock. Sweeps from the sent position to 'to'; when something is in the way of a cut that was added,
-        // the body is put back at the position it was sent with. The cut is looked at once.
-        private bool TakeBackBlockedCut(Vector3 to)
+        // Under _awayLock. Sweeps the cut from where the body is; adds it when nothing is in that way, and leaves the body
+        // where it is when something is. True when something was in the way. The cut is looked at once.
+        private bool AddCutUnlessBlocked(out bool moved)
         {
+            moved = false;
             Vector3 cut = _arrivalCut;
             _arrivalCut = Vector3.Zero;
             if (cut.IsZero())
                 return false;
-            Vector3 sentTo = _arrivalFrom - cut;
-            if (!SomethingInTheWay(sentTo, to))
-                return false;
+            Vector3 from = _position, to = _position + cut;
+            if (SomethingInTheWay(from, to))
+            {
+                if (JoltScene.m_log.IsEnabled(LogLevel.Debug))
+                    JoltScene.m_log.LogDebug($"{JoltScene.LogHeader} [crossing] arrival of {LocalID}: something between {from} and {to}, kept at {from}");
+                return true;
+            }
             if (JoltScene.m_log.IsEnabled(LogLevel.Debug))
-                JoltScene.m_log.LogDebug($"{JoltScene.LogHeader} [crossing] arrival of {LocalID}: something between {sentTo} and {to}, put back at {sentTo}");
+                JoltScene.m_log.LogDebug($"{JoltScene.LogHeader} [crossing] arrival of {LocalID}: nothing between {from} and {to}, moved on to {to}");
             // a vehicle's stall check moves with the body, as for a correction at the end of the heartbeat
-            _vehicle?.BodyMovedBy(sentTo - _position);
-            _arrivalFrom = sentTo;
-            _position = sentTo;
+            _vehicle?.BodyMovedBy(cut);
+            _arrivalFrom += cut;
+            _position = to;
             _backend.SetBodyTransform(_body, ToS(_position), BodyOrientationOf(_orientation), activate: true);
-            return true;
+            moved = true;
+            return false;
         }
 
         // Whether the body's shape, moved from 'from' to 'to', meets anything the body collides with
@@ -900,8 +908,9 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 float share = Math.Min((float)(elapsed / _arrivalStepped), MaxArrivalShare);
                 _arrivalAge = double.NaN;
 
-                // a cut not swept before the first step: when something was in its way, nothing more is added
-                if (!TakeBackBlockedCut(_position))
+                // a cut not swept before the first step is swept from where the step left the body: when something is in
+                // its way, nothing more is added
+                if (!AddCutUnlessBlocked(out bool cutAdded))
                 {
                     Vector3 engine = _position;
                     Vector3 target = _arrivalFrom + (engine - _arrivalFrom) * share;
@@ -909,11 +918,18 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                     if (JoltScene.m_log.IsEnabled(LogLevel.Debug))
                         JoltScene.m_log.LogDebug($"{JoltScene.LogHeader} [crossing] arrival of {LocalID}: placed at {_arrivalFrom}, sample {elapsed * 1000:0.0} ms old after {_arrivalStepped * 1000:0.0} ms of steps, engine {engine}, {(inside ? "moved to " + target : "left: the time elapsed is past the edge")}");
                     if (!inside || (share > 1f && SomethingInTheWay(engine, target)))
-                        return true;
-                    _position = target;
-                    _backend.SetBodyTransform(_body, ToS(_position), BodyOrientationOf(_orientation), activate: true);
-                    // a vehicle's stall check must not read the move as the vehicle's own motion (VehicleController.BodyMovedBy)
-                    _vehicle?.BodyMovedBy(target - engine);
+                    {
+                        // the engine's own step stands; when the cut alone moved the body, the scene still hears of it
+                        if (!cutAdded)
+                            return true;
+                    }
+                    else
+                    {
+                        _position = target;
+                        _backend.SetBodyTransform(_body, ToS(_position), BodyOrientationOf(_orientation), activate: true);
+                        // a vehicle's stall check must not read the move as the vehicle's own motion (VehicleController.BodyMovedBy)
+                        _vehicle?.BodyMovedBy(target - engine);
+                    }
                 }
             }
             RequestPhysicsterseUpdate();
@@ -1225,6 +1241,13 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 if (_position == value) return;   // the drain writes _position directly; only a real move recreates
                 Vector3 was = _position;
                 _position = value;
+                // Moved by hand or by a script after it crossed in (llSetRegionPos in changed(), an edit): it is where it
+                // was put, and no cut or arrival correction is added to that place
+                lock (_awayLock)
+                {
+                    _arrivalCut = Vector3.Zero;
+                    _arrivalAge = double.NaN;
+                }
                 if (_body.IsValid)
                 {
                     // Keyframed motion sets the pose about every 50 ms: the body is moved to the last one at the next step.

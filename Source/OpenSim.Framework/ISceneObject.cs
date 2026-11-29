@@ -61,8 +61,10 @@ public interface ISceneObject
     /// <summary>
     /// For an object crossing to another region: how far (m) the position it is sent with was cut back from where its
     /// engine's last step took it (PhysicsActor.CrossingCutOffset). A region that takes the object in with the sample's
-    /// age adds it, in x and y and kept inside the region, to the position it is given, unless it holds the object for
-    /// its riders. Zero when nothing was cut or the age is not known.
+    /// age decides how much of it to add, in x and y and kept inside the region, unless it holds the object for its
+    /// riders: a physical object is placed at the position it is given and its engine adds the cut when nothing is in
+    /// that way (PhysicsActor.CrossedIn); any other object is placed with the cut added. Zero when nothing was cut or the
+    /// age is not known.
     /// </summary>
     Vector3 CrossingCutOffset { get => Vector3.Zero; set { } }
 

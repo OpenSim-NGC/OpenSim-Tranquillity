@@ -194,7 +194,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 return _arrivals.Count == 0 ? Array.Empty<JoltPrim>() : _arrivals.ToArray();
         }
 
-        // Before a heartbeat's steps: the cut added to an arriving prim's position is swept (JoltPrim.CheckArrivalCut)
+        // Before a heartbeat's steps: the cut an arriving prim was given is swept from where it was placed, and added when
+        // nothing is in that way (JoltPrim.CheckArrivalCut)
         private void CheckArrivalCuts(JoltPrim[] pending)
         {
             foreach (JoltPrim prim in pending)
