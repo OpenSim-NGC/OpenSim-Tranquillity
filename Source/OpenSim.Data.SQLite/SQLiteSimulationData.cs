@@ -1066,8 +1066,13 @@ public class SQLiteSimulationData : ISimulationDataStore
             for (int iter = 0; iter < rowsToDelete.Count; ++iter)
                 rowsToDelete[iter].Delete();
 
+            // The access list can name an avatar twice with the same flags. Two identical rows would make the next
+            // save's second delete affect no row; the load (select distinct) reads them as one anyway.
+            HashSet<(UUID, AccessList)> stored = new HashSet<(UUID, AccessList)>();
             foreach (LandAccessEntry entry in parcel.LandData.ParcelAccessList)
             {
+                if (!stored.Add((entry.AgentID, entry.Flags)))
+                    continue;
                 DataRow newAccessRow = landaccesslist.NewRow();
                 fillLandAccessRow(newAccessRow, entry, parcel.LandData.GlobalID);
                 landaccesslist.Rows.Add(newAccessRow);
@@ -2928,9 +2933,13 @@ public class SQLiteSimulationData : ISimulationDataStore
         da.UpdateCommand = createUpdateCommand("landaccesslist", "LandUUID=:landUUID", "AccessUUID=:AccessUUID", ds.Tables["landaccesslist"]);
         da.UpdateCommand.Connection = conn;
 
-        SQLiteCommand delete = new SQLiteCommand("delete from landaccesslist where LandUUID= :LandUUID and AccessUUID= :AccessUUID");
+        // landaccesslist has no key. A row is its three columns: one avatar can be on a parcel's access list and on
+        // its ban list, so a delete matched on LandUUID and AccessUUID alone removed both rows and the second row's
+        // delete affected none, which throws DBConcurrencyException.
+        SQLiteCommand delete = new SQLiteCommand("delete from landaccesslist where LandUUID= :LandUUID and AccessUUID= :AccessUUID and Flags= :Flags");
         delete.Parameters.Add(createSQLiteParameter("LandUUID", typeof(String)));
         delete.Parameters.Add(createSQLiteParameter("AccessUUID", typeof(String)));
+        delete.Parameters.Add(createSQLiteParameter("Flags", typeof(UInt32)));
         da.DeleteCommand = delete;
         da.DeleteCommand.Connection = conn;
     }
