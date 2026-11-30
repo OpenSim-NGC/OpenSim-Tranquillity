@@ -201,6 +201,38 @@ public class SharedTurnContactPointTests
         Assert.True(worst <= 0.05f, $"a point held while the box rests on the ground lies {worst:0.000} m off its underside");
     }
 
+    // A vehicle fast enough to be cast in every collision step (20 m/s over 1/45 s is 0.44 m, against Jolt's threshold of
+    // 0.75 x its inner radius of 0.25 m) that drives and turns on flat ground still holds its narrow-phase contacts: they
+    // are seen with the rotation it had at the start of the step, before Jolt turns it, and lie on its underside.
+    [Theory]
+    [InlineData(ContinuousCollision.On)]
+    [InlineData(ContinuousCollision.WhenFast)]
+    public void Step_UnderTheRule_FastEnoughToBeCast_HoldsItsGroundContactsWhileItTurns(ContinuousCollision mode)
+    {
+        using var t = new JoltTestBackend(SettingsWith(1));
+        t.Ground();
+        var half = new Vector3(1f, 0.5f, 0.25f);
+        BodyId car = t.Dynamic(t.B.CreateBoxShape(half), new Vector3(100f, 128f, 0.26f), wantsContacts: true);
+        t.B.SetBodyFriction(car, 0.6f);
+        t.B.SetBodyContinuousCollision(car, mode);
+        t.B.SetBodySharedTurnFriction(car, true);
+
+        float worst = 0f;
+        for (int i = 0; i < 8; i++)
+        {
+            t.B.SetBodyLinearVelocity(car, new Vector3(20f, 0f, 0f));
+            t.B.SetBodyAngularVelocity(car, new Vector3(0f, 0f, 1f));
+            Step(t.B);
+            List<Vector3> points = t.B.SharedTurnPointsForTest(car);
+            if (i >= 2)
+                Assert.True(points.Count > 0, $"the fast car held no ground contact after step {i}");
+            foreach (Vector3 p in points)
+                worst = MathF.Max(worst, OutsideUnderside(p, half));
+        }
+        Assert.Equal(1, t.B.BodyMotionQualityForTest(car));   // LinearCast: Jolt casts it
+        Assert.True(worst <= 0.05f, $"a point held from the fast car lies {worst:0.000} m off its underside");
+    }
+
     // A cast's hit is not pruned to 4 points as the narrow phase's are (PhysicsSystem.cpp, JobFindCCDContacts: one
     // ManifoldBetweenTwoFaces). A square underside landing square on a pillar's top turned 45 degrees meets it in an
     // octagon, 8 points. Such a manifold is left to Jolt's rule: the box comes out of the step exactly as it does with
