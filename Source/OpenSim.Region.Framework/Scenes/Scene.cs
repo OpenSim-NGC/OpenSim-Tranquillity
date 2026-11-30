@@ -2310,8 +2310,15 @@ public partial class Scene : SceneBase
     /// <summary>
     /// Loads the World heightmap
     /// </summary>
+    /// <remarks>
+    /// A stored terrain or baked terrain row that cannot be decoded is left in the database for the operator to
+    /// recover; nothing here writes over it. The region then runs on the baked terrain, or on the initial terrain
+    /// when the baked terrain is unreadable or missing, as it did when the terrain module filled in a map that
+    /// failed to load.
+    /// </remarks>
     public override void LoadWorldMap()
     {
+        bool bakedUnreadable = false;
         try
         {
             Bakedmap = null;
@@ -2323,8 +2330,10 @@ public partial class Scene : SceneBase
         }
         catch (Exception e)
         {
-            m_log.LogWarning(
-                "[TERRAIN]: Scene.cs: LoadWorldMap() baked terrain - Failed with exception {0}{1}", e.Message, e.StackTrace);
+            bakedUnreadable = true;
+            m_log.LogError(
+                "[TERRAIN]: Stored baked terrain of {0} could not be read and is left unchanged: {1}",
+                RegionInfo.RegionName, e.Message);
         }
 
         try
@@ -2340,15 +2349,8 @@ public partial class Scene : SceneBase
                 }
                 else
                 {
-                    // This should be in the Terrain module, but it isn't because
-                    // the heightmap is needed _way_ before the modules are initialized...
-                    IConfig terrainConfig = m_config.Configs["Terrain"];
-                    String m_InitialTerrain = "pinhead-island";
-                    if (terrainConfig is not null)
-                        m_InitialTerrain = terrainConfig.GetString("InitialTerrain", m_InitialTerrain);
-
-                    m_log.LogInformation("[TERRAIN]: No default terrain. Generating a new terrain {0}.", m_InitialTerrain);
-                    Heightmap = new TerrainChannel(m_InitialTerrain, (int)RegionInfo.RegionSizeX, (int)RegionInfo.RegionSizeY, (int)RegionInfo.RegionSizeZ);
+                    m_log.LogInformation("[TERRAIN]: No default terrain. Generating a new terrain.");
+                    Heightmap = MakeInitialTerrain();
 
                     SimulationDataService.StoreTerrain(Heightmap.GetTerrainData(), RegionInfo.RegionID);
                 }
@@ -2358,31 +2360,37 @@ public partial class Scene : SceneBase
                 Heightmap = new TerrainChannel(map);
             }
         }
-        catch (IOException e)
-        {
-            m_log.LogWarning(
-                "[TERRAIN]: Scene.cs: LoadWorldMap() - Regenerating as failed with exception {0}{1}",
-                e.Message, e.StackTrace);
-
-#pragma warning disable 0162
-            if ((int)Constants.RegionSize != 256)
-            {
-                Heightmap = new TerrainChannel();
-
-                SimulationDataService.StoreTerrain(Heightmap.GetTerrainData(), RegionInfo.RegionID);
-            }
-        }
         catch (Exception e)
         {
-            m_log.LogWarning(
-                "[TERRAIN]: Scene.cs: LoadWorldMap() - Failed with exception {0}{1}", e.Message, e.StackTrace);
+            m_log.LogError(
+                "[TERRAIN]: Stored terrain of {0} could not be read and is left unchanged; the region runs on {1} until the terrain is edited or loaded: {2}",
+                RegionInfo.RegionName, Bakedmap is not null ? "the baked terrain" : "the initial terrain", e.Message);
+
+            Heightmap = Bakedmap is not null ? Bakedmap.MakeCopy() : MakeInitialTerrain();
+            // The initial terrain is built with every patch tainted; the terrain module saves a tainted map on its
+            // next tick, which would write over the stored row.
+            Heightmap.GetTerrainData().ClearTaint();
         }
 
         if(Bakedmap is null && Heightmap is not null)
         {
             Bakedmap = Heightmap.MakeCopy();
-            SimulationDataService.StoreBakedTerrain(Bakedmap.GetTerrainData(), RegionInfo.RegionID);
+            if (!bakedUnreadable)
+                SimulationDataService.StoreBakedTerrain(Bakedmap.GetTerrainData(), RegionInfo.RegionID);
         }
+    }
+
+    // This should be in the Terrain module, but it isn't because
+    // the heightmap is needed _way_ before the modules are initialized...
+    private TerrainChannel MakeInitialTerrain()
+    {
+        IConfig terrainConfig = m_config.Configs["Terrain"];
+        String initialTerrain = "pinhead-island";
+        if (terrainConfig is not null)
+            initialTerrain = terrainConfig.GetString("InitialTerrain", initialTerrain);
+
+        m_log.LogInformation("[TERRAIN]: Generating a new terrain {0}.", initialTerrain);
+        return new TerrainChannel(initialTerrain, (int)RegionInfo.RegionSizeX, (int)RegionInfo.RegionSizeY, (int)RegionInfo.RegionSizeZ);
     }
 
     /// <summary>
