@@ -115,6 +115,26 @@ public class SharedTurnFrictionListenerTests
         Assert.Equal(0, t.B.SharedTurnContactsForTest(car));
     }
 
+    // A body given a pose and velocities at once (a region crossing's arrival, a script's teleport of a physical object)
+    // no longer touches what the held points touched, as with a transform alone.
+    [Fact]
+    public void SetBodyPoseAndVelocity_UnderTheRule_ForgetsTheContactsRecordedWhereTheBodyWas()
+    {
+        using var t = new JoltTestBackend(SettingsWith(2));
+        t.Ground();
+        BodyId car = t.Dynamic(t.B.CreateBoxShape(new Vector3(1f, 0.5f, 0.25f)), new Vector3(128f, 128f, 0.27f), wantsContacts: true);
+        t.B.SetBodyFriction(car, 0.6f);
+        t.B.SetBodySharedTurnFriction(car, true);
+        t.B.SetBodyAngularVelocity(car, new Vector3(0f, 0f, 1f));
+        for (int i = 0; i < 5; i++)
+            Step(t.B);
+        Assert.True(t.B.SharedTurnContactsForTest(car) > 0, "the box on the ground recorded no contact");
+
+        t.B.SetBodyPoseAndVelocity(car, new Vector3(138f, 128f, 0.25f), Quaternion.Identity, new Vector3(2f, 0f, 0f), Vector3.Zero);
+
+        Assert.Equal(0, t.B.SharedTurnContactsForTest(car));
+    }
+
     // A new shape (a resized prim, a changed linkset) moves the body's centre of mass and its surface, so the points of
     // the step before no longer lie on it. Jolt drops its own contact cache for the body then (BodyInterface::SetShape
     // invalidates it), and the rule forgets its points with it.

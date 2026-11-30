@@ -116,5 +116,125 @@ public class SharedTurnContactPointTests
         }
 
         Assert.True(most > VehicleContactSet.MaxManifolds, $"the box held at most {most} manifolds in one collision step: the case of many contacts was not reached");
+        Assert.Equal(VehicleContactSet.MaxPoints, t.B.MostSharedTurnOthersForTest);
+    }
+
+    // How far a point in the box's own frame lies outside the underside of a box of the given half extents.
+    private static float OutsideUnderside(Vector3 p, Vector3 half)
+        => MathF.Max(MathF.Max(MathF.Abs(p.X) - half.X, MathF.Abs(p.Y) - half.Y), MathF.Abs(p.Z + half.Z));
+
+    // Runs one collision step in which a box under the rule, cast (continuous collision on), falls at 30 m/s from 0.4 m
+    // above what is under it: 0.67 m in the step, well past Jolt's cast threshold (0.75 x its inner radius of 0.25 m)
+    // and starting further away than the narrow phase's speculative distance, so only the cast finds the hit. Returns how
+    // many contact manifolds were reported in the step and the most points one had.
+    private static (int manifolds, uint points) CastDown(JoltTestBackend t, BodyId box, float spin)
+    {
+        int manifolds = 0, points = 0;
+        JoltPhysicsBackend.ManifoldSeenForTests = m =>
+        {
+            Interlocked.Increment(ref manifolds);
+            for (int seen = Volatile.Read(ref points); (int)m.Points > seen; seen = Volatile.Read(ref points))
+                Interlocked.CompareExchange(ref points, (int)m.Points, seen);
+        };
+        try
+        {
+            t.B.SetBodyLinearVelocity(box, new Vector3(0f, 0f, -30f));
+            t.B.SetBodyAngularVelocity(box, new Vector3(0f, 0f, spin));
+            Step(t.B);
+        }
+        finally
+        {
+            JoltPhysicsBackend.ManifoldSeenForTests = null;
+        }
+        return (manifolds, (uint)points);
+    }
+
+    private static BodyId CastBox(JoltTestBackend t, Vector3 half, Vector3 at, bool rule)
+    {
+        BodyId box = t.Dynamic(t.B.CreateBoxShape(half), at, wantsContacts: true);
+        t.B.SetBodyFriction(box, 0.6f);
+        t.B.SetBodyGravityFactor(box, 0f);
+        t.B.SetBodyContinuousCollision(box, ContinuousCollision.On);
+        t.B.SetBodySharedTurnFriction(box, rule);
+        return box;
+    }
+
+    // A cast's hit is reported with the body where the cast started, while its points lie where the cast hit
+    // (PhysicsSystem.cpp, JobFindCCDContacts: the manifold's base offset is the cast's start, its points the hit's;
+    // the callback is given no fraction). Held in the vehicle's frame from there, those points would lie below the box
+    // by its travel to the hit. The rule holds none of them, whether or not the box turns (Jolt steps a body's rotation
+    // before it casts it, PhysicsSystem.cpp JobIntegrateVelocity, but not a rotation below 1e-6 rad, Body::AddRotationStep).
+    // The box then rests on the ground, and the points held from those steps lie on its underside.
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(3f)]
+    public void Step_UnderTheRule_ACastHit_HoldsNoPointOffsetByTheTravelToTheHit(float spin)
+    {
+        using var t = new JoltTestBackend(SettingsWith(1));
+        t.Ground();
+        var half = new Vector3(1f, 0.5f, 0.25f);
+        BodyId car = CastBox(t, half, new Vector3(128f, 128f, 0.65f), rule: true);
+
+        (int manifolds, _) = CastDown(t, car, spin);
+
+        Assert.True(manifolds > 0, "no contact was reported in the step: the cast found no hit");
+        Assert.True(t.B.TryGetBodyState(car, out BodyState s) && s.Position.Z > 0.2f,
+                    $"the box was not stopped at the ground by the cast (z {s.Position.Z:0.000})");
+        float worst = 0f;
+        foreach (Vector3 p in t.B.SharedTurnPointsForTest(car))
+            worst = MathF.Max(worst, OutsideUnderside(p, half));
+        Assert.True(worst <= 0.05f, $"a point held from the cast's hit lies {worst:0.000} m off the box's underside");
+
+        int seen = 0;
+        for (int i = 0; i < 4; i++)
+        {
+            t.B.SetBodyLinearVelocity(car, Vector3.Zero);
+            t.B.SetBodyAngularVelocity(car, new Vector3(0f, 0f, 1f));
+            Step(t.B);
+            foreach (Vector3 p in t.B.SharedTurnPointsForTest(car))
+            {
+                seen++;
+                worst = MathF.Max(worst, OutsideUnderside(p, half));
+            }
+        }
+        Assert.True(seen > 0, "the box resting on the ground held no contact point");
+        Assert.True(worst <= 0.05f, $"a point held while the box rests on the ground lies {worst:0.000} m off its underside");
+    }
+
+    // A cast's hit is not pruned to 4 points as the narrow phase's are (PhysicsSystem.cpp, JobFindCCDContacts: one
+    // ManifoldBetweenTwoFaces). A square underside landing square on a pillar's top turned 45 degrees meets it in an
+    // octagon, 8 points. Such a manifold is left to Jolt's rule: the box comes out of the step exactly as it does with
+    // the rule off, and holds nothing.
+    [Fact]
+    public void Step_UnderTheRule_ACastHitOfMoreThanFourPoints_IsLeftToJolt()
+    {
+        var results = new BodyState[2];
+        uint points = 0;
+        for (int run = 0; run < 2; run++)
+        {
+            using var t = new JoltTestBackend(SettingsWith(1));
+            BodyDesc d = BodyDesc.Default;
+            d.Shape = t.B.CreateBoxShape(new Vector3(0.5f, 0.5f, 1f));
+            d.Position = new Vector3(128f, 128f, -1f);
+            d.Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 4f);
+            t.B.CreateBody(d);
+            BodyId car = CastBox(t, new Vector3(0.5f, 0.5f, 0.25f), new Vector3(128f, 128f, 0.65f), rule: run == 1);
+
+            (int manifolds, uint most) = CastDown(t, car, 0f);
+
+            Assert.True(manifolds > 0, "no contact was reported in the step: the cast found no hit");
+            Assert.True(t.B.TryGetBodyState(car, out results[run]));
+            if (run == 1)
+            {
+                points = most;
+                Assert.Equal(0, t.B.SharedTurnContactsForTest(car));
+            }
+        }
+
+        Assert.True(points > 4, $"the cast's hit had {points} points: the case of more than 4 was not reached");
+        Assert.Equal(results[0].Position, results[1].Position);
+        Assert.Equal(results[0].Orientation, results[1].Orientation);
+        Assert.Equal(results[0].LinearVelocity, results[1].LinearVelocity);
+        Assert.Equal(results[0].AngularVelocity, results[1].AngularVelocity);
     }
 }

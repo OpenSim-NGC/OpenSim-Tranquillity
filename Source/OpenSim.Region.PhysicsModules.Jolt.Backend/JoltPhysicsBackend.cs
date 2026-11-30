@@ -1405,7 +1405,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             CombineMaterials(in body1, in body2, in manifold, ref settings);
             PushContact(in body1, in body2, in manifold, in settings, ContactPhase.Begin);
             ManifoldSeenForTests?.Invoke(new ManifoldSeen(Volatile.Read(ref _contactStep), body1.ID.ID, body1.IsDynamic,
-                                                          body2.ID.ID, body2.IsDynamic));
+                                                          body2.ID.ID, body2.IsDynamic, manifold.PointCount));
         }
 
         private void HandleContactPersisted(
@@ -1415,12 +1415,12 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             CombineMaterials(in body1, in body2, in manifold, ref settings);
             PushContact(in body1, in body2, in manifold, in settings, ContactPhase.Persist);
             ManifoldSeenForTests?.Invoke(new ManifoldSeen(Volatile.Read(ref _contactStep), body1.ID.ID, body1.IsDynamic,
-                                                          body2.ID.ID, body2.IsDynamic));
+                                                          body2.ID.ID, body2.IsDynamic, manifold.PointCount));
         }
 
-        /// <summary>One contact manifold as the engine reported it in a step: the step's number, and both bodies' engine ids
-        /// and whether each is dynamic.</summary>
-        internal readonly record struct ManifoldSeen(long Step, uint Body1, bool Dynamic1, uint Body2, bool Dynamic2);
+        /// <summary>One contact manifold as the engine reported it in a step: the step's number, both bodies' engine ids
+        /// and whether each is dynamic, and how many points it has.</summary>
+        internal readonly record struct ManifoldSeen(long Step, uint Body1, bool Dynamic1, uint Body2, bool Dynamic2, uint Points);
 
         /// <summary>Tests only (null otherwise): called on the engine's worker threads for every contact manifold added or
         /// persisted, so a test can see what a body touches, step by step. Process-wide.</summary>
@@ -1515,6 +1515,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             Span<Vector3> otherP = stackalloc Vector3[VehicleContactSet.MaxPoints];
             Span<Vector3> otherN = stackalloc Vector3[VehicleContactSet.MaxPoints];
             int others = vehicle.Contacts.ReadOthers(step, key, other, vehicleCom, vehicleRot, otherP, otherN);
+            for (int most = Volatile.Read(ref _mostSharedTurnOthers); others > most; most = Volatile.Read(ref _mostSharedTurnOthers))
+                Interlocked.CompareExchange(ref _mostSharedTurnOthers, others, most);
             if (!vehicleIs2)
                 for (int i = 0; i < others; i++)
                     otherN[i] = -otherN[i];
@@ -3243,6 +3245,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         private long _collisionStep;
         private int _sharedTurnBodies;
         internal long CollisionStepForTest => Volatile.Read(ref _collisionStep);
+
+        // The most points of a vehicle's other contacts one solve of the turn rule has read (tests).
+        private int _mostSharedTurnOthers;
+        internal int MostSharedTurnOthersForTest => Volatile.Read(ref _mostSharedTurnOthers);
 
         /// <summary>Tests only: how many contact manifolds the vehicle turn rule holds for a body (this collision step's
         /// and the step before's); 0 for an unknown handle.</summary>
