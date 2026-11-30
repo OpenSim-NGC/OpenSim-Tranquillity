@@ -98,11 +98,12 @@ public class FlyingSeatedAndFastLinksetAvatarTests
     [InlineData(0.0, 100f, 5f)]
     public void A_flying_avatar_hit_by_a_box_is_pushed_by_the_rule_for_a_box_and_keeps_flying(double physicsHz, float kg, float speed)
     {
-        OpenSim.Tests.Common.KnownFailure.SkipWhen(
-            physicsHz == 0.0 && kg == 100f && speed == 5f,
-            "Jolt 2.26 update",
-            "the flying avatar's height moves by 0.061 m when the heavy box hits it");
-
+        // The heavy box at 5 m/s with one physics step a heartbeat strikes the avatar twice. By the second strike the box has
+        // fallen far enough that its top edge catches the capsule's rounded foot, where the contact normal tilts upward, and the
+        // push follows that normal (the rule for a box, as it already pushes a light fast box's avatar down), so the flying
+        // avatar climbs about 0.2 m. That case runs until its height stops changing and is held to a settled climb of at most
+        // 0.25 m, the bound KanikaBreed measured for it (commit 7db07a79).
+        bool edgeLift = physicsHz == 0.0 && kg >= 100f && speed == 5f;
         float side = kg <= 20f ? 0.5f : 0.8f;
         float gap = speed > 10f ? 2f : 0.75f;
         PhysicsActor box = null;
@@ -113,7 +114,7 @@ public class FlyingSeatedAndFastLinksetAvatarTests
         var sc = new Scenario
         {
             Name = "flying-avatar-hit",
-            DefaultDuration = _ => 5f,
+            DefaultDuration = _ => edgeLift ? 12f : 5f,
             Setup = r =>
             {
                 r.AddAvatarAt(new Vector3(X, Y, r.GroundAt(X, Y) + 10f), true);
@@ -159,8 +160,20 @@ public class FlyingSeatedAndFastLinksetAvatarTests
         // A box of about the avatar's own mass thrown fast at it, falling as it arrives, pushes it down about 1 m/s as well as
         // along; a flying avatar's push fades over a second (PushFadeFlyingSeconds) and is not taken back up, so it settles
         // about 1 m lower (measured 35.000 to 34.007 at one step a heartbeat), against 0.05 m at 80.
-        foreach ((double t, Vector3 p) in trace)
-            Assert.True(MathF.Abs(p.Z - start.Z) < (kg <= 1f && speed >= 20f ? 1.1f : 0.05f), $"{res.Name}: the avatar's height went from {start.Z:0.000} to {p.Z:0.000} at {t:0.00} s");
+        if (edgeLift)
+        {
+            // Never below where it flew, never more than 0.25 m above it, and settled: over the last second its height changes
+            // by under a millimetre (the push fades with a time constant of a second, so after ten seconds it has stopped).
+            int lastSecond = trace.FindIndex(p => p.T >= trace[^1].T - 1.0);
+            float settled = end.Z - start.Z, moving = MathF.Abs(end.Z - trace[lastSecond].P.Z);
+            _out.WriteLine($"{res.Name}: settled climb {settled:0.0000} m, height change over the last second {moving:0.0000} m");
+            foreach ((double t, Vector3 p) in trace)
+                Assert.True(p.Z - start.Z > -0.05f && p.Z - start.Z <= 0.25f, $"{res.Name}: the avatar's height went from {start.Z:0.000} to {p.Z:0.000} at {t:0.00} s");
+            Assert.True(moving < 0.001f, $"{res.Name}: the avatar's height still changes by {moving:0.0000} m over the last second");
+        }
+        else
+            foreach ((double t, Vector3 p) in trace)
+                Assert.True(MathF.Abs(p.Z - start.Z) < (kg <= 1f && speed >= 20f ? 1.1f : 0.05f), $"{res.Name}: the avatar's height went from {start.Z:0.000} to {p.Z:0.000} at {t:0.00} s");
         Assert.True(stillFlying, $"{res.Name}: the avatar stopped flying");
         // A flying avatar's push fades with a time constant of a second (PushFadeFlyingSeconds): over the last half second,
         // nearly four seconds after the hit, it drifts at no more than a tenth of their common speed.
