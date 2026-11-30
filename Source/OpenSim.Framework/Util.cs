@@ -3870,8 +3870,12 @@ public static class Util
     {
         Quaternion quat = new();
 
+        bool isEmpty = reader.IsEmptyElement;
         reader.ReadStartElement(name);
-        while (reader.NodeType != XmlNodeType.EndElement)
+        if (isEmpty)
+            return quat;
+
+        while (reader.NodeType != XmlNodeType.EndElement && !reader.EOF)
         {
             switch (reader.Name.ToLower())
             {
@@ -3886,6 +3890,10 @@ public static class Util
                     break;
                 case "w":
                     quat.W = reader.ReadElementContentAsFloat(reader.Name, String.Empty);
+                    break;
+                default:
+                    // Unknown elements, text and whitespace must still move the reader on.
+                    reader.Skip();
                     break;
             }
         }
