@@ -1500,11 +1500,13 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             if (!otherStatic || outward.Z < GroundMinUp || count > MaxSharedTurnPoints)
                 return;
             long step = Volatile.Read(ref _collisionStep);
+            Quaternion vehicleRot = vehicleIs2 ? body2.Rotation : body1.Rotation;
+            if (FromTheCast(vehicleIs2 ? body2 : body1, vehicle, step, vehicleRot))
+                return;
             uint other = vehicleIs2 ? body1.ID.ID : body2.ID.ID;
             ulong key = ContactKey(manifold.SubShapeID1.Value, manifold.SubShapeID2.Value, other);
             // The vehicle's ground contacts travel with it, so they are held in its own frame (VehicleContactSet).
             Vector3 vehicleCom = vehicleIs2 ? body2.CenterOfMassPosition : body1.CenterOfMassPosition;
-            Quaternion vehicleRot = vehicleIs2 ? body2.Rotation : body1.Rotation;
             vehicle.Contacts.Add(step, key, other, in manifold, outward, vehicleCom, vehicleRot);
             if (count < 2)
                 return;
@@ -1532,6 +1534,27 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             Vector3 surfaceSpin = -turn * n;               // the constraint holds (w1 - w2) . n at this
             settings.RelativeAngularSurfaceVelocity = surfaceSpin;
             settings.RelativeLinearSurfaceVelocity = -Vector3.Cross(surfaceSpin, centre - body1.CenterOfMassPosition);
+        }
+
+        // Whether a vehicle's manifold may come from Jolt's cast of the vehicle (continuous collision) rather than its
+        // narrow phase. A cast's hit is reported with the body where the cast started and its points where it hit, and the
+        // callback is not given how far along the step that was (PhysicsSystem.cpp, JobFindCCDContacts: the manifold's
+        // base offset is the cast's start), so its points cannot be placed on the vehicle. Such a manifold is not held and
+        // keeps Jolt's rule. Jolt casts a body only after it has solved the step and turned the body by its angular
+        // velocity (JobIntegrateVelocity, Body::AddRotationStep), and only a LinearCast body whose travel in the step is
+        // over mLinearCastThreshold x its shape's inner radius; the narrow phase sees the rotation the body had at the
+        // start of the collision step, which the step listener records. So a manifold seen with another rotation is the
+        // cast's. AddRotationStep leaves a rotation of 1e-6 rad or less undone: a vehicle fast enough to be cast and turning
+        // that little is taken as cast either way, and its manifolds in that step are not held.
+        private bool FromTheCast(in Body body, JoltBodyRecord vehicle, long step, Quaternion rotation)
+        {
+            if (vehicle.Ccd != ContinuousCollision.On && !vehicle.CastingBySpeed)
+                return false;
+            if (vehicle.StepRotationStep != step || rotation != vehicle.StepRotation)
+                return true;
+            float dt = _collisionStepSeconds, threshold = _linearCastThreshold * vehicle.InnerRadius;
+            return (body.GetLinearVelocity() * dt).LengthSquared() > threshold * threshold
+                && (body.GetAngularVelocity() * dt).Length() <= 1e-6f;
         }
 
         // Adapted from Jolt Physics, Jolt/Physics/Collision/EstimateCollisionResponse.cpp v5.5.0 (MIT; its notice and
@@ -1659,7 +1682,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         // "Prune if we have more than 4 points"; ContactConstraintManager.h, MaxContactPoints), so the solve's working space
         // is fixed at that many of the manifold's own points plus VehicleContactSet.MaxPoints others, whatever the vehicle
         // touches. A continuous-collision hit (a LinearCast body) reaches the callbacks unpruned (PhysicsSystem.cpp, the
-        // CCD contact's ManifoldBetweenTwoFaces); one of more than 4 points is left to Jolt's rule.
+        // CCD contact's ManifoldBetweenTwoFaces); one of more than 4 points is left to Jolt's rule, as every cast hit of the
+        // vehicle is (FromTheCast).
         private const int MaxSharedTurnPoints = 4;
 
         // Which two parts touch in a manifold: both sub-shape ids and the other body's engine id.
@@ -2476,6 +2500,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             {
                 rec.SharedTurnFriction = false;
                 _sharedTurnBodies--;
+                ListSharedTurnBodies(rec, false);
             }
             DropProvidersOfBody(body.Value);   // a force provider never outlives its body
             DropStepListenerIfUnused();
@@ -2623,7 +2648,11 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             {
                 if (_disposed) return;
                 if (TryResolve(body, out JoltBodyRecord rec, out BodyID jid) && rec.MotionType != BodyMotionType.Static)
+                {
+                    if (rec.SharedTurnFriction)
+                        rec.Contacts.Clear();   // the vehicle turn rule's contact points are where the body was
                     _bodyInterface.SetPositionRotationAndVelocity(jid, position, orientation, linearVelocity, angularVelocity);
+                }
             }
         }
 
@@ -2918,6 +2947,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                     rec.SharedTurnFriction = shared;
                     rec.Contacts.Clear();       // what it touched while the rule was off was not recorded
                     _sharedTurnBodies += shared ? 1 : -1;
+                    ListSharedTurnBodies(rec, shared);
                     if (shared)
                         EnsureStepListener();   // the rule reads the collision step, which the listener counts
                     else
@@ -5819,6 +5849,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         public bool FrictionMin;          // SetBodyFrictionMin: this body's contacts combine friction with the smaller value
         public bool SharedTurnFriction;   // SetBodySharedTurnFriction: this body's turn is braked by the per-point rule of Jolt 5.5
         public readonly VehicleContactSet Contacts = new();    // SharedTurnFriction: its contacts with static bodies, this collision step and the one before
+        public Quaternion StepRotation;   // SharedTurnFriction: its rotation at the start of collision step StepRotationStep (ForceStepListener)
+        public long StepRotationStep = long.MinValue;
         public float GravityFactor;       // the body's gravity factor as last set (SetBodyGravityFactor); the bounce correction reads it
         public bool Awake;                // the engine had the body awake at the end of the last step (IsBodyAwake)
         public ContinuousCollision Ccd;   // SetBodyContinuousCollision; Off for a static body
@@ -5971,9 +6003,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// <paramref name="com"/>, turned by <paramref name="rotation"/>, as Jolt has the vehicle for this collision step):
         /// they are the vehicle's corners and underside, and travel with it, so a reader in the next collision step places
         /// them where they are on the vehicle then, not where they were in the world. The normal is the ground's, kept in
-        /// world space. A continuous-collision hit is the exception: its points lie where the cast hit, while the callback
-        /// sees the body where the cast started (PhysicsSystem.cpp) and is not given the fraction of the step, so such a
-        /// manifold of up to 4 points is held offset by the body's travel to the hit.</summary>
+        /// world space. A continuous-collision hit of the vehicle is never recorded (ShareTurnFriction, FromTheCast): its
+        /// points lie where the cast hit, while the callback sees the vehicle where the cast started.</summary>
         public void Add(long step, ulong key, uint other, in ContactManifold manifold, Vector3 normal, Vector3 com, Quaternion rotation)
         {
             var e = new Entry { Key = key, Other = other, Normal = normal, Count = (int)Math.Min(manifold.PointCount, (uint)PointsPerManifold) };

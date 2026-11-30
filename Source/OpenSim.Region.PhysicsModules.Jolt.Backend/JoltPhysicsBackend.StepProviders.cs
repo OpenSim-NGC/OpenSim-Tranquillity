@@ -51,8 +51,35 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
 
             protected override void OnStep(in PhysicsStepListenerContext context)
             {
-                Interlocked.Increment(ref _owner._collisionStep);
+                long step = Interlocked.Increment(ref _owner._collisionStep);
                 _owner.RunStepProviders(in context);
+                _owner.RecordStepRotations(step);
+            }
+        }
+
+        // The bodies under the vehicle turn rule. Written under _simLock (SetBodySharedTurnFriction, body removal); read by
+        // OnStep with no lock.
+        private JoltBodyRecord[] _sharedTurnRecords = Array.Empty<JoltBodyRecord>();
+
+        // Under _simLock: adds a body to, or takes it off, the list of bodies under the vehicle turn rule.
+        private void ListSharedTurnBodies(JoltBodyRecord rec, bool add)
+        {
+            var next = new List<JoltBodyRecord>(_sharedTurnRecords);
+            next.Remove(rec);
+            if (add)
+                next.Add(rec);
+            Volatile.Write(ref _sharedTurnRecords, next.ToArray());
+        }
+
+        // Inside Jolt's step, after the providers: the rotation each body under the vehicle turn rule has at the start of
+        // collision step `step`, before Jolt turns it (ShareTurnFriction tells a cast's hit by it, FromTheCast).
+        private void RecordStepRotations(long step)
+        {
+            JoltBodyRecord[] list = Volatile.Read(ref _sharedTurnRecords);
+            for (int i = 0; i < list.Length; i++)
+            {
+                list[i].StepRotation = _bodyInterfaceNoLock.GetRotation(new BodyID(list[i].NativeBodyId));
+                list[i].StepRotationStep = step;
             }
         }
 
