@@ -42,6 +42,7 @@ namespace OpenSim.Region.Framework.Scenes.Tests;
 /// The console's "import &lt;conn&gt; &lt;table&gt; &lt;start&gt; &lt;count&gt;" reads count rows of a legacy assets table from
 /// row start. The PostgreSQL store swapped the two (limit start offset count), so a page read the wrong rows: the
 /// first page, from row 0, read none. Pages are in id order, so imports of consecutive pages read every row once.
+/// A start with no count reads every row from row start.
 ///
 /// The legacy table is the assets table of the PostgreSQL asset store, in a new database on the server named by the
 /// environment, dropped when the test ends. MainConsole.Instance is set for the import's progress lines and put back
@@ -96,6 +97,46 @@ public class PGSQLFSAssetImportTests : IDisposable
             List<string> all = new();
             store.Import(conn, "assets", 0, -1, false, (asset, force) => { all.Add(asset.ID); return asset.ID; });
             Assert.Equal(ids, all.OrderBy(id => id, StringComparer.Ordinal));
+        }
+        finally
+        {
+            MainConsole.Instance = savedConsole;
+        }
+    }
+
+    /// <summary>
+    /// "import &lt;conn&gt; &lt;table&gt; &lt;start&gt;" with no count passes count -1. The rows from row start, in id order,
+    /// are read; the start used to be dropped and every row read.
+    /// </summary>
+    [PGSQLServerFact]
+    public void PGSQL_ImportWithStartAndNoCount_ReadsTheRowsFromStart()
+    {
+        string conn = NewPGSQLDatabase();
+
+        PGSQLAssetData legacy = new();
+        legacy.Initialise(conn);
+        List<string> ids = new();
+        for (int i = 0; i < 7; i++)
+        {
+            UUID id = UUID.Random();
+            AssetBase asset = new AssetBase(id, "legacy " + i, (sbyte)AssetType.Notecard, UUID.Zero.ToString());
+            asset.Data = new byte[] { (byte)i, 1, 2 };
+            Assert.True(legacy.StoreAsset(asset));
+            ids.Add(id.ToString());
+        }
+        ids.Sort(StringComparer.Ordinal);
+
+        PGSQLFSAssetData store = new();
+        store.Initialise(conn, "fsassets", 0);
+
+        ICommandConsole savedConsole = MainConsole.Instance;
+        MainConsole.Instance = new MockConsole();
+        try
+        {
+            List<string> read = new();
+            store.Import(conn, "assets", 3, -1, false, (asset, force) => { read.Add(asset.ID); return asset.ID; });
+
+            Assert.Equal(ids.Skip(3), read);
         }
         finally
         {
