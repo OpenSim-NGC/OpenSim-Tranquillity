@@ -7,8 +7,9 @@
 
 // The step listener and the per-body force providers (see StepForceProvider.cs).
 //
-// ONE listener per physics system. It is registered with Jolt when the first provider attaches and removed when the
-// last one detaches (or the body of the last one is removed, or the backend is disposed). A registered listener makes
+// ONE listener per physics system. It is registered with Jolt when the first provider attaches, or a body takes the
+// vehicle turn rule (SetBodySharedTurnFriction, which reads the collision step the listener counts), and removed when the
+// last of those goes (or the backend is disposed). A registered listener makes
 // every Update run its full pipeline even with nothing awake (PhysicsSystem.cpp, the early-out tests that no step
 // listener is registered), so a region with no providers must have none registered.
 //
@@ -48,7 +49,11 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             private readonly JoltPhysicsBackend _owner;
             public ForceStepListener(JoltPhysicsBackend owner) => _owner = owner;
 
-            protected override void OnStep(in PhysicsStepListenerContext context) => _owner.RunStepProviders(in context);
+            protected override void OnStep(in PhysicsStepListenerContext context)
+            {
+                Interlocked.Increment(ref _owner._collisionStep);
+                _owner.RunStepProviders(in context);
+            }
         }
 
         private static readonly ProviderEntry[] s_noProviders = Array.Empty<ProviderEntry>();
@@ -143,7 +148,13 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             if (kept.Count == old.Length)
                 return;
             Volatile.Write(ref _stepProviders, kept.Count == 0 ? s_noProviders : kept.ToArray());
-            if (kept.Count == 0 && !_keepListenerForTest)
+            DropStepListenerIfUnused();
+        }
+
+        // Under _simLock: takes the listener off when no provider and no body under the vehicle turn rule needs it.
+        private void DropStepListenerIfUnused()
+        {
+            if (_stepProviders.Length == 0 && _sharedTurnBodies == 0 && !_keepListenerForTest)
                 DropStepListener();
         }
 
