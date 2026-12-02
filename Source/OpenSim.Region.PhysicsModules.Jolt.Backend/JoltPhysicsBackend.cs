@@ -3420,13 +3420,19 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         // collision_end events when interpenetrating" and no speed beyond which that stops.
         //
         // So, in an update, when the region has a sensor: each awake dynamic body that would go further than
-        // SensorSweepMinTravel is noted before it (its centre of mass and its turn), and afterwards, from where it was to
+        // SensorSweepMinTravel is noted before it (its centre of mass, its position and its turn), and afterwards, from where it was to
         // where the update left it, its shape is cast against the sensors. A sensor the path passed through, that the
         // engine did not report in this update, and that the body does not overlap where it ended (the engine finds that one
         // in the next update, as it finds every sensor contact), gets a begin contact, which the scene turns into one
         // collision_start; the next heartbeat has no contact, which is the collision_end. A sensor the path meets on the way
         // to a stop short of it is not passed through: the path cast is the one the update made (to where it ended), not the
         // one it would have made.
+        //
+        // The path is the centre of mass's travel, but the cast is placed by the body's position, its shape's origin:
+        // joltc's JPH_NarrowPhaseQuery_CastShape builds the cast with RShapeCast::sFromWorldTransform, which takes the
+        // shape's world transform and moves it to the centre of mass itself. (CollideShape, below, takes the
+        // centre-of-mass transform.) Given the centre of mass, a linkset whose centre of mass is off its root was cast
+        // shifted by that offset, so it missed a detector it went through and reported one it went beside.
         // ---------------------------------------------------------------------
 
         private int _sensorBodies;                       // bodies on the Sensor layer now
@@ -3436,9 +3442,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         private readonly struct SweptBody
         {
             public readonly uint JoltId;
-            public readonly Vector3 From;
+            public readonly Vector3 From;       // centre of mass
+            public readonly Vector3 Origin;     // the body's position: where its shape's origin is
             public readonly Quaternion Rotation;
-            public SweptBody(uint id, Vector3 from, Quaternion rotation) { JoltId = id; From = from; Rotation = rotation; }
+            public SweptBody(uint id, Vector3 from, Vector3 origin, Quaternion rotation) { JoltId = id; From = from; Origin = origin; Rotation = rotation; }
         }
 
         private readonly List<SweptBody> _sensorSwept = new List<SweptBody>();                                   // step-thread only
@@ -3476,7 +3483,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 var jid = new BodyID(joltId);
                 if (_bodyInterface.GetLinearVelocity(jid).Length() * deltaTime <= SensorSweepMinTravel)
                     continue;
-                _sensorSwept.Add(new SweptBody(joltId, ToVec(_bodyInterface.GetCenterOfMassPosition(jid)), _bodyInterface.GetRotation(jid)));
+                _sensorSwept.Add(new SweptBody(joltId, ToVec(_bodyInterface.GetCenterOfMassPosition(jid)), ToVec(_bodyInterface.GetPosition(jid)),
+                    _bodyInterface.GetRotation(jid)));
             }
             Volatile.Write(ref _sensorSweepActive, _sensorSwept.Count > 0);
         }
@@ -3498,7 +3506,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                     continue;
 
                 Matrix4x4 start = Matrix4x4.CreateFromQuaternion(swept.Rotation);
-                start.Translation = swept.From;
+                start.Translation = swept.Origin;   // CastShape places the shape by its origin (see above)
                 _sensorCastHits.Clear();
                 _system!.NarrowPhaseQuery.CastShape(shapeRec.NativeShape, start, path, DefaultCastSettings(), Vector3.Zero,
                     CollisionCollectorType.AllHit, _sensorCastHits, null, FilterFor(QueryFilter.Sensor), null, null);
@@ -4775,7 +4783,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 self = jid.ID;
                 if (!_shapes.TryGet(rec.Shape.Value, out JoltShapeRecord shapeRec) || shapeRec.NativeShape == null)
                     return false;
-                // the shape sits at the body's centre of mass, as in the sensor sweep above
+                // CollideShape takes the centre-of-mass transform, as in the sensor sweep's end check above
                 Matrix4x4 com = Matrix4x4.CreateFromQuaternion(_bodyInterface.GetRotation(jid));
                 com.Translation = ToVec(_bodyInterface.GetCenterOfMassPosition(jid));
                 _system.NarrowPhaseQuery.CollideShape(shapeRec.NativeShape, Vector3.One, com, DefaultCollideSettings(),
