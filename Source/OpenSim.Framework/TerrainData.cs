@@ -583,9 +583,10 @@ public class TerrainData
                 }
             }
         }
-        catch
+        catch (Exception e)
         {
-            ClearLand();
+            // A short or unreadable blob is not a terrain; the caller must not run on or save a cleared map.
+            throw new InvalidDataException($"legacy terrain blob is damaged: {e.Message}", e);
         }
         ClearTaint();
     }
@@ -683,6 +684,9 @@ public class TerrainData
 
                 CompressionFactor = hmCompressionFactor;
 
+                if (hmSizeX <= 0 || hmSizeY <= 0)
+                    throw new InvalidDataException($"Compressed2D terrain blob has size <{hmSizeX},{hmSizeY}>");
+
                 // In case database info doesn't match real terrain size, initialize the whole terrain.
                 bool needClear = false;
                 if (hmSizeX > SizeX)
@@ -731,6 +735,9 @@ public class TerrainData
                     hmSizeX = br.ReadInt32();
                     hmSizeY = br.ReadInt32();
 
+                    if (hmSizeX <= 0 || hmSizeY <= 0)
+                        throw new InvalidDataException($"terrain blob has size <{hmSizeX},{hmSizeY}>");
+
                     bool needClear = false;
                     if (hmSizeX > SizeX)
                         hmSizeX = SizeX;
@@ -758,10 +765,9 @@ public class TerrainData
         }
         catch (Exception e)
         {
-            ClearTaint();
-            m_log.LogError("{0} 2D error: {1} - terrain may be damaged",
-                            LogHeader, e.Message);
-            return;
+            // A blob that cannot be read in full is not a terrain. Loading it as a partly zeroed map let the
+            // region run on it and save it over the stored row.
+            throw new InvalidDataException($"V2D terrain blob is damaged: {e.Message}", e);
         }
         ClearTaint();
 
@@ -796,6 +802,9 @@ public class TerrainData
                     hmSizeX = br.ReadInt32();
                     hmSizeY = br.ReadInt32();
 
+                    if (hmSizeX <= 0 || hmSizeY <= 0)
+                        throw new InvalidDataException($"terrain blob has size <{hmSizeX},{hmSizeY}>");
+
                     bool needClear = false;
                     if(hmSizeX > SizeX) 
                         hmSizeX = SizeX;
@@ -823,10 +832,8 @@ public class TerrainData
         }
         catch( Exception e)
         {
-            ClearTaint();
-            m_log.LogError("{0} V2DGzip error: {1} - terrain may be damaged",
-                            LogHeader, e.Message);
-            return;
+            // As for V2D: a blob that cannot be read in full is refused, not loaded as a partly zeroed map.
+            throw new InvalidDataException($"V2DGzip terrain blob is damaged: {e.Message}", e);
         }
 
         ClearTaint();
