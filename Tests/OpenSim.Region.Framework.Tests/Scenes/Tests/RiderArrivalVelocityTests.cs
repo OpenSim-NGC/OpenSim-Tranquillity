@@ -38,12 +38,21 @@ public class RiderArrivalVelocityTests : OpenSimTestCase
     private sealed class MomentumActor : BasicActor
     {
         public readonly List<Vector3> Given = new();
+        public readonly List<Vector3> Arrived = new();
+        public readonly List<float> ArrivalHolds = new();
         public MomentumActor(Vector3 size) : base(size) { }
 
         public override void SetMomentum(Vector3 momentum)
         {
             Given.Add(momentum);
             Velocity = momentum;
+        }
+
+        public override void SetArrivalMomentum(Vector3 momentum, float holdSeconds)
+        {
+            Arrived.Add(momentum);
+            ArrivalHolds.Add(holdSeconds);
+            base.SetArrivalMomentum(momentum, holdSeconds);
         }
     }
 
@@ -254,6 +263,34 @@ public class RiderArrivalVelocityTests : OpenSimTestCase
     public void An_avatar_that_crosses_on_its_own_still_arrives_with_the_velocity_it_left_with()
     {
         TestHelpers.InMethod();
+        ScenePresence riderB = CrossOnItsOwn(pingMs: 350);
+
+        Assert.Equal(UUID.Zero, riderB.CarriedByGroup);
+        Assert.Contains(new Vector3(0f, -3f, 0f), Actor(riderB).Given);
+        // the engine is told this is the velocity of an arrival, so it can keep it until the viewer's controls arrive
+        Assert.Contains(new Vector3(0f, -3f, 0f), Actor(riderB).Arrived);
+        Assert.Equal(0.45f, Assert.Single(Actor(riderB).ArrivalHolds), 0.0005f);
+    }
+
+    // the circuit's round trip and 0.1 s, no less than 0.15 s and no more than 0.5 s
+    [Theory]
+    [InlineData(0, 0.15f)]
+    [InlineData(20, 0.15f)]
+    [InlineData(120, 0.22f)]
+    [InlineData(350, 0.45f)]
+    [InlineData(400, 0.5f)]
+    [InlineData(2000, 0.5f)]
+    public void An_arrival_is_held_for_the_round_trip_and_a_margin_within_limits(int pingMs, float holdSeconds)
+    {
+        TestHelpers.InMethod();
+        ScenePresence riderB = CrossOnItsOwn(pingMs);
+
+        Assert.Equal(holdSeconds, Assert.Single(Actor(riderB).ArrivalHolds), 0.0005f);
+    }
+
+    // an avatar that nothing carries crosses from region A, onto a circuit with this round trip
+    private ScenePresence CrossOnItsOwn(int pingMs)
+    {
         SetupTwoRegions();
         ScenePresence rider = AddRider(0x11, Vector3.Zero);
         Cross();
@@ -269,10 +306,24 @@ public class RiderArrivalVelocityTests : OpenSimTestCase
         AgentData received = new();
         received.Unpack(data.Pack(new EntityTransferContext()), null, new EntityTransferContext());
         m_sceneB.GetScenePresence(rider.UUID).UpdateChildAgent(received);
+        // the round trip the destination region has measured on its own circuit to the viewer
+        ((TestClient)m_sceneB.GetScenePresence(rider.UUID).ControllingClient).PingTimeMS = pingMs;
 
         ScenePresence riderB = Arrive(rider.UUID);
         Assert.False(riderB.IsChildAgent);
-        Assert.Equal(UUID.Zero, riderB.CarriedByGroup);
-        Assert.Contains(new Vector3(0f, -3f, 0f), Actor(riderB).Given);
+        return riderB;
+    }
+
+    [Fact]
+    public void A_teleport_within_the_region_hands_over_no_arrival_momentum()
+    {
+        TestHelpers.InMethod();
+        SetupTwoRegions();
+        ScenePresence sp = AddRider(0x11, Vector3.Zero);
+
+        sp.TeleportWithMomentum(new Vector3(100f, 100f, 25f), new Vector3(0f, -3f, 0f));
+
+        Assert.Contains(new Vector3(0f, -3f, 0f), Actor(sp).Given);
+        Assert.Empty(Actor(sp).Arrived);
     }
 }

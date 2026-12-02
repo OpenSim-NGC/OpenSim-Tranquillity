@@ -165,6 +165,9 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         // The clock new vehicle controllers read (motor reset and spike checks). Null in a region, where
         // they read the wall clock; the test harness sets a simulated one so it can step faster than real time.
         internal Func<DateTime> VehicleClock;
+        // The clock the hold of an arriving avatar's velocity is measured on (PhysicsBackendSettings.ArrivalClock). Null
+        // is the wall clock; the tests set their own before the region is initialised.
+        internal TimeProvider ArrivalClock;
 
         // The clock (seconds) an arriving object's sample age is counted on from the moment it is handed to its prim
         // (JoltPrim.CrossedIn) until its first heartbeat here has run: this process's own monotonic clock. Tests set theirs.
@@ -558,6 +561,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             CollisionSteps = Math.Max(1, settings.CollisionSteps);
             settings.RegionName = RegionName;   // names this region when another waits for its job pool (metrics)
             settings.RayCastClock = RayCastClock;
+            settings.ArrivalClock = ArrivalClock;
             _bodyBufMax = _joltConfig.BodyUpdateBufferMax;
             _charBufMax = _joltConfig.CharacterUpdateBufferMax;
             _capacityLogIntervalTicks = System.TimeSpan.FromSeconds(_joltConfig.CapacityLogIntervalSeconds).Ticks;
