@@ -132,11 +132,30 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         // under 0.02 also changes how other contacts settle. See "Seams between prims" in Docs/JoltPhysics.md.
         public float SpeculativeContactDistance = 0.02f;
 
-        // Jolt's point velocity sleep threshold in metres per second (PhysicsSettings mPointVelocitySleepThreshold; the engine's
-        // own value is 0.03, which is the default). A body falls asleep once every point of it, and of everything resting on it,
-        // has moved slower than this for the engine's time before sleep. A tall stack sways a little above 0.03 at one physics
-        // step per heartbeat, and whether it falls asleep then depends on float rounding, which differs between CPUs.
-        public float SleepVelocityThreshold = 0.03f;
+        // Jolt's point velocity sleep threshold in metres per second (PhysicsSettings mPointVelocitySleepThreshold). A body falls
+        // asleep once every point of it, and of everything resting on it, has moved slower than this for the engine's time
+        // before sleep. Used only when the operator sets it (SleepVelocityThresholdSet); otherwise the region's physics rate
+        // picks it (DefaultSleepVelocityThresholdAt).
+        public float SleepVelocityThreshold = EngineSleepVelocityThreshold;
+        public bool SleepVelocityThresholdSet = false;   // SleepVelocityThreshold came from a valid value in the configuration
+
+        // Jolt's own point velocity sleep threshold (PhysicsSettings mPointVelocitySleepThreshold).
+        internal const float EngineSleepVelocityThreshold = 0.03f;
+
+        // The threshold below the default physics rate. A ten-box stack of 0.5 m boxes sways a little above 0.03 there and
+        // stays awake: at 22.5 Hz on Windows x64, and at one physics step per heartbeat (rate 0, 11 Hz heartbeat) on Linux
+        // x64. Measured on both with the stack on the ground: it falls asleep at rate 0 from 0.045 up (not at 0.042, Linux),
+        // and at 22.5 Hz from 0.035 up (not at 0.03, Windows); at every value tried from there up to 0.1 it sleeps by 3.1 s
+        // with its top box moved under 1 cm. 0.06 keeps clear of both ends of that range.
+        internal const float SlowRateSleepVelocityThreshold = 0.06f;
+
+        /// <summary>
+        /// The sleep threshold a region that takes <paramref name="physicsRate"/> physics steps a second gets when the
+        /// operator sets none: Jolt's own 0.03 from the default rate of 45 Hz up, where stacks sleep at it, and
+        /// <see cref="SlowRateSleepVelocityThreshold"/> below it. 0 (the rate not known) counts as below.
+        /// </summary>
+        internal static float DefaultSleepVelocityThresholdAt(float physicsRate)
+            => physicsRate >= DefaultPhysicsStepRate - 1e-3f ? EngineSleepVelocityThreshold : SlowRateSleepVelocityThreshold;
 
         // true: avatars and physical objects standing on a prim that keyframed motion (llSetKeyframedMotion) is moving are
         // carried with it, as Second Life does. false: the prim is a fixed body that is set to each new place, and what
@@ -222,7 +241,16 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             c.AvatarEnhancedEdgeRemoval = B(cfg, "AvatarEnhancedEdgeRemoval", c.AvatarEnhancedEdgeRemoval, warnings);
             c.TwoSidedMeshCollision = B(cfg, "TwoSidedMeshCollision", c.TwoSidedMeshCollision, warnings);
             c.SpeculativeContactDistance = F(cfg, "SpeculativeContactDistance", c.SpeculativeContactDistance, 0f, 0.5f, warnings);
-            c.SleepVelocityThreshold = F(cfg, "SleepVelocityThreshold", c.SleepVelocityThreshold, 0.001f, 1f, warnings);
+            // An invalid value warns, as every other key does, and does not count as set: the physics rate then picks it.
+            string sleep = cfg.GetString("SleepVelocityThreshold", null);
+            c.SleepVelocityThresholdSet = TryF(sleep, 0.001f, 1f, out float sleepValue);
+            if (c.SleepVelocityThresholdSet)
+                c.SleepVelocityThreshold = sleepValue;
+            else if (sleep != null)
+                warnings?.Add($"[{Section}] SleepVelocityThreshold = \"{sleep}\" is invalid (expected a finite number in [0.001, 1]); " +
+                              $"using the threshold for the region's physics rate ({EngineSleepVelocityThreshold.ToString(CultureInfo.InvariantCulture)} " +
+                              $"at {DefaultPhysicsStepRate.ToString(CultureInfo.InvariantCulture)} Hz and above, " +
+                              $"{SlowRateSleepVelocityThreshold.ToString(CultureInfo.InvariantCulture)} below).");
             c.KeyframedMotionCarriesRiders = B(cfg, "KeyframedMotionCarriesRiders", c.KeyframedMotionCarriesRiders, warnings);
             c.MovedPrimsCarryRiders = B(cfg, "MovedPrimsCarryRiders", c.MovedPrimsCarryRiders, warnings);
             c.PhysicsSit = B(cfg, "PhysicsSit", c.PhysicsSit, warnings);
@@ -418,9 +446,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         /// unenforced MaxPrims), and never below 65536. MaxBodyPairs and MaxContactConstraints left at 0 are 65536 and
         /// 16384. An explicit value is used as it is, and ScaleCapsWithArea scales the pair and contact caps by area.
         /// </summary>
-        internal PhysicsBackendSettings ToBackendSettings(uint sizeX, uint sizeY, float stepRate, int objectCapacity, int agentCapacity)
+        internal PhysicsBackendSettings ToBackendSettings(uint sizeX, uint sizeY, float stepRate, int objectCapacity, int agentCapacity,
+            float heartbeatSeconds = 0f)
         {
-            PhysicsBackendSettings s = SettingsWithoutLimits(stepRate);
+            PhysicsBackendSettings s = SettingsWithoutLimits(stepRate, heartbeatSeconds);
             int bound = AutoBodyBound(sizeX, sizeY, objectCapacity, agentCapacity);
             s.MaxBodies = MaxBodies > 0 ? MaxBodies : Math.Max(BaseMaxBodies, RoundUpTo1024(bound + (bound + 1) / 2));
             int pairs = MaxBodyPairs > 0 ? MaxBodyPairs : BaseMaxBodyPairs;
@@ -430,7 +459,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             return s;
         }
 
-        /// <summary>The backend settings for a region of this size - what AddRegion hands Initialize.</summary>
+        /// <summary>The backend settings for a region of this size at one physics step per heartbeat, the heartbeat not
+        /// known.</summary>
         internal PhysicsBackendSettings ToBackendSettings(uint sizeX, uint sizeY) => ToBackendSettings(sizeX, sizeY, substepping: false);
 
         /// <summary>As above; with <paramref name="substepping"/> the solver takes CollisionStepsAt(PhysicsStepRate) per step.</summary>
@@ -461,9 +491,11 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         internal PhysicsBackendSettings ToBackendSettings(uint sizeX, uint sizeY, float stepRate)
             => ToBackendSettings(sizeX, sizeY, stepRate, StandardObjectCapacity, StandardAgentCapacity);
 
-        // Everything but the three engine limits, which ToBackendSettings sets.
-        private PhysicsBackendSettings SettingsWithoutLimits(float stepRate)
+        // Everything but the three engine limits, which ToBackendSettings sets. With stepRate 0 the region takes one physics
+        // step per heartbeat, so its physics rate is the heartbeat's (0 when that is not known).
+        private PhysicsBackendSettings SettingsWithoutLimits(float stepRate, float heartbeatSeconds)
         {
+            float physicsRate = stepRate > 0f ? stepRate : heartbeatSeconds > 0f ? 1f / heartbeatSeconds : 0f;
             PhysicsBackendSettings s = PhysicsBackendSettings.Default;
             s.Gravity = new SVector3(0f, 0f, Gravity);
             s.FrictionCombine = FrictionCombine;
@@ -484,7 +516,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             s.AvatarInternalEdgeRemoval = AvatarEnhancedEdgeRemoval;
             s.TwoSidedMeshes = TwoSidedMeshCollision;
             s.SpeculativeContactDistance = SpeculativeContactDistance;
-            s.SleepVelocityThreshold = SleepVelocityThreshold;
+            s.SleepVelocityThreshold = SleepVelocityThresholdSet ? SleepVelocityThreshold : DefaultSleepVelocityThresholdAt(physicsRate);
             s.RayCastBudgetMs = RayCastBudgetMs;
             s.RayCastSimulatorBudgetMs = RayCastSimulatorBudgetMs;
             s.RayCastMaxTestedHits = RayCastMaxTestedHits;

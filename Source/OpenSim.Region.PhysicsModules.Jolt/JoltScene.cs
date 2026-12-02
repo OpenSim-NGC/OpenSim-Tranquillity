@@ -535,6 +535,9 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         /// <summary>TEST-ONLY: run on the new backend before it is initialised, so a test can make Initialize fail.</summary>
         internal Action<JoltPhysicsBackend> BackendCreatedForTest;
 
+        /// <summary>The sleep velocity threshold this region's backend was given (m/s).</summary>
+        internal float SleepVelocityThresholdInUse { get; private set; }
+
         private void InitialiseRegion(uint sizeX, uint sizeY, int objectCapacity, int agentCapacity,
             RequestAssetDelegate requestAsset, Func<float[]> heightMap, Func<float> waterHeight, float heartbeatSeconds)
         {
@@ -557,7 +560,12 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 m_log.LogInformation($"{LogHeader} region '{RegionName}': {rateNote}");
             _substeps = stepRate > 0f ? new SubstepAccumulator(stepRate) : null;
 
-            PhysicsBackendSettings settings = _joltConfig.ToBackendSettings(sizeX, sizeY, _substeps != null ? stepRate : 0f, objectCapacity, agentCapacity);
+            PhysicsBackendSettings settings = _joltConfig.ToBackendSettings(sizeX, sizeY, _substeps != null ? stepRate : 0f, objectCapacity, agentCapacity,
+                heartbeatSeconds);
+            SleepVelocityThresholdInUse = settings.SleepVelocityThreshold ?? JoltConfig.EngineSleepVelocityThreshold;
+            m_log.LogInformation($"{LogHeader} region '{RegionName}': sleep velocity threshold " +
+                $"{SleepVelocityThresholdInUse.ToString(System.Globalization.CultureInfo.InvariantCulture)} m/s " +
+                (_joltConfig.SleepVelocityThresholdSet ? "([Jolt] SleepVelocityThreshold)." : "(the default for this physics rate)."));
             CollisionSteps = Math.Max(1, settings.CollisionSteps);
             settings.RegionName = RegionName;   // names this region when another waits for its job pool (metrics)
             settings.RayCastClock = RayCastClock;
