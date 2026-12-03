@@ -200,7 +200,8 @@ public class BasicScene : PhysicsScene, INonSharedRegionModule
                 // an avatar that was outside the region is pulled in above: its ground is the nearest terrain
                 float lookupX = Math.Clamp(actor.Position.X, 0f, m_regionExtent.X - 0.1f);
                 float lookupY = Math.Clamp(actor.Position.Y, 0f, m_regionExtent.Y - 0.1f);
-                terrainHeight = _heightMap[(int)lookupY * (int)m_regionExtent.Y + (int)lookupX];
+                // the heightmap is serialised with X as the row: height = map[y * sizeX + x]
+                terrainHeight = _heightMap[(int)lookupY * (int)m_regionExtent.X + (int)lookupX];
             }
 
             float height = terrainHeight + actor.Size.Z;
