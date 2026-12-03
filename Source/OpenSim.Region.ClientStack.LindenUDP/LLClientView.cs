@@ -5604,7 +5604,6 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
 
         if (terseUpdates is not null)
         {
-            int blocks = terseUpdates.Count;
             //List<EntityUpdate> tau = new List<EntityUpdate>(30);
 
             UDPPacketBuffer buf = OpenSimUDPBase.GetNewUDPBuffer(m_udpClient.RemoteEndPoint);
@@ -5636,15 +5635,15 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
                                 CreatePartImprovedTerseBlock((SceneObjectPart)eu.Entity, ref data, (eu.Flags & PrimUpdateFlags.Textures) != 0);
                             eu.Free();
                             pos = (int)(data - bdata);
-                            --blocks;
                             if (pos < LLUDPServer.MAXPAYLOAD)
                             {
                                 //tau.Add(eu);
                                 ++count;
                             }
-                            else if (blocks > 0)
+                            else
                             {
-                                // we need more packets
+                                // we need more packets, the last block too: it is not counted in this one, and the
+                                // viewer reads no more blocks than the count says
                                 UDPPacketBuffer newbuf = OpenSimUDPBase.GetNewUDPBuffer(m_udpClient.RemoteEndPoint);
                                 Buffer.BlockCopy(buf.Data, 0, newbuf.Data, 0, COUNTINDEX); // start is the same
                                 // copy what we done in excess

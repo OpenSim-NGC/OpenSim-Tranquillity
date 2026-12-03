@@ -1066,8 +1066,13 @@ public class SQLiteSimulationData : ISimulationDataStore
             for (int iter = 0; iter < rowsToDelete.Count; ++iter)
                 rowsToDelete[iter].Delete();
 
+            // The access list can name an avatar twice with the same flags. Two identical rows would make the next
+            // save's second delete affect no row; the load (select distinct) reads them as one anyway.
+            HashSet<(UUID, AccessList)> stored = new HashSet<(UUID, AccessList)>();
             foreach (LandAccessEntry entry in parcel.LandData.ParcelAccessList)
             {
+                if (!stored.Add((entry.AgentID, entry.Flags)))
+                    continue;
                 DataRow newAccessRow = landaccesslist.NewRow();
                 fillLandAccessRow(newAccessRow, entry, parcel.LandData.GlobalID);
                 landaccesslist.Rows.Add(newAccessRow);
@@ -2064,59 +2069,79 @@ public class SQLiteSimulationData : ISimulationDataStore
         RegionSettings newSettings = new RegionSettings();
 
         newSettings.RegionUUID = new UUID((string)row["regionUUID"]);
-        newSettings.BlockTerraform = Convert.ToBoolean(row["block_terraform"]);
-        newSettings.AllowDamage = Convert.ToBoolean(row["allow_damage"]);
-        newSettings.BlockFly = Convert.ToBoolean(row["block_fly"]);
-        newSettings.RestrictPushing = Convert.ToBoolean(row["restrict_pushing"]);
-        newSettings.AllowLandResell = Convert.ToBoolean(row["allow_land_resell"]);
-        newSettings.AllowLandJoinDivide = Convert.ToBoolean(row["allow_land_join_divide"]);
-        newSettings.BlockShowInSearch = Convert.ToBoolean(row["block_show_in_search"]);
-        newSettings.AgentLimit = Convert.ToInt32(row["agent_limit"]);
-        newSettings.ObjectBonus = Convert.ToDouble(row["object_bonus"]);
-        newSettings.Maturity = Convert.ToInt32(row["maturity"]);
-        newSettings.DisableScripts = Convert.ToBoolean(row["disable_scripts"]);
-        newSettings.DisableCollisions = Convert.ToBoolean(row["disable_collisions"]);
-        newSettings.DisablePhysics = Convert.ToBoolean(row["disable_physics"]);
-        newSettings.TerrainTexture1 = new UUID((String)row["terrain_texture_1"]);
-        newSettings.TerrainTexture2 = new UUID((String)row["terrain_texture_2"]);
-        newSettings.TerrainTexture3 = new UUID((String)row["terrain_texture_3"]);
-        newSettings.TerrainTexture4 = new UUID((String)row["terrain_texture_4"]);
-        newSettings.Elevation1NW = Convert.ToDouble(row["elevation_1_nw"]);
-        newSettings.Elevation2NW = Convert.ToDouble(row["elevation_2_nw"]);
-        newSettings.Elevation1NE = Convert.ToDouble(row["elevation_1_ne"]);
-        newSettings.Elevation2NE = Convert.ToDouble(row["elevation_2_ne"]);
-        newSettings.Elevation1SE = Convert.ToDouble(row["elevation_1_se"]);
-        newSettings.Elevation2SE = Convert.ToDouble(row["elevation_2_se"]);
-        newSettings.Elevation1SW = Convert.ToDouble(row["elevation_1_sw"]);
-        newSettings.Elevation2SW = Convert.ToDouble(row["elevation_2_sw"]);
-        newSettings.WaterHeight = Convert.ToDouble(row["water_height"]);
-        newSettings.TerrainRaiseLimit = Convert.ToDouble(row["terrain_raise_limit"]);
-        newSettings.TerrainLowerLimit = Convert.ToDouble(row["terrain_lower_limit"]);
-        newSettings.UseEstateSun = Convert.ToBoolean(row["use_estate_sun"]);
-        newSettings.Sandbox = Convert.ToBoolean(row["sandbox"]);
+        newSettings.BlockTerraform = RegionSettingsBool(row, "block_terraform", newSettings.BlockTerraform);
+        newSettings.AllowDamage = RegionSettingsBool(row, "allow_damage", newSettings.AllowDamage);
+        newSettings.BlockFly = RegionSettingsBool(row, "block_fly", newSettings.BlockFly);
+        newSettings.RestrictPushing = RegionSettingsBool(row, "restrict_pushing", newSettings.RestrictPushing);
+        newSettings.AllowLandResell = RegionSettingsBool(row, "allow_land_resell", newSettings.AllowLandResell);
+        newSettings.AllowLandJoinDivide = RegionSettingsBool(row, "allow_land_join_divide", newSettings.AllowLandJoinDivide);
+        newSettings.BlockShowInSearch = RegionSettingsBool(row, "block_show_in_search", newSettings.BlockShowInSearch);
+        newSettings.AgentLimit = RegionSettingsInt(row, "agent_limit", newSettings.AgentLimit);
+        newSettings.ObjectBonus = RegionSettingsDouble(row, "object_bonus", newSettings.ObjectBonus);
+        newSettings.Maturity = RegionSettingsInt(row, "maturity", newSettings.Maturity);
+        newSettings.DisableScripts = RegionSettingsBool(row, "disable_scripts", newSettings.DisableScripts);
+        newSettings.DisableCollisions = RegionSettingsBool(row, "disable_collisions", newSettings.DisableCollisions);
+        newSettings.DisablePhysics = RegionSettingsBool(row, "disable_physics", newSettings.DisablePhysics);
+        newSettings.TerrainTexture1 = DBGuid.FromDB(row["terrain_texture_1"]);
+        newSettings.TerrainTexture2 = DBGuid.FromDB(row["terrain_texture_2"]);
+        newSettings.TerrainTexture3 = DBGuid.FromDB(row["terrain_texture_3"]);
+        newSettings.TerrainTexture4 = DBGuid.FromDB(row["terrain_texture_4"]);
+        newSettings.Elevation1NW = RegionSettingsDouble(row, "elevation_1_nw", newSettings.Elevation1NW);
+        newSettings.Elevation2NW = RegionSettingsDouble(row, "elevation_2_nw", newSettings.Elevation2NW);
+        newSettings.Elevation1NE = RegionSettingsDouble(row, "elevation_1_ne", newSettings.Elevation1NE);
+        newSettings.Elevation2NE = RegionSettingsDouble(row, "elevation_2_ne", newSettings.Elevation2NE);
+        newSettings.Elevation1SE = RegionSettingsDouble(row, "elevation_1_se", newSettings.Elevation1SE);
+        newSettings.Elevation2SE = RegionSettingsDouble(row, "elevation_2_se", newSettings.Elevation2SE);
+        newSettings.Elevation1SW = RegionSettingsDouble(row, "elevation_1_sw", newSettings.Elevation1SW);
+        newSettings.Elevation2SW = RegionSettingsDouble(row, "elevation_2_sw", newSettings.Elevation2SW);
+        newSettings.WaterHeight = RegionSettingsDouble(row, "water_height", newSettings.WaterHeight);
+        newSettings.TerrainRaiseLimit = RegionSettingsDouble(row, "terrain_raise_limit", newSettings.TerrainRaiseLimit);
+        newSettings.TerrainLowerLimit = RegionSettingsDouble(row, "terrain_lower_limit", newSettings.TerrainLowerLimit);
+        newSettings.UseEstateSun = RegionSettingsBool(row, "use_estate_sun", newSettings.UseEstateSun);
+        newSettings.Sandbox = RegionSettingsBool(row, "sandbox", newSettings.Sandbox);
         newSettings.SunVector = new Vector3(
-                                 Convert.ToSingle(row["sunvectorx"]),
-                                 Convert.ToSingle(row["sunvectory"]),
-                                 Convert.ToSingle(row["sunvectorz"])
+                                 (float)RegionSettingsDouble(row, "sunvectorx", 0),
+                                 (float)RegionSettingsDouble(row, "sunvectory", 0),
+                                 (float)RegionSettingsDouble(row, "sunvectorz", 0)
                                  );
-        newSettings.FixedSun = Convert.ToBoolean(row["fixed_sun"]);
-        newSettings.SunPosition = Convert.ToDouble(row["sun_position"]);
-        newSettings.Covenant = new UUID((String)row["covenant"]);
-        newSettings.CovenantChangedDateTime = Convert.ToInt32(row["covenant_datetime"]);
-        newSettings.TerrainImageID = new UUID((String)row["map_tile_ID"]);
-        newSettings.TelehubObject = new UUID((String)row["TelehubObject"]);
-        newSettings.ParcelImageID = new UUID((String)row["parcel_tile_ID"]);
-        newSettings.GodBlockSearch = Convert.ToBoolean(row["block_search"]);
-        newSettings.Casino = Convert.ToBoolean(row["casino"]);
+        newSettings.FixedSun = RegionSettingsBool(row, "fixed_sun", newSettings.FixedSun);
+        newSettings.SunPosition = RegionSettingsDouble(row, "sun_position", newSettings.SunPosition);
+        newSettings.Covenant = DBGuid.FromDB(row["covenant"]);
+        newSettings.CovenantChangedDateTime = RegionSettingsInt(row, "covenant_datetime", newSettings.CovenantChangedDateTime);
+        newSettings.TerrainImageID = DBGuid.FromDB(row["map_tile_ID"]);
+        newSettings.TelehubObject = DBGuid.FromDB(row["TelehubObject"]);
+        newSettings.ParcelImageID = DBGuid.FromDB(row["parcel_tile_ID"]);
+        newSettings.GodBlockSearch = RegionSettingsBool(row, "block_search", newSettings.GodBlockSearch);
+        newSettings.Casino = RegionSettingsBool(row, "casino", newSettings.Casino);
         if (row["cacheID"] is not System.DBNull)
             newSettings.CacheID = new UUID((String)row["cacheID"]);
 
-        newSettings.TerrainPBR1 = new UUID((String)row["TerrainPBR1"]);
-        newSettings.TerrainPBR2 = new UUID((String)row["TerrainPBR2"]);
-        newSettings.TerrainPBR3 = new UUID((String)row["TerrainPBR3"]);
-        newSettings.TerrainPBR4 = new UUID((String)row["TerrainPBR4"]);
+        newSettings.TerrainPBR1 = DBGuid.FromDB(row["TerrainPBR1"]);
+        newSettings.TerrainPBR2 = DBGuid.FromDB(row["TerrainPBR2"]);
+        newSettings.TerrainPBR3 = DBGuid.FromDB(row["TerrainPBR3"]);
+        newSettings.TerrainPBR4 = DBGuid.FromDB(row["TerrainPBR4"]);
 
         return newSettings;
+    }
+
+    // A NULL regionsettings cell reads as the setting's default, as a NULL uuid cell already does in the MySQL
+    // store (DBGuid.FromDB). Throwing here would stop the scene from starting, since Scene loads its settings first.
+    private static bool RegionSettingsBool(DataRow row, string column, bool defaultValue)
+    {
+        object value = row[column];
+        return value is DBNull ? defaultValue : Convert.ToBoolean(value);
+    }
+
+    private static int RegionSettingsInt(DataRow row, string column, int defaultValue)
+    {
+        object value = row[column];
+        return value is DBNull ? defaultValue : Convert.ToInt32(value);
+    }
+
+    private static double RegionSettingsDouble(DataRow row, string column, double defaultValue)
+    {
+        object value = row[column];
+        return value is DBNull ? defaultValue : Convert.ToDouble(value);
     }
 
     /// <summary>
@@ -2928,9 +2953,13 @@ public class SQLiteSimulationData : ISimulationDataStore
         da.UpdateCommand = createUpdateCommand("landaccesslist", "LandUUID=:landUUID", "AccessUUID=:AccessUUID", ds.Tables["landaccesslist"]);
         da.UpdateCommand.Connection = conn;
 
-        SQLiteCommand delete = new SQLiteCommand("delete from landaccesslist where LandUUID= :LandUUID and AccessUUID= :AccessUUID");
+        // landaccesslist has no key. A row is its three columns: one avatar can be on a parcel's access list and on
+        // its ban list, so a delete matched on LandUUID and AccessUUID alone removed both rows and the second row's
+        // delete affected none, which throws DBConcurrencyException.
+        SQLiteCommand delete = new SQLiteCommand("delete from landaccesslist where LandUUID= :LandUUID and AccessUUID= :AccessUUID and Flags= :Flags");
         delete.Parameters.Add(createSQLiteParameter("LandUUID", typeof(String)));
         delete.Parameters.Add(createSQLiteParameter("AccessUUID", typeof(String)));
+        delete.Parameters.Add(createSQLiteParameter("Flags", typeof(UInt32)));
         da.DeleteCommand = delete;
         da.DeleteCommand.Connection = conn;
     }

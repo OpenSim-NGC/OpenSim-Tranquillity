@@ -26,6 +26,7 @@
  */
 
 
+using System.IO;
 using OpenSim.Framework;
 using Xunit;
 
@@ -58,5 +59,100 @@ public class TerrainDataTests
         td[x, y] = 5f;
         td.GetPatchMinMax(1, 1, out min, out max);
         Assert.Equal((5f, 20f), (min, max));
+    }
+
+    // A terrain blob that cannot be decoded in full is refused. It used to load as a map whose missing heights were
+    // zero (or flat), and the region ran on that map and could save it over the stored row.
+    [Fact]
+    public void CreateFromDatabaseBlobFactory_TruncatedVariable2D_Throws()
+    {
+        byte[] blob = Truncate((byte[])FilledMap(30f).ToCompressedTerrainSerializationV2D());
+
+        Assert.Throws<InvalidDataException>(() => TerrainData.CreateFromDatabaseBlobFactory(
+            256, 256, 256, (int)DBTerrainRevision.Variable2D, blob));
+    }
+
+    [Fact]
+    public void CreateFromDatabaseBlobFactory_Variable2DWithNegativeSize_Throws()
+    {
+        byte[] blob = (byte[])FilledMap(30f).ToCompressedTerrainSerializationV2D();
+        BitConverter.GetBytes(-1).CopyTo(blob, 0);
+
+        Assert.Throws<InvalidDataException>(() => TerrainData.CreateFromDatabaseBlobFactory(
+            256, 256, 256, (int)DBTerrainRevision.Variable2D, blob));
+    }
+
+    [Fact]
+    public void CreateFromDatabaseBlobFactory_TruncatedVariable2DGzip_Throws()
+    {
+        byte[] blob = Truncate((byte[])FilledMap(30f).ToCompressedTerrainSerializationV2DGzip());
+
+        Assert.Throws<InvalidDataException>(() => TerrainData.CreateFromDatabaseBlobFactory(
+            256, 256, 256, (int)DBTerrainRevision.Variable2DGzip, blob));
+    }
+
+    [Fact]
+    public void CreateFromDatabaseBlobFactory_CorruptVariable2DGzip_Throws()
+    {
+        byte[] blob = (byte[])FilledMap(30f).ToCompressedTerrainSerializationV2DGzip();
+        for (int i = 10; i < blob.Length - 8; i++)
+            blob[i] ^= 0x5a;
+
+        Assert.Throws<InvalidDataException>(() => TerrainData.CreateFromDatabaseBlobFactory(
+            256, 256, 256, (int)DBTerrainRevision.Variable2DGzip, blob));
+    }
+
+    [Fact]
+    public void CreateFromDatabaseBlobFactory_Compressed2DWithNegativeSize_Throws()
+    {
+        byte[] blob = new byte[4 * sizeof(int) + 256 * 256 * sizeof(short)];
+        BitConverter.GetBytes((int)DBTerrainRevision.Compressed2D).CopyTo(blob, 0);
+        BitConverter.GetBytes(-1).CopyTo(blob, 4);
+        BitConverter.GetBytes(256).CopyTo(blob, 8);
+        BitConverter.GetBytes(100).CopyTo(blob, 12);
+
+        Assert.Throws<InvalidDataException>(() => TerrainData.CreateFromDatabaseBlobFactory(
+            256, 256, 256, (int)DBTerrainRevision.Compressed2D, blob));
+    }
+
+    [Fact]
+    public void CreateFromDatabaseBlobFactory_TruncatedLegacy_Throws()
+    {
+        byte[] blob = Truncate((byte[])FilledMap(30f).ToLegacyTerrainSerialization());
+
+        Assert.Throws<InvalidDataException>(() => TerrainData.CreateFromDatabaseBlobFactory(
+            256, 256, 256, (int)DBTerrainRevision.Legacy256, blob));
+    }
+
+    [Theory]
+    [InlineData((int)DBTerrainRevision.Variable2D)]
+    [InlineData((int)DBTerrainRevision.Variable2DGzip)]
+    [InlineData((int)DBTerrainRevision.Legacy256)]
+    public void CreateFromDatabaseBlobFactory_WholeBlob_ReadsEveryHeight(int revision)
+    {
+        TerrainData source = FilledMap(30f);
+        byte[] blob = revision switch
+        {
+            (int)DBTerrainRevision.Variable2D => (byte[])source.ToCompressedTerrainSerializationV2D(),
+            (int)DBTerrainRevision.Variable2DGzip => (byte[])source.ToCompressedTerrainSerializationV2DGzip(),
+            _ => (byte[])source.ToLegacyTerrainSerialization(),
+        };
+
+        TerrainData loaded = TerrainData.CreateFromDatabaseBlobFactory(256, 256, 256, revision, blob);
+
+        Assert.Equal(30f, loaded[0, 0]);
+        Assert.Equal(30f, loaded[255, 255]);
+    }
+
+    private static TerrainData FilledMap(float height)
+    {
+        TerrainData td = new TerrainData(256, 256, 256);
+        td.ClearLand(height);
+        return td;
+    }
+
+    private static byte[] Truncate(byte[] blob)
+    {
+        return blob[..(blob.Length / 2)];
     }
 }
