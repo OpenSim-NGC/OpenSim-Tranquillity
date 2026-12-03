@@ -71,9 +71,15 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         // Where the diagnostics assembly is looked for: the folder of this assembly. A seam for tests.
         internal static Func<string> DiagnosticsFolder = JoltDiagnosticsLoader.ModuleFolder;
 
-        /// <summary>True when [Jolt] TestCommands is set; false (the default) leaves the test commands out.</summary>
-        internal static bool TestCommandsEnabled(IConfigSource source)
-            => source?.Configs["Jolt"]?.GetBoolean("TestCommands", false) ?? false;
+        /// <summary>
+        /// True when [Jolt] TestCommands is set; false (the default) leaves the test commands out. A value other than
+        /// true or false adds a line to <paramref name="warnings"/> and keeps them out, as JoltConfig does for its keys.
+        /// </summary>
+        internal static bool TestCommandsEnabled(IConfigSource source, List<string> warnings = null)
+        {
+            IConfig cfg = source?.Configs[JoltConfig.Section];
+            return cfg != null && JoltConfig.B(cfg, "TestCommands", false, warnings);
+        }
 
         // The [Jolt] section, parsed once in Initialise. The defaults reproduce the earlier hardcoded constants.
         private JoltConfig _joltConfig = new JoltConfig();
@@ -431,7 +437,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                         throw new System.Exception("Invalid physics meshing option for Jolt");
                     }
 
-                    m_testCommands = TestCommandsEnabled(source);
+                    var warnings = new List<string>();
+                    m_testCommands = TestCommandsEnabled(source, warnings);
                     if (m_testCommands)
                     {
                         // The test commands live in their own assembly, which is not shipped with the region server.
@@ -439,7 +446,6 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                         _diagnostics?.Attach(this);
                     }
 
-                    var warnings = new List<string>();
                     JoltConfig joltConfig = JoltConfig.FromConfig(source, warnings);
                     foreach (string w in warnings)
                         m_log.LogWarning($"{LogHeader} {w}");
