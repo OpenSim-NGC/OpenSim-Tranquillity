@@ -1201,6 +1201,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
             // from PhysX; the tests PhysxSpikeTests show Jolt makes the same spikes on rough ground and across seams).
             if (S.SpikeMitigationOn && MitigatePhysxSpikes && MitigatePhysxSpiking(h))
                 ReadState();
+            NoteEngineLoss(h);
 
             TorqueInit();
 
@@ -2888,6 +2889,51 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
         // not on an axis it never had a direction on (VehicleSettings.MotorTargetOnUndrivenAxes).
         private Vector3 _linearAxesDriven;
 
+        // The speed the engine has taken off the vehicle along each axis of its frame, in the motor's direction, since the
+        // InWorldz linear motor last ran, and the time that covers. Friction and gravity take at most a few g and never turn
+        // the vehicle back; a vehicle that hits something and bounces loses speed hundreds of times faster and moves against
+        // its motor. (A vehicle caught on an edge also loses speed fast, but keeps moving its own way or stops: the rule
+        // stays for it, as it is what carries the vehicle over the edge.)
+        private Vector3 _engineLoss;
+        private float _engineLossSeconds;
+
+        /// <summary>
+        /// The deceleration in the motor's direction above which the engine's change to the vehicle's velocity is an impact,
+        /// not friction: 4 g. Contact friction takes at most its coefficient times g (the material table's highest is 1,
+        /// rubber's 0.9) and a slope at most g more; two vehicles meeting at speed take hundreds of g.
+        /// </summary>
+        internal const float ImpactDeceleration = 4f * 9.80665f;
+
+        // Called in every collision step with the velocity the engine has handed back: adds what the engine took off the
+        // vehicle along the motor's direction on each axis (the velocity the controller left at the end of the step before,
+        // less the one read now).
+        private void NoteEngineLoss(float h)
+        {
+            if (!InWorldz || !_spikeLeftValid)
+                return;
+            Vector3 change = (_rawWorldLinearVel - _spikeLeftLinear) * Quaternion.Inverse(_rotation);
+            Vector3 dir = _sp.Dynamics.LinearDirection;
+            _engineLoss += new Vector3(-VehicleMath.PosNeg(dir.X) * change.X, -VehicleMath.PosNeg(dir.Y) * change.Y,
+                -VehicleMath.PosNeg(dir.Z) * change.Z);
+            _engineLossSeconds += h;
+        }
+
+        /// <summary>1 on each axis on which the engine took speed off the vehicle faster than <see cref="ImpactDeceleration"/>
+        /// over the time noted and left it moving against the motor's direction (it hit something and bounced), else 0; the
+        /// tally then starts again.</summary>
+        private Vector3 TakeImpactAxes(Vector3 local)
+        {
+            float limit = ImpactDeceleration * Math.Max(_engineLossSeconds, (float)HalcyonStep);
+            Vector3 dir = _sp.Dynamics.LinearDirection;
+            Vector3 axes = new Vector3(
+                _engineLoss.X > limit && VehicleMath.PosNeg(dir.X) * local.X < 0f ? 1f : 0f,
+                _engineLoss.Y > limit && VehicleMath.PosNeg(dir.Y) * local.Y < 0f ? 1f : 0f,
+                _engineLoss.Z > limit && VehicleMath.PosNeg(dir.Z) * local.Z < 0f ? 1f : 0f);
+            _engineLoss = Vector3.Zero;
+            _engineLossSeconds = 0f;
+            return axes;
+        }
+
         /// <summary>The number of Halcyon steps (of <see cref="HalcyonStep"/>) that fall due when <paramref name="h"/> seconds are
         /// added to the time <paramref name="carry"/> carries; the carry keeps the remainder.</summary>
         internal static int StepsDue(ref double carry, double h)
@@ -2917,6 +2963,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
                 return Vector3.Zero;
 
             VehicleDynamicsState d = _sp.Dynamics;
+            // A bounce since the last motor step: the rule that the target replaces a lower velocity leaves those axes alone.
+            Vector3 impactAxes = TakeImpactAxes(lastvel);
             // Each step covers the 15 ms that has just gone by, so its clock reads what it read at the start of that interval.
             float intervalStart = d.LinearDecayIndex - (float)carried;
             float moderation = 0f;
@@ -2930,7 +2978,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
                 float index = read;
                 Vector3 target = d.LinearTargetVelocity;
                 Vector3 next = HalcyonVehicleLaws.LinearMotor((float)HalcyonStep, local, motor, motorTs, decayTs, ref index, ref target,
-                    S.MaxLinearSpeed, IsLinearMotorStalled, S.MotorTargetOnUndrivenAxes, _linearAxesDriven);
+                    S.MaxLinearSpeed, IsLinearMotorStalled, S.MotorTargetOnUndrivenAxes, _linearAxesDriven, i == 0 ? impactAxes : Vector3.Zero);
                 if (motor.X != 0f) _linearAxesDriven.X = 1f;
                 if (motor.Y != 0f) _linearAxesDriven.Y = 1f;
                 if (motor.Z != 0f) _linearAxesDriven.Z = 1f;
