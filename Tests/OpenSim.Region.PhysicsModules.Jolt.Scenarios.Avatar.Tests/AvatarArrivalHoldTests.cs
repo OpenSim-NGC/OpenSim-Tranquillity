@@ -81,7 +81,7 @@ public class AvatarArrivalHoldTests
         Array.Fill(heights, Ground);
         var clock = new Clock();
         Clocks.Add(scene, clock);
-        scene.ArrivalClock = clock;
+        scene.AvatarArrivalClock = clock;
         scene.InitialiseWithoutScene("Test Region", Size, Size, heights, 20f, heartbeat);
         return scene;
     }
