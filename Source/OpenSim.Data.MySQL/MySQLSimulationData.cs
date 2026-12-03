@@ -328,6 +328,8 @@ public class MySQLSimulationData : ISimulationDataStore
 
         Dictionary<UUID, SceneObjectPart> prims = new Dictionary<UUID, SceneObjectPart>(ROWS_PER_QUERY);
         Dictionary<UUID, SceneObjectGroup> objects = new Dictionary<UUID, SceneObjectGroup>();
+        // A child's StartStr, kept in case its linkset has no stored root and the child becomes the root
+        Dictionary<UUID, string> childStartStr = new Dictionary<UUID, string>();
         int count = 0;
 
         #region Prim Loading
@@ -359,7 +361,11 @@ public class MySQLSimulationData : ISimulationDataStore
 
                             UUID parentID = DBGuid.FromDB(reader["SceneGroupID"].ToString());
                             if (parentID.NotEqual(prim.UUID))
+                            {
                                 prim.ParentUUID = parentID;
+                                if (reader["StartStr"] is string startStr)
+                                    childStartStr[prim.UUID] = startStr;
+                            }
                             else
                             {
                                 //create linkset and extract its data stored on root
@@ -387,26 +393,47 @@ public class MySQLSimulationData : ISimulationDataStore
 
         #endregion Prim Loading
 
-        // Add all of the children objects to the SOGs, in the order the query returned them (link order)
+        // Add all of the children objects to the SOGs, in the order the query returned them (link order).
+        // A linkset with no stored root (no row has the group's id) is keyed here by its stored group id.
+        Dictionary<UUID, SceneObjectGroup> rootless = new Dictionary<UUID, SceneObjectGroup>();
         foreach (SceneObjectPart prim in prims.Values)
         {
             if (prim.UUID.NotEqual(prim.ParentUUID))
             {
-                if (objects.TryGetValue(prim.ParentUUID, out SceneObjectGroup sog))
+                UUID storedGroupID = prim.ParentUUID;
+                bool isRootless = false;
+                if (objects.TryGetValue(storedGroupID, out SceneObjectGroup sog) ||
+                    (isRootless = rootless.TryGetValue(storedGroupID, out sog)))
                 {
                     int originalLinkNum = prim.LinkNum;
 
                     sog.AddPart(prim);
 
                     // SceneObjectGroup.AddPart() tries to be smart and automatically set the LinkNum.
-                    // We override that here
-                    if (originalLinkNum != 0)
+                    // We override that here, except in a linkset with no stored root, where the stored numbers
+                    // would leave a gap after the new root.
+                    if (originalLinkNum != 0 && !isRootless)
                         prim.LinkNum = originalLinkNum;
+                }
+                else if (!storedGroupID.IsZero())
+                {
+                    // No row of this linkset has the group's id. Its first part in link order becomes the root
+                    // under its own id, so the owner can still see and delete the linkset. Its rows and items keep
+                    // their ids; the next save writes the new group id on every part's row. The PostgreSQL and
+                    // SQLite stores do the same.
+                    m_log.LogWarning(
+                        $"[REGION DB]: Linkset {storedGroupID} in region {regionID} has no stored root; its first part {prim.Name} {prim.UUID} at {prim.GroupPosition} is made the root");
+                    sog = new SceneObjectGroup(prim);
+                    if (childStartStr.TryGetValue(prim.UUID, out string startStr))
+                        sog.RezStringParameter = startStr;
+                    rootless.Add(storedGroupID, sog);
+                    objects.Add(sog.UUID, sog);
                 }
                 else
                 {
+                    // A NULL or zero group id names no linkset.
                     m_log.LogWarning(
-                        $"[REGION DB]: orphan child prim {prim.Name} {prim.UUID} in region {regionID} with missing parent {prim.ParentUUID}. Prim not loaded.");
+                        $"[REGION DB]: Prim {prim.Name} {prim.UUID} in region {regionID} has no scene group id. Prim not loaded.");
                 }
             }
         }
