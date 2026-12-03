@@ -595,7 +595,10 @@ public partial class BunchOfCaps
             }
         }
 
-        string assetDes = llsdRequest.description;
+        // The inventory stores keep 64 UTF-16 units of a name and 128 of a description (XInventoryData.StoreItem).
+        // Cut the offer to the same limits so the item the viewer is sent is the one that is stored.
+        assetName = Util.TruncateUtf16(assetName, 64);
+        string assetDes = Util.TruncateUtf16(llsdRequest.description, 128);
         UUID newAsset = UUID.Random();
         UUID newInvItem = UUID.Random();
         UUID parentFolder = llsdRequest.folder_id;

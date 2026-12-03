@@ -3420,13 +3420,19 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         // collision_end events when interpenetrating" and no speed beyond which that stops.
         //
         // So, in an update, when the region has a sensor: each awake dynamic body that would go further than
-        // SensorSweepMinTravel is noted before it (its centre of mass and its turn), and afterwards, from where it was to
+        // SensorSweepMinTravel is noted before it (its centre of mass, its position and its turn), and afterwards, from where it was to
         // where the update left it, its shape is cast against the sensors. A sensor the path passed through, that the
         // engine did not report in this update, and that the body does not overlap where it ended (the engine finds that one
         // in the next update, as it finds every sensor contact), gets a begin contact, which the scene turns into one
         // collision_start; the next heartbeat has no contact, which is the collision_end. A sensor the path meets on the way
         // to a stop short of it is not passed through: the path cast is the one the update made (to where it ended), not the
         // one it would have made.
+        //
+        // The path is the centre of mass's travel, but the cast is placed by the body's position, its shape's origin:
+        // joltc's JPH_NarrowPhaseQuery_CastShape builds the cast with RShapeCast::sFromWorldTransform, which takes the
+        // shape's world transform and moves it to the centre of mass itself. (CollideShape, below, takes the
+        // centre-of-mass transform.) Given the centre of mass, a linkset whose centre of mass is off its root was cast
+        // shifted by that offset, so it missed a detector it went through and reported one it went beside.
         // ---------------------------------------------------------------------
 
         private int _sensorBodies;                       // bodies on the Sensor layer now
@@ -3436,9 +3442,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         private readonly struct SweptBody
         {
             public readonly uint JoltId;
-            public readonly Vector3 From;
+            public readonly Vector3 From;       // centre of mass
+            public readonly Vector3 Origin;     // the body's position: where its shape's origin is
             public readonly Quaternion Rotation;
-            public SweptBody(uint id, Vector3 from, Quaternion rotation) { JoltId = id; From = from; Rotation = rotation; }
+            public SweptBody(uint id, Vector3 from, Vector3 origin, Quaternion rotation) { JoltId = id; From = from; Origin = origin; Rotation = rotation; }
         }
 
         private readonly List<SweptBody> _sensorSwept = new List<SweptBody>();                                   // step-thread only
@@ -3476,7 +3483,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 var jid = new BodyID(joltId);
                 if (_bodyInterface.GetLinearVelocity(jid).Length() * deltaTime <= SensorSweepMinTravel)
                     continue;
-                _sensorSwept.Add(new SweptBody(joltId, ToVec(_bodyInterface.GetCenterOfMassPosition(jid)), _bodyInterface.GetRotation(jid)));
+                _sensorSwept.Add(new SweptBody(joltId, ToVec(_bodyInterface.GetCenterOfMassPosition(jid)), ToVec(_bodyInterface.GetPosition(jid)),
+                    _bodyInterface.GetRotation(jid)));
             }
             Volatile.Write(ref _sensorSweepActive, _sensorSwept.Count > 0);
         }
@@ -3498,7 +3506,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                     continue;
 
                 Matrix4x4 start = Matrix4x4.CreateFromQuaternion(swept.Rotation);
-                start.Translation = swept.From;
+                start.Translation = swept.Origin;   // CastShape places the shape by its origin (see above)
                 _sensorCastHits.Clear();
                 _system!.NarrowPhaseQuery.CastShape(shapeRec.NativeShape, start, path, DefaultCastSettings(), Vector3.Zero,
                     CollisionCollectorType.AllHit, _sensorCastHits, null, FilterFor(QueryFilter.Sensor), null, null);
@@ -3952,13 +3960,17 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             }
         }
 
-        public void SetCharacterCarry(CharacterId character, Vector3 velocity)
+        public void SetCharacterCarry(CharacterId character, Vector3 velocity, float holdSeconds = 0f)
         {
             if (!IsFinite(velocity)) { CountRejectedNonFinite(); return; }
             lock (_characterGate)
             {
                 if (_characters.TryGet(character.Value, out JoltCharacterRecord rec))
+                {
                     rec.Carry = new Vector3(velocity.X, velocity.Y, 0f);
+                    rec.CarryHold = float.IsFinite(holdSeconds) ? MathF.Max(0f, holdSeconds) : 0f;
+                    rec.CarrySince = ArrivalTime.GetTimestamp();
+                }
             }
         }
 
@@ -3969,10 +3981,21 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// </summary>
         internal const float ArrivalCarryFadeSeconds = 0.1f;
 
+        // Every time an arrival's hold reads is on this clock (PhysicsBackendSettings.ArrivalClock).
+        private TimeProvider ArrivalTime => _settings.ArrivalClock ?? TimeProvider.System;
+
         // The velocity an avatar arrived with (SetCharacterCarry), taken to the step's walking intent: it stays as it was in the
         // air, and on walkable ground, and while flying, the part of it beyond the intent fades. Returns the horizontal velocity to move with.
-        private static Vector3 RelaxArrivalCarry(JoltCharacterRecord rec, Vector3 intent, bool onWalkable, float dt)
+        private Vector3 RelaxArrivalCarry(JoltCharacterRecord rec, Vector3 intent, bool onWalkable, float dt)
         {
+            if (rec.CarryHold > 0f)
+            {
+                // The hold is time since the arrival, not a sum of step lengths: the first steps after an arrival can
+                // cover time from before it, when a heartbeat runs several steps at once.
+                if (rec.DesiredVelocity == Vector3.Zero && ArrivalTime.GetElapsedTime(rec.CarrySince).TotalSeconds < rec.CarryHold)
+                    return rec.Carry;
+                rec.CarryHold = 0f;   // the controls have arrived, or the hold is over
+            }
             Vector3 rel = rec.Carry - intent;
             if (onWalkable)
                 rel *= MathF.Exp(-dt / ArrivalCarryFadeSeconds);
@@ -4775,7 +4798,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 self = jid.ID;
                 if (!_shapes.TryGet(rec.Shape.Value, out JoltShapeRecord shapeRec) || shapeRec.NativeShape == null)
                     return false;
-                // the shape sits at the body's centre of mass, as in the sensor sweep above
+                // CollideShape takes the centre-of-mass transform, as in the sensor sweep's end check above
                 Matrix4x4 com = Matrix4x4.CreateFromQuaternion(_bodyInterface.GetRotation(jid));
                 com.Translation = ToVec(_bodyInterface.GetCenterOfMassPosition(jid));
                 _system.NarrowPhaseQuery.CollideShape(shapeRec.NativeShape, Vector3.One, com, DefaultCollideSettings(),
@@ -4790,7 +4813,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             return false;
         }
 
-        public bool ShapeCast(ShapeId shape, Vector3 origin, Quaternion orientation, Vector3 direction, float maxDistance, QueryFilter filter, out RayHit hit)
+        public bool ShapeCast(ShapeId shape, Vector3 origin, Quaternion orientation, Vector3 direction, float maxDistance, QueryFilter filter, out RayHit hit, BodyId movingBody = default)
         {
             hit = default;
             if (_system == null)
@@ -4808,17 +4831,44 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             com.Translation = origin;
             var results = new List<ShapeCastResult>();
             var scs = DefaultCastSettings();
+            bool ownWay = movingBody.IsValid;
+            if (ownWay)
+            {
+                scs.ActiveEdgeMode = ActiveEdgeMode.CollideOnlyWithActive;   // not the seams of a surface it slides along
+                scs.ReturnDeepestPoint = true;   // what it already overlaps at the start has a direction to be judged by
+            }
+            uint self = 0;
             lock (_simLock)
             {
                 if (_disposed) return false;   // backend torn down (shutdown race) - no native call
+                if (ownWay)
+                {
+                    if (!TryResolve(movingBody, out _, out BodyID jid))
+                        return false;
+                    self = jid.ID;
+                }
                 _system.NarrowPhaseQuery.CastShape(
                     shapeRec.NativeShape, com, castVec, scs, Vector3.Zero,
-                    CollisionCollectorType.ClosestHit, results, null, FilterFor(filter), null, null);
+                    ownWay ? CollisionCollectorType.AllHit : CollisionCollectorType.ClosestHit, results, null, FilterFor(filter), null, null);
             }
-            if (results.Count == 0)
+            int nearest = -1;
+            for (int i = 0; i < results.Count; i++)
+            {
+                if (ownWay)
+                {
+                    if (results[i].BodyID2.ID == self)
+                        continue;
+                    float depth = results[i].PenetrationAxis.Length();
+                    if (!(depth > 1e-6f) || !(Vector3.Dot(results[i].PenetrationAxis / depth, direction / len) > 0.1f))
+                        continue;   // what the body rests on or slides along
+                }
+                if (nearest < 0 || results[i].Fraction < results[nearest].Fraction)
+                    nearest = i;
+            }
+            if (nearest < 0)
                 return false;
 
-            ShapeCastResult r = results[0];
+            ShapeCastResult r = results[nearest];
             _joltToRecord.TryGetValue(r.BodyID2.ID, out JoltBodyRecord? rec);
             // PenetrationAxis points from the cast shape into the hit body; the surface normal the caller
             // wants (pointing back out of the struck surface) is its negation, normalised.
@@ -5522,6 +5572,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         public Vector3 Push;
         public float PushAllowance;
         public Vector3 Carry;                  // the horizontal velocity the avatar arrived with that its controls have not yet replaced (SetCharacterCarry)
+        public float CarryHold;                // how long (s) from CarrySince Carry waits for the controls before it fades; 0: no wait
+        public long CarrySince;                // when Carry was given, on the arrival clock
 
         public float Mass;                     // CharacterDesc.Mass: what a loose object striking the avatar meets
         public Vector3 StepVelocity;           // the velocity the avatar moved with in its last step

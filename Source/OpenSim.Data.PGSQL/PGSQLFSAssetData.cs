@@ -312,6 +312,11 @@ public class PGSQLFSAssetData : IFSAssetDataPlugin
             // run one after another, neither skip nor repeat a row.
             limit = " order by \"id\" limit :count offset :start";
         }
+        else if (start > 0)
+        {
+            // A start with no count reads every row from row start, in the same id order as a page.
+            limit = " order by \"id\" offset :start";
+        }
         string query = String.Format("select * from {0}{1}", table, limit);
         try
         {
@@ -319,10 +324,9 @@ public class PGSQLFSAssetData : IFSAssetDataPlugin
             using (NpgsqlCommand cmd = new NpgsqlCommand(query, remote))
             {
                 if (count != -1)
-                {
                     cmd.Parameters.Add(m_database.CreateParameter("count", count));
+                if (count != -1 || start > 0)
                     cmd.Parameters.Add(m_database.CreateParameter("start", start));
-                }
                 remote.Open();
                 MainConsole.Instance.Output("Querying database");
                 MainConsole.Instance.Output("Reading data");

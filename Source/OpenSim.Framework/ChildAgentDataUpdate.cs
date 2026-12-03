@@ -422,9 +422,11 @@ public class AgentData : IAgentData
     {
         if (value.X == 0 && value.Y == 0)
         {
+            // no heading: the default frame, as the viewer's LLCoordFrame and the X look-at that
+            // EntityTransferModule.TeleportAgentWithinRegion falls back to
             AtAxis = Vector3.UnitX;
             LeftAxis = Vector3.UnitY;
-            AtAxis = Vector3.UnitZ;
+            UpAxis = Vector3.UnitZ;
             return;
         }
         AtAxis = new Vector3(value.X, value.Y, 0);

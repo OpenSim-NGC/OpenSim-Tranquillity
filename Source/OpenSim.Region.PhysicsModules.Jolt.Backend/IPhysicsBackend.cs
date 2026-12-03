@@ -881,8 +881,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// command. The avatar keeps it while it is off the ground; on the ground it gives way to the velocity the avatar's
         /// controls ask for, over a tenth of a second, so an avatar holding a key goes on
         /// at its walking speed and one holding none comes to rest. The vertical part is the controller's own.
+        /// With <paramref name="holdSeconds"/> above zero, for an avatar that has just arrived, the fade first waits for
+        /// the first movement request that is not zero: for that long, measured from this call, and not past the request.
         /// </summary>
-        void SetCharacterCarry(CharacterId character, Vector3 velocity);
+        void SetCharacterCarry(CharacterId character, Vector3 velocity, float holdSeconds = 0f);
 
         void SetCharacterMovement(
             CharacterId character, Vector3 desiredVelocity, bool jump, bool flying);
@@ -969,9 +971,15 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             Vector3 center, Vector3 halfExtents, Quaternion orientation,
             QueryFilter filter, Span<BodyId> results);
 
+        /// <summary>
+        /// Sweeps a shape, given where its origin starts (a body's position, not its centre of mass), and reports the
+        /// nearest thing it meets. With
+        /// <paramref name="movingBody"/> the sweep is that body's own way: the body itself is not counted, and only a
+        /// surface that faces the motion is, so what the body rests on or slides along is not a hit.
+        /// </summary>
         bool ShapeCast(
             ShapeId shape, Vector3 origin, Quaternion orientation, Vector3 direction,
-            float maxDistance, QueryFilter filter, out RayHit hit);
+            float maxDistance, QueryFilter filter, out RayHit hit, BodyId movingBody = default);
 
         /// <summary>
         /// Whether the body, where it is now, sinks deeper than <paramref name="tolerance"/> into another static or dynamic
@@ -1153,6 +1161,12 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// own, so what the budgets admit, refuse and charge can be checked without the machine's timing.
         /// </summary>
         public TimeProvider? RayCastClock;
+
+        /// <summary>
+        /// The clock the hold of an arrival's velocity is measured on (SetCharacterCarry). Null (an unset struct) means
+        /// <see cref="TimeProvider.System"/>. A test passes its own.
+        /// </summary>
+        public TimeProvider? ArrivalClock;
 
         /// <summary>
         /// Pushes on avatars (<see cref="IPhysicsBackend.AddCharacterImpulse"/>): the most speed, in m/s, pushes can

@@ -40,7 +40,7 @@ public class JoltConfigTests
         s.CollisionSteps = 6;
         s.VelocityIterations = 20;
         s.SpeculativeContactDistance = 0.02f;   // Jolt's own value, set explicitly
-        s.SleepVelocityThreshold = 0.03f;       // likewise
+        s.SleepVelocityThreshold = 0.06f;       // the module's for one physics step per heartbeat, which ToBackendSettings(sx, sy) builds
         return s;
     }
 
@@ -106,13 +106,84 @@ public class JoltConfigTests
         Assert.True(s.DeterministicMode);
     }
 
-    [Fact]
-    public void The_sleep_velocity_threshold_is_the_engines_own_unless_set()
+    // With no SleepVelocityThreshold set, the module picks it by the physics rate the region runs at: 0.06 below the default
+    // rate of 45 Hz, where a ten-box stack sways above Jolt's 0.03 and stays awake, and Jolt's own 0.03 from 45 Hz up. A
+    // step rate of 0 with no heartbeat known counts as below 45.
+    [Theory]
+    [InlineData(0f, 0.06f)]
+    [InlineData(11f, 0.06f)]
+    [InlineData(22.5f, 0.06f)]
+    [InlineData(44.9f, 0.06f)]
+    [InlineData(45f, 0.03f)]
+    [InlineData(60f, 0.03f)]
+    [InlineData(90f, 0.03f)]
+    public void The_sleep_velocity_threshold_follows_the_physics_rate_when_not_set(float stepRate, float expected)
     {
         var warnings = new List<string>();
-        Assert.Equal(0.03f, JoltConfig.FromConfig(new IniConfigSource(), warnings).ToBackendSettings(256, 256).SleepVelocityThreshold);
-        Assert.Equal(0.1f, JoltConfig.FromConfig(Source(("SleepVelocityThreshold", "0.1")), warnings).ToBackendSettings(256, 256).SleepVelocityThreshold);
+
+        float? threshold = JoltConfig.FromConfig(new IniConfigSource(), warnings).ToBackendSettings(256, 256, stepRate).SleepVelocityThreshold;
+
+        Assert.Equal(expected, threshold);
         Assert.Empty(warnings);
+    }
+
+    // The shipped rate (no PhysicsStepRate set) keeps Jolt's own threshold.
+    [Fact]
+    public void At_the_default_physics_rate_of_45_hz_the_sleep_velocity_threshold_is_0_03()
+    {
+        var warnings = new List<string>();
+        JoltConfig c = JoltConfig.FromConfig(new IniConfigSource(), warnings);
+
+        float? threshold = c.ToBackendSettings(256, 256, c.PhysicsStepRate).SleepVelocityThreshold;
+
+        Assert.Equal(45f, c.PhysicsStepRate);
+        Assert.Equal(0.03f, threshold);
+        Assert.Empty(warnings);
+    }
+
+    // A value the operator sets is used at every rate, including one equal to Jolt's own 0.03 below 45 Hz.
+    [Theory]
+    [InlineData("0.03")]
+    [InlineData("0.04")]
+    [InlineData("0.1")]
+    public void An_operators_sleep_velocity_threshold_wins_at_every_physics_rate(string value)
+    {
+        var warnings = new List<string>();
+        JoltConfig c = JoltConfig.FromConfig(Source(("SleepVelocityThreshold", value)), warnings);
+        float expected = float.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
+
+        foreach (float stepRate in new[] { 0f, 11f, 22.5f, 45f, 90f })
+            Assert.Equal(expected, c.ToBackendSettings(256, 256, stepRate).SleepVelocityThreshold);
+        Assert.Empty(warnings);
+    }
+
+    // An invalid value warns and counts as not set: the rate's own threshold applies.
+    [Fact]
+    public void An_invalid_sleep_velocity_threshold_warns_and_the_rates_threshold_applies()
+    {
+        var warnings = new List<string>();
+        JoltConfig c = JoltConfig.FromConfig(Source(("SleepVelocityThreshold", "fast")), warnings);
+
+        Assert.Contains("physics rate", Assert.Single(warnings));
+        Assert.Equal(0.06f, c.ToBackendSettings(256, 256, 22.5f).SleepVelocityThreshold);
+        Assert.Equal(0.03f, c.ToBackendSettings(256, 256, 45f).SleepVelocityThreshold);
+    }
+
+    // At one physics step per heartbeat (step rate 0) the region's physics rate is the heartbeat's own.
+    [Theory]
+    [InlineData(1f / 11f, 0.06f)]
+    [InlineData(1f / 22.5f, 0.06f)]
+    [InlineData(1f / 45f, 0.03f)]
+    [InlineData(1f / 90f, 0.03f)]
+    public void At_one_step_per_heartbeat_the_heartbeats_rate_picks_the_sleep_velocity_threshold(float heartbeatSeconds, float expected)
+    {
+        var warnings = new List<string>();
+        JoltConfig c = JoltConfig.FromConfig(new IniConfigSource(), warnings);
+
+        float? threshold = c.ToBackendSettings(256, 256, 0f, JoltConfig.StandardObjectCapacity, JoltConfig.StandardAgentCapacity,
+            heartbeatSeconds).SleepVelocityThreshold;
+
+        Assert.Equal(expected, threshold);
     }
 
     [Theory]
@@ -408,4 +479,44 @@ public class JoltConfigTests
     private static string ScenePath([CallerFilePath] string here = "")
         => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", "..",
             "Source", "OpenSim.Region.PhysicsModules.Jolt", "JoltScene.cs"));
+}
+
+/// <summary>The sleep velocity threshold a region's backend is given, through the module's own region setup.</summary>
+[Collection(JoltNativeSerial.Name)]
+public class JoltSceneSleepThresholdTests
+{
+    // A region hands its backend the threshold for the rate it really steps at: the PhysicsStepRate it can honour, or its
+    // heartbeat's rate when PhysicsStepRate is 0 or below the heartbeat's own rate (and so refused).
+    [Theory]
+    [InlineData(null, 1f / 11f, null, 0.03f)]       // the default, 45 Hz
+    [InlineData("22.5", 1f / 11f, null, 0.06f)]
+    [InlineData("0", 1f / 11f, null, 0.06f)]
+    [InlineData("0", 1f / 45f, null, 0.03f)]
+    [InlineData("30", 1f / 45f, null, 0.03f)]       // refused: one step per 45 Hz heartbeat
+    [InlineData("45", 1f / 90f, null, 0.03f)]       // refused: one step per 90 Hz heartbeat
+    [InlineData("0", 1f / 11f, "0.04", 0.04f)]      // the operator's value
+    [InlineData(null, 1f / 11f, "0.06", 0.06f)]
+    public void A_region_uses_the_sleep_velocity_threshold_for_the_rate_it_steps_at(string stepRate, float heartbeatSeconds, string set, float expected)
+    {
+        var config = new IniConfigSource();
+        IConfig startup = config.AddConfig("Startup");
+        startup.Set("physics", "Jolt");
+        startup.Set("meshing", "Meshmerizer");
+        startup.Set("DecodedSculptMapPath", ScratchFolders.Create());
+        IConfig j = config.AddConfig("Jolt");
+        if (stepRate != null)
+            j.Set("PhysicsStepRate", stepRate);
+        if (set != null)
+            j.Set("SleepVelocityThreshold", set);
+        var scene = new JoltScene();
+        try
+        {
+            scene.Initialise(config);
+            float[] heights = new float[256 * 256];
+            scene.InitialiseWithoutScene("Test Region", 256, 256, heights, 20f, heartbeatSeconds);
+
+            Assert.Equal(expected, scene.SleepVelocityThresholdInUse);
+        }
+        finally { scene.Dispose(); }
+    }
 }
