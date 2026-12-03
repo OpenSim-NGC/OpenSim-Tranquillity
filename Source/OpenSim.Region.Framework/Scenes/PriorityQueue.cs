@@ -124,6 +124,10 @@ public class PriorityQueue
     /// </summary>
     public bool Enqueue(int pqueue, EntityUpdate value)
     {
+        // checked before anything is changed: a queued update moved to a queue that does not exist would be lost
+        if (pqueue < 0 || pqueue >= NumberOfQueues)
+            return false;
+
         uint localid = value.Entity.LocalId;
         try
         {
@@ -154,7 +158,7 @@ public class PriorityQueue
         }
         catch
         {
-            return true;
+            return false;
         }
     }
 
