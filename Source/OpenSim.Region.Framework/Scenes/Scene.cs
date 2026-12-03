@@ -25,6 +25,7 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime;
 using System.Runtime.CompilerServices;
@@ -4211,6 +4212,15 @@ public partial class Scene : SceneBase
     ///
     private readonly object m_newUserConnLock = new();
 
+    private readonly ConcurrentDictionary<UUID, byte> m_replacedRoots = new();
+
+    /// <summary>
+    /// True while this region closes a stale root presence of the agent because a new connection of the same agent
+    /// arrives (a login or a teleport). The user stays in world, so that close is no logout from the grid user
+    /// service.
+    /// </summary>
+    public bool IsReplacingRoot(UUID agentID) => m_replacedRoots.ContainsKey(agentID);
+
     public bool NewUserConnection(AgentCircuitData acd, uint teleportFlags, GridRegion source, out string reason, bool requirePresenceLookup)
     {
         bool vialogin = (teleportFlags & (uint)(TPFlags.ViaLogin | TPFlags.ViaHGLogin)) != 0;
@@ -4444,7 +4454,19 @@ public partial class Scene : SceneBase
                             sp.Name, sp.UUID, RegionInfo.RegionName);
 
                         if (sp.ControllingClient is not null)
-                            CloseAgent(sp.UUID, true);
+                        {
+                            // The closed root's connection-closed handlers log the user out of the grid user
+                            // service, but the same user is arriving: they were left offline while in world.
+                            m_replacedRoots[sp.UUID] = 0;
+                            try
+                            {
+                                CloseAgent(sp.UUID, true);
+                            }
+                            finally
+                            {
+                                m_replacedRoots.TryRemove(sp.UUID, out _);
+                            }
+                        }
 
                         sp = null;
                     }

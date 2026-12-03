@@ -112,6 +112,9 @@ public class ActivityDetector
         if (client.Scene is Scene)
         {
             Scene s = (Scene)client.Scene;
+            // a stale root closed for a new connection of the same user: the user is still in world
+            if (s.IsReplacingRoot(client.AgentId))
+                return;
             if(s.UserManagementModule.GetUserUUI(client.AgentId, out userId))
             {
                 m_GridUserService.LoggedOut(
