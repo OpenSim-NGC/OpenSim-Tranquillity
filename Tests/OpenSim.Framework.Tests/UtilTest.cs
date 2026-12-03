@@ -362,5 +362,28 @@ namespace OpenSim.Framework.Tests
             Assert.False(Util.IsNanOrInfinity(new Vector3(1f, -2f, 3f)));
             Assert.False(Util.IsNanOrInfinity(new Vector3(float.MaxValue, float.MinValue, float.Epsilon)));
         }
+
+        [Theory]
+        [InlineData("abcdef", 6, "abcdef")]                   // at the limit: unchanged
+        [InlineData("abcdef", 4, "abcd")]
+        [InlineData("abc\U0001F600def", 4, "abc")]           // the cut falls inside the pair: drop it whole
+        [InlineData("abc\U0001F600def", 5, "abc\U0001F600")] // the cut falls after the pair: keep it
+        [InlineData("ab\U0001F600def", 3, "ab")]
+        [InlineData("\U0001F600", 1, "")]
+        [InlineData("", 0, "")]
+        [InlineData("abc", 0, "")]
+        public void TruncateUtf16_TextAndLimit_CutsWithoutSplittingASurrogatePair(string text, int max, string expected)
+        {
+            string cut = Util.TruncateUtf16(text, max);
+
+            Assert.Equal(expected, cut);
+            Assert.False(cut.Length > 0 && char.IsHighSurrogate(cut[^1]));
+        }
+
+        [Fact]
+        public void TruncateUtf16_Null_ReturnsNull()
+        {
+            Assert.Null(Util.TruncateUtf16(null!, 64));
+        }
     }
 }
