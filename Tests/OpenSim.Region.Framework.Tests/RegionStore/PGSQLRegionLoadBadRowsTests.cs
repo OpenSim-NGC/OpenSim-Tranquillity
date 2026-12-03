@@ -26,8 +26,8 @@ namespace OpenSim.Region.Framework.RegionStore.Tests;
 /// map. Each used to throw out of LoadObjects, so the region loaded no objects at all. Now only that row (or that
 /// prim's dynamic attributes) is left out, with a warning, and the rest of the region loads.
 ///
-/// Also: an item stored under the original id of a root that the load forces to its group id (no row of the
-/// linkset has the group's id) is loaded onto that root, and storing that root's inventory afterwards works.
+/// Also: an item on the first part of a linkset with no stored root (no row of the linkset has the group's id) is
+/// loaded onto that part, which becomes the root under its own id, and storing its inventory afterwards works.
 ///
 /// Opt-in (OPENSIM_TEST_PGSQL): each test gets a new database, dropped when it ends. No process-wide state.
 /// </summary>
@@ -148,7 +148,7 @@ public class PGSQLRegionLoadBadRowsTests : IDisposable
     }
 
     [PGSQLServerFact]
-    public void ItemOnRootForcedToGroupId_Loads_AndItsInventoryStoresAgain()
+    public void ItemOnFirstPartOfLinksetWithNoStoredRoot_Loads_AndItsInventoryStoresAgain()
     {
         string conn = NewPGSQLDatabase();
         UUID regionID = UUID.Random();
@@ -164,27 +164,28 @@ public class PGSQLRegionLoadBadRowsTests : IDisposable
         store.StorePrimInventory(originalRoot, new List<TaskInventoryItem> { item });
         store.StorePrimInventory(good.RootPart.UUID, new List<TaskInventoryItem> { goodItem });
 
-        // No row of the linkset has the group's id any more, so the load gives the root the group id.
+        // No row of the linkset has the group's id any more, so the load makes the first part the root, under its
+        // own id.
         UUID groupID = UUID.Random();
         Exec(conn, "UPDATE prims SET \"SceneGroupID\" = @id WHERE \"SceneGroupID\" = '" + originalRoot + "'", groupID);
 
         Dictionary<UUID, SceneObjectGroup> loaded = Load(conn, regionID);
 
-        Assert.Equal(new HashSet<UUID> { groupID, good.UUID }, new HashSet<UUID>(loaded.Keys));
-        SceneObjectPart root = loaded[groupID].RootPart;
-        Assert.Equal(groupID, root.UUID);
-        Assert.Equal(2, loaded[groupID].PrimCount);
+        Assert.Equal(new HashSet<UUID> { originalRoot, good.UUID }, new HashSet<UUID>(loaded.Keys));
+        SceneObjectPart root = loaded[originalRoot].RootPart;
+        Assert.Equal(originalRoot, root.UUID);
+        Assert.Equal(2, loaded[originalRoot].PrimCount);
         TaskInventoryItem loadedItem = root.Inventory.GetInventoryItem(item.ItemID);
         Assert.NotNull(loadedItem);
-        Assert.Equal(groupID, loadedItem.ParentID);
-        Assert.Equal(groupID, loadedItem.ParentPartID);
+        Assert.Equal(originalRoot, loadedItem.ParentID);
+        Assert.Equal(originalRoot, loadedItem.ParentPartID);
         Assert.NotNull(loaded[good.UUID].RootPart.Inventory.GetInventoryItem(goodItem.ItemID));
 
-        // Storing the root's inventory moves the item's row to the loaded id instead of failing on its item id.
+        // Storing the root's inventory keeps the item's one row under the root's id.
         store.StorePrimInventory(root.UUID, root.Inventory.GetInventoryItems());
         Assert.Equal(1L, Scalar(conn, "SELECT count(*) FROM primitems WHERE \"itemID\" = @id", item.ItemID));
         Assert.Equal(1L, Scalar(conn,
-            "SELECT count(*) FROM primitems WHERE \"itemID\" = @id AND \"primID\" = '" + groupID + "'", item.ItemID));
+            "SELECT count(*) FROM primitems WHERE \"itemID\" = @id AND \"primID\" = '" + originalRoot + "'", item.ItemID));
     }
 
     /// <summary>A linkset with random ids, so that several can share one region.</summary>

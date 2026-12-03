@@ -623,6 +623,10 @@ public class SQLiteSimulationData : ISimulationDataStore
             DataRow[] primsForRegion = prims.Select(byRegion);
 //                m_log.LogInformation("[SQLITE REGION DB]: Loaded " + primsForRegion.Length + " prims for region: " + regionUUID);
 
+            // The group ids of root rows that could not be read: their linksets have a stored root, so no other part
+            // is made the root in its place
+            HashSet<string> unreadableRoots = new HashSet<string>();
+
             // First, create all groups
             foreach (DataRow primRow in primsForRegion)
             {
@@ -661,6 +665,8 @@ public class SQLiteSimulationData : ISimulationDataStore
                 }
                 catch (Exception e)
                 {
+                    if (primRow["UUID"] is string rootID && rootID == primRow["SceneGroupID"] as string)
+                        unreadableRoots.Add(rootID);
                     m_log.LogError("[SQLITE REGION DB]: Failed create prim object in new group, exception and data follows");
                     m_log.LogError(e, "[SQLITE REGION DB]: ");
                     foreach (DataColumn col in prims.Columns)
@@ -672,6 +678,7 @@ public class SQLiteSimulationData : ISimulationDataStore
 
             // Now fill the groups with part data, each group's children in link order
             List<DataRow> childRows = ChildRowsInLinkOrder(primsForRegion, out HashSet<string> restoreLinkNumbers);
+            HashSet<UUID> rootless = new HashSet<UUID>();
             foreach (DataRow primRow in childRows)
             {
                 try
@@ -695,11 +702,47 @@ public class SQLiteSimulationData : ISimulationDataStore
                             prim.Shape = PrimitiveBaseShape.Default;
                         }
 
-                        createdObjects[new UUID(objID)].AddPart(prim);
-                        // AddPart numbers the part by how many parts the group holds; give it its stored number
-                        // back, as the MySQL and PostgreSQL stores do
-                        if (restoreLinkNumbers.Contains(objID))
-                            prim.LinkNum = Convert.ToInt32(primRow["LinkNumber"]);
+                        UUID storedGroupID = new UUID(objID);
+                        if (createdObjects.TryGetValue(storedGroupID, out SceneObjectGroup group))
+                        {
+                            group.AddPart(prim);
+                            // AddPart numbers the part by how many parts the group holds; give it its stored
+                            // number back, as the MySQL and PostgreSQL stores do. Not in a linkset with no stored
+                            // root, where the stored numbers would leave a gap after the new root.
+                            if (restoreLinkNumbers.Contains(objID) && !rootless.Contains(storedGroupID))
+                                prim.LinkNum = Convert.ToInt32(primRow["LinkNumber"]);
+                        }
+                        else if (storedGroupID.IsZero())
+                        {
+                            // A zero group id names no linkset.
+                            m_log.LogWarning(
+                                "[SQLITE REGION DB]: Prim {0} {1} in region {2} has no scene group id. Prim not loaded.",
+                                prim.Name, prim.UUID, regionUUID);
+                            continue;
+                        }
+                        else if (unreadableRoots.Contains(objID))
+                        {
+                            m_log.LogWarning(
+                                "[SQLITE REGION DB]: Prim {0} {1} in region {2} was left out: the root of its linkset {3} could not be loaded",
+                                prim.Name, prim.UUID, regionUUID, objID);
+                            continue;
+                        }
+                        else
+                        {
+                            // No row of this linkset has the group's id. Its first part in link order becomes the
+                            // root under its own id, so the owner can still see and delete the linkset. Its rows and
+                            // items keep their ids; the next save writes the new group id on every part's row. The
+                            // MySQL and PostgreSQL stores do the same.
+                            m_log.LogWarning(
+                                "[SQLITE REGION DB]: Linkset {0} in region {1} has no stored root; its first part {2} {3} at {4} is made the root",
+                                storedGroupID, regionUUID, prim.Name, prim.UUID, prim.GroupPosition);
+                            group = new SceneObjectGroup(prim);
+                            if (primRow["StartStr"] is not DBNull)
+                                group.RezStringParameter = (string)primRow["StartStr"];
+                            createdObjects.Add(storedGroupID, group);
+                            rootless.Add(storedGroupID);
+                            retvals.Add(group);
+                        }
                         LoadItems(prim);
                     }
                 }
