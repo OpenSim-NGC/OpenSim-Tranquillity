@@ -7,10 +7,7 @@ OpenSim.Tests.Clients.AssetClient :: (no tests) # the project contains no tests
 Warp3D.Tests :: (no tests) # its three test files are excluded with <Compile Remove> in the project file
 
 # OpenSim.Region.PhysicsModules.Jolt.Tests (Jolt 2.26 update)
-OpenSim.Region.PhysicsModules.Jolt.Tests :: OpenSim.Region.PhysicsModules.Jolt.Tests.PhysxSpikeTests.T6_a_high_gravity_multiplier_does_not_make_a_resting_box_jitter(rate: 64, n: 3) # Jolt 2.26: high-gravity terrain settling changed
 
 # Wider Jolt 2.26 scenario baseline
 OpenSim.Region.PhysicsModules.Jolt.Harness.Tests :: OpenSim.Region.PhysicsModules.Jolt.Tests.BaselineCheckTests.The_committed_baselines_match_the_run_list_and_the_record # Jolt 2.26: scenario behavior changed
-OpenSim.Region.PhysicsModules.Jolt.Harness.Tests :: OpenSim.Region.PhysicsModules.Jolt.Tests.HarnessTests.Test_car_on_level_ground_at_11_hz # Jolt 2.26: scenario behavior changed
 OpenSim.Region.PhysicsModules.Jolt.Scenarios.Avatar.Tests :: OpenSim.Region.PhysicsModules.Jolt.Tests.FlyingSeatedAndFastLinksetAvatarTests.A_flying_avatar_hit_by_a_box_is_pushed_by_the_rule_for_a_box_and_keeps_flying(physicsHz: 0, kg: 100, speed: 5) # Jolt 2.26: scenario behavior changed
-OpenSim.Region.PhysicsModules.Jolt.Scenarios.Vehicle.Tests :: OpenSim.Region.PhysicsModules.Jolt.Tests.VehicleInWorldzMouselookTurnTests.The_ninety_degree_turn_under_each_behaviour(behaviour: "InWorldz", physicsRate: 45) # Jolt 2.26: scenario behavior changed

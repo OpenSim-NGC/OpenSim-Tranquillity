@@ -129,9 +129,13 @@ public class VehicleGravityTests
             // heightfield has a seam, and whether the car catches on it (and runs 5% slow for the rest of the run) is decided by
             // millimetres: of 40 starts a millimetre apart, 11 caught at 11 Hz with the controller run once per step and 12
             // with it run in each collision step, and 3 and 3 at 22.5 Hz. A run from the one default start is a coin toss on
-            // that seam, not a reading of the equation.
+            // that seam, not a reading of the equation. On 5 degrees five starts are not enough either: with the car preset
+            // at 11 Hz, 4 of 40 starts a millimetre apart catch on both Jolt 5.5 and 5.6 (the median of the 40 is 8.751 on
+            // both), and which five starts are read decides whether the middle one caught. The 5 degree rows read the middle
+            // of 15 starts.
+            int starts = slope <= 5f ? 15 : 5;
             var speeds = new List<double>();
-            for (int start = 0; start < 5; start++)
+            for (int start = 0; start < starts; start++)
             {
                 var o = new HarnessOptions { RateHz = rate, SlopeDeg = slope, StartOffsetY = start * 0.001f, Jolt = { ["VehiclePresets"] = presets } }.SecondLife();
                 if (rate > 45.0)
@@ -139,7 +143,7 @@ public class VehicleGravityTests
                 speeds.Add(Harness.Harness.Run(Harness.Harness.Find(scenario), o).Summary.SteadySpeed);
             }
             speeds.Sort();
-            double steady = speeds[2];
+            double steady = speeds[starts / 2];
             double expected = EquationSteady(rate, 8.0, tm, td, tf, slope, limitMotorUp: true);
             // The documented test car (LIMIT_ROLL_ONLY with no angular friction, so its pitch rests on the contact
             // alone): 1.5% for it.
