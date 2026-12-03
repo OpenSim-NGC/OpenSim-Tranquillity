@@ -2878,6 +2878,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
 
         internal void MarkLinksetDirty(JoltPrim root)
         {
+            root.NoteRebuildPending();   // a force given to the root before the rebuild goes to its new body
             lock (_dirtyLinksets) _dirtyLinksets.Add(root);
         }
 

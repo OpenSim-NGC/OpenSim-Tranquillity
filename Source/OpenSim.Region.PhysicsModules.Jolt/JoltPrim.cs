@@ -700,6 +700,11 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 // The body left the engine (CrossingStart on another thread) after this state was taken.
                 if (_away != Away.None || !_body.IsValid)
                     return;
+                // The prim was made non-physical, or was given a new body (a physics toggle, a reshape of a linkset),
+                // after this state was taken: the state is the old body's, and written back it would hand the prim the
+                // speed and place it had before (the new body is created from them).
+                if (!_isPhysical || !s.Body.Equals(_body))
+                    return;
                 _drained = true;
                 if (!double.IsNaN(_arrivalAge))
                     _arrivalStepped += _module.DrainCoversSeconds;
@@ -1366,11 +1371,27 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             set
             {
                 if (_isPhysical == value) return;
-                _isPhysical = value;
-                // Out of bounds, core makes the object non-physical (SceneObjectPart.PhysicsOutOfBounds): it gets its
-                // fixed body where it stopped.
-                if (!value && _away == Away.OutOfBounds)
-                    lock (_awayLock) _away = Away.None;
+                lock (_awayLock)
+                {
+                    _isPhysical = value;
+                    if (!value)
+                    {
+                        // A prim made non-physical stops, and made physical again it starts at rest (llSetStatus,
+                        // STATUS_PHYSICS), as in ubODE, whose changePhysicsStatus runs its Stop and zeroes the velocities
+                        // that MakeBody later gives the new body (ODEPrim.changePhysicsStatus, ODEPrim.Stop, ODEPrim.MakeBody).
+                        // Core's Stop() before this call is not enough: the step runs on the heartbeat thread, and its drain
+                        // can hand back the old body's velocity after Stop(). Taken under _awayLock, which the drain holds,
+                        // so a drain either ran before this and is overwritten here, or runs after and is refused.
+                        _velocity = Vector3.Zero;
+                        _rotationalVelocity = Vector3.Zero;
+                        _acceleration = Vector3.Zero;
+                        DropHeldForces();   // a force held for a pending rebuild was meant for the moving object
+                        // Out of bounds, core makes the object non-physical (SceneObjectPart.PhysicsOutOfBounds): it gets its
+                        // fixed body where it stopped.
+                        if (_away == Away.OutOfBounds)
+                            _away = Away.None;
+                    }
+                }
                 // A Static-born body has no MotionProperties and CANNOT be promoted
                 // (SetBodyMotionType throws), so the toggle RECREATES the body. It also re-cooks the shape:
                 // a physical MESH must become a convex hull (mesh Volume=0 -> mass 0), non-physical reverts
@@ -2252,6 +2273,69 @@ namespace OpenSim.Region.PhysicsModules.Jolt
 
         private bool _rebuilding;
 
+        // A linkset root whose compound is rebuilt at the top of the next Simulate (JoltScene.DrainDirtyLinksets) gets a new
+        // body there, and a force or torque given to the old body meanwhile would go with it. Core makes a linkset physical
+        // root first, then links each child (SceneObjectPart.DoPhysicsPropertyUpdate), so llSetStatus(STATUS_PHYSICS, TRUE)
+        // followed by llApplyImpulse in the same event lands in that window. Such a force waits here and is given to the new
+        // body, before the step that consumes it.
+        private readonly object _pendingForceLock = new object();
+        private int _rebuildMarks;              // counts MarkLinksetDirty calls for this root
+        private bool _rebuildPending;
+        private SVector3 _pendingForce, _pendingTorque;
+
+        internal void NoteRebuildPending()
+        {
+            lock (_pendingForceLock)
+            {
+                _rebuildMarks++;
+                _rebuildPending = true;
+            }
+        }
+
+        // A force for the body, or for the body the pending rebuild will make. Returns false when it should go to the
+        // body now.
+        private bool HoldForRebuild(SVector3 force, bool torque)
+        {
+            lock (_pendingForceLock)
+            {
+                if (!_rebuildPending)
+                    return false;
+                if (torque) _pendingTorque += force;
+                else _pendingForce += force;
+                return true;
+            }
+        }
+
+        private void DropHeldForces()
+        {
+            lock (_pendingForceLock)
+            {
+                _pendingForce = SVector3.Zero;
+                _pendingTorque = SVector3.Zero;
+            }
+        }
+
+        // After the rebuild: the held force and torque go to the new body, unless another rebuild was asked for meanwhile.
+        // An object selected meanwhile is held still and takes none, as AddForce refuses one.
+        private void ReleaseHeldForces(int marksAtStart)
+        {
+            SVector3 force, torque;
+            lock (_pendingForceLock)
+            {
+                if (_rebuildMarks != marksAtStart)
+                    return;
+                _rebuildPending = false;
+                force = _pendingForce;
+                torque = _pendingTorque;
+                _pendingForce = SVector3.Zero;
+                _pendingTorque = SVector3.Zero;
+            }
+            if (!_isPhysical || !_body.IsValid || _selected)
+                return;
+            if (force != SVector3.Zero) _backend.ApplyForce(_body, force);
+            if (torque != SVector3.Zero) _backend.ApplyTorque(_body, torque);
+        }
+
         // Jolt's default shape density (ConvexShapeSettings::mDensity), what every cooked shape starts with.
         private const float JoltShapeDensity = 1000f;
 
@@ -2266,6 +2350,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         {
             if (_rebuilding || !_shape.IsValid) return;   // guard: no re-entrancy, skip a destroyed root
             _rebuilding = true;
+            int marksAtStart;
+            lock (_pendingForceLock) marksAtStart = _rebuildMarks;
             try
             {
                 ShapeId oldCompound = _compoundShape;
@@ -2333,7 +2419,11 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 _module.NoteLinksetRebuildError();
                 JoltScene.m_log.LogError($"{JoltScene.LogHeader} linkset rebuild EXCEPTION for root {LocalID}: {e}");
             }
-            finally { _rebuilding = false; }
+            finally
+            {
+                _rebuilding = false;
+                ReleaseHeldForces(marksAtStart);
+            }
         }
         // llSetStatus STATUS_ROTATE_X/_Y/_Z: whether the object can turn about the axis, for physical objects only
         // (wiki.secondlife.com/wiki/LlSetStatus).
@@ -2383,7 +2473,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             if (!_body.IsValid || !_isPhysical || _selected || !force.IsFinite())
                 return;
             Vector3 f = pushforce ? force * _module.PushForceScale : force / _module.LastTimeStep;
-            _backend.ApplyForce(_body, ToS(f));   // wakes a sleeping body
+            if (!HoldForRebuild(ToS(f), false))
+                _backend.ApplyForce(_body, ToS(f));   // wakes a sleeping body
             _pushedSinceVehicleStep = true;
         }
 
@@ -2396,10 +2487,9 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             if (_linkRoot != null) { _linkRoot.AddAngularForce(force, pushforce); return; }
             if (!_body.IsValid || !_isPhysical || _selected || !force.IsFinite())
                 return;
-            if (pushforce)
-                _backend.ApplyTorque(_body, ToS(force));
-            else
-                _backend.ApplyTorque(_body, LimitTorque(ToS(force) / _module.LastTimeStep, _module.LastTimeStep));
+            SVector3 t = pushforce ? ToS(force) : LimitTorque(ToS(force) / _module.LastTimeStep, _module.LastTimeStep);
+            if (!HoldForRebuild(t, true))
+                _backend.ApplyTorque(_body, t);
         }
         public override void AvatarJump(float forceZ) { }
         public override void SetMomentum(Vector3 momentum) { }
