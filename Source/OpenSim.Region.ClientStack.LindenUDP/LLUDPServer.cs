@@ -893,7 +893,7 @@ public class LLUDPServer : OpenSimUDPBase
         return zb;
     }
 
-    public void SendUDPPacket(
+    public virtual void SendUDPPacket(
         LLUDPClient udpClient, UDPPacketBuffer buffer, ThrottleOutPacketType category, UnackedPacketMethod method, bool zerocode)
     {
         if (zerocode)

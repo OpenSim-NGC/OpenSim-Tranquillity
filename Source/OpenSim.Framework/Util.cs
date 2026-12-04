@@ -2331,6 +2331,21 @@ public static class Util
     }
 
     /// <summary>
+    /// <paramref name="text"/> cut to at most <paramref name="maxLength"/> UTF-16 code units. A character outside
+    /// the Basic Multilingual Plane (an emoji) is a surrogate pair; when the cut falls between its two halves the
+    /// whole character is left out, because a lone high surrogate is stored in UTF-8 as U+FFFD.
+    /// </summary>
+    public static string TruncateUtf16(string text, int maxLength)
+    {
+        if (text is null || text.Length <= maxLength)
+            return text;
+        int cut = maxLength;
+        if (cut > 0 && char.IsHighSurrogate(text[cut - 1]))
+            cut--;
+        return text[..cut];
+    }
+
+    /// <summary>
     /// returns the contents of /etc/issue on Unix Systems
     /// Use this for where it's absolutely necessary to implement platform specific stuff
     /// </summary>
@@ -3855,8 +3870,12 @@ public static class Util
     {
         Quaternion quat = new();
 
+        bool isEmpty = reader.IsEmptyElement;
         reader.ReadStartElement(name);
-        while (reader.NodeType != XmlNodeType.EndElement)
+        if (isEmpty)
+            return quat;
+
+        while (reader.NodeType != XmlNodeType.EndElement && !reader.EOF)
         {
             switch (reader.Name.ToLower())
             {
@@ -3871,6 +3890,10 @@ public static class Util
                     break;
                 case "w":
                     quat.W = reader.ReadElementContentAsFloat(reader.Name, String.Empty);
+                    break;
+                default:
+                    // Unknown elements, text and whitespace must still move the reader on.
+                    reader.Skip();
                     break;
             }
         }

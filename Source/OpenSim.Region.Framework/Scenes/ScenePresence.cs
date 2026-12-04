@@ -1420,6 +1420,16 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     const float PhysSkipGapDelta = 30f;
     const int PhysNumberCollisions = 30;
 
+    /// <summary>
+    /// How long the physics engine may keep the velocity an avatar crossed with while its controls have not arrived
+    /// (PhysicsActor.SetArrivalMomentum). The viewer's first AgentUpdate here carries no movement key, held or not; a held
+    /// key comes with its next one, so it gets here about a round trip and a viewer frame after the viewer is told it
+    /// arrived. The hold is the round trip, as measured on this circuit, and 0.1 s for that frame and for packets waiting
+    /// at either end; no less than 0.15 s, and no more than 0.5 s, which limits how far an avatar whose key was let go
+    /// goes on. An NPC has no circuit; its round trip reads 0, which gives the minimum.
+    /// </summary>
+    private static float ArrivalHoldSeconds(int roundTripMs) => Math.Clamp(roundTripMs / 1000f + 0.1f, 0.15f, 0.5f);
+
     // only in use as part of completemovement
     // other uses need fix
     private bool MakeRootAgent(Vector3 pos, bool isFlying, ref Vector3 lookat)
@@ -1616,7 +1626,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                 // rest relative to it; handing over the old velocity would count the object's motion twice.
                 Vector3 vel = carried ? Vector3.Zero : Velocity;
                 AddToPhysicalScene(isFlying);
-                PhysicsActor?.SetMomentum(vel);
+                PhysicsActor?.SetArrivalMomentum(vel, ArrivalHoldSeconds(ControllingClient.PingTimeMS));
             }
             else
             {

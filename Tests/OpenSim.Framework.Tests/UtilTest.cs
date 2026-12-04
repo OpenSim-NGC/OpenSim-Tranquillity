@@ -25,6 +25,7 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+using System.Xml;
 using OpenMetaverse;
 
 namespace OpenSim.Framework.Tests
@@ -361,6 +362,69 @@ namespace OpenSim.Framework.Tests
             Assert.False(Util.IsNanOrInfinity(Vector3.Zero));
             Assert.False(Util.IsNanOrInfinity(new Vector3(1f, -2f, 3f)));
             Assert.False(Util.IsNanOrInfinity(new Vector3(float.MaxValue, float.MinValue, float.Epsilon)));
+        }
+
+        [Theory]
+        [InlineData("abcdef", 6, "abcdef")]                   // at the limit: unchanged
+        [InlineData("abcdef", 4, "abcd")]
+        [InlineData("abc\U0001F600def", 4, "abc")]           // the cut falls inside the pair: drop it whole
+        [InlineData("abc\U0001F600def", 5, "abc\U0001F600")] // the cut falls after the pair: keep it
+        [InlineData("ab\U0001F600def", 3, "ab")]
+        [InlineData("\U0001F600", 1, "")]
+        [InlineData("", 0, "")]
+        [InlineData("abc", 0, "")]
+        public void TruncateUtf16_TextAndLimit_CutsWithoutSplittingASurrogatePair(string text, int max, string expected)
+        {
+            string cut = Util.TruncateUtf16(text, max);
+
+            Assert.Equal(expected, cut);
+            Assert.False(cut.Length > 0 && char.IsHighSurrogate(cut[^1]));
+        }
+
+        [Fact]
+        public void TruncateUtf16_Null_ReturnsNull()
+        {
+            Assert.Null(Util.TruncateUtf16(null!, 64));
+        }
+
+        [Theory]
+        [InlineData("<Root><Rot><X>1</X><Extra>9</Extra><Y>2</Y><Z>3</Z><W>4</W></Rot><After/></Root>")]
+        [InlineData("<Root><Rot><X>1</X><Extra><X>7</X></Extra><Y>2</Y><Z>3</Z><W>4</W></Rot><After/></Root>")]
+        [InlineData("<Root><Rot><X>1</X>stray text<Y>2</Y><Z>3</Z><W>4</W></Rot><After/></Root>")]
+        public async Task ReadQuaternion_UnexpectedContent_SkipsItAndEndsAfterElement(string xml)
+        {
+            (Quaternion quat, string next) = await ReadQuaternionWithTimeout(xml);
+
+            Assert.Equal(new Quaternion(1, 2, 3, 4), quat);
+            Assert.Equal("After", next);
+        }
+
+        [Fact]
+        public async Task ReadQuaternion_EmptyElement_EndsAfterElement()
+        {
+            (_, string next) = await ReadQuaternionWithTimeout("<Root><Rot/><After/></Root>");
+
+            Assert.Equal("After", next);
+        }
+
+        private static async Task<(Quaternion, string)> ReadQuaternionWithTimeout(string xml)
+        {
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            XmlReader reader = XmlReader.Create(new StringReader(xml));
+            reader.ReadStartElement("Root");
+
+            // A reader that never reaches the end element loops forever, so run it with a time limit.
+            Task<Quaternion> read = Task.Run(() => Util.ReadQuaternion(reader, "Rot"), ct);
+            try
+            {
+                Quaternion quat = await read.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                return (quat, reader.Name);
+            }
+            catch (TimeoutException)
+            {
+                Assert.Fail("Util.ReadQuaternion did not return within 10 seconds");
+                throw;
+            }
         }
     }
 }

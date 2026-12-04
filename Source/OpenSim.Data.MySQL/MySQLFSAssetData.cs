@@ -468,6 +468,12 @@ public class MySQLFSAssetData : IFSAssetDataPlugin
                 {
                     limit = String.Format(" limit {0},{1}", start, count);
                 }
+                else if (start > 0)
+                {
+                    // A start with no count reads every row from row start. MySQL has no offset without a row
+                    // count, and its manual gives the largest BIGINT UNSIGNED as the count for "to the end".
+                    limit = String.Format(" limit {0},18446744073709551615", start);
+                }
 
                 cmd.CommandText = String.Format("select * from {0}{1}", table, limit);
 

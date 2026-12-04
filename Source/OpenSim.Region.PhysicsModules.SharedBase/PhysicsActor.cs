@@ -320,6 +320,24 @@ public abstract class PhysicsActor
     /// </summary>
     public virtual void KeepInsideBorder(bool keep) { }
 
+    /// <summary>
+    /// Tells the actor of an object that has just crossed into the region that the position and velocity it was given
+    /// were taken <paramref name="sampleAgeSeconds"/> ago, by the region it came from. An engine whose next step would
+    /// move the object as if it had been in the region for the whole step can use this to move it only as far as the time
+    /// that has really passed. <paramref name="cutAdded"/> is how far the sending engine had cut back the position the
+    /// object was sent with, as the region decided to apply it; zero when there is none. A physical object is placed at
+    /// the sent position, and an engine that can sweep the object's shape adds the cut when nothing is in that way. The
+    /// default does nothing: the object moves as before, from where it was placed.
+    /// </summary>
+    public virtual void CrossedIn(float sampleAgeSeconds, Vector3 cutAdded = default) { }
+
+    /// <summary>
+    /// For an object waiting past the region's edge to be crossed: how far the engine cut the position it reports back
+    /// from where its last step took the object (that place is <see cref="Position"/> plus this). The default, and the
+    /// value once the object no longer waits there, is zero.
+    /// </summary>
+    public virtual Vector3 CrossingCutOffset => Vector3.Zero;
+
     public abstract void link(PhysicsActor obj);
 
     public abstract void delink();
@@ -590,6 +608,19 @@ public abstract class PhysicsActor
     public abstract void AvatarJump(float forceZ);
     public abstract void AddAngularForce(Vector3 force, bool pushforce);
     public abstract void SetMomentum(Vector3 momentum);
+
+    /// <summary>
+    /// The velocity of an avatar that has just crossed into the region. It gets here before the viewer's controls do: the
+    /// first AgentUpdate a viewer sends on arrival carries no movement key, held or not (the Linden viewer and Firestorm
+    /// clear the keys after each frame's update, then read the network, and send an update at once on
+    /// AgentMovementComplete: llappviewer.cpp idle, llviewermessage.cpp process_agent_movement_complete). An engine that
+    /// slows an avatar with no movement request can keep this velocity, while none has arrived, for
+    /// <paramref name="holdSeconds"/> of time measured from this call; the region works that time out. A physics step
+    /// that runs after the call may cover time from before it, so an engine measures the time from the call itself rather
+    /// than adding up step lengths. The default is <see cref="SetMomentum"/>.
+    /// </summary>
+    public virtual void SetArrivalMomentum(Vector3 momentum, float holdSeconds) => SetMomentum(momentum);
+
     public abstract void SubscribeEvents(int ms);
     public abstract void UnSubscribeEvents();
     public abstract bool SubscribedEvents();

@@ -27,6 +27,7 @@
 
 using System.Net;
 using Nini.Config;
+using OpenMetaverse;
 using OpenMetaverse.Packets;
 
 using OpenSim.Framework;
@@ -63,6 +64,19 @@ public class TestLLUDPServer : LLUDPServer
     {
         PacketsSent.Add(packet);
         CategoriesSent.Add(category);
+    }
+
+    /// <summary>
+    /// The bytes of each packet built straight into a buffer (object updates among them), as built: before zero
+    /// encoding, and before the sequence number and appended acks are written. They are also queued as usual.
+    /// </summary>
+    public List<(byte[] Data, ThrottleOutPacketType Category)> BuffersSent { get; } = new();
+
+    public override void SendUDPPacket(
+        LLUDPClient udpClient, UDPPacketBuffer buffer, ThrottleOutPacketType category, UnackedPacketMethod method, bool zerocode)
+    {
+        BuffersSent.Add((buffer.Data.AsSpan(0, buffer.DataLength).ToArray(), category));
+        base.SendUDPPacket(udpClient, buffer, category, method, zerocode);
     }
 
     public void ClientOutgoingPacketHandler(IClientAPI client, bool resendUnacked, bool sendAcks, bool sendPing)

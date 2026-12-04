@@ -325,6 +325,7 @@ public class NonFiniteGuardTests
     [InlineData("JoltCharacter.cs", "public override Vector3 Velocity", false, "Ok(value)")]
     [InlineData("JoltCharacter.cs", "public override Vector3 TargetVelocity", false, "Ok(value)")]
     [InlineData("JoltCharacter.cs", "public override void SetMomentum(", true, "Ok(momentum)")]
+    [InlineData("JoltCharacter.cs", "public override void SetArrivalMomentum(", true, "Ok(momentum)")]
     [InlineData("JoltCharacter.cs", "public override Vector3 Size", false, "Ok(value)")]
     public void Actor_setters_call_the_guard_first(string file, string signature, bool isMethod, string check)
     {

@@ -700,6 +700,14 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 // The body left the engine (CrossingStart on another thread) after this state was taken.
                 if (_away != Away.None || !_body.IsValid)
                     return;
+                // The prim was made non-physical, or was given a new body (a physics toggle, a reshape of a linkset),
+                // after this state was taken: the state is the old body's, and written back it would hand the prim the
+                // speed and place it had before (the new body is created from them).
+                if (!_isPhysical || !s.Body.Equals(_body))
+                    return;
+                _drained = true;
+                if (!double.IsNaN(_arrivalAge))
+                    _arrivalStepped += _module.DrainCoversSeconds;
                 if (_isPhysical && (newPos.Z < MinBodyZ || newPos.Z > MaxBodyZ))
                 {
                     LeaveOutOfBounds(newPos, newRot);
@@ -773,6 +781,166 @@ namespace OpenSim.Region.PhysicsModules.Jolt
 
         public override void KeepInsideBorder(bool keep) => _keptInsideBorder = keep && InWorldzBasicForces;
 
+        // ---------------------------------------------------------------------
+        // Arriving across a border. The object comes with the position and velocity the region it left took at the border,
+        // some tens of milliseconds ago, and is placed here at that position. A heartbeat steps every body for the whole
+        // time since the last heartbeat, so the arriving body's first heartbeat moved it as if it had been here all that
+        // time, while only the sample's age had passed: a viewer extrapolating the object at its old velocity saw it jump
+        // ahead when the first update from this region came. Told the sample's age (CrossedIn), the body's movement over
+        // its first heartbeat here is scaled to the time that has really passed since the sample, at the end of that
+        // heartbeat, before anything is reported for it. A correction that would put it back across the region's edge is
+        // not made (the engine's own step stands), so it can never cross back because of it. Nor is one made for a body
+        // whose first heartbeat comes more than MaxArrivalAgeSeconds after it was taken in, or that is no longer physical.
+        // A hand-over longer than the heartbeat moves the body on by at most MaxArrivalShare times its own step, along the
+        // way it went. What the correction adds beyond the engine's own step is swept with the body's shape first: if
+        // something is in that way, the engine's own step stands. The body is placed where the object was sent to; the cut
+        // the region decided on (CrossedIn's cutAdded: how far the sending engine had cut that position back) is swept the
+        // same way before the body's first step and added only if nothing is in that way, so the body never stands past
+        // something it would have met.
+        // ---------------------------------------------------------------------
+        internal const double MaxArrivalAgeSeconds = 1.0;   // the most time an arrival is placed by
+        internal const float MaxArrivalShare = 3f;          // the most an arrival's first heartbeat is stretched
+        private double _arrivalAge = double.NaN;            // seconds, at _arrivalAt; NaN when nothing waits
+        private double _arrivalAt;                          // ArrivalClock when CrossedIn was called
+        private Vector3 _arrivalFrom;                       // where the body was placed
+        private double _arrivalStepped;                     // seconds of steps the body has had since
+        private bool _drained;                              // the engine has reported this body at least once
+        private Vector3 _arrivalCut;                        // to be added to the sent position, not yet swept
+
+        public override void CrossedIn(float sampleAgeSeconds, Vector3 cutAdded = default)
+        {
+            if (!(sampleAgeSeconds >= 0f) || float.IsInfinity(sampleAgeSeconds))
+                return;
+            lock (_awayLock)
+            {
+                // a body already stepped here has moved since it was placed: its first heartbeat is past
+                if (_drained || !_isPhysical || !_body.IsValid)
+                {
+                    if (JoltScene.m_log.IsEnabled(LogLevel.Debug))
+                        JoltScene.m_log.LogDebug($"{JoltScene.LogHeader} [crossing] arrival of {LocalID} not placed: already stepped {_drained}, physical {_isPhysical}");
+                    return;
+                }
+                _arrivalAge = Math.Min(sampleAgeSeconds, MaxArrivalAgeSeconds);
+                _arrivalAt = _module.ArrivalClock();
+                _arrivalFrom = _position;
+                _arrivalStepped = 0;
+                _arrivalCut = cutAdded;
+            }
+            _module.NoteArrival(this);
+        }
+
+        // Before a heartbeat's steps (JoltScene.CheckArrivalCuts), when a linkset's parts have been welded into the one
+        // shape that is swept and none has a body of its own left in the way.
+        internal void CheckArrivalCut()
+        {
+            lock (_awayLock)
+            {
+                if (double.IsNaN(_arrivalAge) || _away != Away.None || !_body.IsValid || _drained)
+                    return;   // a body stepped before this could run is checked at the end of the heartbeat
+                AddCutUnlessBlocked(out bool moved);
+                if (!moved)
+                    return;
+            }
+            RequestPhysicsterseUpdate();
+        }
+
+        // Under _awayLock. Sweeps the cut from where the body is; adds it when nothing is in that way, and leaves the body
+        // where it is when something is. True when something was in the way. The cut is looked at once.
+        private bool AddCutUnlessBlocked(out bool moved)
+        {
+            moved = false;
+            Vector3 cut = _arrivalCut;
+            _arrivalCut = Vector3.Zero;
+            if (cut.IsZero())
+                return false;
+            Vector3 from = _position, to = _position + cut;
+            if (SomethingInTheWay(from, to))
+            {
+                if (JoltScene.m_log.IsEnabled(LogLevel.Debug))
+                    JoltScene.m_log.LogDebug($"{JoltScene.LogHeader} [crossing] arrival of {LocalID}: something between {from} and {to}, kept at {from}");
+                return true;
+            }
+            if (JoltScene.m_log.IsEnabled(LogLevel.Debug))
+                JoltScene.m_log.LogDebug($"{JoltScene.LogHeader} [crossing] arrival of {LocalID}: nothing between {from} and {to}, moved on to {to}");
+            // a vehicle's stall check moves with the body, as for a correction at the end of the heartbeat
+            _vehicle?.BodyMovedBy(cut);
+            _arrivalFrom += cut;
+            _position = to;
+            _backend.SetBodyTransform(_body, ToS(_position), BodyOrientationOf(_orientation), activate: true);
+            moved = true;
+            return false;
+        }
+
+        // Whether the body's shape, moved from 'from' to 'to', meets anything the body collides with
+        private bool SomethingInTheWay(Vector3 from, Vector3 to)
+        {
+            Vector3 way = to - from;
+            float length = way.Length();
+            if (_isVolumeDetect || !(length > 1e-3f))
+                return false;
+            ShapeId shape = _compoundShape.IsValid ? _compoundShape : _shape;
+            SQuaternion orientation = BodyOrientationOf(_orientation);
+            // ShapeCast places the shape's origin, not its centre of mass, at the position it is given; a linkset's origin
+            // is its root, where the body is placed (SetBodyTransform), so the sweep starts there
+            QueryFilter filter = _isPhantom ? QueryFilter.Terrain : QueryFilter.Default;
+            return _backend.ShapeCast(shape, ToS(from), orientation, ToS(way), length, filter, out _, _body);
+        }
+
+        // At the end of the heartbeat (JoltScene.FinishArrivals). True when nothing more is to be done for the arrival.
+        internal bool FinishArrival()
+        {
+            lock (_awayLock)
+            {
+                if (double.IsNaN(_arrivalAge))
+                    return true;
+                if (_away != Away.None || !_body.IsValid)
+                {
+                    _arrivalAge = double.NaN;
+                    return true;
+                }
+                double sinceTakenIn = _module.ArrivalClock() - _arrivalAt;
+                if (!_isPhysical || sinceTakenIn > MaxArrivalAgeSeconds)
+                {
+                    _arrivalAge = double.NaN;
+                    if (JoltScene.m_log.IsEnabled(LogLevel.Debug))
+                        JoltScene.m_log.LogDebug($"{JoltScene.LogHeader} [crossing] arrival of {LocalID} not placed: physical {_isPhysical}, first heartbeat {sinceTakenIn:0.000} s after it came");
+                    return true;
+                }
+                if (_arrivalStepped <= 0)
+                    return false;   // not stepped yet (it came in during this heartbeat's steps): the next heartbeat
+
+                double elapsed = Math.Max(0.0, _arrivalAge + sinceTakenIn);
+                float share = Math.Min((float)(elapsed / _arrivalStepped), MaxArrivalShare);
+                _arrivalAge = double.NaN;
+
+                // a cut not swept before the first step is swept from where the step left the body: when something is in
+                // its way, nothing more is added
+                if (!AddCutUnlessBlocked(out bool cutAdded))
+                {
+                    Vector3 engine = _position;
+                    Vector3 target = _arrivalFrom + (engine - _arrivalFrom) * share;
+                    bool inside = InRegion(target);
+                    if (JoltScene.m_log.IsEnabled(LogLevel.Debug))
+                        JoltScene.m_log.LogDebug($"{JoltScene.LogHeader} [crossing] arrival of {LocalID}: placed at {_arrivalFrom}, sample {elapsed * 1000:0.0} ms old after {_arrivalStepped * 1000:0.0} ms of steps, engine {engine}, {(inside ? "moved to " + target : "left: the time elapsed is past the edge")}");
+                    if (!inside || (share > 1f && SomethingInTheWay(engine, target)))
+                    {
+                        // the engine's own step stands; when the cut alone moved the body, the scene still hears of it
+                        if (!cutAdded)
+                            return true;
+                    }
+                    else
+                    {
+                        _position = target;
+                        _backend.SetBodyTransform(_body, ToS(_position), BodyOrientationOf(_orientation), activate: true);
+                        // a vehicle's stall check must not read the move as the vehicle's own motion (VehicleController.BodyMovedBy)
+                        _vehicle?.BodyMovedBy(target - engine);
+                    }
+                }
+            }
+            RequestPhysicsterseUpdate();
+            return true;
+        }
+
         private const float BorderKeepMargin = 0.5f;
 
         private void KeepAtBorder(Vector3 pos, Quaternion rot, Vector3 velocity, Vector3 angularVelocity)
@@ -804,13 +972,37 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             }
         }
 
+        // How far the 2 m limit cut the waiting place back from where the last step took the body, and that waiting place.
+        // The place a crossing sends the object with is the waiting place, so a region that is not told the cut gets the
+        // position ubODE's rule gives; one that is told it can place a fast object where it had really got to.
+        private Vector3 _edgeCut;
+        private Vector3 _edgeWaitAt;
+
+        // Only while the object still waits where it was left: after a failed crossing or a move there is nothing cut.
+        public override Vector3 CrossingCutOffset
+            => _away == Away.Crossing && _position == _edgeWaitAt ? _edgeCut : Vector3.Zero;
+
+        // How much of an axis the 2 m limit cuts off. What is reported goes no further out than the last step's travel at
+        // this velocity, so a position the velocity does not account for is not passed on.
+        private static float EdgeCut(float reached, float size, float travel)
+        {
+            float max = Math.Max(EdgeWaitMax, Math.Abs(travel) + EdgeWaitMin);
+            if (reached < -EdgeWaitMax) return Math.Max(reached, -max) + EdgeWaitMax;
+            if (reached > size + EdgeWaitMax) return Math.Min(reached, size + max) - (size + EdgeWaitMax);
+            return 0f;
+        }
+
         private void LeaveAcrossEdge(Vector3 pos, Quaternion rot, Vector3 velocity, Vector3 angularVelocity)
         {
             float sx = _module.RegionSizeX, sy = _module.RegionSizeY;
+            float stepped = (float)_module.DrainCoversSeconds;
+            var cut = new Vector3(EdgeCut(pos.X, sx, velocity.X * stepped), EdgeCut(pos.Y, sy, velocity.Y * stepped), 0f);
             if (pos.X < 0f) pos.X = Math.Clamp(pos.X, -EdgeWaitMax, -EdgeWaitMin);
             else if (pos.X >= sx) pos.X = Math.Clamp(pos.X, sx + EdgeWaitMin, sx + EdgeWaitMax);
             if (pos.Y < 0f) pos.Y = Math.Clamp(pos.Y, -EdgeWaitMax, -EdgeWaitMin);
             else if (pos.Y >= sy) pos.Y = Math.Clamp(pos.Y, sy + EdgeWaitMin, sy + EdgeWaitMax);
+            _edgeCut = cut;
+            _edgeWaitAt = pos;
             _position = pos;
             _orientation = rot;
             _velocity = velocity;
@@ -855,6 +1047,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         private void Unpark()
         {
             _away = Away.None;
+            _edgeCut = Vector3.Zero;
             BodyId body = _parkedBody;
             ShapeId shape = _parkedShape;
             _parkedBody = BodyId.Invalid;
@@ -1053,6 +1246,13 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 if (_position == value) return;   // the drain writes _position directly; only a real move recreates
                 Vector3 was = _position;
                 _position = value;
+                // Moved by hand or by a script after it crossed in (llSetRegionPos in changed(), an edit): it is where it
+                // was put, and no cut or arrival correction is added to that place
+                lock (_awayLock)
+                {
+                    _arrivalCut = Vector3.Zero;
+                    _arrivalAge = double.NaN;
+                }
                 if (_body.IsValid)
                 {
                     // Keyframed motion sets the pose about every 50 ms: the body is moved to the last one at the next step.
@@ -1171,11 +1371,27 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             set
             {
                 if (_isPhysical == value) return;
-                _isPhysical = value;
-                // Out of bounds, core makes the object non-physical (SceneObjectPart.PhysicsOutOfBounds): it gets its
-                // fixed body where it stopped.
-                if (!value && _away == Away.OutOfBounds)
-                    lock (_awayLock) _away = Away.None;
+                lock (_awayLock)
+                {
+                    _isPhysical = value;
+                    if (!value)
+                    {
+                        // A prim made non-physical stops, and made physical again it starts at rest (llSetStatus,
+                        // STATUS_PHYSICS), as in ubODE, whose changePhysicsStatus runs its Stop and zeroes the velocities
+                        // that MakeBody later gives the new body (ODEPrim.changePhysicsStatus, ODEPrim.Stop, ODEPrim.MakeBody).
+                        // Core's Stop() before this call is not enough: the step runs on the heartbeat thread, and its drain
+                        // can hand back the old body's velocity after Stop(). Taken under _awayLock, which the drain holds,
+                        // so a drain either ran before this and is overwritten here, or runs after and is refused.
+                        _velocity = Vector3.Zero;
+                        _rotationalVelocity = Vector3.Zero;
+                        _acceleration = Vector3.Zero;
+                        DropHeldForces();   // a force held for a pending rebuild was meant for the moving object
+                        // Out of bounds, core makes the object non-physical (SceneObjectPart.PhysicsOutOfBounds): it gets its
+                        // fixed body where it stopped.
+                        if (_away == Away.OutOfBounds)
+                            _away = Away.None;
+                    }
+                }
                 // A Static-born body has no MotionProperties and CANNOT be promoted
                 // (SetBodyMotionType throws), so the toggle RECREATES the body. It also re-cooks the shape:
                 // a physical MESH must become a convex hull (mesh Volume=0 -> mass 0), non-physical reverts
@@ -2057,6 +2273,69 @@ namespace OpenSim.Region.PhysicsModules.Jolt
 
         private bool _rebuilding;
 
+        // A linkset root whose compound is rebuilt at the top of the next Simulate (JoltScene.DrainDirtyLinksets) gets a new
+        // body there, and a force or torque given to the old body meanwhile would go with it. Core makes a linkset physical
+        // root first, then links each child (SceneObjectPart.DoPhysicsPropertyUpdate), so llSetStatus(STATUS_PHYSICS, TRUE)
+        // followed by llApplyImpulse in the same event lands in that window. Such a force waits here and is given to the new
+        // body, before the step that consumes it.
+        private readonly object _pendingForceLock = new object();
+        private int _rebuildMarks;              // counts MarkLinksetDirty calls for this root
+        private bool _rebuildPending;
+        private SVector3 _pendingForce, _pendingTorque;
+
+        internal void NoteRebuildPending()
+        {
+            lock (_pendingForceLock)
+            {
+                _rebuildMarks++;
+                _rebuildPending = true;
+            }
+        }
+
+        // A force for the body, or for the body the pending rebuild will make. Returns false when it should go to the
+        // body now.
+        private bool HoldForRebuild(SVector3 force, bool torque)
+        {
+            lock (_pendingForceLock)
+            {
+                if (!_rebuildPending)
+                    return false;
+                if (torque) _pendingTorque += force;
+                else _pendingForce += force;
+                return true;
+            }
+        }
+
+        private void DropHeldForces()
+        {
+            lock (_pendingForceLock)
+            {
+                _pendingForce = SVector3.Zero;
+                _pendingTorque = SVector3.Zero;
+            }
+        }
+
+        // After the rebuild: the held force and torque go to the new body, unless another rebuild was asked for meanwhile.
+        // An object selected meanwhile is held still and takes none, as AddForce refuses one.
+        private void ReleaseHeldForces(int marksAtStart)
+        {
+            SVector3 force, torque;
+            lock (_pendingForceLock)
+            {
+                if (_rebuildMarks != marksAtStart)
+                    return;
+                _rebuildPending = false;
+                force = _pendingForce;
+                torque = _pendingTorque;
+                _pendingForce = SVector3.Zero;
+                _pendingTorque = SVector3.Zero;
+            }
+            if (!_isPhysical || !_body.IsValid || _selected)
+                return;
+            if (force != SVector3.Zero) _backend.ApplyForce(_body, force);
+            if (torque != SVector3.Zero) _backend.ApplyTorque(_body, torque);
+        }
+
         // Jolt's default shape density (ConvexShapeSettings::mDensity), what every cooked shape starts with.
         private const float JoltShapeDensity = 1000f;
 
@@ -2071,6 +2350,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         {
             if (_rebuilding || !_shape.IsValid) return;   // guard: no re-entrancy, skip a destroyed root
             _rebuilding = true;
+            int marksAtStart;
+            lock (_pendingForceLock) marksAtStart = _rebuildMarks;
             try
             {
                 ShapeId oldCompound = _compoundShape;
@@ -2138,7 +2419,11 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 _module.NoteLinksetRebuildError();
                 JoltScene.m_log.LogError($"{JoltScene.LogHeader} linkset rebuild EXCEPTION for root {LocalID}: {e}");
             }
-            finally { _rebuilding = false; }
+            finally
+            {
+                _rebuilding = false;
+                ReleaseHeldForces(marksAtStart);
+            }
         }
         // llSetStatus STATUS_ROTATE_X/_Y/_Z: whether the object can turn about the axis, for physical objects only
         // (wiki.secondlife.com/wiki/LlSetStatus).
@@ -2188,7 +2473,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             if (!_body.IsValid || !_isPhysical || _selected || !force.IsFinite())
                 return;
             Vector3 f = pushforce ? force * _module.PushForceScale : force / _module.LastTimeStep;
-            _backend.ApplyForce(_body, ToS(f));   // wakes a sleeping body
+            if (!HoldForRebuild(ToS(f), false))
+                _backend.ApplyForce(_body, ToS(f));   // wakes a sleeping body
             _pushedSinceVehicleStep = true;
         }
 
@@ -2201,10 +2487,9 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             if (_linkRoot != null) { _linkRoot.AddAngularForce(force, pushforce); return; }
             if (!_body.IsValid || !_isPhysical || _selected || !force.IsFinite())
                 return;
-            if (pushforce)
-                _backend.ApplyTorque(_body, ToS(force));
-            else
-                _backend.ApplyTorque(_body, LimitTorque(ToS(force) / _module.LastTimeStep, _module.LastTimeStep));
+            SVector3 t = pushforce ? ToS(force) : LimitTorque(ToS(force) / _module.LastTimeStep, _module.LastTimeStep);
+            if (!HoldForRebuild(t, true))
+                _backend.ApplyTorque(_body, t);
         }
         public override void AvatarJump(float forceZ) { }
         public override void SetMomentum(Vector3 momentum) { }
