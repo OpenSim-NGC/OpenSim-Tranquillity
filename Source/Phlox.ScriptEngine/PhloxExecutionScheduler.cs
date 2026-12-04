@@ -1597,8 +1597,9 @@ namespace Phlox.ScriptEngine
                         break;
                     case SleepEntry.WakeEvent.MinDelay:
                         // The floor has elapsed; if the script is idle with events it was
-                        // made to hold, start the next one now.
-                        if (script.ScriptState.RunState == RuntimeState.Status.Waiting)
+                        // made to hold, start the next one now. A suspended script keeps them:
+                        // the resume path starts the first, so the next floor counts from then.
+                        if (script.ScriptState.RunState == RuntimeState.Status.Waiting && !m_Suspended.Contains(s.ItemId))
                         {
                             bool queued;
                             lock (script.ScriptState.EventQueueLock)
