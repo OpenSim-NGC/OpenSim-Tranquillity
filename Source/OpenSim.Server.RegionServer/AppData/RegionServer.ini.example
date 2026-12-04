@@ -1375,7 +1375,14 @@
 
 [OSSL]
     ;# {Include-osslDefaultEnable} {} {Include file for enabling and permissions for OSSL functions} {}
-    ;; If this INI file is not included, the OSSL functions are disabled.
+    ;; Leaving this INI file out does not disable the OSSL functions. The defaults then apply: AllowOSFunctions
+    ;; is true and OSFunctionThreatLevel is VeryLow, so every os* function with a threat level of VeryLow or lower
+    ;; stays on for everyone, and the others are refused, because the file's Allow_ and Creators_ lines are gone.
+    ;; With YEngine, AllowMODFunctions and AllowLightShareFunctions default to false, so the mod* and ls* functions
+    ;; are off. If there is no [OSSL] section at all, these settings are read from the script engine's own section
+    ;; ([YEngine] or [InWorldz.Phlox]) instead.
+    ;; To turn the checked os* functions off, set AllowOSFunctions = false in this section (a few harmless ones
+    ;; are always available).
     Include-osslDefaultEnable = "config-include/osslDefaultEnable.ini"
 
 [FreeSwitchVoice]
