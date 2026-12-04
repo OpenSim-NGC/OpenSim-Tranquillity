@@ -424,21 +424,26 @@ public class TestClient : IClientAPI, IClientCore
         set { }
     }
 
+    /// <summary>
+    /// Test seam: the groups this client is a member of, with its powers in each. Empty by default.
+    /// </summary>
+    public Dictionary<UUID, ulong> GroupMemberships { get; } = new();
+
     public bool IsGroupMember(UUID groupID)
     {
-        return false;
+        return GroupMemberships.ContainsKey(groupID);
     }
 
     public Dictionary<UUID, ulong> GetGroupPowers()
     {
-        return new Dictionary<UUID, ulong>();
+        return new Dictionary<UUID, ulong>(GroupMemberships);
     }
 
     public void SetGroupPowers(Dictionary<UUID, ulong> powers) { }
 
     public ulong GetGroupPowers(UUID groupID)
     {
-        return 0;
+        return GroupMemberships.TryGetValue(groupID, out ulong powers) ? powers : 0;
     }
 
     public virtual int NextAnimationSequenceNumber
