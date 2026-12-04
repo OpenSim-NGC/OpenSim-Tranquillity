@@ -26,6 +26,7 @@
  */
 
 using System.Data;
+using System.Globalization;
 using System.Reflection;
 using OpenMetaverse;
 using Npgsql;
@@ -151,6 +152,10 @@ public class PGSQLManager
         {
             return NpgsqlDbType.Bytea;
         }
+        if (PGFieldType == "timestamp without time zone")
+        {
+            return NpgsqlDbType.Timestamp;
+        }
 
         return DbtypeFromType(type);
     }
@@ -230,7 +235,14 @@ public class PGSQLManager
         }
         if (PGFieldType == "timestamp without time zone")
         {
-            return (DateTime)value;
+            // A generic table row carries the column as the string PGSQLGenericTableHandler read it as:
+            // empty for SQL NULL, otherwise an invariant "yyyy-MM-dd HH:mm:ss.ffffff".
+            if (value is DateTime dt)
+                return dt;
+            string text = value.ToString();
+            if (text.Length == 0)
+                return DBNull.Value;
+            return DateTime.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.None);
         }
         if (PGFieldType == "double precision")
         {
