@@ -173,6 +173,68 @@ public class RemainingStubTests
         AssertFloorBetween(StepUntilStarts(h, clock, 2));
     }
 
+    /// <summary>
+    /// The end of the floor can come while the script is suspended. The held event must not be started then: it
+    /// starts at resume, and that start is the one the next event's floor is counted from.
+    /// </summary>
+    [Fact]
+    public void AFloorThatEndsWhileSuspendedCountsTheNextFloorFromTheResume()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = ArmedAndTouchedOnce(h);
+
+        clock.Advance(10);
+        h.PostTouch(item);                  // held by the floor
+        Settle(h);
+        Assert.True(h.Engine.SuspendScript(item));
+        Settle(h);
+
+        clock.Advance(1500);                // the floor ends while suspended
+        Settle(h);
+        h.PostTouch(item);
+        Settle(h);
+        clock.Advance(1500);
+        Settle(h);
+        Assert.Single(Starts(h));           // nothing ran while suspended
+
+        Assert.True(h.Engine.ResumeScript(item));
+        Settle(h);
+
+        AssertFloorBetween(StepUntilStarts(h, clock, 3));
+    }
+
+    /// <summary>
+    /// llMinEventDelay is called from a handler, so a new floor counts from the next handler start on: the gap after
+    /// the handler that shortened it is the old floor, the gap after that the new one, and a held event is started
+    /// when the new floor ends rather than at a wake left from the old one.
+    /// </summary>
+    [Fact]
+    public void AShorterFloorCountsFromTheNextHandlerStart()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = h.RezScript(@"default {
+            state_entry() { llMinEventDelay(1.0); llResetTime(); llSay(0, ""armed""); }
+            touch_start(integer n) { llSay(0, ""t="" + (string)llGetTime()); llMinEventDelay(0.2); }
+        }");
+        Assert.True(h.PumpUntil(() => h.Said.Contains("armed")), "the script never armed");
+        h.PostTouch(item);
+        Assert.True(h.PumpUntil(() => Starts(h).Count == 1), "the first touch was not handled");
+
+        for (int i = 0; i < 2; i++)
+        {
+            clock.Advance(10);
+            h.PostTouch(item);
+            Settle(h);
+        }
+
+        var times = StepUntilStarts(h, clock, 3);
+        Assert.True(times[1] - times[0] >= 0.99f, $"handled {times[1] - times[0]:F3}s apart; the floor in force was 1.0s");
+        Assert.True(times[2] - times[1] >= 0.19f, $"handled {times[2] - times[1]:F3}s apart; the floor is 0.2s");
+        Assert.True(times[2] - times[1] < 0.3f, $"handled {times[2] - times[1]:F3}s apart; the held touch waited past the 0.2s floor");
+    }
+
     // ------------------------------------------------------------------ profiler
 
     /// <summary>
