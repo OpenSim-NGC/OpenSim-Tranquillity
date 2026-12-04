@@ -2065,6 +2065,10 @@ public class SceneObjectSerializer
 
         reader.ReadEndElement(); // SceneObjectPart
 
+        // A part with no Shape element gets the shape an empty Shape element reads as, so that the
+        // object can be measured and written again.
+        obj.Shape ??= new PrimitiveBaseShape();
+
         obj.AggregateInnerPerms();
         // m_log.LogDebug("[SceneObjectSerializer]: parsed SOP {0} {1}", obj.Name, obj.UUID);
         return obj;
