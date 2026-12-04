@@ -299,6 +299,50 @@ public class RemainingStubTests
             + string.Join("; ", wrong));
     }
 
+    /// <summary>
+    /// The touch() repeat (https://wiki.secondlife.com/wiki/Touch) ends with touch_end, so a touch_end is not dropped when
+    /// the script's queue is full (64 events), as on_rez, state_entry, state_exit and timer are not: the touch state is
+    /// already cleared when the touch_end arrives, and a touch_start still waiting in the queue would start the repeat
+    /// again with nothing left to stop it. Here the floor holds a touch_start, 63 changed events fill the queue behind
+    /// it, and a touch_end follows.
+    /// </summary>
+    [Fact]
+    public void ATouchEndArrivingAtAFullQueueStillStopsTheTouchRepeat()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = h.RezScript(@"default {
+            state_entry() { llMinEventDelay(0.2); llSay(0, ""armed""); }
+            on_rez(integer p) { llSay(0, ""R""); }
+            touch_start(integer n) { llSay(0, ""S""); }
+            touch(integer n) { llSay(0, ""T""); }
+            touch_end(integer n) { llSay(0, ""E""); }
+            changed(integer c) { llSay(0, ""C""); }
+        }");
+        Assert.True(h.PumpUntil(() => h.Said.Contains("armed")), "the script never armed");
+        for (int ms = 0; ms < 500; ms += 10) { clock.Advance(10); Settle(h); }   // past any floor a start-up event began
+        h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.ON_REZ);
+        Assert.True(h.PumpUntil(() => h.Said.Contains("R")), "on_rez was not handled: " + string.Join(" ", h.Said));
+        int changedBefore = h.Said.Count(s => s == "C");
+
+        clock.Advance(10);
+        h.PostTouch(item);                              // held by the floor on_rez started
+        for (int i = 0; i < 63; i++)
+            h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.CHANGED);
+        h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.TOUCH_END);
+        Settle(h);
+        Assert.DoesNotContain("S", h.Said);
+
+        for (int ms = 0; ms < 20000; ms += 10) { clock.Advance(10); Settle(h); }
+
+        var seq = h.Said.Where(s => s is "S" or "T" or "E" or "C").ToList();
+        string line = string.Join(" ", seq.Where(s => s != "C")) + $" ({seq.Count(s => s == "C") - changedBefore} changed)";
+        _out.WriteLine(line);
+        int s = seq.IndexOf("S"), e = seq.IndexOf("E");
+        Assert.True(s >= 0 && e > s, "touch_start must run, then touch_end: " + line);
+        Assert.True(seq.LastIndexOf("T") < e, "no touch() may follow touch_end: " + line);
+    }
+
     // ------------------------------------------------------------------ profiler
 
     /// <summary>

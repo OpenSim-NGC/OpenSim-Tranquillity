@@ -489,7 +489,10 @@ namespace InWorldz.Phlox.VM
                 Types.SupportedEventList.Events.ON_REZ,
                 Types.SupportedEventList.Events.STATE_ENTRY,
                 Types.SupportedEventList.Events.STATE_EXIT,
-                Types.SupportedEventList.Events.TIMER
+                Types.SupportedEventList.Events.TIMER,
+                // touch_end ends the touch() repeat (https://wiki.secondlife.com/wiki/Touch); a lost one leaves a queued
+                // touch_start to start the repeat again with nothing to stop it
+                Types.SupportedEventList.Events.TOUCH_END
             };
         private bool AllowOverflow(PostedEvent postedEvent)
         {

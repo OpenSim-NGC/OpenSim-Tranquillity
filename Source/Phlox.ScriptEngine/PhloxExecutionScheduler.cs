@@ -1835,9 +1835,11 @@ namespace Phlox.ScriptEngine
                 if (info == null) { pe.Evt.SignalCompleted(); continue; }
 
                 // Flood protection: drop events if the script's queue is full - but never on_rez, state_entry,
-                // state_exit or timer, which RuntimeState.QueueEvent lets past the limit as Halcyon's did. A lost
-                // state event leaves a state change half done, and a lost timer event stops the timer for good: it is
-                // re-armed only when its event runs (CheckAndResetTimer).
+                // state_exit, timer or touch_end, which RuntimeState.QueueEvent lets past the limit (the first four as
+                // Halcyon's did). A lost state event leaves a state change half done, a lost timer event stops the timer
+                // for good: it is re-armed only when its event runs (CheckAndResetTimer), and a lost touch_end leaves a
+                // touch_start still queued to start the touch() repeat again after the touch has ended (the touch state
+                // was cleared just above, when the touch_end arrived).
                 int queueDepth = script.ScriptState.EventQueue.Count;
                 // Another script's dataserver answer: only while the queue is under half its limit, so the script's own
                 // answers and its other events keep the room (counted, not warned about).
@@ -2022,7 +2024,8 @@ namespace Phlox.ScriptEngine
         /// <summary>The kinds RuntimeState.QueueEvent keeps past the queue limit (its OVERFLOWABLE_EVENTS).</summary>
         private static bool OverflowsQueueLimit(SupportedEventList.Events type)
             => type == SupportedEventList.Events.ON_REZ || type == SupportedEventList.Events.STATE_ENTRY
-               || type == SupportedEventList.Events.STATE_EXIT || type == SupportedEventList.Events.TIMER;
+               || type == SupportedEventList.Events.STATE_EXIT || type == SupportedEventList.Events.TIMER
+               || type == SupportedEventList.Events.TOUCH_END;
 
         /// <summary>control(key id, integer level, integer edge) with edge 0: the viewer repeating keys held, nothing changed.</summary>
         private static bool IsNullChangeControl(PostedEvent evt)
