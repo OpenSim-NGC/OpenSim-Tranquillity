@@ -1183,8 +1183,14 @@ public class TestClient : IClientAPI, IClientCore
     /// </summary>
     public event Action<int, ILandObject> OnSentLandProperties;
 
+    /// <summary>
+    /// Test seam: the region flags sent with the last ParcelProperties.
+    /// </summary>
+    public uint LastSentLandRegionFlags { get; private set; }
+
     public void SendLandProperties(int sequence_id, bool snap_selection, int request_result, ILandObject lo, float simObjectBonusFactor, int parcelObjectCapacity, int simObjectCapacity, uint regionFlags)
     {
+        LastSentLandRegionFlags = regionFlags;
         OnSentLandProperties?.Invoke(sequence_id, lo);
     }
 
