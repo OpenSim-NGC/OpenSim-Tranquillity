@@ -507,6 +507,17 @@ public class LandObject : ILandObject
         if (estateModule != null)
             regionFlags = estateModule.GetRegionFlags();
 
+        // the viewer reads the estate's access restrictions from these bits of ParcelProperties; they are estate
+        // settings, which GetRegionFlags does not carry, so they are added from the estate here
+        if (m_estateSettings.DenyAnonymous)
+            regionFlags |= (uint)RegionFlags.DenyAnonymous;
+        if (m_estateSettings.DenyIdentified)
+            regionFlags |= (uint)RegionFlags.DenyIdentified;
+        if (m_estateSettings.DenyTransacted)
+            regionFlags |= (uint)RegionFlags.DenyTransacted;
+        if (m_estateSettings.DenyMinors)
+            regionFlags |= (uint)RegionFlags.DenyAgeUnverified;
+
         int seq_id;
         if (snap_selection && (sequence_id == 0))
         {
