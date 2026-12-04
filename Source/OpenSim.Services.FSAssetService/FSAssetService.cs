@@ -314,8 +314,15 @@ public class FSAssetConnector : ServiceBase, IAssetService
             string diskFile = Path.Combine(m_FSBase, HashToFile(hash));
             try
             {
-                if (MakeDirectoryFor(diskFile))
-                    WriteStoreFile(files[i], diskFile + ".gz");
+                byte[] data = File.ReadAllBytes(files[i]);
+                if (!HashMatches(data, hash) && StoreCopyMatches(hash))
+                {
+                    // The spool copy is damaged and the store already holds the content: keep the store's copy.
+                    m_log.LogWarning("[FSASSETS]: {0} does not match its hash; the intact copy in the store is kept", files[i]);
+                    File.Delete(files[i]);
+                }
+                else if (MakeDirectoryFor(diskFile))
+                    WriteStoreFile(data, files[i], diskFile + ".gz");
                 else
                     failed++;
             }
@@ -343,13 +350,28 @@ public class FSAssetConnector : ServiceBase, IAssetService
     }
 
     /// <summary>
-    /// Writes the compressed copy of <paramref name="spoolFile"/> to a temporary file beside
-    /// <paramref name="storeFile"/>, forces it to disk and renames it into place, so the store file is never
-    /// seen part written, even after a crash or a full disk. Then deletes the spool copy.
+    /// Whether <paramref name="data"/> is the content whose SHA-256 is <paramref name="hash"/>, or that content
+    /// followed by the NUL Store ends an object with. The writer does not know an asset's type.
     /// </summary>
-    private static void WriteStoreFile(string spoolFile, string storeFile)
+    private static bool HashMatches(byte[] data, string hash)
     {
-        byte[] data = File.ReadAllBytes(spoolFile);
+        return FileContentMatches(data, hash, (sbyte)AssetType.Object, false);
+    }
+
+    /// <summary>Whether the store's own copy for <paramref name="hash"/>, not the spool's, holds that content.</summary>
+    private bool StoreCopyMatches(string hash)
+    {
+        byte[] data = ReadStoreFile(hash, out _, out _);
+        return data != null && HashMatches(data, hash);
+    }
+
+    /// <summary>
+    /// Writes the compressed copy of <paramref name="data"/>, read from <paramref name="spoolFile"/>, to a temporary
+    /// file beside <paramref name="storeFile"/>, forces it to disk and renames it into place, so the store file is
+    /// never seen part written, even after a crash or a full disk. Then deletes the spool copy.
+    /// </summary>
+    private static void WriteStoreFile(byte[] data, string spoolFile, string storeFile)
+    {
         string tempFile = storeFile + "." + Environment.ProcessId + ".tmp";
         try
         {
@@ -667,7 +689,18 @@ public class FSAssetConnector : ServiceBase, IAssetService
         if (string.Equals(hash, m_emptyHash, StringComparison.OrdinalIgnoreCase))
             return Array.Empty<byte>();
 
-        byte[] data = ReadFsFile(hash, out string file, out bool whole);
+        // The copy waiting in the spool is read whole. One that does not match does not hide the store's copy.
+        string file = SpoolFile(hash);
+        byte[] data = ReadSpoolFile(file);
+        if (data != null)
+        {
+            if (FileContentMatches(data, hash, type, true))
+                return data;
+            m_log.LogWarning("[FSASSETS]: {0} holds {1} bytes that do not match hash {2}; reading the store's copy",
+                    file, data.Length, hash);
+        }
+
+        data = ReadStoreFile(hash, out file, out bool whole);
         if (data == null)
             return null;
 
@@ -708,23 +741,43 @@ public class FSAssetConnector : ServiceBase, IAssetService
     /// </summary>
     private byte[] ReadFsFile(string hash, out string file, out bool whole)
     {
-        whole = false;
-        file = Path.Combine(m_SpoolDirectory, hash + ".asset");
+        file = SpoolFile(hash);
+        byte[] content = ReadSpoolFile(file);
+        if (content != null)
+        {
+            whole = true;
+            return content;
+        }
 
+        return ReadStoreFile(hash, out file, out whole);
+    }
+
+    private string SpoolFile(string hash) => Path.Combine(m_SpoolDirectory, hash + ".asset");
+
+    /// <summary>The bytes of <paramref name="file"/> in the spool, or null when there is none or it cannot be read.</summary>
+    private static byte[] ReadSpoolFile(string file)
+    {
         if (File.Exists(file))
         {
             try
             {
-                byte[] content = File.ReadAllBytes(file);
-                whole = true;
-                return content;
+                return File.ReadAllBytes(file);
             }
             catch
             {
                 // The writer may have just moved it into the store.
             }
         }
+        return null;
+    }
 
+    /// <summary>
+    /// Reads the store's copy for <paramref name="hash"/>, leaving the spool aside: the compressed file, else an
+    /// uncompressed one. Null and <paramref name="whole"/> as for <see cref="ReadFsFile"/>.
+    /// </summary>
+    private byte[] ReadStoreFile(string hash, out string file, out bool whole)
+    {
+        whole = false;
         string diskFile = Path.Combine(m_FSBase, HashToFile(hash));
 
         file = diskFile + ".gz";
@@ -804,13 +857,15 @@ public class FSAssetConnector : ServiceBase, IAssetService
             asset.Description = assetDescription;
         }
 
-        // A file that is missing or damaged is written again from this content.
-        if (!AssetExists(hash, asset.Type))
+        // A file that is missing or damaged is written again from this content. A spool copy that does not match
+        // is replaced even when the store's copy is intact, as the writer would otherwise move it into the store.
+        string tempFile = Path.Combine(Path.Combine(m_SpoolDirectory, "spool"), hash + ".asset");
+        string finalFile = SpoolFile(hash);
+        byte[] spooled = ReadSpoolFile(finalFile);
+        bool spoolDamaged = spooled != null && !FileContentMatches(spooled, hash, asset.Type, true);
+        if (spoolDamaged || !AssetExists(hash, asset.Type))
         {
-            string tempFile = Path.Combine(Path.Combine(m_SpoolDirectory, "spool"), hash + ".asset");
-            string finalFile = Path.Combine(m_SpoolDirectory, hash + ".asset");
-
-            if (!File.Exists(finalFile))
+            if (spoolDamaged || !File.Exists(finalFile))
             {
                 // Deal with bug introduced in Oct. 20 (1eb3e6cc43e2a7b4053bc1185c7c88e22356c5e8)
                 // Fix bad assets before storing on this server
