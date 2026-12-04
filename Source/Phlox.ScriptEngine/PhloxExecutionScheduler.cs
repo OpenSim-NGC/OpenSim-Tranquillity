@@ -1527,7 +1527,7 @@ namespace Phlox.ScriptEngine
                     nextEvt = script.ScriptState.EventQueue.Dequeue();
                 }
                 PhloxEventInfo info = FindEventHandler(nextEvt, script);
-                CheckAndResetTouchWait(script, nextEvt);
+                CheckAndResetTouchWaitOnDequeue(script, nextEvt);
                 if (info != null)
                 {
                     // The floor applies to a queued start as much as a fresh one. Put
@@ -1662,6 +1662,27 @@ namespace Phlox.ScriptEngine
                     ResetTouchInterval(script);
                     break;
             }
+        }
+
+        /// <summary>
+        /// For an event taken from the script's own queue. A touch_start or touch_end queued behind it arrived later and
+        /// has already set the touch state when it was posted, so the older event leaves that state alone: a touch_start
+        /// the floor held must not start the repeat again after its touch_end has stopped it.
+        /// </summary>
+        private void CheckAndResetTouchWaitOnDequeue(Interpreter script, PostedEvent evt)
+        {
+            switch (evt.EventType)
+            {
+                case SupportedEventList.Events.TOUCH_START:
+                case SupportedEventList.Events.TOUCH_END:
+                case SupportedEventList.Events.TOUCH:
+                    lock (script.ScriptState.EventQueueLock)
+                        if (script.ScriptState.IsEventQueued(SupportedEventList.Events.TOUCH_START)
+                            || script.ScriptState.IsEventQueued(SupportedEventList.Events.TOUCH_END))
+                            return;
+                    break;
+            }
+            CheckAndResetTouchWait(script, evt);
         }
 
         /// <summary>
@@ -1850,10 +1871,16 @@ namespace Phlox.ScriptEngine
                     // llMinEventDelay - a floor between handler STARTS. wiki: events
                     // inside the window are queued and processed after it, not dropped (YEngine
                     // drops some; the wiki is the parity rule here). Hold it and arm a wake.
-                    if (MinDelayHolds(script))
+                    // Events the floor already holds go first: the wake that starts them reads the clock apart from
+                    // this check, so the floor can end in between, and the new event then waits its turn behind them.
+                    bool held;
+                    lock (script.ScriptState.EventQueueLock)
+                        held = script.ScriptState.EventQueue.Count > 0;
+                    if (held || MinDelayHolds(script))
                     {
                         script.ScriptState.QueueEvent(pe.Evt);
-                        TrackMinDelayWake(script);
+                        if (MinDelayHolds(script)) TrackMinDelayWake(script);
+                        else DeliverNextQueuedEvent(script);
                     }
                     else
                         StartEvent(pe.Evt, script, info);
@@ -2198,7 +2225,7 @@ namespace Phlox.ScriptEngine
                     nextEvt = script.ScriptState.EventQueue.Dequeue();
                 }
                 PhloxEventInfo info = FindEventHandler(nextEvt, script);
-                CheckAndResetTouchWait(script, nextEvt);
+                CheckAndResetTouchWaitOnDequeue(script, nextEvt);
                 if (info == null) continue;
                 // llMinEventDelay (https://wiki.secondlife.com/wiki/LlMinEventDelay) is a floor between handler starts,
                 // so it holds here too, and a start made here arms it for the next one.
