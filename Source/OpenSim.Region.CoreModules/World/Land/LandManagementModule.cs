@@ -1941,7 +1941,12 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
                                     if (m_landIDList[xx, yy] == 0)
                                         m_landIDList[xx, yy] = onlyParcelID;
 
-                            onlyLandObject.LandBitmap = CreateBitmapForID(onlyParcelID);
+                            // SetLandBitmap recomputes what the cells give (bitmap bytes, area, bounds, fake id,
+                            // start and centre), so the parcel no longer describes the footprint it was stored with
+                            if (onlyLandObject.LandData.FakeID.IsNotZero())
+                                m_landFakeIDs.Remove(onlyLandObject.LandData.FakeID);
+                            onlyLandObject.SetLandBitmap(CreateBitmapForID(onlyParcelID));
+                            m_landFakeIDs[onlyLandObject.LandData.FakeID] = onlyParcelID;
                         }
                         else if (m_landList.Count > 1)
                         {
