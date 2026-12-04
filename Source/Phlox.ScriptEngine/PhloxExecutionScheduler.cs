@@ -1631,6 +1631,26 @@ namespace Phlox.ScriptEngine
         private static bool HandlesTouch(Interpreter script)
             => script.Script.FindEvent(script.ScriptState.LSLState, (int)SupportedEventList.Events.TOUCH) != null;
 
+        private static bool IsTouchStartOrEnd(PostedEvent evt)
+            => evt.EventType == SupportedEventList.Events.TOUCH_START || evt.EventType == SupportedEventList.Events.TOUCH_END;
+
+        /// <summary>
+        /// For an event that has just arrived. A touch_start or touch_end still in the script's queue without having
+        /// changed the touch state (queued while the script was held for a crossing, or restored with the queue) is older
+        /// than this one, and this one decides the state now: those are marked done, so taking one later cannot start
+        /// the repeat after this touch_end has ended it, or end it after this touch_start has started it.
+        /// </summary>
+        private void ApplyTouchStateOnArrival(Interpreter script, PostedEvent evt)
+        {
+            if (IsTouchStartOrEnd(evt) && !evt.TouchStateApplied)
+            {
+                lock (script.ScriptState.EventQueueLock)
+                    foreach (PostedEvent queued in script.ScriptState.EventQueue)
+                        if (IsTouchStartOrEnd(queued)) queued.TouchStateApplied = true;
+            }
+            CheckAndResetTouchWait(script, evt);
+        }
+
         /// <summary>
         /// Called for every event a script is offered, before its handler is looked at, as Halcyon did, and again for an
         /// event taken from the script's queue. A touch_start or touch_end changes the touch state once: the second call
@@ -1641,7 +1661,7 @@ namespace Phlox.ScriptEngine
         private void CheckAndResetTouchWait(Interpreter script, PostedEvent evt)
         {
             RuntimeState st = script.ScriptState;
-            if (evt.EventType == SupportedEventList.Events.TOUCH_START || evt.EventType == SupportedEventList.Events.TOUCH_END)
+            if (IsTouchStartOrEnd(evt))
             {
                 if (evt.TouchStateApplied) return;
                 evt.TouchStateApplied = true;
@@ -1816,7 +1836,7 @@ namespace Phlox.ScriptEngine
                 {
                     // A touch_end still ends the touch, or the touch() repeat would come back when the script starts
                     // again (FoldGrabUpdate re-arms it while the touch state is on).
-                    if (pe.Evt.EventType == SupportedEventList.Events.TOUCH_END) CheckAndResetTouchWait(script, pe.Evt);
+                    if (pe.Evt.EventType == SupportedEventList.Events.TOUCH_END) ApplyTouchStateOnArrival(script, pe.Evt);
                     pe.Evt.SignalCompleted();
                     continue;
                 }
@@ -1824,14 +1844,14 @@ namespace Phlox.ScriptEngine
                 if (pe.GrabUpdate && FoldGrabUpdate(script, pe.Evt)) { pe.Evt.SignalCompleted(); continue; }
 
                 PhloxEventInfo info = FindEventHandler(pe.Evt, script);
-                CheckAndResetTouchWait(script, pe.Evt);
+                ApplyTouchStateOnArrival(script, pe.Evt);
                 if (info == null) { pe.Evt.SignalCompleted(); continue; }
 
                 // Flood protection: drop events if the script's queue is full - but never on_rez, state_entry,
                 // state_exit or timer, which RuntimeState.QueueEvent lets past the limit as Halcyon's did. A lost
                 // state event leaves a state change half done, and a lost timer event stops the timer for good: it is
                 // re-armed only when its event runs (CheckAndResetTimer). A touch_end dropped here has already ended the
-                // touch above, and a touch_start still queued does not start the repeat again (CheckAndResetTouchWait).
+                // touch above, and a touch_start still queued does not start the repeat again (ApplyTouchStateOnArrival).
                 int queueDepth = script.ScriptState.EventQueue.Count;
                 // Another script's dataserver answer: only while the queue is under half its limit, so the script's own
                 // answers and its other events keep the room (counted, not warned about).
