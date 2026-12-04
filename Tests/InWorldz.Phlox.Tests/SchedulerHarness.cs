@@ -693,6 +693,17 @@ public sealed class SchedulerHarness : IDisposable
         m_exe.GetType().GetMethod("PostEvent")!.Invoke(m_exe, new object[] { itemId, evt });
     }
 
+    /// <summary>Post a grab update (a touch() carrying the latest detect data) the way the region does while a prim is held.</summary>
+    public void PostGrabUpdate(UUID itemId)
+    {
+        var evt = new global::InWorldz.Phlox.VM.PostedEvent
+        {
+            EventType = global::InWorldz.Phlox.Types.SupportedEventList.Events.TOUCH,
+            Args = new object[] { 1 },
+        };
+        m_exe.GetType().GetMethod("PostGrabUpdate")!.Invoke(m_exe, new object[] { itemId, evt });
+    }
+
     /// <summary>The live interpreter for an item, or null if the scheduler never created one.</summary>
     public object InterpreterFor(UUID itemId)
     {

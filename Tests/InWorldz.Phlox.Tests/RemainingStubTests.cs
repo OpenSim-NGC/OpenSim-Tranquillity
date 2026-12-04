@@ -299,30 +299,42 @@ public class RemainingStubTests
             + string.Join("; ", wrong));
     }
 
+    private const string FullQueueScript = @"default {
+        state_entry() { llMinEventDelay(0.2); llSay(0, ""armed""); }
+        on_rez(integer p) { llSay(0, ""R""); }
+        touch_start(integer n) { llSay(0, ""S""); }
+        touch(integer n) { llSay(0, ""T""); }
+        touch_end(integer n) { llSay(0, ""E""); }
+        changed(integer c) { llSay(0, ""C""); }
+    }";
+
     /// <summary>
-    /// The touch() repeat (https://wiki.secondlife.com/wiki/Touch) ends with touch_end, so a touch_end is not dropped when
-    /// the script's queue is full (64 events), as on_rez, state_entry, state_exit and timer are not: the touch state is
-    /// already cleared when the touch_end arrives, and a touch_start still waiting in the queue would start the repeat
-    /// again with nothing left to stop it. Here the floor holds a touch_start, 63 changed events fill the queue behind
-    /// it, and a touch_end follows.
+    /// Rezzes the script, lets the clock pass any floor a start-up event began, then handles an on_rez, which starts a
+    /// floor of its own. Returns the item.
+    /// </summary>
+    private static UUID RezzedWithAFloorRunning(SchedulerHarness h, TestClock clock, string source)
+    {
+        var item = h.RezScript(source);
+        Assert.True(h.PumpUntil(() => h.Said.Contains("armed")), "the script never armed");
+        for (int ms = 0; ms < 500; ms += 10) { clock.Advance(10); Settle(h); }   // past any floor a start-up event began
+        h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.ON_REZ);
+        Assert.True(h.PumpUntil(() => h.Said.Contains("R")), "on_rez was not handled: " + string.Join(" ", h.Said));
+        return item;
+    }
+
+    /// <summary>
+    /// The touch() repeat (https://wiki.secondlife.com/wiki/Touch) ends with touch_end. A touch_end that arrives at a full
+    /// queue (64 events) is dropped like any other event, but it has ended the touch when it arrived, so the touch_start
+    /// the floor still holds in the queue must not start the repeat again when it runs. Here the floor holds a
+    /// touch_start, 63 changed events fill the queue behind it, and a touch_end follows: no touch() may come after it,
+    /// whether the touch_end itself was queued or not.
     /// </summary>
     [Fact]
     public void ATouchEndArrivingAtAFullQueueStillStopsTheTouchRepeat()
     {
         using var clock = new TestClock();
         using var h = NoChatSleep();
-        var item = h.RezScript(@"default {
-            state_entry() { llMinEventDelay(0.2); llSay(0, ""armed""); }
-            on_rez(integer p) { llSay(0, ""R""); }
-            touch_start(integer n) { llSay(0, ""S""); }
-            touch(integer n) { llSay(0, ""T""); }
-            touch_end(integer n) { llSay(0, ""E""); }
-            changed(integer c) { llSay(0, ""C""); }
-        }");
-        Assert.True(h.PumpUntil(() => h.Said.Contains("armed")), "the script never armed");
-        for (int ms = 0; ms < 500; ms += 10) { clock.Advance(10); Settle(h); }   // past any floor a start-up event began
-        h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.ON_REZ);
-        Assert.True(h.PumpUntil(() => h.Said.Contains("R")), "on_rez was not handled: " + string.Join(" ", h.Said));
+        var item = RezzedWithAFloorRunning(h, clock, FullQueueScript);
         int changedBefore = h.Said.Count(s => s == "C");
 
         clock.Advance(10);
@@ -331,7 +343,7 @@ public class RemainingStubTests
             h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.CHANGED);
         h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.TOUCH_END);
         Settle(h);
-        Assert.DoesNotContain("S", h.Said);
+        Assert.DoesNotContain("S", h.Said);             // so everything said from here on came after the touch_end
 
         for (int ms = 0; ms < 20000; ms += 10) { clock.Advance(10); Settle(h); }
 
@@ -339,8 +351,109 @@ public class RemainingStubTests
         string line = string.Join(" ", seq.Where(s => s != "C")) + $" ({seq.Count(s => s == "C") - changedBefore} changed)";
         _out.WriteLine(line);
         int s = seq.IndexOf("S"), e = seq.IndexOf("E");
-        Assert.True(s >= 0 && e > s, "touch_start must run, then touch_end: " + line);
-        Assert.True(seq.LastIndexOf("T") < e, "no touch() may follow touch_end: " + line);
+        Assert.True(s >= 0, "touch_start must run: " + line);
+        Assert.True(e < 0 || e > s, "a touch_end that runs must run after touch_start: " + line);
+        Assert.True(!seq.Contains("T"), "no touch() may follow the touch_end: " + line);
+    }
+
+    /// <summary>
+    /// SL drops events past 64 in a script's queue, and a touch_end is no exception: touch_ends sent over and over at a
+    /// full queue are dropped and the queue stays at its limit.
+    /// </summary>
+    [Fact]
+    public void AFloodOfTouchEndsAtAFullQueueLeavesTheQueueAtItsLimit()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = RezzedWithAFloorRunning(h, clock, FullQueueScript);
+
+        clock.Advance(10);
+        h.PostTouch(item);                              // held by the floor on_rez started
+        for (int i = 0; i < 63; i++)
+            h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.CHANGED);
+        for (int i = 0; i < 200; i++)
+            h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.TOUCH_END);
+        Settle(h);
+
+        var st = (InWorldz.Phlox.VM.RuntimeState)h.StateOf(item);
+        int queued;
+        lock (st.EventQueueLock) queued = st.EventQueue.Count;
+        _out.WriteLine($"queued after the flood: {queued}");
+        Assert.DoesNotContain("S", h.Said);             // the floor still holds the queue as it was filled
+        Assert.Equal(64, queued);
+    }
+
+    /// <summary>
+    /// A script with touch_start() and touch() but no touch_end(): the touch_end has no handler and is dropped, but it still
+    /// ends the touch() repeat (https://wiki.secondlife.com/wiki/Touch), so the touch_start the floor held does not start
+    /// the repeat again when it runs.
+    /// </summary>
+    [Fact]
+    public void ATouchEndWithNoHandlerStillEndsTheRepeatOfAHeldTouchStart()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = RezzedWithAFloorRunning(h, clock, @"default {
+            state_entry() { llMinEventDelay(1.0); llSay(0, ""armed""); }
+            on_rez(integer p) { llSay(0, ""R""); }
+            touch_start(integer n) { llSay(0, ""S""); }
+            touch(integer n) { llSay(0, ""T""); }
+        }");
+
+        clock.Advance(10);
+        h.PostTouch(item);                              // held by the floor on_rez started
+        clock.Advance(10);
+        h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.TOUCH_END);
+        Settle(h);
+        Assert.DoesNotContain("S", h.Said);
+
+        for (int ms = 0; ms < 7000; ms += 10) { clock.Advance(10); Settle(h); }
+
+        var seq = h.Said.Where(s => s is "S" or "T").ToList();
+        string line = string.Join(" ", seq);
+        _out.WriteLine(line);
+        Assert.True(seq.Contains("S"), "touch_start must run: " + line);
+        Assert.True(!seq.Contains("T"), "no touch() may follow the touch_end: " + line);
+    }
+
+    /// <summary>
+    /// A touch_end that arrives while the script is stopped is dropped, but it still ends the touch: when the script is
+    /// started again the touch() repeat (https://wiki.secondlife.com/wiki/Touch) does not come back. A grab update after
+    /// the start is then a new touch() of its own (FoldGrabUpdate), not data for a repeat that should have ended, so at
+    /// most that one touch() follows.
+    /// </summary>
+    [Fact]
+    public void ATouchEndThatArrivesWhileTheScriptIsStoppedEndsTheRepeat()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = h.RezScript(@"default {
+            state_entry() { llSay(0, ""armed""); }
+            touch_start(integer n) { llSay(0, ""S""); }
+            touch(integer n) { llSay(0, ""T""); }
+            touch_end(integer n) { llSay(0, ""E""); }
+        }");
+        Assert.True(h.PumpUntil(() => h.Said.Contains("armed")), "the script never armed");
+        h.PostTouch(item);
+        Assert.True(h.PumpUntil(() => h.Said.Contains("S")), "touch_start was not handled");
+
+        h.Scene.EventManager.TriggerStopScript(h.Prim.LocalId, item);   // the viewer's Running box unticked
+        var st = (InWorldz.Phlox.VM.RuntimeState)h.StateOf(item);
+        Assert.True(h.PumpUntil(() => !st.Enabled), "the script did not stop");
+        h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.TOUCH_END);
+        Settle(h);
+        h.Scene.EventManager.TriggerStartScript(h.Prim.LocalId, item);
+        Assert.True(h.PumpUntil(() => st.Enabled), "the script did not start");
+        Settle(h);
+        int before = h.Said.Count(s => s == "T");
+
+        h.PostGrabUpdate(item);
+        for (int ms = 0; ms < 2000; ms += 10) { clock.Advance(10); Settle(h); }
+
+        int after = h.Said.Count(s => s == "T") - before;
+        _out.WriteLine($"touch() after the start: {after}; said: " + string.Join(" ", h.Said));
+        Assert.DoesNotContain("E", h.Said);             // the touch_end was dropped: the script was stopped
+        Assert.True(after <= 1, $"the touch() repeat came back after the start: {after} touch() in 2 s");
     }
 
     // ------------------------------------------------------------------ profiler
