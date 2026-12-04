@@ -2184,7 +2184,7 @@ namespace Phlox.ScriptEngine
         }
 
         // Kick a Waiting script whose event queue filled while it was suspended. Mirrors
-        // the TransitionToWait drain (dequeue -> find handler -> DoEvent -> re-arm timer)
+        // the TransitionToWait drain (dequeue -> find handler -> llMinEventDelay -> DoEvent -> re-arm timer)
         // but from outside the run queue, so it re-queues on success.
         private void DeliverNextQueuedEvent(Interpreter script)
         {
@@ -2199,8 +2199,18 @@ namespace Phlox.ScriptEngine
                 PhloxEventInfo info = FindEventHandler(nextEvt, script);
                 CheckAndResetTouchWait(script, nextEvt);
                 if (info == null) continue;
+                // llMinEventDelay (https://wiki.secondlife.com/wiki/LlMinEventDelay) is a floor between handler starts,
+                // so it holds here too, and a start made here arms it for the next one.
+                if (MinDelayHolds(script))
+                {
+                    lock (script.ScriptState.EventQueueLock)
+                        script.ScriptState.EventQueue.InsertFirst(nextEvt);
+                    TrackMinDelayWake(script);
+                    return;
+                }
                 try
                 {
+                    ArmMinDelay(script);
                     script.ScriptState.DoEvent(info, nextEvt, nextEvt.Args);
                     CheckAndResetTimer(script, info);
                     AddToRunQueue(script);
