@@ -227,7 +227,10 @@ public class UserManagementModule : ISharedRegionModule, IUserManagement, IPeopl
         {
             if(deferedcli.IsActive)
             {
-                if (GetUser(uuid, deferedcli.ScopeId, out UserData defuser))
+                // An id nobody knows is cached as tried with the names "Unknown" and the id, and
+                // the cache path above answers it with those names. Answer the request that did
+                // the lookup the same way, so every request for the id gets the same reply.
+                if (GetUser(uuid, deferedcli.ScopeId, out UserData defuser) || defuser.HasGridUserTried)
                 {
                     if(deferedcli.IsActive)
                         deferedcli.SendNameReply(uuid, defuser.FirstName, defuser.LastName);
