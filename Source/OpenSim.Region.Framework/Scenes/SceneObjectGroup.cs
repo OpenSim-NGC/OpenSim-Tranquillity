@@ -2791,6 +2791,14 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
                 states[kvp.Key] = kvp.Value;
         }
 
+        // Out of a scene no engine runs the scripts, so GetScriptStates has nothing to report. The state the object
+        // was read with (an archive or asset being rewritten) is then still its scripts' state; write it back.
+        if (Scene is null && m_savedScriptState is not null)
+        {
+            foreach (KeyValuePair<UUID, string> kvp in m_savedScriptState)
+                states.TryAdd(kvp.Key, kvp.Value);
+        }
+
         if (states.Count > 0)
         {
             // Now generate the necessary XML wrappings
