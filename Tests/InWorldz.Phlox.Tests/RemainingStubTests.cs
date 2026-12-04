@@ -61,8 +61,13 @@ public class RemainingStubTests
     private sealed class TestClock : IDisposable
     {
         private long m_now = 1_000_000;
-        public TestClock() => InWorldz.Phlox.Util.Clock.SetSourceForTesting(() => (ulong)Interlocked.Read(ref m_now));
+        private volatile bool m_stepOnRead;
+        public TestClock() => InWorldz.Phlox.Util.Clock.SetSourceForTesting(
+            () => m_stepOnRead ? (ulong)Interlocked.Increment(ref m_now) : (ulong)Interlocked.Read(ref m_now));
         public void Advance(int ms) => Interlocked.Add(ref m_now, ms);
+        /// <summary>While on, every read of the clock moves it on 1 ms, so two reads in one pass see different times.</summary>
+        public bool StepOnRead { set => m_stepOnRead = value; }
+        public long Now => Interlocked.Read(ref m_now);
         public void Dispose() => InWorldz.Phlox.Util.Clock.SetSourceForTesting(null);
     }
 
@@ -233,6 +238,65 @@ public class RemainingStubTests
         Assert.True(times[1] - times[0] >= 0.99f, $"handled {times[1] - times[0]:F3}s apart; the floor in force was 1.0s");
         Assert.True(times[2] - times[1] >= 0.19f, $"handled {times[2] - times[1]:F3}s apart; the floor is 0.2s");
         Assert.True(times[2] - times[1] < 0.3f, $"handled {times[2] - times[1]:F3}s apart; the held touch waited past the 0.2s floor");
+    }
+
+    private const string TouchSequence = @"default {
+        state_entry() { llMinEventDelay(1.0); llSay(0, ""armed""); }
+        on_rez(integer p) { llSay(0, ""R""); }
+        touch_start(integer n) { llSay(0, ""S""); }
+        touch(integer n) { llSay(0, ""T""); }
+        touch_end(integer n) { llSay(0, ""E""); }
+    }";
+
+    /// <summary>
+    /// The scheduler reads the clock once to wake a script whose held event's floor has ended and again to decide
+    /// whether a newly posted event may start. A touch_end posted while the floor holds a touch_start must still run
+    /// after it when the floor ends between those two reads: the events keep the order they were posted in, and the
+    /// touch() repeat (https://wiki.secondlife.com/wiki/Touch) ends with touch_end. The clock moves 1 ms on each read
+    /// during the pass that takes the touch_end, started a few milliseconds before the floor ends, so for one of the
+    /// offsets the floor ends between the two reads.
+    /// </summary>
+    [Fact]
+    public void ATouchEndPostedAsTheFloorEndsRunsAfterTheHeldTouchStart()
+    {
+        var wrong = new List<string>();
+        for (int before = 1; before <= 8; before++)
+        {
+            using var clock = new TestClock();
+            using var h = NoChatSleep();
+            var item = h.RezScript(TouchSequence);
+            Assert.True(h.PumpUntil(() => h.Said.Contains("armed")), "the script never armed");
+            h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.ON_REZ);
+            Assert.True(h.PumpUntil(() => h.Said.Contains("R")), "on_rez was not handled");
+            long floorEnd = clock.Now + 1000;
+
+            clock.Advance(10);
+            h.PostTouch(item);                          // held by the floor on_rez started
+            Settle(h);
+            Assert.DoesNotContain("S", h.Said);
+
+            long target = floorEnd - before;
+            while (clock.Now + 10 <= target) { clock.Advance(10); Settle(h); }
+            clock.Advance((int)(target - clock.Now));
+            Settle(h);
+            Assert.DoesNotContain("S", h.Said);
+
+            h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.TOUCH_END);
+            clock.StepOnRead = true;
+            h.ExeWakeUpTime();                          // one pass of the execution scheduler
+            clock.StepOnRead = false;
+
+            for (int ms = 0; ms < 7000; ms += 5) { clock.Advance(5); Settle(h); }
+
+            var seq = h.Said.Where(s => s is "S" or "T" or "E").ToList();
+            string line = $"{before} ms before the floor ends: " + string.Join(" ", seq);
+            _out.WriteLine(line);
+            int s = seq.IndexOf("S"), e = seq.IndexOf("E");
+            if (s < 0 || e < 0 || s > e || seq.Count(x => x == "E") != 1 || seq.LastIndexOf("T") > e)
+                wrong.Add(line);
+        }
+        Assert.True(wrong.Count == 0, "touch_start must run before touch_end and no touch() may follow touch_end; "
+            + string.Join("; ", wrong));
     }
 
     // ------------------------------------------------------------------ profiler

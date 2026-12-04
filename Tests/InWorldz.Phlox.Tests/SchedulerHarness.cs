@@ -686,6 +686,13 @@ public sealed class SchedulerHarness : IDisposable
         m_exe.GetType().GetMethod("PostEvent")!.Invoke(m_exe, new object[] { itemId, evt });
     }
 
+    /// <summary>Post an event of the given type with one integer argument, as <see cref="PostTouch"/> does.</summary>
+    public void PostEventOf(UUID itemId, global::InWorldz.Phlox.Types.SupportedEventList.Events type)
+    {
+        var evt = new global::InWorldz.Phlox.VM.PostedEvent { EventType = type, Args = new object[] { 1 } };
+        m_exe.GetType().GetMethod("PostEvent")!.Invoke(m_exe, new object[] { itemId, evt });
+    }
+
     /// <summary>The live interpreter for an item, or null if the scheduler never created one.</summary>
     public object InterpreterFor(UUID itemId)
     {
