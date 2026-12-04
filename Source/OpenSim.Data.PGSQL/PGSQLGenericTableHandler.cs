@@ -26,6 +26,7 @@
  */
 
 using System.Data;
+using System.Globalization;
 using System.Reflection;
 using OpenMetaverse;
 using System.Text;
@@ -311,7 +312,12 @@ public class PGSQLGenericTableHandler<T> : PGSqlFramework where T : class, new()
 
                     foreach (string col in m_ColumnNames)
                     {
-                        data[col] = reader[col].ToString();
+                        // Keep a date in a form that Store and a field key read back exactly, whatever the
+                        // process culture: PostgreSQL timestamps carry microseconds.
+                        object value = reader[col];
+                        data[col] = value is DateTime dt
+                            ? dt.ToString("yyyy-MM-dd HH:mm:ss.FFFFFF", CultureInfo.InvariantCulture)
+                            : value.ToString();
 
                         if (data[col] == null)
                             data[col] = String.Empty;
