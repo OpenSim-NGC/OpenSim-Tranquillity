@@ -704,6 +704,10 @@ public sealed class SchedulerHarness : IDisposable
         m_exe.GetType().GetMethod("PostGrabUpdate")!.Invoke(m_exe, new object[] { itemId, evt });
     }
 
+    /// <summary>Hold the prim's scripts for a crossing, or end the hold as a failed crossing does.</summary>
+    public void RequestCrossingHold(bool hold)
+        => ((global::Phlox.ScriptEngine.PhloxExecutionScheduler)m_exe).RequestCrossingHold(Prim.ParentGroup, hold);
+
     /// <summary>The live interpreter for an item, or null if the scheduler never created one.</summary>
     public object InterpreterFor(UUID itemId)
     {

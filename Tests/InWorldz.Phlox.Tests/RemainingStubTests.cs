@@ -417,6 +417,52 @@ public class RemainingStubTests
     }
 
     /// <summary>
+    /// A touch_start that arrives while the script is held for a crossing is queued without changing the touch state, and
+    /// changes it when it is taken. When the crossing fails while the script is busy (here asleep in llSleep) and the
+    /// touch_end arrives before the script has taken that touch_start, the touch_end is the later event: the touch has
+    /// ended, and the touch_start taken after it must not start the touch() repeat (https://wiki.secondlife.com/wiki/Touch).
+    /// </summary>
+    [Fact]
+    public void ATouchEndAfterAFailedCrossingEndsATouchStartQueuedDuringTheHold()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = h.RezScript(@"default {
+            state_entry() { llSay(0, ""armed""); }
+            on_rez(integer p) { llSay(0, ""R""); llSleep(2.0); llSay(0, ""W""); }
+            touch_start(integer n) { llSay(0, ""S""); }
+            touch(integer n) { llSay(0, ""T""); }
+            touch_end(integer n) { llSay(0, ""E""); }
+        }");
+        Assert.True(h.PumpUntil(() => h.Said.Contains("armed")), "the script never armed");
+        h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.ON_REZ);
+        Assert.True(h.PumpUntil(() => h.Said.Contains("R")), "on_rez was not handled: " + string.Join(" ", h.Said));
+        Settle(h);                                      // asleep in llSleep, which the stopped clock does not end
+
+        h.RequestCrossingHold(true);
+        Settle(h);
+        clock.Advance(10);
+        h.PostTouch(item);                              // queued by the hold
+        Settle(h);
+        h.RequestCrossingHold(false);                   // the crossing failed; the script is still asleep
+        Settle(h);
+        clock.Advance(10);
+        h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.TOUCH_END);
+        Settle(h);
+        Assert.DoesNotContain("W", h.Said);             // still asleep: both touch events wait in its queue
+        Assert.DoesNotContain("S", h.Said);
+
+        for (int ms = 0; ms < 7000; ms += 10) { clock.Advance(10); Settle(h); }
+
+        var seq = h.Said.Where(s => s is "S" or "T" or "E").ToList();
+        string line = string.Join(" ", seq);
+        _out.WriteLine(line);
+        int s = seq.IndexOf("S"), e = seq.IndexOf("E");
+        Assert.True(s >= 0 && e > s, "touch_start must run, then touch_end: " + line);
+        Assert.True(seq.LastIndexOf("T") < e, "no touch() may follow touch_end: " + line);
+    }
+
+    /// <summary>
     /// A touch_end that arrives while the script is stopped is dropped, but it still ends the touch: when the script is
     /// started again the touch() repeat (https://wiki.secondlife.com/wiki/Touch) does not come back. A grab update after
     /// the start is then a new touch() of its own (FoldGrabUpdate), not data for a repeat that should have ended, so at
