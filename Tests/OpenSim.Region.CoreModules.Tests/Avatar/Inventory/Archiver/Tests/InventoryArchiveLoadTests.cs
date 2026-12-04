@@ -90,6 +90,56 @@ public class InventoryArchiveLoadTests : InventoryArchiveTestCase
     }
 
     /// <summary>
+    /// The load rewrites an object asset (new owner) while the object is in no scene, so no script engine can
+    /// report its scripts' state. The state the archive carried is still the object's state and is written back.
+    /// </summary>
+    [Fact]
+    public void DearchiveInventory_ObjectWithSavedScriptState_KeepsTheState()
+    {
+        Scene saveScene = new SceneHelpers().SetupScene();
+        InventoryArchiverModule saveArchiver = new InventoryArchiverModule();
+        SceneHelpers.SetupSceneModules(saveScene, saveArchiver);
+        UserAccountHelpers.CreateUserWithInventory(saveScene, m_uaLL1, "hampshire");
+
+        SceneObjectGroup scripted = SceneHelpers.CreateSceneObject(1, m_uaLL1.PrincipalID, "Scripted Object", 0x200);
+        UUID scriptItemId = UUID.Parse("00000000-0000-0000-0000-000000000220");
+        TaskInventoryHelpers.AddScript(saveScene.AssetService, scripted.RootPart, scriptItemId,
+            UUID.Parse("00000000-0000-0000-0000-000000000240"), "counter", "default { state_entry() { } }");
+        string state = "<State UUID=\"" + scriptItemId + "\" Engine=\"YEngine\"><Snapshot>c3RhdGU=</Snapshot></State>";
+        string objectXml = SceneObjectSerializer.ToOriginalXmlFormat(scripted,
+            "<GroupScriptStates><SavedScriptState UUID=\"" + scriptItemId + "\">" + state
+            + "</SavedScriptState></GroupScriptStates>");
+        AssetBase objectAsset = AssetHelpers.CreateAsset(UUID.Parse("00000000-0000-0000-0000-000000000260"),
+            AssetType.Object, Utils.StringToBytes(objectXml), m_uaLL1.PrincipalID);
+        saveScene.AssetService.Store(objectAsset);
+
+        InventoryItemBase item = new InventoryItemBase
+        {
+            Name = "Scripted Item",
+            ID = UUID.Parse("00000000-0000-0000-0000-000000000280"),
+            AssetID = objectAsset.FullID,
+            AssetType = (int)AssetType.Object,
+            InvType = (int)InventoryType.Object,
+            CreatorId = m_uaLL1.PrincipalID.ToString(),
+            Owner = m_uaLL1.PrincipalID,
+            Folder = saveScene.InventoryService.GetRootFolder(m_uaLL1.PrincipalID).ID,
+        };
+        saveScene.AddInventoryItem(item);
+        MemoryStream iar = new MemoryStream();
+        saveArchiver.ArchiveInventory(UUID.Random(), m_uaLL1.FirstName, m_uaLL1.LastName, "/*", "hampshire", iar);
+
+        UserAccountHelpers.CreateUserWithInventory(m_scene, m_uaMT, "password");
+        m_archiverModule.DearchiveInventory(UUID.Random(), m_uaMT.FirstName, m_uaMT.LastName, "/", "password",
+            new MemoryStream(iar.ToArray()));
+
+        InventoryItemBase loaded = InventoryArchiveUtils.FindItemByPath(m_scene.InventoryService, m_uaMT.PrincipalID, "Scripted Item");
+        Assert.NotNull(loaded);
+        string loadedXml = AssetHelpers.ReadAssetAsString(m_scene.AssetService, loaded.AssetID);
+        Assert.Equal(m_uaMT.PrincipalID, SceneObjectSerializer.FromOriginalXmlFormat(loadedXml).OwnerID);
+        Assert.Contains("<SavedScriptState UUID=\"" + scriptItemId + "\">" + state + "</SavedScriptState>", loadedXml);
+    }
+
+    /// <summary>
     /// Test case where a creator account exists for the creator UUID embedded in item metadata and serialized
     /// objects.
     /// </summary>
