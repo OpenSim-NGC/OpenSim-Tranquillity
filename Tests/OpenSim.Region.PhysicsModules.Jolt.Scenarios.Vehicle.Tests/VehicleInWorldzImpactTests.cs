@@ -142,4 +142,62 @@ public class VehicleInWorldzImpactTests
         Assert.True(before.Velocity.X > 10f, $"the car was at {before.Velocity.X:0.000} m/s");
         Assert.Equal(0, r.Summary.ImpactAxes);
     }
+
+    // ---- crashes the head-on fix was not aimed at: measured against the crash rows' limits ----
+
+    // A car with its key held (motor <20,0,0>) from rest 30 m behind what it hits: a stopped car (VEHICLE_TYPE_CAR, no
+    // motor) facing the same way, or a fixed wall (1 m thick, 20 m long, 3 m high) turned so its face meets the car's path at
+    // 30 degrees.
+    private static Scenario Crash(string what) => new()
+    {
+        Name = "iw-crash-" + what,
+        Description = "VEHICLE_TYPE_CAR, motor <20,0,0> held, into " + (what == "rear" ? "a stopped car ahead of it." : "a fixed wall at 30 degrees to its path."),
+        DefaultDuration = _ => 8f, DefaultHold = _ => 1000f,
+        Setup = r =>
+        {
+            r.AddBoxOnGround(CarSize, 100f, 85f, Quaternion.Identity);
+            r.MakeVehicle(Vehicle.TYPE_CAR);
+            r.ApplyVehicleOverrides();
+            r.ReleaseAt = r.Hold;
+            if (what == "rear")
+            {
+                r.AddOtherBox(CarSize, new Vector3(130f, 85f, r.GroundAt(130f, 85f) + CarSize.Z * 0.5f + 0.02f), Quaternion.Identity, true);
+                r.Other.VehicleType = (int)Vehicle.TYPE_CAR;
+            }
+            else
+            {
+                // The wall's face is its local x side; turned 60 degrees about z, it meets a path along x at 30 degrees.
+                r.AddOtherBox(new Vector3(1f, 20f, 3f), new Vector3(130f, 85f, r.GroundAt(130f, 85f) + 1.5f),
+                    Quaternion.CreateFromEulers(0f, 0f, 60f * MathF.PI / 180f), false);
+            }
+        },
+        Input = r => r.HoldMotor(new Vector3(20f, 0f, 0f)),
+        Gap = Harness.Harness.GapToOther,
+        PassedThrough = (r, s) => s.Position.X >= s.Other.X && Harness.Harness.GapToOther(r, s) < -0.1f,
+    };
+
+    // The limits of VehicleRestAndCrashTests.A_crash_stays_finite_and_adds_no_speed: finite, an impact, nothing passes
+    // through, no more than 0.5 m into what it hit, and nothing leaves faster than it arrived by more than 5 %.
+    [Theory]
+    [InlineData("rear", 11.0)]
+    [InlineData("rear", 45.0)]
+    [InlineData("wall30", 11.0)]
+    [InlineData("wall30", 45.0)]
+    public void A_rear_end_or_angled_crash_adds_no_speed_and_passes_through_nothing(string what, double rate)
+    {
+        RunResult r = Harness.Harness.Run(Crash(what), InWorldz(rate));
+        Summary m = r.Summary;
+        _out.WriteLine($"InWorldz {what} {rate} Hz: impact at {m.ImpactT:0.000} s, penetration {m.Penetration:0.000}, leaving {m.LeavingSpeed:0.000} of arrival {m.ArrivalSpeed:0.000} (limit {m.ArrivalSpeed * 1.05f:0.000}), passed through {m.Tunneled}, impact axes {m.ImpactAxes}");
+
+        Assert.Equal(0, m.NonFinite);
+        Assert.False(double.IsNaN(m.ImpactT), $"{r.Name}: no impact");
+        var broken = new List<string>();
+        if (m.Tunneled != 0)
+            broken.Add("passed through what it hit");
+        if (!(m.Penetration >= 0f && m.Penetration <= 0.5f))
+            broken.Add($"{m.Penetration:0.000} m into what it hit");
+        if (!(m.LeavingSpeed >= 0f && m.LeavingSpeed <= m.ArrivalSpeed * 1.05f))
+            broken.Add($"left at {m.LeavingSpeed:0.000} m/s, arrived at {m.ArrivalSpeed:0.000}");
+        Assert.True(broken.Count == 0, $"{r.Name}: {string.Join("; ", broken)}");
+    }
 }
