@@ -96,6 +96,22 @@ public class MesherPhysicalRequestTests
     }
 
     [Fact]
+    public void BulletSim_can_request_a_physical_mesh_without_retaining_it()
+    {
+        var mesher = new Meshmerizer();
+        var asset = new MeshAsset(ThreeHulls);
+        var first = mesher.CreateMesh("bullet", asset.Shape(), Large, Lod, true, false, false, false);
+        var second = mesher.CreateMesh("bullet", asset.Shape(), Large, Lod, true, false, false, false);
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        Assert.NotSame(first, second);
+
+        var cached = mesher.CreateMesh("bullet", asset.Shape(), Large, Lod, true, true, false, false);
+        Assert.NotNull(cached);
+        Assert.Same(cached, mesher.CreateMesh("bullet", asset.ShapeWithoutData(), Large, Lod, true, true, false, false));
+    }
+
+    [Fact]
     public void A_non_physical_request_for_a_small_mesh_still_gets_the_box()
     {
         var mesher = new Meshmerizer();
