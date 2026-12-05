@@ -128,6 +128,50 @@ public class VehicleImpactTallyTests
         Assert.Equal(0, rig.Car.ImpactAxesTaken);
     }
 
+    // Each way the running state starts again restarts the tally and its baseline: a type change (ResetRunningState), the
+    // motors reset after a gap of over a second in the controller's stepping (ResetDynamics), the motors stopped (StopMotors)
+    // and the vehicle let go after a hold (ResumeAfterHold). In the same gap the body is turned back to -0.5 m/s by something
+    // that is not a contact and does not tell the controller (as a hold or a selection stops the body), and the script sets
+    // the motor again. Against the stale baseline of 10 m/s that reads as a hit and a bounce (the control row "none").
+    [Theory]
+    [InlineData("type")]
+    [InlineData("idle")]
+    [InlineData("stop")]
+    [InlineData("resume")]
+    [InlineData("none")]
+    public void A_restart_of_the_running_state_restarts_the_impact_tally(string how)
+    {
+        var rig = DrivenCar();
+
+        rig.Body.LinearVelocity = new Vector3(-0.5f, 0f, 0f);
+        switch (how)
+        {
+            case "type":
+                rig.Car.ProcessTypeChange(Vehicle.TYPE_CAR);
+                rig.Car.ProcessVectorVehicleParam(Vehicle.LINEAR_MOTOR_TIMESCALE, new Vector3(0.5f, 1000f, 1000f));
+                rig.Car.ProcessFloatVehicleParam(Vehicle.LINEAR_MOTOR_DECAY_TIMESCALE, 1000f);
+                break;
+            case "idle":
+                Func<DateTime> clock = rig.Car.Clock;
+                rig.Car.Clock = () => clock().AddSeconds(2);
+                rig.StepUpdate(H, 1);
+                break;
+            case "stop":
+                rig.Car.StopMotors();
+                break;
+            case "resume":
+                rig.Car.ResumeAfterHold();
+                break;
+        }
+        rig.Car.ProcessVectorVehicleParam(Vehicle.LINEAR_MOTOR_DIRECTION, new Vector3(10f, 0f, 0f));
+        Drive(rig, 45);
+
+        if (how == "none")
+            Assert.True(rig.Car.ImpactAxesTaken > 0, "without a restart the stale baseline was not read as a hit");
+        else
+            Assert.Equal(0, rig.Car.ImpactAxesTaken);
+    }
+
     // The spike cut (an upward kick over 50 m/s^2) takes off the vertical velocity and half the sideways one. A car moving
     // sideways at 1 m/s is kicked up 2 m/s in one collision step (180 m/s^2): the cut halves its sideways speed to 0.5 m/s. In
     // the next step a contact takes the sideways speed to -0.05 m/s: 0.55 m/s, less than 4 g takes in a motor step of 15 ms

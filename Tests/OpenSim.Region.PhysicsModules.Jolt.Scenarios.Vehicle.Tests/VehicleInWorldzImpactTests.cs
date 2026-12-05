@@ -150,6 +150,57 @@ public class VehicleInWorldzImpactTests
         Assert.Equal(0, r.Summary.ImpactAxes);
     }
 
+    // The car preset driven along x with its key held (motor <20,0,0>); at 4 s, moving at about 18 m/s, it is selected in the
+    // build tool for 0.5 s (held still, the controller not stepped: less than the second after which the motors reset), then
+    // let go from rest with the key still down. Nothing hit it, so no axis is taken as hit. seen[0] is the speed it was
+    // selected at, seen[1] the fastest it moved while selected.
+    private static Scenario SelectedMidDrive(float[] seen) => new()
+    {
+        Name = "iw-car-selected",
+        Description = "VEHICLE_TYPE_CAR, motor <20,0,0> held, selected at 4 s and let go at 4.5 s.",
+        DefaultDuration = _ => 6f, DefaultHold = _ => 1000f,
+        Setup = r =>
+        {
+            r.AddBoxOnGround(CarSize, 60f, 85f, Quaternion.Identity);
+            r.MakeVehicle(Vehicle.TYPE_CAR);
+            r.ApplyVehicleOverrides();
+            r.ReleaseAt = r.Hold;
+        },
+        Input = r =>
+        {
+            r.HoldMotor(new Vector3(20f, 0f, 0f));
+            if (r.Stage == 0 && r.Now >= 4.0 - 1e-9)
+            {
+                r.Stage = 1;
+                seen[0] = r.Actor.Velocity.X;
+                r.Actor.Selected = true;
+            }
+            else if (r.Stage == 1 && r.Now < 4.5 - 1e-9)
+                seen[1] = Math.Max(seen[1], r.Actor.Velocity.Length());
+            else if (r.Stage == 1)
+            {
+                r.Stage = 2;
+                r.Actor.Selected = false;
+            }
+        },
+    };
+
+    [Theory]
+    [InlineData(11.0)]
+    [InlineData(45.0)]
+    public void A_car_selected_mid_drive_and_let_go_is_not_taken_as_hit(double rate)
+    {
+        float[] seen = { float.NaN, 0f };
+        RunResult r = Harness.Harness.Run(SelectedMidDrive(seen), InWorldz(rate));
+
+        Sample last = r.Samples[^1];
+        _out.WriteLine($"selected at {rate} Hz: vx {seen[0]:0.000} when selected, fastest while selected {seen[1]:0.000}, vx {last.Velocity.X:0.000} at {last.T:0.000} s, impact axes {r.Summary.ImpactAxes}");
+        Assert.True(seen[0] > 10f, $"the car was at {seen[0]:0.000} m/s");
+        Assert.True(seen[1] < 0.01f, $"the selection did not hold the car: {seen[1]:0.000} m/s");
+        Assert.True(last.Velocity.X > 10f, $"the car did not drive on after it was let go: {last.Velocity.X:0.000} m/s");
+        Assert.Equal(0, r.Summary.ImpactAxes);
+    }
+
     // ---- crashes the head-on fix was not aimed at: measured against the crash rows' limits ----
 
     // A car with its key held (motor <20,0,0>) from rest 30 m behind what it hits: a stopped car (VEHICLE_TYPE_CAR, no
