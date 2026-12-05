@@ -97,7 +97,8 @@ public class VehicleInWorldzImpactTests
     // once: by llSetVelocity (the velocity written), or by llApplyImpulse (twice its momentum, handed to the engine for its next
     // step). The car is turned back by the host, not by a contact, so no axis is taken as hit. With the key still down the
     // motor's target puts the speed back at its next step, as Halcyon's rule does for any lower velocity.
-    private static Scenario Reversed(string how) => new()
+    // seen[0] is the velocity along x the actor holds right after the write.
+    private static Scenario Reversed(string how, float[] seen) => new()
     {
         Name = "iw-car-reversed-" + how,
         Description = "VEHICLE_TYPE_CAR, motor <20,0,0> held, reversed by the host at 4 s (" + how + ").",
@@ -120,6 +121,7 @@ public class VehicleInWorldzImpactTests
                     r.Actor.Velocity = -v;
                 else
                     r.Actor.AddForce(v * (-2f * r.Actor.Mass), false);
+                seen[0] = r.Actor.Velocity.X;
             }
         },
     };
@@ -131,15 +133,20 @@ public class VehicleInWorldzImpactTests
     [InlineData("impulse", 45.0)]
     public void A_car_the_host_reverses_is_not_taken_as_hit(string how, double rate)
     {
-        RunResult r = Harness.Harness.Run(Reversed(how), InWorldz(rate));
+        float[] seen = { float.NaN };
+        RunResult r = Harness.Harness.Run(Reversed(how, seen), InWorldz(rate));
 
         Sample before = r.Samples.Last(s => s.T <= 4.0 + 1e-9);
         Sample after = r.Samples.First(s => s.T > 4.0 + 1e-9);
-        _out.WriteLine($"{how} at {rate} Hz: vx {before.Velocity.X:0.000} at {before.T:0.000} s, {after.Velocity.X:0.000} at {after.T:0.000} s, impact axes {r.Summary.ImpactAxes}");
-        // The motor's target replaces the reversed velocity within a motor step (Halcyon's rule), so the samples need not show
-        // the reversal; that the reversal reaches the controller is shown by the same run before host writes were told apart
-        // (it counted the reversal as a hit).
+        _out.WriteLine($"{how} at {rate} Hz: vx {before.Velocity.X:0.000} at {before.T:0.000} s, {seen[0]:0.000} after the write, {after.Velocity.X:0.000} at {after.T:0.000} s, impact axes {r.Summary.ImpactAxes}");
         Assert.True(before.Velocity.X > 10f, $"the car was at {before.Velocity.X:0.000} m/s");
+        // The write landed: llSetVelocity's velocity is the actor's at once; an impulse acts in the engine's next step, and with
+        // the key still down the motor's target takes back only part of it by the next sample (the next motor step puts the
+        // reversed velocity back to the target, Halcyon's rule, so a velocity write does not show in the samples).
+        if (how == "velocity")
+            Assert.True(seen[0] < -10f, $"the velocity write did not land: {seen[0]:0.000}");
+        else
+            Assert.True(after.Velocity.X < before.Velocity.X - 4f, $"the impulse did not land: {before.Velocity.X:0.000} then {after.Velocity.X:0.000}");
         Assert.Equal(0, r.Summary.ImpactAxes);
     }
 

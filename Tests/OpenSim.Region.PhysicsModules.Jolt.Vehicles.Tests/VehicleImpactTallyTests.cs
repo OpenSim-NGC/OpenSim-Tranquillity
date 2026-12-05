@@ -69,20 +69,47 @@ public class VehicleImpactTallyTests
         Assert.True(rig.Car.ImpactAxesTaken > 0, "the reversal was not taken as an impact");
     }
 
-    // llApplyImpulse(<-20 m/s of the car's mass, 0, 0>): the host hands the engine a force for its next step, which the engine
-    // spreads over that step's collision steps. "before": the call comes between two updates; "during": it comes while the
-    // engine steps, after the first collision step, and the engine applies it in the second.
+    // llApplyImpulse(<-20 m/s of the car's mass, 0, 0>): the host hands the engine a force for its next step. The engine adds
+    // a force after the step listeners of each collision step, so the controller first sees it in the collision step after the
+    // one it acted in. "before": the call comes between two updates and the engine applies it in that update's one collision
+    // step; the controller sees it at the next update. "split": the same with two collision steps, half after each, so the
+    // second half shows at the next update. "during": the call comes while the engine steps, after the first collision step.
     [Theory]
     [InlineData("before")]
+    [InlineData("split")]
     [InlineData("during")]
     public void An_impulse_the_host_hands_the_engine_is_not_an_impact(string when)
     {
         var rig = DrivenCar();
+        // The slowest the car is right after the stand-in adds the impulse (the motor's target puts it back at its next step).
+        float lowest = float.MaxValue;
+
+        // The stand-in for the engine: it adds the velocity change and notes the slowest the car then is.
+        void Add(float dv)
+        {
+            rig.Body.LinearVelocity += new Vector3(dv, 0f, 0f);
+            lowest = Math.Min(lowest, rig.Body.LinearVelocity.X);
+        }
 
         if (when == "before")
         {
             rig.Car.NoteHostMotionWrite();
-            rig.StepUpdate(H, 2, _ => rig.Body.LinearVelocity += new Vector3(-10f, 0f, 0f));
+            rig.StepUpdate(H, 1);
+            rig.StepUpdate(H, 1, _ => Add(-20f));
+        }
+        else if (when == "split")
+        {
+            rig.Car.NoteHostMotionWrite();
+            rig.StepUpdate(H, 2, i =>
+            {
+                if (i == 1)
+                    Add(-10f);
+            });
+            rig.StepUpdate(H, 2, i =>
+            {
+                if (i == 0)
+                    Add(-10f);
+            });
         }
         else
         {
@@ -91,11 +118,11 @@ public class VehicleImpactTallyTests
                 if (i == 1)
                 {
                     rig.Car.NoteHostMotionWrite();
-                    rig.Body.LinearVelocity += new Vector3(-20f, 0f, 0f);
+                    Add(-20f);
                 }
             });
         }
-        Assert.True(rig.Body.LinearVelocity.X < 0f, $"the impulse did not reverse the car: {rig.Body.LinearVelocity.X}");
+        Assert.True(lowest < 0f, $"the impulse did not reverse the car: {lowest}");
         Drive(rig, 45);
 
         Assert.Equal(0, rig.Car.ImpactAxesTaken);
