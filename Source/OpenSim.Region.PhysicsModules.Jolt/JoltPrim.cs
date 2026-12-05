@@ -1241,6 +1241,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 if (_position == value) return;   // the drain writes _position directly; only a real move recreates
                 Vector3 was = _position;
                 _position = value;
+                _vehicle?.NoteHostMotionWrite();
                 // Moved by hand or by a script after it crossed in (llSetRegionPos in changed(), an edit): it is where it
                 // was put, and no cut or arrival correction is added to that place
                 lock (_awayLock)
@@ -1783,6 +1784,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 }
                 if (_selected) return;   // held still while selected, as ubODE's changevelocity
                 _velocity = v;
+                _vehicle?.NoteHostMotionWrite();
                 if (_body.IsValid && _isPhysical) _backend.SetBodyLinearVelocity(_body, ToS(v));
             }
         }
@@ -2385,6 +2387,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             Vector3 f = pushforce ? force * _module.PushForceScale : force / _module.LastTimeStep;
             _backend.ApplyForce(_body, ToS(f));   // wakes a sleeping body
             _pushedSinceVehicleStep = true;
+            _vehicle?.NoteHostMotionWrite();
         }
 
         // A non-push angular force is llApplyRotationalImpulse's impulse (SceneObjectGroup.ApplyAngularImpulse): it acts

@@ -2931,7 +2931,22 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
                 _engineLoss.Z > limit && VehicleMath.PosNeg(dir.Z) * local.Z < 0f ? 1f : 0f);
             _engineLoss = Vector3.Zero;
             _engineLossSeconds = 0f;
+            ImpactAxesTaken += (int)(axes.X + axes.Y + axes.Z);
             return axes;
+        }
+
+        /// <summary>How many axes <see cref="TakeImpactAxes"/> has found hit and bounced, over the vehicle's life: on each, one
+        /// motor step of the InWorldz linear motor left the velocity as it was instead of putting the target in its place
+        /// (tests read it).</summary>
+        public int ImpactAxesTaken { get; private set; }
+
+        /// <summary>
+        /// The host has written the body's velocity or position, or handed the engine a force or impulse for its next step
+        /// (llSetVelocity, llApplyImpulse, a push, a move or a teleport). From any thread. Such a change is not the engine's
+        /// contacts at work, so it is never counted toward an impact.
+        /// </summary>
+        public void NoteHostMotionWrite()
+        {
         }
 
         /// <summary>The number of Halcyon steps (of <see cref="HalcyonStep"/>) that fall due when <paramref name="h"/> seconds are

@@ -102,7 +102,7 @@ public class VehicleRestAndCrashTests
     {
         RunResult r = Run(scenario, rate, behaviour: behaviour);
         Summary m = r.Summary;
-        _out.WriteLine($"{behaviour} {scenario} {rate} Hz: penetration {m.Penetration:0.000} (limit {MaxPenetration}), leaving {m.LeavingSpeed:0.000} of arrival {m.ArrivalSpeed:0.000} (limit {m.ArrivalSpeed * (1f + LeavingMargin):0.000}), passed through {m.Tunneled}");
+        _out.WriteLine($"{behaviour} {scenario} {rate} Hz: penetration {m.Penetration:0.000} (limit {MaxPenetration}), leaving {m.LeavingSpeed:0.000} of arrival {m.ArrivalSpeed:0.000} (limit {m.ArrivalSpeed * (1f + LeavingMargin):0.000}), passed through {m.Tunneled}, impact axes {m.ImpactAxes}");
         Assert.Equal(0, m.NonFinite);
         Assert.False(double.IsNaN(m.ImpactT), $"{r.Name}: no impact");
         // Every limit is checked and every one broken is named, so a crash that both passes through and adds speed shows both.
@@ -113,6 +113,10 @@ public class VehicleRestAndCrashTests
             broken.Add($"{m.Penetration:0.000} m into what it hit");
         if (!(m.LeavingSpeed >= 0f && m.LeavingSpeed <= m.ArrivalSpeed * (1f + LeavingMargin)))
             broken.Add($"left at {m.LeavingSpeed:0.000} m/s, arrived at {m.ArrivalSpeed:0.000}");
+        // Under InWorldz the cars come out of a head-on crash within the limits because the linear motor finds them hit and
+        // bounced and leaves their speed alone (VehicleController.ImpactAxesTaken): that path ran.
+        if (behaviour == "InWorldz" && scenario == "crash-headon" && m.ImpactAxes <= 0)
+            broken.Add("the linear motor never found the cars hit and bounced (ImpactAxes 0)");
         Assert.True(broken.Count == 0, $"{r.Name}: {string.Join("; ", broken)}");
     }
 
@@ -149,13 +153,15 @@ public class VehicleRestAndCrashTests
                     Assert.False(double.IsNaN(m.ImpactT), $"{r.Name}: no impact");
                     float motor = scenario == "crash-drop" ? 0f : 20f * speed * 100f / 101f;
                     float limit = MathF.Max(m.ArrivalSpeed, motor) * (1f + LeavingMargin);
-                    _out.WriteLine($"{behaviour} {r.Name}: penetration {m.Penetration:0.000}, leaving {m.LeavingSpeed:0.000} (limit {limit:0.000}), arrival {m.ArrivalSpeed:0.000}, passed through {m.Tunneled}");
+                    _out.WriteLine($"{behaviour} {r.Name}: penetration {m.Penetration:0.000}, leaving {m.LeavingSpeed:0.000} (limit {limit:0.000}), arrival {m.ArrivalSpeed:0.000}, passed through {m.Tunneled}, impact axes {m.ImpactAxes}");
                     if (m.Tunneled != 0)
                         broken.Add($"{r.Name}: passed through the other");
                     if (!(m.Penetration <= 0.25f))
                         broken.Add($"{r.Name}: {m.Penetration:0.000} m into the other");
                     if (!(m.LeavingSpeed <= limit))
                         broken.Add($"{r.Name}: left at {m.LeavingSpeed:0.000} m/s, arrived at {m.ArrivalSpeed:0.000}");
+                    if (behaviour == "InWorldz" && scenario == "crash-headon" && m.ImpactAxes <= 0)
+                        broken.Add($"{r.Name}: the linear motor never found the cars hit and bounced (ImpactAxes 0)");
                 }
         Assert.True(broken.Count == 0, string.Join("; ", broken));
     }

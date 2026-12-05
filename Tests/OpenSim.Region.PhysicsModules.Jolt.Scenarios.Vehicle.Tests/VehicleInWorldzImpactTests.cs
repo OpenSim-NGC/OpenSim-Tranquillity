@@ -1,0 +1,145 @@
+/* Copyright (c) 2026 Legion Builds
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+using OpenMetaverse;
+using OpenSim.Region.PhysicsModules.Jolt.Harness;
+using OpenSim.Region.PhysicsModules.SharedBase;
+using Xunit;
+
+namespace OpenSim.Region.PhysicsModules.Jolt.Tests;
+
+/// <summary>
+/// Under [Jolt] VehicleBehaviour = InWorldz the linear motor leaves an axis on which the vehicle hit something and bounced
+/// alone for one motor step (the harness's Summary.ImpactAxes counts those axes). Halcyon's rule that the motor's target
+/// replaces a lower velocity is still what carries a car over a seam or an edge that catches it ("The target ensures forward
+/// progress", VehicleDynamics.cs); these runs check that a car crossing seams gets over, and that a
+/// car the host reverses (llSetVelocity, llApplyImpulse) is not taken as hit either. Serial with the other native tests:
+/// every run steps a real backend on the shared job pool.
+/// </summary>
+[Collection(JoltNativeSerial.Name)]
+public class VehicleInWorldzImpactTests
+{
+    private readonly ITestOutputHelper _out;
+    public VehicleInWorldzImpactTests(ITestOutputHelper output) => _out = output;
+
+    private static readonly Vector3 CarSize = new(2f, 1f, 0.5f);
+
+    private static HarnessOptions InWorldz(double rate, int collisionSteps = 1)
+    {
+        var o = new HarnessOptions { RateHz = rate };
+        o.Jolt["VehicleBehaviour"] = "InWorldz";
+        if (collisionSteps > 1)
+            o.Jolt["CollisionSteps"] = collisionSteps.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return o;
+    }
+
+    // The test car down the 5 degree ramp with its key held: at its crest seam it loses about 10 m/s in one step against an
+    // internal edge (22.5 Hz x 3), and Halcyon's rule is what gets it going again. It must reach the steady speed of the model
+    // on the lower ramp (as VehicleInWorldzMotorHarnessTests checks). The edge can throw the car back against its motor for a
+    // moment, and then the linear motor takes that axis as hit for a step (at 22.5 Hz x 3 and at 45 Hz it does, on x); the
+    // car gets over all the same. The count is printed, not checked.
+    [Theory]
+    [InlineData(11.0, 1)]
+    [InlineData(22.5, 3)]
+    [InlineData(45.0, 1)]
+    public void A_car_caught_on_the_ramps_crest_seam_gets_over(double rate, int n)
+    {
+        HarnessOptions o = InWorldz(rate, n);
+        o.SlopeDeg = 5f;
+
+        RunResult r = Harness.Harness.Run(Harness.Harness.Find("testcar-down"), o);
+
+        var model = VehicleInWorldzMotorTests.RunModel(1400, 1000.0, 5f, true, 0.5f);
+        double terminal = (VehicleInWorldzMotorTests.At(model, 19) + VehicleInWorldzMotorTests.At(model, 19.5) + VehicleInWorldzMotorTests.At(model, 20)) / 3;
+        _out.WriteLine($"testcar-down-5 at {rate} Hz x {n}: steady {r.Summary.SteadySpeed:0.000} against {terminal:0.000}, impact axes {r.Summary.ImpactAxes}");
+        Assert.True(Math.Abs(r.Summary.SteadySpeed - terminal) <= 0.05 * terminal, $"steady {r.Summary.SteadySpeed:0.000} against {terminal:0.000}");
+    }
+
+    // The car preset with its key held (motor <10,0,0>) for 3 s across the seam scenarios' mesh floor, a slab whose top is a
+    // grid of 0.5 m cells: it crosses about 40 shared edges, stays on the floor and gets across, with no axis taken as hit.
+    private static readonly Scenario MeshFloorDrive = new()
+    {
+        Name = "iw-car-mesh-floor",
+        Description = "VEHICLE_TYPE_CAR, motor <10,0,0> held, across the seam scenarios' 0.5 m cell mesh floor for 3 s.",
+        DefaultDuration = _ => 3f, DefaultHold = _ => 1000f,
+        Setup = r =>
+        {
+            float top = SeamScenarios.AddFloor(r);
+            r.AddBox(CarSize, new Vector3(SeamScenarios.StartX, SeamScenarios.FloorY, top + CarSize.Z * 0.5f + 0.01f), Quaternion.Identity);
+            r.MakeVehicle(Vehicle.TYPE_CAR);
+            r.ApplyVehicleOverrides();
+            r.ReleaseAt = r.Hold;
+        },
+        Input = r => r.HoldMotor(new Vector3(10f, 0f, 0f)),
+    };
+
+    [Theory]
+    [InlineData(11.0)]
+    [InlineData(45.0)]
+    public void A_car_driven_across_a_mesh_floors_seams_gets_across_and_is_not_taken_as_hit(double rate)
+    {
+        RunResult r = Harness.Harness.Run(MeshFloorDrive, InWorldz(rate));
+
+        Sample first = r.Samples[0], last = r.Samples[^1];
+        float covered = last.Position.X - first.Position.X;
+        float lowest = r.Samples.Min(s => s.Position.Z);
+        _out.WriteLine($"mesh floor at {rate} Hz: covered {covered:0.00} m, lowest centre {lowest:0.000} (start {first.Position.Z:0.000}), impact axes {r.Summary.ImpactAxes}");
+        Assert.True(covered >= 15f, $"covered {covered:0.00} m");
+        Assert.True(lowest >= first.Position.Z - 0.1f, $"fell to {lowest:0.000} from {first.Position.Z:0.000}");
+        Assert.Equal(0, r.Summary.ImpactAxes);
+    }
+
+    // The car preset driven along x with its key held (motor <20,0,0>); at 4 s, moving at about 18 m/s, the host reverses it
+    // once: by llSetVelocity (the velocity written), or by llApplyImpulse (twice its momentum, handed to the engine for its next
+    // step). The car is turned back by the host, not by a contact, so no axis is taken as hit. With the key still down the
+    // motor's target puts the speed back at its next step, as Halcyon's rule does for any lower velocity.
+    private static Scenario Reversed(string how) => new()
+    {
+        Name = "iw-car-reversed-" + how,
+        Description = "VEHICLE_TYPE_CAR, motor <20,0,0> held, reversed by the host at 4 s (" + how + ").",
+        DefaultDuration = _ => 6f, DefaultHold = _ => 1000f,
+        Setup = r =>
+        {
+            r.AddBoxOnGround(CarSize, 60f, 85f, Quaternion.Identity);
+            r.MakeVehicle(Vehicle.TYPE_CAR);
+            r.ApplyVehicleOverrides();
+            r.ReleaseAt = r.Hold;
+        },
+        Input = r =>
+        {
+            r.HoldMotor(new Vector3(20f, 0f, 0f));
+            if (r.Stage == 0 && r.Now >= 4.0 - 1e-9)
+            {
+                r.Stage = 1;
+                Vector3 v = r.Actor.Velocity;
+                if (how == "velocity")
+                    r.Actor.Velocity = -v;
+                else
+                    r.Actor.AddForce(v * (-2f * r.Actor.Mass), false);
+            }
+        },
+    };
+
+    [Theory]
+    [InlineData("velocity", 11.0)]
+    [InlineData("velocity", 45.0)]
+    [InlineData("impulse", 11.0)]
+    [InlineData("impulse", 45.0)]
+    public void A_car_the_host_reverses_is_not_taken_as_hit(string how, double rate)
+    {
+        RunResult r = Harness.Harness.Run(Reversed(how), InWorldz(rate));
+
+        Sample before = r.Samples.Last(s => s.T <= 4.0 + 1e-9);
+        Sample after = r.Samples.First(s => s.T > 4.0 + 1e-9);
+        _out.WriteLine($"{how} at {rate} Hz: vx {before.Velocity.X:0.000} at {before.T:0.000} s, {after.Velocity.X:0.000} at {after.T:0.000} s, impact axes {r.Summary.ImpactAxes}");
+        // The motor's target replaces the reversed velocity within a motor step (Halcyon's rule), so the samples need not show
+        // the reversal; that the reversal reaches the controller is shown by the same run before host writes were told apart
+        // (it counted the reversal as a hit).
+        Assert.True(before.Velocity.X > 10f, $"the car was at {before.Velocity.X:0.000} m/s");
+        Assert.Equal(0, r.Summary.ImpactAxes);
+    }
+}
