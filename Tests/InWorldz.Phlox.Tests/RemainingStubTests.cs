@@ -502,6 +502,161 @@ public class RemainingStubTests
         Assert.True(after <= 1, $"the touch() repeat came back after the start: {after} touch() in 2 s");
     }
 
+    private const string TouchNoDelay = @"default {
+        state_entry() { llSay(0, ""armed""); }
+        touch_start(integer n) { llSay(0, ""S""); }
+        touch(integer n) { llSay(0, ""T""); }
+        touch_end(integer n) { llSay(0, ""E""); }
+    }";
+
+    /// <summary>The touch events said so far, and the check that none is a touch() after the last touch_end.</summary>
+    private void AssertNoTouchAfterTouchEnd(SchedulerHarness h)
+    {
+        var seq = h.Said.Where(s => s is "S" or "T" or "E").ToList();
+        string line = string.Join(" ", seq);
+        _out.WriteLine(line);
+        int s = seq.IndexOf("S"), e = seq.LastIndexOf("E");
+        Assert.True(s >= 0 && e > s, "touch_start must run, then touch_end: " + line);
+        Assert.True(seq.LastIndexOf("T") < e, "no touch() may follow touch_end: " + line);
+    }
+
+    /// <summary>
+    /// The touch() repeat (https://wiki.secondlife.com/wiki/Touch) ends with touch_end. Each pass of the scheduler wakes
+    /// the sleeping scripts before it takes the events posted since the last pass, so a repeat that falls due in the pass
+    /// that takes the touch_end is posted while the touch is still on, and arrives behind the touch_end. It must not run.
+    /// </summary>
+    [Fact]
+    public void ATouchRepeatDueInThePassThatTakesTheTouchEndDoesNotRunAfterIt()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = h.RezScript(TouchNoDelay);
+        Assert.True(h.PumpUntil(() => h.Said.Contains("armed")), "the script never armed");
+        h.PostTouch(item);
+        Settle(h);
+        Assert.Contains("S", h.Said);
+        Assert.DoesNotContain("T", h.Said);             // the clock is still, so the repeat is not due yet
+
+        clock.Advance(100);                             // the repeat falls due...
+        h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.TOUCH_END);   // ...in the pass that takes this
+        Settle(h);
+        for (int ms = 0; ms < 2000; ms += 10) { clock.Advance(10); Settle(h); }
+
+        AssertNoTouchAfterTouchEnd(h);
+    }
+
+    /// <summary>
+    /// A grab update the region sends after the touch_end (the viewer's last ObjectGrabUpdate can arrive after its
+    /// ObjectDeGrab) belongs to the touch that has ended: it is not a touch() of its own.
+    /// </summary>
+    [Fact]
+    public void AGrabUpdateThatArrivesAfterTheTouchEndIsNotATouchOfItsOwn()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = h.RezScript(TouchNoDelay);
+        Assert.True(h.PumpUntil(() => h.Said.Contains("armed")), "the script never armed");
+        h.PostTouch(item);
+        Settle(h);
+        Assert.Contains("S", h.Said);
+
+        h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.TOUCH_END);
+        h.PostGrabUpdate(item);
+        Settle(h);
+        for (int ms = 0; ms < 2000; ms += 10) { clock.Advance(10); Settle(h); }
+
+        AssertNoTouchAfterTouchEnd(h);
+    }
+
+    /// <summary>
+    /// A touch() that arrived while the touch was on keeps its place in the queue: with llMinEventDelay holding every
+    /// event, the touch_start, a repeat and the touch_end run in that order, the touch() before the touch_end.
+    /// </summary>
+    [Fact]
+    public void ATouchQueuedBeforeItsTouchEndStillRunsBeforeIt()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = RezzedWithAFloorRunning(h, clock, TouchSequence);
+
+        clock.Advance(10);
+        h.PostTouch(item);                              // held by the floor on_rez started; the touch is on
+        Settle(h);
+        clock.Advance(100);                             // the repeat falls due and is held behind the touch_start
+        Settle(h);
+        h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.TOUCH_END);
+        Settle(h);
+        Assert.DoesNotContain("S", h.Said);
+
+        for (int ms = 0; ms < 5000; ms += 10) { clock.Advance(10); Settle(h); }
+
+        var seq = h.Said.Where(s => s is "S" or "T" or "E").ToList();
+        string line = string.Join(" ", seq);
+        _out.WriteLine(line);
+        Assert.Equal("S T E", line);
+    }
+
+    /// <summary>
+    /// Events that arrive while a script is held for a crossing are queued without the touch check, and are checked when
+    /// they are taken. A grab update queued after the touch_end is then taken after the touch has ended and must not run;
+    /// one queued between the touch_start and the touch_end still does.
+    /// </summary>
+    [Fact]
+    public void AGrabUpdateQueuedDuringACrossingAfterItsTouchEndDoesNotRun()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = h.RezScript(TouchNoDelay);
+        Assert.True(h.PumpUntil(() => h.Said.Contains("armed")), "the script never armed");
+        Settle(h);
+
+        h.RequestCrossingHold(true);
+        Settle(h);
+        h.PostTouch(item);
+        h.PostGrabUpdate(item);
+        h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.TOUCH_END);
+        h.PostGrabUpdate(item);
+        Settle(h);
+        Assert.DoesNotContain("S", h.Said);             // all four wait in the script's queue
+        h.RequestCrossingHold(false);                   // the crossing failed: the script takes them here
+        Settle(h);
+        for (int ms = 0; ms < 2000; ms += 10) { clock.Advance(10); Settle(h); }
+
+        var seq = h.Said.Where(s => s is "S" or "T" or "E").ToList();
+        string line = string.Join(" ", seq);
+        _out.WriteLine(line);
+        Assert.Equal("S T E", line);
+    }
+
+    /// <summary>
+    /// A script whose touch was never started, because the state that took the touch_start had no touch() handler, still
+    /// gets the region's grab updates as touch() events once it is in a state that has one (PhloxEngine.OnObjectGrabbing).
+    /// </summary>
+    [Fact]
+    public void AScriptThatEntersAStateWithTouchWhileHeldGetsTheGrabUpdates()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = h.RezScript(@"default {
+            state_entry() { llSay(0, ""armed""); }
+            touch_start(integer n) { llSay(0, ""S""); state held; }
+        }
+        state held {
+            state_entry() { llSay(0, ""H""); }
+            touch(integer n) { llSay(0, ""T""); }
+        }");
+        Assert.True(h.PumpUntil(() => h.Said.Contains("armed")), "the script never armed");
+        h.PostTouch(item);
+        Settle(h);
+        Assert.Contains("H", h.Said);
+
+        h.PostGrabUpdate(item);
+        Settle(h);
+
+        _out.WriteLine(string.Join(" ", h.Said));
+        Assert.Contains("T", h.Said);
+    }
+
     // ------------------------------------------------------------------ profiler
 
     /// <summary>
