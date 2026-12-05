@@ -206,6 +206,8 @@ public class VehicleInWorldzImpactTests
     // A car with its key held (motor <20,0,0>) from rest 30 m behind what it hits: a stopped car (VEHICLE_TYPE_CAR, no
     // motor) facing the same way, or a fixed wall (1 m thick, 20 m long, 3 m high) turned so its face meets the car's path at
     // 30 degrees.
+    private const float CrashMotor = 20f;
+
     private static Scenario Crash(string what) => new()
     {
         Name = "iw-crash-" + what,
@@ -229,13 +231,17 @@ public class VehicleInWorldzImpactTests
                     Quaternion.CreateFromEulers(0f, 0f, 60f * MathF.PI / 180f), false);
             }
         },
-        Input = r => r.HoldMotor(new Vector3(20f, 0f, 0f)),
+        Input = r => r.HoldMotor(new Vector3(CrashMotor, 0f, 0f)),
         Gap = Harness.Harness.GapToOther,
         PassedThrough = (r, s) => s.Position.X >= s.Other.X && Harness.Harness.GapToOther(r, s) < -0.1f,
     };
 
-    // The limits of VehicleRestAndCrashTests.A_crash_stays_finite_and_adds_no_speed: finite, an impact, nothing passes
-    // through, no more than 0.5 m into what it hit, and nothing leaves faster than it arrived by more than 5 %.
+    // The limits of VehicleRestAndCrashTests.A_crash_stays_finite_and_adds_no_speed (finite, an impact, nothing passes
+    // through, no more than 0.5 m into what it hit), but the speed out is judged against the motor's target speed, 5 % over
+    // it, not against the arrival speed. The key stays down: after a rear-end, or along the wall it glanced off, the motor
+    // takes the car back to the speed it holds, which is close to the arrival speed, so an arrival limit would turn on
+    // hundredths of a m/s. What is checked is that the crash adds no speed of its own above what the motor holds (the
+    // head-on crashes under Halcyon's replace rule left at up to 1.9 times it).
     [Theory]
     [InlineData("rear", 11.0)]
     [InlineData("rear", 45.0)]
@@ -245,7 +251,8 @@ public class VehicleInWorldzImpactTests
     {
         RunResult r = Harness.Harness.Run(Crash(what), InWorldz(rate));
         Summary m = r.Summary;
-        _out.WriteLine($"InWorldz {what} {rate} Hz: impact at {m.ImpactT:0.000} s, penetration {m.Penetration:0.000}, leaving {m.LeavingSpeed:0.000} of arrival {m.ArrivalSpeed:0.000} (limit {m.ArrivalSpeed * 1.05f:0.000}), passed through {m.Tunneled}, impact axes {m.ImpactAxes}");
+        float limit = CrashMotor * 1.05f;
+        _out.WriteLine($"InWorldz {what} {rate} Hz: impact at {m.ImpactT:0.000} s, penetration {m.Penetration:0.000}, leaving {m.LeavingSpeed:0.000} (arrival {m.ArrivalSpeed:0.000}, motor target {CrashMotor:0.000}, limit {limit:0.000}, margin {limit - m.LeavingSpeed:0.000}), passed through {m.Tunneled}, impact axes {m.ImpactAxes}");
 
         Assert.Equal(0, m.NonFinite);
         Assert.False(double.IsNaN(m.ImpactT), $"{r.Name}: no impact");
@@ -254,8 +261,8 @@ public class VehicleInWorldzImpactTests
             broken.Add("passed through what it hit");
         if (!(m.Penetration >= 0f && m.Penetration <= 0.5f))
             broken.Add($"{m.Penetration:0.000} m into what it hit");
-        if (!(m.LeavingSpeed >= 0f && m.LeavingSpeed <= m.ArrivalSpeed * 1.05f))
-            broken.Add($"left at {m.LeavingSpeed:0.000} m/s, arrived at {m.ArrivalSpeed:0.000}");
+        if (!(m.LeavingSpeed >= 0f && m.LeavingSpeed <= limit))
+            broken.Add($"left at {m.LeavingSpeed:0.000} m/s, over {limit:0.000} (the motor's target {CrashMotor:0.000} and 5 %)");
         Assert.True(broken.Count == 0, $"{r.Name}: {string.Join("; ", broken)}");
     }
 }
