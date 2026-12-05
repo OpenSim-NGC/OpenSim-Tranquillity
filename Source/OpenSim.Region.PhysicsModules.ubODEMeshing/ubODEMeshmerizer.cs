@@ -713,7 +713,7 @@ public class ubODEMeshmerizer : IMesher, INonSharedRegionModule
         try
         {               
             var j2k = J2kImage.FromBytes(primShape.SculptData, decoderConfig);
-            idata = j2k?.As<SKBitmap>();
+            idata = OpenSim.Framework.SculptMapPixels.MakeOpaque(j2k?.As<SKBitmap>());
 
             if (idata == null)
             {

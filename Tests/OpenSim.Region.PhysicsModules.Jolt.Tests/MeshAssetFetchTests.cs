@@ -604,6 +604,33 @@ public class MeshAssetFetchTests
     }
 
     [Fact]
+    public void A_transparent_sculpt_keeps_its_coordinates_in_the_decoded_cache()
+    {
+        // Lossless four-component J2K, 64 x 64. Pixel (x,y) holds (4x, 4y, 2(x+y), 0).
+        byte[] map = Convert.FromBase64String(
+            "/0//UQAyAAAAAABAAAAAQAAAAAAAAAAAAAAAQAAAAEAAAAAAAAAAAAAEBwEBBwEBBwEBBwEB/1IADAAAAAEABQQEAAH/XAATQEBI" +
+            "SFBISFBISFBISFBISFD/ZAAlAAFDcmVhdGVkIGJ5IE9wZW5KUEVHIHZlcnNpb24gMi41LjP/kAAKAAAAAADeAAH/k9+AIAlW77vf" +
+            "gCAGpvxx34AoB8/3XvnfgBAIkMfaBgANAgWj7QMACz2Ew+oDh9QGDQIRCz2KgMPqBQAiGghdj6H1AoADf91Rn8HzhYPnCCIaCF1/" +
+            "A3/dUYDB84cANqGZrmOjX6D5w4A9pjRbENxXwPkDQPkDADahma5jnz2mNFsQ24DA+QQAX6fHiKANsH+gfIJAnawpQQDDGAYPwHwi" +
+            "QHwigF+nx4mdrClAP4DAfCKAi2IBq6igPhGA4Y1ip3/XwDosA6KAi2IBq5/hjWKnfoD/2Q==");
+        string scratch = Scratch();
+        var assets = new FakeAssets();
+        JoltScene scene = SceneWith(assets, scratch);
+        try
+        {
+            UUID id = UUID.Random();
+            var prim = AddSculpt(scene, UnloadedSculpt(id), false);
+            assets.Answer(id, map);
+            Assert.Equal("mesh(mesher)", KindOf(prim));
+            string file = Assert.Single(Directory.GetFiles(scratch, "smap*_" + id));
+            using var cached = SkiaSharp.SKBitmap.Decode(file);
+            Assert.NotNull(cached);
+            Assert.Equal(new SkiaSharp.SKColor(28, 40, 34, 255), cached.GetPixel(7, 10));
+        }
+        finally { scene.Dispose(); }
+    }
+
+    [Fact]
     public void A_physical_sculpted_prim_is_cooked_as_a_hull_when_its_map_arrives()
     {
         var assets = new FakeAssets();
@@ -632,7 +659,7 @@ public class MeshAssetFetchTests
             using (var bmp = SculptMap())
             using (var image = SkiaSharp.SKImage.FromBitmap(bmp))
             using (var png = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100))
-            using (var fs = File.OpenWrite(Path.Combine(scratch, "smap_" + id)))
+            using (var fs = File.OpenWrite(Path.Combine(scratch, "smap2_" + id)))
                 png.SaveTo(fs);
             PhysicsActor a = AddSculpt(scene, UnloadedSculpt(id), false);
             Assert.Equal("mesh(mesher)", KindOf(a));
