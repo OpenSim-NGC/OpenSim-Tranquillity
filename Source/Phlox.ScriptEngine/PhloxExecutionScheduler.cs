@@ -1528,6 +1528,7 @@ namespace Phlox.ScriptEngine
                 }
                 PhloxEventInfo info = FindEventHandler(nextEvt, script);
                 CheckAndResetTouchWait(script, nextEvt);
+                if (IsTouchAfterItsEnd(script, nextEvt)) continue;
                 if (info != null)
                 {
                     // The floor applies to a queued start as much as a fresh one. Put
@@ -1669,12 +1670,14 @@ namespace Phlox.ScriptEngine
             switch (evt.EventType)
             {
                 case SupportedEventList.Events.TOUCH_START:
+                    st.TouchEnded = false;
                     if (!HandlesTouch(script)) return;
                     st.TouchActive = true;
                     st.CurrentTouchDetectVars = evt.DetectVars;
                     ResetTouchInterval(script);
                     break;
                 case SupportedEventList.Events.TOUCH_END:
+                    st.TouchEnded = true;
                     if (!st.TouchActive) return;
                     st.TouchActive = false;
                     st.CurrentTouchDetectVars = null;
@@ -1694,6 +1697,18 @@ namespace Phlox.ScriptEngine
                     break;
             }
         }
+
+        /// <summary>
+        /// A touch() that comes after its touch has ended (https://wiki.secondlife.com/wiki/Touch: touch() is raised while
+        /// the touch lasts). Two reach the script that way: a repeat that falls due in the scheduler pass that takes the
+        /// touch_end (the sleeping scripts are woken before the pass takes the events posted since the last one, so the
+        /// repeat is posted behind the touch_end), and a grab update the region sends after the touch_end. Either is
+        /// dropped: when it arrives, or, for one queued without that check (a script held for a crossing), when it is
+        /// taken from the queue. A touch() that arrived while the touch was on is not: it came before the touch_end.
+        /// </summary>
+        private static bool IsTouchAfterItsEnd(Interpreter script, PostedEvent evt)
+            => evt.EventType == SupportedEventList.Events.TOUCH && !evt.TouchCheckedOnArrival
+               && !script.ScriptState.TouchActive && script.ScriptState.TouchEnded;
 
         /// <summary>
         /// The next repeat, 100 ms on. One wake per script, and none while a touch() already waits in the script's queue:
@@ -1842,6 +1857,11 @@ namespace Phlox.ScriptEngine
                 }
 
                 if (pe.GrabUpdate && FoldGrabUpdate(script, pe.Evt)) { pe.Evt.SignalCompleted(); continue; }
+                if (pe.Evt.EventType == SupportedEventList.Events.TOUCH)
+                {
+                    if (IsTouchAfterItsEnd(script, pe.Evt)) { pe.Evt.SignalCompleted(); continue; }
+                    pe.Evt.TouchCheckedOnArrival = true;
+                }
 
                 PhloxEventInfo info = FindEventHandler(pe.Evt, script);
                 ApplyTouchStateOnArrival(script, pe.Evt);
@@ -2240,7 +2260,7 @@ namespace Phlox.ScriptEngine
                 }
                 PhloxEventInfo info = FindEventHandler(nextEvt, script);
                 CheckAndResetTouchWait(script, nextEvt);
-                if (info == null) continue;
+                if (info == null || IsTouchAfterItsEnd(script, nextEvt)) continue;
                 // llMinEventDelay (https://wiki.secondlife.com/wiki/LlMinEventDelay) is a floor between handler starts,
                 // so it holds here too, and a start made here arms it for the next one.
                 if (MinDelayHolds(script))

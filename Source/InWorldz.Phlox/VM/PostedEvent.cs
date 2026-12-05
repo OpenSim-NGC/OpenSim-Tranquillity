@@ -44,6 +44,14 @@ namespace InWorldz.Phlox.VM
         /// </summary>
         public bool TouchStateApplied;
 
+        /// <summary>
+        /// A touch() that was checked against the script's touch state when it arrived and was kept: it came before any
+        /// touch_end that arrives after it, so it keeps its place in the script's queue and runs when taken. A touch()
+        /// queued without that check (a script held for a crossing, a restored queue) is checked when it is taken.
+        /// Never serialized.
+        /// </summary>
+        public bool TouchCheckedOnArrival;
+
         public void SignalCompleted()
         {
             Action c = Completed;
