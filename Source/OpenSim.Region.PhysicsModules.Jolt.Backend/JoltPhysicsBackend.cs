@@ -5,6 +5,27 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+/* TurnUnderPerPointFriction and PerPointAxis below are adapted from Jolt Physics,
+ * Jolt/Physics/Collision/EstimateCollisionResponse.cpp v5.5.0, whose notice reads:
+ *
+ * Jolt Physics Library (https://github.com/jrouwe/JoltPhysics)
+ * SPDX-FileCopyrightText: 2021 Jorrit Rouwe
+ * SPDX-License-Identifier: MIT
+ *
+ * Jolt Physics's licence:
+ *
+ * Copyright 2021 Jorrit Rouwe
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ *
+ * Adapted 2026 by Legion Builds: only the per-point solve is kept, it also takes the body's other contact points, each
+ * with its own normal, and it returns only the turn about the manifold's normal.
+ */
+
 // Jolt implementation of IPhysicsBackend.
 //
 // ============================ READ THIS FIRST ============================
@@ -1383,6 +1404,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         {
             CombineMaterials(in body1, in body2, in manifold, ref settings);
             PushContact(in body1, in body2, in manifold, in settings, ContactPhase.Begin);
+            ManifoldSeenForTests?.Invoke(new ManifoldSeen(Volatile.Read(ref _contactStep), body1.ID.ID, body1.IsDynamic,
+                                                          body2.ID.ID, body2.IsDynamic, manifold.PointCount));
         }
 
         private void HandleContactPersisted(
@@ -1391,7 +1414,17 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         {
             CombineMaterials(in body1, in body2, in manifold, ref settings);
             PushContact(in body1, in body2, in manifold, in settings, ContactPhase.Persist);
+            ManifoldSeenForTests?.Invoke(new ManifoldSeen(Volatile.Read(ref _contactStep), body1.ID.ID, body1.IsDynamic,
+                                                          body2.ID.ID, body2.IsDynamic, manifold.PointCount));
         }
+
+        /// <summary>One contact manifold as the engine reported it in a step: the step's number, both bodies' engine ids
+        /// and whether each is dynamic, and how many points it has.</summary>
+        internal readonly record struct ManifoldSeen(long Step, uint Body1, bool Dynamic1, uint Body2, bool Dynamic2, uint Points);
+
+        /// <summary>Tests only (null otherwise): called on the engine's worker threads for every contact manifold added or
+        /// persisted, so a test can see what a body touches, step by step. Process-wide.</summary>
+        internal static Action<ManifoldSeen>? ManifoldSeenForTests;
 
         // WORKER-THREAD context, inside the step (which holds _simLock, so no setter changes a record meanwhile). The
         // friction and restitution of the two touching parts, each a linkset child's own where the body is a compound,
@@ -1410,7 +1443,267 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             settings.CombinedFriction = Combine(ra.FrictionMin || rb.FrictionMin ? MaterialCombine.Min : _settings.FrictionCombine, f1, f2);
             settings.CombinedRestitution = BounceFromTheSurface(in body1, in body2, ra, rb, in manifold,
                                                                 Combine(_settings.RestitutionCombine, r1, r2));
+            if (ra.SharedTurnFriction || rb.SharedTurnFriction)
+                ShareTurnFriction(in body1, in body2, ra, rb, in manifold, ref settings);
         }
+
+        // WORKER-THREAD context, as CombineMaterials. A vehicle's turn under the friction rule Jolt used up to 5.5.
+        //
+        // Up to Jolt 5.5 each contact point had one friction budget (friction x its normal impulse) for any way the point
+        // slid, so a body that slid and turned at once spent most of it on the slide and was braked little in its turn.
+        // Jolt 5.6 (Docs/APIChanges.md, 20260531; ContactConstraintManager.cpp, SolveVelocityConstraint) gives a manifold
+        // one linear budget at the contacts' centre and a separate, whole twist budget. A vehicle steered while it drives
+        // is then braked in its turn as if it stood still. Vehicle scripts were tuned against the old rule.
+        //
+        // Jolt 5.6 has no setting for the old rule. A contact callback can set the twist friction's target, the relative
+        // angular surface velocity: the twist constraint holds (w1 - w2) . n at that velocity . n, within its budget
+        // (AngularFrictionConstraintPart). So the turn the old rule leaves at the end of the step is worked out here, by the
+        // per-point solve of Jolt 5.5's EstimateCollisionResponse (TurnUnderPerPointFriction), and given as the target. The
+        // linear surface velocity cancels the target's motion at the friction centre (ContactConstraintManager.cpp adds the
+        // two at that point), so the linear friction is Jolt's.
+        //
+        // The solve takes all of the vehicle's ground contacts, not this manifold's alone. A car on terrain touches
+        // several triangles at once, and 5.5 solved all those points together. A version that worked each manifold out
+        // alone, with nothing held between steps, was measured against this one: the car's heading 1 s and 2 s into a
+        // turn and its MOUSELOOK_STEER rest (the cases of VehicleTurnFrictionTests) on Windows, Linux AMD and Linux
+        // Intel, from one start and as the median of 32 starts, the headings within 1.5 degrees of Jolt 5.5 on the same
+        // platform and starts and the rest within 2 degrees of the camera. Of 72 checks it failed 10, among them
+        // InWorldz mouselook medians more than 2 degrees from the camera on Linux; on Windows it also failed
+        // VehicleRestAndCrashTests' comparison of 11 and 45 Hz for crash-wall and crash-box. This one failed none of
+        // those. So each manifold is recorded as it is reported (VehicleContactSet), and the solve adds the points of
+        // the vehicle's other manifolds. The result must not depend on the order in which they arrive, or two runs from
+        // the same start part. Jolt finds the contacts of one pair of bodies in one job, in a fixed order, but runs the
+        // pairs on its worker threads in no fixed order. So the manifolds with the same other body (one terrain, one
+        // prim) are this collision step's where that job reported them already, else the step before's; those with any
+        // other body are the step before's only, where the set is complete, taken sorted by a key of the touching
+        // parts. The step before's points go into the solve first and this step's last, as the iterative solve gives
+        // the last points the most say.
+        //
+        // Only the vehicle's ground contacts take part: a contact with a static body (terrain, a prim that is not physical)
+        // whose normal pushing the vehicle out is within 60 degrees of straight up (GroundMinUp). The turn being braked
+        // is the vehicle's turn on the ground, about the ground's normal. Against a wall the twist axis is horizontal, so
+        // the twist friction there acts on the vehicle's roll or pitch, not its turn; and a physical body it strikes is
+        // free to move itself. Those contacts, and every other body's, keep Jolt's rule. A single-point contact has no
+        // twist friction in 5.6, so it only adds its point to the others' solve; a body that is not turning is left to
+        // Jolt.
+        private void ShareTurnFriction(in Body body1, in Body body2, JoltBodyRecord ra, JoltBodyRecord rb, in ContactManifold manifold, ref ContactSettings settings)
+        {
+            uint count = manifold.PointCount;
+            float mu = settings.CombinedFriction;
+            if (mu <= 0f || settings.IsSensor)
+                return;
+            bool vehicleIs2 = rb.SharedTurnFriction;
+            JoltBodyRecord vehicle = vehicleIs2 ? rb : ra;
+            bool otherStatic = vehicleIs2 ? body1.IsStatic : body2.IsStatic;
+            Vector3 n = manifold.WorldSpaceNormal;            // Jolt's: it pushes body2 out of body1
+            Vector3 outward = vehicleIs2 ? n : -n;
+            if (!otherStatic || outward.Z < GroundMinUp || count > MaxSharedTurnPoints)
+                return;
+            long step = Volatile.Read(ref _collisionStep);
+            Quaternion vehicleRot = vehicleIs2 ? body2.Rotation : body1.Rotation;
+            if (FromTheCast(vehicleIs2 ? body2 : body1, vehicle, step, vehicleRot))
+                return;
+            uint other = vehicleIs2 ? body1.ID.ID : body2.ID.ID;
+            ulong key = ContactKey(manifold.SubShapeID1.Value, manifold.SubShapeID2.Value, other);
+            // The vehicle's ground contacts travel with it, so they are held in its own frame (VehicleContactSet).
+            Vector3 vehicleCom = vehicleIs2 ? body2.CenterOfMassPosition : body1.CenterOfMassPosition;
+            vehicle.Contacts.Add(step, key, other, in manifold, outward, vehicleCom, vehicleRot);
+            if (count < 2)
+                return;
+            float spin = Vector3.Dot(body2.GetAngularVelocity() - body1.GetAngularVelocity(), n);
+            if (MathF.Abs(spin) < SharedTurnMinSpin)
+                return;
+
+            Span<Vector3> otherP = stackalloc Vector3[VehicleContactSet.MaxPoints];
+            Span<Vector3> otherN = stackalloc Vector3[VehicleContactSet.MaxPoints];
+            int others = vehicle.Contacts.ReadOthers(step, key, other, vehicleCom, vehicleRot, otherP, otherN);
+            for (int most = Volatile.Read(ref _mostSharedTurnOthers); others > most; most = Volatile.Read(ref _mostSharedTurnOthers))
+                Interlocked.CompareExchange(ref _mostSharedTurnOthers, others, most);
+            if (!vehicleIs2)
+                for (int i = 0; i < others; i++)
+                    otherN[i] = -otherN[i];
+            float turn = TurnUnderPerPointFriction(in body1, in body2, in manifold, otherP[..others], otherN[..others], mu,
+                                                   settings.CombinedRestitution, Math.Max(1, _settings.VelocityIterations));
+            if (MathF.Abs(spin) < SharedTurnBrakeOnlyBelow)
+                turn = spin > 0f ? Math.Clamp(turn, 0f, spin) : Math.Clamp(turn, spin, 0f);
+            Vector3 centre = Vector3.Zero;
+            for (uint i = 0; i < count; i++)
+                centre += 0.5f * (manifold.GetWorldSpaceContactPointOn1(i) + manifold.GetWorldSpaceContactPointOn2(i));
+            centre /= count;
+
+            Vector3 surfaceSpin = -turn * n;               // the constraint holds (w1 - w2) . n at this
+            settings.RelativeAngularSurfaceVelocity = surfaceSpin;
+            settings.RelativeLinearSurfaceVelocity = -Vector3.Cross(surfaceSpin, centre - body1.CenterOfMassPosition);
+        }
+
+        // Whether a vehicle's manifold may come from Jolt's cast of the vehicle (continuous collision) rather than its
+        // narrow phase. A cast's hit is reported with the body where the cast started and its points where it hit, and the
+        // callback is not given how far along the step that was (PhysicsSystem.cpp, JobFindCCDContacts: the manifold's
+        // base offset is the cast's start), so its points cannot be placed on the vehicle. Such a manifold is not held and
+        // keeps Jolt's rule. Jolt casts a body only after it has solved the step and turned the body by its angular
+        // velocity (JobIntegrateVelocity, Body::AddRotationStep), and only a LinearCast body whose travel in the step is
+        // over mLinearCastThreshold x its shape's inner radius; the narrow phase sees the rotation the body had at the
+        // start of the collision step, which the step listener records. So a manifold seen with another rotation is the
+        // cast's. AddRotationStep leaves a rotation of 1e-6 rad or less undone: a vehicle fast enough to be cast and turning
+        // that little is taken as cast either way, and its manifolds in that step are not held.
+        private bool FromTheCast(in Body body, JoltBodyRecord vehicle, long step, Quaternion rotation)
+        {
+            if (vehicle.Ccd != ContinuousCollision.On && !vehicle.CastingBySpeed)
+                return false;
+            if (vehicle.StepRotationStep != step || rotation != vehicle.StepRotation)
+                return true;
+            float dt = _collisionStepSeconds, threshold = _linearCastThreshold * vehicle.InnerRadius;
+            return (body.GetLinearVelocity() * dt).LengthSquared() > threshold * threshold
+                && (body.GetAngularVelocity() * dt).Length() <= 1e-6f;
+        }
+
+        // Adapted from Jolt Physics, Jolt/Physics/Collision/EstimateCollisionResponse.cpp v5.5.0 (MIT; its notice and
+        // licence are at the top of this file). The extra points are the body's other ground contacts (ShareTurnFriction),
+        // each with its own normal. The per-point solve runs on the two bodies' velocities as the callback sees them: each point's normal impulse and
+        // its friction, clamped to a circle of friction x that point's normal impulse, solved together for the given
+        // iterations. Returns the relative turn about the normal it leaves, (w2 - w1) . n.
+        private float TurnUnderPerPointFriction(in Body body1, in Body body2, in ContactManifold manifold,
+                                                ReadOnlySpan<Vector3> extraPoints, ReadOnlySpan<Vector3> extraNormals,
+                                                float friction, float restitution, int iterations)
+        {
+            int own = (int)manifold.PointCount, count = own + extraPoints.Length;
+            Vector3 n = manifold.WorldSpaceNormal;
+            Vector3 v1 = body1.IsStatic ? Vector3.Zero : body1.GetLinearVelocity(), w1 = body1.IsStatic ? Vector3.Zero : body1.GetAngularVelocity();
+            Vector3 v2 = body2.IsStatic ? Vector3.Zero : body2.GetLinearVelocity(), w2 = body2.IsStatic ? Vector3.Zero : body2.GetAngularVelocity();
+            float m1 = InverseMass(in body1), m2 = InverseMass(in body2);
+            Vector3 com1 = body1.CenterOfMassPosition, com2 = body2.CenterOfMassPosition;
+
+            const int max = MaxSharedTurnPoints + VehicleContactSet.MaxPoints;
+            Span<PerPointAxis> axes = stackalloc PerPointAxis[3 * max];
+            Span<Vector3> dirs = stackalloc Vector3[3 * max];      // each point's normal and its two tangents
+            Span<float> normal = stackalloc float[max];
+            Span<float> f1 = stackalloc float[max];
+            Span<float> f2 = stackalloc float[max];
+            for (int c = 0; c < count; c++)
+            {
+                Vector3 p = c < own
+                    ? 0.5f * (manifold.GetWorldSpaceContactPointOn1((uint)c) + manifold.GetWorldSpaceContactPointOn2((uint)c))
+                    : extraPoints[c - own];
+                Vector3 pn = c < own ? n : extraNormals[c - own];
+                Vector3 t1 = Perpendicular(pn), t2 = Vector3.Cross(pn, t1);
+                dirs[3 * c] = pn;
+                dirs[3 * c + 1] = t1;
+                dirs[3 * c + 2] = t2;
+                Vector3 r1 = p - com1, r2 = p - com2;
+                axes[3 * c] = PerPointAxis.Make(in body1, in body2, r1, r2, pn, m1, m2);
+                if (restitution > 0f)
+                {
+                    float vn = Vector3.Dot(v2 + Vector3.Cross(w2, r2) - v1 - Vector3.Cross(w1, r1), pn);
+                    if (vn < -MinVelocityForRestitution)
+                        axes[3 * c].Bias = restitution * vn;
+                }
+                axes[3 * c + 1] = PerPointAxis.Make(in body1, in body2, r1, r2, t1, m1, m2);
+                axes[3 * c + 2] = PerPointAxis.Make(in body1, in body2, r1, r2, t2, m1, m2);
+                normal[c] = f1[c] = f2[c] = 0f;
+            }
+
+            for (int it = 0; it < iterations; it++)
+            {
+                if (it > 0)                // the first iteration has no normal impulse yet, so no friction (as in Jolt's)
+                    for (int c = 0; c < count; c++)
+                    {
+                        float l1 = f1[c] + axes[3 * c + 1].Lambda(dirs[3 * c + 1], v1, w1, v2, w2);
+                        float l2 = f2[c] + axes[3 * c + 2].Lambda(dirs[3 * c + 2], v1, w1, v2, w2);
+                        float limit = friction * normal[c];
+                        float sq = l1 * l1 + l2 * l2;
+                        if (sq > limit * limit)
+                        {
+                            float scale = limit / MathF.Sqrt(sq);
+                            l1 *= scale;
+                            l2 *= scale;
+                        }
+                        axes[3 * c + 1].Apply(dirs[3 * c + 1], m1, m2, l1 - f1[c], ref v1, ref w1, ref v2, ref w2);
+                        axes[3 * c + 2].Apply(dirs[3 * c + 2], m1, m2, l2 - f2[c], ref v1, ref w1, ref v2, ref w2);
+                        f1[c] = l1;
+                        f2[c] = l2;
+                    }
+                for (int c = 0; c < count; c++)
+                {
+                    float total = MathF.Max(0f, normal[c] + axes[3 * c].Lambda(dirs[3 * c], v1, w1, v2, w2));
+                    axes[3 * c].Apply(dirs[3 * c], m1, m2, total - normal[c], ref v1, ref w1, ref v2, ref w2);
+                    normal[c] = total;
+                }
+            }
+            return Vector3.Dot(w2 - w1, n);
+        }
+
+        // One axis of a contact point, as EstimateCollisionResponse.cpp v5.5.0 sets it up (after Jolt's AxisConstraintPart).
+        private struct PerPointAxis
+        {
+            public Vector3 R1xAxis, R2xAxis, InvI1R1xAxis, InvI2R2xAxis;
+            public float EffectiveMass, Bias;
+
+            public static PerPointAxis Make(in Body body1, in Body body2, Vector3 r1, Vector3 r2, Vector3 axis, float m1, float m2)
+            {
+                var a = new PerPointAxis { R1xAxis = Vector3.Cross(r1, axis), R2xAxis = Vector3.Cross(r2, axis) };
+                a.InvI1R1xAxis = InverseInertiaTimes(in body1, a.R1xAxis);
+                a.InvI2R2xAxis = InverseInertiaTimes(in body2, a.R2xAxis);
+                a.EffectiveMass = 1f / (m1 + Vector3.Dot(a.InvI1R1xAxis, a.R1xAxis) + m2 + Vector3.Dot(a.InvI2R2xAxis, a.R2xAxis));
+                return a;
+            }
+
+            public readonly float Lambda(Vector3 axis, Vector3 v1, Vector3 w1, Vector3 v2, Vector3 w2)
+                => EffectiveMass * (Vector3.Dot(axis, v1 - v2) + Vector3.Dot(R1xAxis, w1) - Vector3.Dot(R2xAxis, w2) - Bias);
+
+            public readonly void Apply(Vector3 axis, float m1, float m2, float lambda, ref Vector3 v1, ref Vector3 w1, ref Vector3 v2, ref Vector3 w2)
+            {
+                v1 -= lambda * m1 * axis;
+                w1 -= lambda * InvI1R1xAxis;
+                v2 += lambda * m2 * axis;
+                w2 += lambda * InvI2R2xAxis;
+            }
+        }
+
+        // Jolt's Vec3::GetNormalizedPerpendicular.
+        private static Vector3 Perpendicular(Vector3 v)
+            => MathF.Abs(v.X) > MathF.Abs(v.Y)
+                ? new Vector3(v.Z, 0f, -v.X) / MathF.Sqrt(v.X * v.X + v.Z * v.Z)
+                : new Vector3(0f, v.Z, -v.Y) / MathF.Sqrt(v.Y * v.Y + v.Z * v.Z);
+
+        // A dynamic body's world inverse inertia times a vector (0 for a static or kinematic body).
+        private static Vector3 InverseInertiaTimes(in Body body, Vector3 v)
+        {
+            if (!body.IsDynamic)
+                return Vector3.Zero;
+            MotionProperties motion = body.MotionProperties;
+            Quaternion q = body.Rotation * motion.InertiaRotation;
+            Vector3 local = Vector3.Transform(v, Quaternion.Conjugate(q));
+            return Vector3.Transform(motion.InverseInertiaDiagonal * local, q);
+        }
+
+        private static float InverseMass(in Body body) => body.IsDynamic ? body.MotionProperties.InverseMassUnchecked : 0f;
+
+        // Jolt's narrow phase prunes a manifold to at most 4 points before the contact callbacks see it (PhysicsSystem.cpp,
+        // "Prune if we have more than 4 points"; ContactConstraintManager.h, MaxContactPoints), so the solve's working space
+        // is fixed at that many of the manifold's own points plus VehicleContactSet.MaxPoints others, whatever the vehicle
+        // touches. A continuous-collision hit (a LinearCast body) reaches the callbacks unpruned (PhysicsSystem.cpp, the
+        // CCD contact's ManifoldBetweenTwoFaces); one of more than 4 points is left to Jolt's rule, as every cast hit of the
+        // vehicle is (FromTheCast).
+        private const int MaxSharedTurnPoints = 4;
+
+        // Which two parts touch in a manifold: both sub-shape ids and the other body's engine id.
+        private static ulong ContactKey(uint subShape1, uint subShape2, uint otherBody)
+            => (((ulong)subShape1 << 32) | subShape2) ^ (otherBody * 0x9E3779B97F4A7C15UL);
+        // Below this a turn is taken as none (rad/s).
+        private const float SharedTurnMinSpin = 1e-6f;
+        // Below this turn (rad/s, about 3 degrees a second) the target may only brake the vehicle's turn: no faster, and not
+        // the other way. Jolt's twist friction drives the turn to its target from either side, so a target where the
+        // vehicle barely turns would start a turn: in a hard stop (a car striking a wall square on at one physics step per
+        // heartbeat) the per-point solve leaves a turn where the car's was a millionth of a radian a second or less. A
+        // vehicle that does turn keeps the solve's target, which a sliding car's other contacts can make faster. Measured:
+        // with no limit, an earlier version of this solve left the crash-box scenario's car at one step per heartbeat
+        // turning at 2.4 rad/s after the impact (without the rule: no turn). With the whole rule applied only above this
+        // rate, a SecondLife car never began to turn from rest. Held to braking at every turn rate, PhysxSpikeTests'
+        // rough-ground vehicle check (its verdict over 30 starts) failed at 32 Hz with 4 collision steps and at 64 Hz
+        // with 1. So the limit applies only near no turn.
+        private const float SharedTurnBrakeOnlyBelow = 0.05f;
+        // A contact is ground for the vehicle turn rule when its normal out of the vehicle is within 60 degrees of up.
+        private const float GroundMinUp = 0.5f;
 
         /// <summary>The value two surfaces' <paramref name="a"/> and <paramref name="b"/> give a contact under <paramref name="rule"/>.</summary>
         internal static float Combine(MaterialCombine rule, float a, float b) => rule switch
@@ -2203,7 +2496,14 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 return; // an avatar query-marker is owned by its character; RemoveCharacter destroys it.
 
             var joltId = new BodyID(rec.NativeBodyId);
+            if (rec.SharedTurnFriction)
+            {
+                rec.SharedTurnFriction = false;
+                _sharedTurnBodies--;
+                ListSharedTurnBodies(rec, false);
+            }
             DropProvidersOfBody(body.Value);   // a force provider never outlives its body
+            DropStepListenerIfUnused();
             _bodyInterface.RemoveAndDestroyBody(joltId);
             _joltToRecord.TryRemove(rec.NativeBodyId, out _);
             _bodies.Remove(body.Value); // bumps the generation so the stale handle fails validation.
@@ -2227,6 +2527,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 return;
             if (!_shapes.TryGet(shape.Value, out JoltShapeRecord shapeRec) || !IsLive(shapeRec))
                 throw new ArgumentException($"SetBodyShape: {shape} is not a live shape handle.");
+            // The vehicle turn rule's contact points lie on the old shape, about its old centre of mass. Jolt's SetShape
+            // drops its own contact cache for the body, and the rule forgets its points with it.
+            if (rec.SharedTurnFriction)
+                rec.Contacts.Clear();
             // Do not wake the body just because its shape changed (activation stays the caller's call).
             _bodyInterface.SetShape(jid, shapeRec.NativeShape!, recomputeMass, Activation.DontActivate);
             rec.Shape = shape;
@@ -2308,9 +2612,13 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             lock (_simLock)
             {
                 if (_disposed) return;
-                if (TryResolve(body, out _, out BodyID jid))
+                if (TryResolve(body, out JoltBodyRecord rec, out BodyID jid))
+                {
+                    if (rec.SharedTurnFriction)
+                        rec.Contacts.Clear();   // the vehicle turn rule's contact points are where the body was
                     _bodyInterface.SetPositionAndRotation(jid, position, orientation,
                         activate ? Activation.Activate : Activation.DontActivate);
+                }
             }
         }
 
@@ -2340,7 +2648,11 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             {
                 if (_disposed) return;
                 if (TryResolve(body, out JoltBodyRecord rec, out BodyID jid) && rec.MotionType != BodyMotionType.Static)
+                {
+                    if (rec.SharedTurnFriction)
+                        rec.Contacts.Clear();   // the vehicle turn rule's contact points are where the body was
                     _bodyInterface.SetPositionRotationAndVelocity(jid, position, orientation, linearVelocity, angularVelocity);
+                }
             }
         }
 
@@ -2622,6 +2934,25 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 if (_disposed) return;
                 if (TryResolve(body, out JoltBodyRecord rec, out BodyID _))
                     rec.FrictionMin = min;
+            }
+        }
+
+        public void SetBodySharedTurnFriction(BodyId body, bool shared)
+        {
+            lock (_simLock)
+            {
+                if (_disposed) return;
+                if (TryResolve(body, out JoltBodyRecord rec, out BodyID _) && rec.SharedTurnFriction != shared)
+                {
+                    rec.SharedTurnFriction = shared;
+                    rec.Contacts.Clear();       // what it touched while the rule was off was not recorded
+                    _sharedTurnBodies += shared ? 1 : -1;
+                    ListSharedTurnBodies(rec, shared);
+                    if (shared)
+                        EnsureStepListener();   // the rule reads the collision step, which the listener counts
+                    else
+                        DropStepListenerIfUnused();
+                }
             }
         }
 
@@ -2936,6 +3267,51 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         // Step counter for BodyHadContact: advanced at the start of every step, stamped onto each body the
         // contact callbacks report during it. Written under _simLock, read from the solver's worker threads.
         private long _contactStep;
+
+        // Collision steps for the vehicle turn rule: one Update runs [Jolt] CollisionSteps of them, and Jolt reports contacts
+        // in each. The backend's step listener counts them (ForceStepListener): Jolt calls it before each collision step's
+        // collision detection (PhysicsStepListener.h). It is registered while a body has the rule on (_sharedTurnBodies,
+        // under _simLock), so a region with no vehicle keeps Jolt's early-out for an Update with nothing awake.
+        private long _collisionStep;
+        private int _sharedTurnBodies;
+        internal long CollisionStepForTest => Volatile.Read(ref _collisionStep);
+
+        // The most points of a vehicle's other contacts one solve of the turn rule has read (tests).
+        private int _mostSharedTurnOthers;
+        internal int MostSharedTurnOthersForTest => Volatile.Read(ref _mostSharedTurnOthers);
+
+        /// <summary>Tests only: how many contact manifolds the vehicle turn rule holds for a body (this collision step's
+        /// and the step before's); 0 for an unknown handle.</summary>
+        internal int SharedTurnContactsForTest(BodyId body)
+        {
+            lock (_simLock)
+                return TryResolve(body, out JoltBodyRecord rec, out BodyID _) ? rec.Contacts.Count : 0;
+        }
+
+        /// <summary>Tests only: how many contact manifolds the vehicle turn rule holds for a body from its latest
+        /// collision step alone; 0 for an unknown handle.</summary>
+        internal int SharedTurnStepContactsForTest(BodyId body)
+        {
+            lock (_simLock)
+                return TryResolve(body, out JoltBodyRecord rec, out BodyID _) ? rec.Contacts.CurrentStepCount : 0;
+        }
+
+        /// <summary>Tests only: the contact points the vehicle turn rule holds for a body, as the solve would place them
+        /// now, in the body's own frame about its centre of mass; empty for an unknown handle.</summary>
+        internal List<Vector3> SharedTurnPointsForTest(BodyId body)
+        {
+            var points = new List<Vector3>();
+            lock (_simLock)
+            {
+                if (!TryResolve(body, out JoltBodyRecord rec, out BodyID jid))
+                    return points;
+                Vector3 com = ToVec(_bodyInterface.GetCenterOfMassPosition(jid));
+                Quaternion rot = _bodyInterface.GetRotation(jid);
+                foreach (Vector3 p in rec.Contacts.AllPoints(com, rot))     // placed by the solve's own read
+                    points.Add(Vector3.Transform(p - com, Quaternion.Conjugate(rot)));
+            }
+            return points;
+        }
 
         // The engine reports no contact for a body asleep, which has not moved since it last touched what it rests on, so
         // a sleeping body keeps the state it went to sleep with: touching if it touched in the last step it was awake.
@@ -5521,6 +5897,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         public float[]? PartFriction;     // a compound's per-child values, in its child order (SetBodyPartMaterial); null = the body's
         public float[]? PartRestitution;
         public bool FrictionMin;          // SetBodyFrictionMin: this body's contacts combine friction with the smaller value
+        public bool SharedTurnFriction;   // SetBodySharedTurnFriction: this body's turn is braked by the per-point rule of Jolt 5.5
+        public readonly VehicleContactSet Contacts = new();    // SharedTurnFriction: its contacts with static bodies, this collision step and the one before
+        public Quaternion StepRotation;   // SharedTurnFriction: its rotation at the start of collision step StepRotationStep (ForceStepListener)
+        public long StepRotationStep = long.MinValue;
         public float GravityFactor;       // the body's gravity factor as last set (SetBodyGravityFactor); the bounce correction reads it
         public bool Awake;                // the engine had the body awake at the end of the last step (IsBodyAwake)
         public ContinuousCollision Ccd;   // SetBodyContinuousCollision; Off for a static body
@@ -5606,4 +5986,166 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
     internal readonly record struct CharacterStepTrace(uint UserData, Vector3 Displacement, Vector3 Asked, Vector3 Reported, float Seconds, bool Placed);
 
     internal readonly record struct CharacterBodyContact(uint BodyJoltId, uint SubShape, Vector3 Point, Vector3 Normal, ContactPhase Phase, bool Loose);
+
+    /// <summary>A vehicle's contact manifolds with static bodies: the collision step's so far, and the step before's, each
+    /// manifold's points (up to four) with the normal pushing the vehicle out, under a key for the pair of parts that touch
+    /// and the other body's id. Written and read on the engine's worker threads inside a step, so under its own lock.
+    /// Jolt reports one pair of bodies' manifolds from one job in a fixed order, and different pairs' in no fixed order, so
+    /// a reader gets this step's manifolds only of its own pair of bodies, and every other pair's from the step before,
+    /// sorted.</summary>
+    internal sealed class VehicleContactSet
+    {
+        /// <summary>The most manifolds of a step kept for the next, and the most points a reader gets.</summary>
+        public const int MaxManifolds = 8, PointsPerManifold = 4, MaxPoints = MaxManifolds * PointsPerManifold;
+
+        private struct Entry
+        {
+            public ulong Key;
+            public uint Other;
+            public int Count;
+            public Vector3 Normal, P0, P1, P2, P3;
+
+            public readonly Vector3 Point(int i) => i switch { 0 => P0, 1 => P1, 2 => P2, _ => P3 };
+
+            // A total order on what an entry holds, so that sorting and trimming never depend on arrival order.
+            public static int Compare(Entry a, Entry b)
+            {
+                int c = a.Key.CompareTo(b.Key);
+                if (c == 0) c = a.Other.CompareTo(b.Other);
+                if (c == 0) c = a.Count.CompareTo(b.Count);
+                for (int i = 0; c == 0 && i < 4; i++)
+                {
+                    Vector3 x = a.Point(i), y = b.Point(i);
+                    c = x.X.CompareTo(y.X);
+                    if (c == 0) c = x.Y.CompareTo(y.Y);
+                    if (c == 0) c = x.Z.CompareTo(y.Z);
+                }
+                if (c == 0) c = a.Normal.X.CompareTo(b.Normal.X);
+                if (c == 0) c = a.Normal.Y.CompareTo(b.Normal.Y);
+                if (c == 0) c = a.Normal.Z.CompareTo(b.Normal.Z);
+                return c;
+            }
+        }
+
+        private static readonly Comparison<Entry> Order = Entry.Compare;
+        private List<Entry> _current = new(), _previous = new();
+        private long _currentStep = long.MinValue;
+
+        // Moves to collision step `step`: this step's set becomes the step before's if it was that step's (sorted, and cut
+        // to the MaxManifolds that sort first), else the step before had no manifold of this vehicle. Called under the lock
+        // by every reader and writer before it looks, so a step moves on before any of its manifolds is added.
+        private void MoveTo(long step)
+        {
+            if (step == _currentStep)
+                return;
+            if (step == _currentStep + 1)
+            {
+                (_previous, _current) = (_current, _previous);
+                _previous.Sort(Order);
+                if (_previous.Count > MaxManifolds)
+                    _previous.RemoveRange(MaxManifolds, _previous.Count - MaxManifolds);
+            }
+            else
+                _previous.Clear();
+            _current.Clear();
+            _currentStep = step;
+        }
+
+        /// <summary>Records a manifold. Its points are held in the vehicle's frame (about its centre of mass
+        /// <paramref name="com"/>, turned by <paramref name="rotation"/>, as Jolt has the vehicle for this collision step):
+        /// they are the vehicle's corners and underside, and travel with it, so a reader in the next collision step places
+        /// them where they are on the vehicle then, not where they were in the world. The normal is the ground's, kept in
+        /// world space. A continuous-collision hit of the vehicle is never recorded (ShareTurnFriction, FromTheCast): its
+        /// points lie where the cast hit, while the callback sees the vehicle where the cast started.</summary>
+        public void Add(long step, ulong key, uint other, in ContactManifold manifold, Vector3 normal, Vector3 com, Quaternion rotation)
+        {
+            var e = new Entry { Key = key, Other = other, Normal = normal, Count = (int)Math.Min(manifold.PointCount, (uint)PointsPerManifold) };
+            Quaternion toLocal = Quaternion.Conjugate(rotation);
+            for (int c = 0; c < e.Count; c++)
+            {
+                Vector3 p = Vector3.Transform(0.5f * (manifold.GetWorldSpaceContactPointOn1((uint)c) + manifold.GetWorldSpaceContactPointOn2((uint)c)) - com, toLocal);
+                switch (c) { case 0: e.P0 = p; break; case 1: e.P1 = p; break; case 2: e.P2 = p; break; default: e.P3 = p; break; }
+            }
+            lock (this)
+            {
+                MoveTo(step);
+                _current.Add(e);
+            }
+        }
+
+        /// <summary>Manifolds held: this collision step's and the step before's.</summary>
+        public int Count { get { lock (this) return _current.Count + _previous.Count; } }
+
+        /// <summary>Tests only: every point held, the step before's and this step's, placed in world space by the same
+        /// read the solve uses, for a vehicle at centre of mass <paramref name="com"/> turned by
+        /// <paramref name="rotation"/>.</summary>
+        internal List<Vector3> AllPoints(Vector3 com, Quaternion rotation)
+        {
+            var points = new Vector3[2 * MaxPoints * PointsPerManifold];
+            var normals = new Vector3[points.Length];
+            int n = 0;
+            lock (this)
+                foreach (List<Entry> list in new[] { _previous, _current })
+                    foreach (Entry e in list)
+                        n = Copy(e, n, com, rotation, points, normals);
+            return new List<Vector3>(points[..n]);
+        }
+
+        /// <summary>Tests only: manifolds held of the latest collision step.</summary>
+        internal int CurrentStepCount { get { lock (this) return _current.Count; } }
+
+        /// <summary>Forgets every manifold.</summary>
+        public void Clear()
+        {
+            lock (this)
+            {
+                _current.Clear();
+                _previous.Clear();
+                _currentStep = long.MinValue;
+            }
+        }
+
+        /// <summary>The points of the vehicle's manifolds other than the one under <paramref name="key"/>, up to
+        /// <see cref="MaxPoints"/>: first those of the step before, in key order, without the ones with
+        /// <paramref name="other"/> that collision step <paramref name="step"/> has reported again; then those with
+        /// <paramref name="other"/> reported in this step so far, in the order reported. Returns how many were
+        /// copied. The points are placed in world space where they are on the vehicle now, at centre of mass
+        /// <paramref name="com"/> turned by <paramref name="rotation"/>.</summary>
+        public int ReadOthers(long step, ulong key, uint other, Vector3 com, Quaternion rotation, Span<Vector3> points, Span<Vector3> normals)
+        {
+            lock (this)
+            {
+                MoveTo(step);
+                int n = 0;
+                foreach (Entry e in _previous)
+                {
+                    if (e.Key == key || e.Other == other && ReportedNow(e.Key, other))
+                        continue;
+                    n = Copy(e, n, com, rotation, points, normals);
+                }
+                foreach (Entry e in _current)
+                    if (e.Other == other && e.Key != key)
+                        n = Copy(e, n, com, rotation, points, normals);
+                return n;
+            }
+        }
+
+        private bool ReportedNow(ulong key, uint other)
+        {
+            foreach (Entry e in _current)
+                if (e.Key == key && e.Other == other)
+                    return true;
+            return false;
+        }
+
+        private static int Copy(in Entry e, int n, Vector3 com, Quaternion rotation, Span<Vector3> points, Span<Vector3> normals)
+        {
+            for (int c = 0; c < e.Count && n < points.Length; c++, n++)
+            {
+                points[n] = com + Vector3.Transform(e.Point(c), rotation);
+                normals[n] = e.Normal;
+            }
+            return n;
+        }
+    }
 }

@@ -3074,6 +3074,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             // land. Halcyon sets the sled's friction to 0 without choosing a combine rule; Jolt's average would turn it into
             // half of what it slides on, which holds a sled still on a 15 degree ramp.
             _backend.SetBodyFrictionMin(_body, sled && _vehicle.Settings.Behaviour == Vehicles.VehicleBehaviour.InWorldz);
+            // A vehicle that turns while it slides is braked in its turn by the rule Jolt used up to 5.5, which vehicle
+            // scripts were tuned against (JoltPhysicsBackend.ShareTurnFriction); other bodies keep Jolt's. Only a physical
+            // vehicle drives: the rule needs the region's step listener, which a static body must not keep registered.
+            _backend.SetBodySharedTurnFriction(_body, _isPhysical);
         }
 
         private void RestoreVehicleBodyParams()
@@ -3084,6 +3088,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             // Back to the prims' own physics material, and a prim's damping.
             _backend.SetBodyFriction(_body, _friction);
             _backend.SetBodyFrictionMin(_body, false);
+            _backend.SetBodySharedTurnFriction(_body, false);
             _backend.SetBodyRestitution(_body, _restitution);
             if (_compoundShape.IsValid && _linkChildren != null)
                 foreach (JoltPrim c in _linkChildren)

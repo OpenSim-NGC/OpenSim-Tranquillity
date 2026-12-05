@@ -82,6 +82,25 @@ public class VehicleStepProviderSceneTests
         finally { scene.Dispose(); }
     }
 
+    // A vehicle prim that is not physical has a static body: the turn rule is for a vehicle that drives, and the step
+    // listener it needs would make every Update of the region run Jolt's full pipeline.
+    [Fact]
+    public void A_vehicle_prim_that_is_not_physical_leaves_the_region_without_a_step_listener()
+    {
+        JoltScene scene = NewScene(64f, 2);
+        try
+        {
+            JoltPrim car = Assert.IsType<JoltPrim>(scene.AddPrimShape("car", PrimitiveBaseShape.CreateBox(),
+                new Vector3(40f, 128f, Ground + 0.26f), new Vector3(2f, 1f, 0.5f), Quaternion.Identity, false, 911u));
+            car.VehicleType = (int)Vehicle.TYPE_CAR;
+            car.SetMaterial(0);   // stone, not the default wood: a material change re-applies an active vehicle's contact material
+            scene.Simulate(Heartbeat);
+
+            Assert.False(BackendOf(scene).HasStepListener);
+        }
+        finally { scene.Dispose(); }
+    }
+
     [Fact]
     public void The_provider_is_gone_when_the_prim_stops_being_a_vehicle()
     {
