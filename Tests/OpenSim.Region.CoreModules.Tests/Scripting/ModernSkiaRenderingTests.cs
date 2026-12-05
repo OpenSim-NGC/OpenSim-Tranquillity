@@ -10,6 +10,40 @@ namespace OpenSim.Region.CoreModules.Tests.Scripting;
 public class ModernSkiaRenderingTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DynamicTexturesUseRawViewerCodestreams(bool blend)
+    {
+        var renderer = new VectorRenderModule();
+        renderer.Initialise(new IniConfigSource());
+        try
+        {
+            var front = renderer.ConvertData("PenColour Red; FillRectangle 64,64;", "width:64,height:64,bgcolor:Red").Data;
+            byte[] result = front;
+            if (blend)
+            {
+                var back = renderer.ConvertData("PenColour Blue; FillRectangle 64,64;", "width:64,height:64,bgcolor:Blue").Data;
+                var updater = new DynamicTextureModule.DynamicTextureUpdater();
+                var method = updater.GetType().GetMethod("BlendTextures",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                result = Assert.IsType<byte[]>(method!.Invoke(updater, new object[] { front, back, (byte)128 }));
+            }
+            Assert.Equal(0xff, result[0]);
+            Assert.Equal(0x4f, result[1]);
+            using var image = J2kImage.FromBytes(result, null, TestContext.Current.CancellationToken).As<SKBitmap>();
+            SKColor pixel = image.GetPixel(30, 30);
+            if (blend)
+            {
+                Assert.InRange((int)pixel.Red, 105, 150);
+                Assert.InRange((int)pixel.Blue, 105, 150);
+            }
+            else
+                Assert.True(pixel.Red > 220 && pixel.Blue < 30);
+        }
+        finally { renderer.Close(); }
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(128)]
     [InlineData(255)]
