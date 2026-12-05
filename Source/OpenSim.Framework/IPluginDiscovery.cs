@@ -239,6 +239,11 @@ public class DotNetCorePluginsDiscovery : IPluginDiscovery
             return m_assemblies;
         }
 
+        Type[] sharedTypes = BuildSharedTypes(requiredTypeHint);
+        Dictionary<string, Assembly> sharedAssemblies = new(StringComparer.OrdinalIgnoreCase);
+        foreach (Type type in sharedTypes)
+            sharedAssemblies[type.Assembly.GetName().Name] = type.Assembly;
+
         foreach (string dllPath in Directory.GetFiles(m_pluginDirectory, "*.dll", SearchOption.TopDirectoryOnly))
         {
             m_lastScannedAssemblyCount++;
@@ -249,10 +254,18 @@ public class DotNetCorePluginsDiscovery : IPluginDiscovery
                 continue;
             }
 
+            // Sharing a dependency does not share a plugin's main assembly. Reuse the
+            // host copy of explicit contracts (including the script HTTP request type).
+            // Other modules need their own load context for private companions such as Jolt diagnostics.
+            if (sharedAssemblies.TryGetValue(Path.GetFileNameWithoutExtension(dllPath), out Assembly hostCopy))
+            {
+                m_assemblies.Add(hostCopy);
+                continue;
+            }
+
             try
             {
                 string assemblyPath = Path.IsPathRooted(dllPath)? dllPath : Path.GetFullPath(dllPath);
-                Type[] sharedTypes = BuildSharedTypes(requiredTypeHint);
 
                 McMaster.NETCore.Plugins.PluginLoader loader =
                     McMaster.NETCore.Plugins.PluginLoader.CreateFromAssemblyFile(
@@ -298,6 +311,10 @@ public class DotNetCorePluginsDiscovery : IPluginDiscovery
         TryAddType(sharedTypes, "OpenSim.Framework.Servers.MainServer, OpenSim.Framework.Servers");
         TryAddType(sharedTypes, "OpenSim.Framework.Servers.IMainServer, OpenSim.Framework.Servers");
         TryAddType(sharedTypes, "OpenSim.Framework.Servers.HttpServer.IHttpServer, OpenSim.Framework.Servers.HttpServer");
+
+        // The script engine and the HTTP module exchange these objects within the host process.
+        TryAddType(sharedTypes, "OpenSim.Region.Framework.Interfaces.IServiceRequest, OpenSim.Region.Framework");
+        TryAddType(sharedTypes, "OpenSim.Region.CoreModules.Scripting.HttpRequest.HttpRequestClass, OpenSim.Region.CoreModules");
 
         return sharedTypes.ToArray();
     }
