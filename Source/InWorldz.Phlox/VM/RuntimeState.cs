@@ -360,7 +360,7 @@ namespace InWorldz.Phlox.VM
         public bool TouchActive;
 
         /// <summary>
-        /// The last touch_start or touch_end to change the touch state was a touch_end: a touch() that arrives now
+        /// The last touch_start or touch_end to reach the script was a touch_end: a touch() that arrives now
         /// belongs to a touch that has ended. False before any touch, so a script whose touch was never started still
         /// gets the region's grab updates as touch() events.
         ///

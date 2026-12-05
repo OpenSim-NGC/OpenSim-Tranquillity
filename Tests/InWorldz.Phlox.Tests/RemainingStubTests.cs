@@ -629,6 +629,40 @@ public class RemainingStubTests
     }
 
     /// <summary>
+    /// A touch that starts while the script is stopped is a new touch: when the script is started again while it is still
+    /// held, the region's grab updates reach it as touch() events, although the touch before ended with a touch_end.
+    /// </summary>
+    [Fact]
+    public void ATouchStartedWhileTheScriptIsStoppedIsANewTouchWhenItStartsAgain()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = h.RezScript(TouchNoDelay);
+        Assert.True(h.PumpUntil(() => h.Said.Contains("armed")), "the script never armed");
+        h.PostTouch(item);
+        Settle(h);
+        h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.TOUCH_END);
+        Settle(h);
+        Assert.Contains("E", h.Said);                   // the first touch has ended
+
+        h.Scene.EventManager.TriggerStopScript(h.Prim.LocalId, item);
+        var st = (InWorldz.Phlox.VM.RuntimeState)h.StateOf(item);
+        Assert.True(h.PumpUntil(() => !st.Enabled), "the script did not stop");
+        h.PostTouch(item);                              // a second touch starts while it is stopped
+        Settle(h);
+        h.Scene.EventManager.TriggerStartScript(h.Prim.LocalId, item);
+        Assert.True(h.PumpUntil(() => st.Enabled), "the script did not start");
+        Settle(h);
+        int before = h.Said.Count(s => s == "T");
+
+        h.PostGrabUpdate(item);
+        Settle(h);
+
+        _out.WriteLine(string.Join(" ", h.Said));
+        Assert.True(h.Said.Count(s => s == "T") > before, "the grab update of the touch still held was dropped");
+    }
+
+    /// <summary>
     /// A script whose touch was never started, because the state that took the touch_start had no touch() handler, still
     /// gets the region's grab updates as touch() events once it is in a state that has one (PhloxEngine.OnObjectGrabbing).
     /// </summary>

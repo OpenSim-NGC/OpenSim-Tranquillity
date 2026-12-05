@@ -1852,6 +1852,9 @@ namespace Phlox.ScriptEngine
                     // A touch_end still ends the touch, or the touch() repeat would come back when the script starts
                     // again (FoldGrabUpdate re-arms it while the touch state is on).
                     if (pe.Evt.EventType == SupportedEventList.Events.TOUCH_END) ApplyTouchStateOnArrival(script, pe.Evt);
+                    // A touch_start is a new touch: its grab updates are not those of a touch that has ended, so they
+                    // still reach the script as touch() events if it is started again while the touch is held.
+                    else if (pe.Evt.EventType == SupportedEventList.Events.TOUCH_START) script.ScriptState.TouchEnded = false;
                     pe.Evt.SignalCompleted();
                     continue;
                 }
