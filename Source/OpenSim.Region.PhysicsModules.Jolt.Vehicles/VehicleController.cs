@@ -258,7 +258,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
                 if (stop)
                     StopMotorsNow();
                 if (resume)
+                {
                     _props.Dynamics.LastAccessTOD = Clock();
+                    RestartImpactTally();
+                }
                 if (runLinear.HasValue || runAngular.HasValue)
                     ApplyRunningMotors(runLinear, runAngular);
                 if (hasLinear)
@@ -298,6 +301,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
             _props.Dynamics.AngularDecayIndex = float.PositiveInfinity;
             _props.Dynamics.LastAccessTOD = Clock();
             _bankingAirTime = 0;
+            RestartImpactTally();
         }
 
         // Cached mass
@@ -449,6 +453,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
             if (!DeferStateChanges)
             {
                 _props.Dynamics.LastAccessTOD = Clock();
+                RestartImpactTally();
                 return;
             }
             lock (_pendingGate)
@@ -894,6 +899,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
 
         private void StopMotorsNow()
         {
+            RestartImpactTally();
             _props.Dynamics.LinearDecayIndex = float.PositiveInfinity;
             _props.Dynamics.AngularDecayIndex = float.PositiveInfinity;
             _props.Dynamics.LinearTargetVelocity = Vector3.Zero;
@@ -1016,6 +1022,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
         public void BodyMovedBy(Vector3 delta)
         {
             _sp.Dynamics.LastPosition += delta;
+            NoteHostMotionWrite();
         }
 
         private static bool IsFinite(MotorRunningState s)
@@ -1048,6 +1055,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
         public void BeginUpdate(float pTimestep)
         {
             if (!IsActive) return;
+            _hostWritesBeforeUpdate = _hostWritesAtUpdate;
+            _hostWritesAtUpdate = System.Threading.Volatile.Read(ref _hostWrites);
             RefreshSnapshot();
             Vector3 linearBefore = _hostBody.LinearVelocity, angularBefore = _hostBody.AngularVelocity;
 
@@ -1130,6 +1139,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
             // What this method changed is not the engine's: the engine's last step stays in the difference.
             _spikeLeftLinear += _hostBody.LinearVelocity - linearBefore;
             _spikeLeftAngular += _hostBody.AngularVelocity - angularBefore;
+            _tallyLeftLinear += _hostBody.LinearVelocity - linearBefore;
         }
 
         /// <summary>
@@ -1197,11 +1207,14 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
             // Read current state from physics engine
             ReadState();
 
+            // What the engine's contacts took off the vehicle is noted before the spike cut, so the cut's own change (it takes
+            // off the vertical velocity and half the sideways one) is never counted toward an impact.
+            NoteEngineLoss(h);
+
             // Halcyon's cut (on under InWorldz by default, [Jolt] VehicleSpikeMitigation) of a spike the engine's contacts put into the vehicle's velocity (it is kept
             // from PhysX; the tests PhysxSpikeTests show Jolt makes the same spikes on rough ground and across seams).
             if (S.SpikeMitigationOn && MitigatePhysxSpikes && MitigatePhysxSpiking(h))
                 ReadState();
-            NoteEngineLoss(h);
 
             TorqueInit();
 
@@ -1264,6 +1277,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
             _sp.Dynamics.LocalLinearVelocity = _localLinearVel;
             _sp.Dynamics.LocalAngularVelocity = _localAngularVel;
             RememberVelocitiesForSpikeCheck();
+            _tallyLeftLinear = _body.LinearVelocity;
+            _tallyLeftValid = true;
         }
 
         #region Spike mitigation
@@ -1694,6 +1709,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
             _heightAbove = 0f;
             _timeAboveHeight = 0f;
             _motorsOffByHeight = false;
+
+            RestartImpactTally();
 
             // Motors off: no set to decay from, no axis driven, no time carried toward a step of Halcyon's
             _linearAxesDriven = Vector3.Zero;
@@ -2909,9 +2926,19 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
         // less the one read now).
         private void NoteEngineLoss(float h)
         {
-            if (!InWorldz || !_spikeLeftValid)
+            if (_tallyRestart)
+            {
+                _tallyRestart = false;
+                _engineLoss = Vector3.Zero;
+                _engineLossSeconds = 0f;
+                _tallyLeftValid = false;
+            }
+            // A host write since the start of the update before this one (a velocity or position set, or a force or impulse
+            // the engine applies in its next step): the change is not the contacts', and is not noted until a whole engine
+            // step has gone by without one. The baseline is still taken at the end of each step.
+            if (!InWorldz || !_tallyLeftValid || System.Threading.Volatile.Read(ref _hostWrites) != _hostWritesBeforeUpdate)
                 return;
-            Vector3 change = (_rawWorldLinearVel - _spikeLeftLinear) * Quaternion.Inverse(_rotation);
+            Vector3 change = (_rawWorldLinearVel - _tallyLeftLinear) * Quaternion.Inverse(_rotation);
             Vector3 dir = _sp.Dynamics.LinearDirection;
             _engineLoss += new Vector3(-VehicleMath.PosNeg(dir.X) * change.X, -VehicleMath.PosNeg(dir.Y) * change.Y,
                 -VehicleMath.PosNeg(dir.Z) * change.Z);
@@ -2945,8 +2972,24 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
         /// (llSetVelocity, llApplyImpulse, a push, a move or a teleport). From any thread. Such a change is not the engine's
         /// contacts at work, so it is never counted toward an impact.
         /// </summary>
-        public void NoteHostMotionWrite()
+        public void NoteHostMotionWrite() => System.Threading.Interlocked.Increment(ref _hostWrites);
+
+        // Host writes so far (NoteHostMotionWrite), and the count at the start of the last update and of the one before it.
+        private int _hostWrites, _hostWritesAtUpdate, _hostWritesBeforeUpdate;
+
+        // The tally's own baseline: the velocity the controller left the body with at the end of the last collision step,
+        // moved by what BeginUpdate wrote since. Separate from the spike cut's, so nothing done for the tally changes the cut.
+        private Vector3 _tallyLeftLinear;
+        private bool _tallyLeftValid;
+
+        // Set when the running state is reset, stopped or resumed (from any thread); the next collision step starts the tally
+        // and its baseline again.
+        private volatile bool _tallyRestart;
+
+        private void RestartImpactTally()
         {
+            _tallyRestart = true;
+            System.Threading.Interlocked.Increment(ref _hostWrites);
         }
 
         /// <summary>The number of Halcyon steps (of <see cref="HalcyonStep"/>) that fall due when <paramref name="h"/> seconds are
