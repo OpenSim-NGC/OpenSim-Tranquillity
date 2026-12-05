@@ -84,7 +84,7 @@ public class VectorRenderModule : ISharedRegionModule, IDynamicTextureRender
     /// with a valid image on disk. WithFileFormat(false) is the same setting the server-side bake codec
     /// uses (OpenSimNGC.Appearance.Baking/J2kCodec.cs, EncoderConfig), whose bakes the viewer renders.
     /// </remarks>
-    private static J2KEncoderConfiguration BuildEncoderConfig(int width, int height)
+    internal static J2KEncoderConfiguration BuildEncoderConfig(int width, int height)
     {
         return new J2KEncoderConfiguration()
             .WithTiles(t => t.SetSize(width, height))
