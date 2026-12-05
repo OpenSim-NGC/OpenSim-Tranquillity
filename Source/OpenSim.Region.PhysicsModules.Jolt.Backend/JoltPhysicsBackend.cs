@@ -4234,8 +4234,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             // avatar up and over it at three times its walking speed.
             bool stepUp = !rec.LooseAtSide && !LooseObjectInStep(rec, ch, newVel, dt);
             // Nothing pulls a floating or hovering avatar down to the floor: buoyancy 1 holds it level as it walks off an
-            // edge, where sticking would draw it down round the corner, and hover holds its own height.
-            bool stick = !hovering && (rec.Flying || gz < 0f);
+            // edge, where sticking would draw it down round the corner, and hover holds its own height. Nor a flying avatar:
+            // flying holds its height, and sticking drew one that had touched a surface down onto any floor within its step
+            // height below as it flew off the edge.
+            bool stick = !hovering && !rec.Flying && gz < 0f;
             var ext = new ExtendedUpdateSettings
             {
                 WalkStairsStepUp = new Vector3(0f, 0f, stepUp ? MathF.Max(0f, rec.StepHeight) : 0f),
