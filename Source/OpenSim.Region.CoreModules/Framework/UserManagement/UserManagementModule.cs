@@ -1269,7 +1269,6 @@ public class UserManagementModule : ISharedRegionModule, IUserManagement, IPeopl
                 oldUser.LastName = lastname;
                 oldUser.IsLocal = true;
                 oldUser.HomeURL = string.Empty;
-                oldUser.HasGridUserTried = true;
             }
             else
             {
@@ -1287,7 +1286,6 @@ public class UserManagementModule : ISharedRegionModule, IUserManagement, IPeopl
                 oldUser.LastName = lastname;
                 oldUser.IsLocal = true;
                 oldUser.HomeURL = string.Empty;
-                oldUser.HasGridUserTried = true;
             }
             else
             {
