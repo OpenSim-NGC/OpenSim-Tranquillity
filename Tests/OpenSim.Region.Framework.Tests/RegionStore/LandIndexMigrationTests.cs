@@ -85,6 +85,61 @@ public class LandIndexMigrationTests : IDisposable
         Assert.True(HasIndex(c, sql, "land", "RegionUUID"), "land has no index on RegionUUID");
     }
 
+    [MySQLServerFact]
+    public void MySQL_RegionStorePreservesExistingRowsAndStoresExtendedPrimData()
+    {
+        // Both histories used version 71. Exercise each layout with a row created before the upgrade.
+        foreach (bool hasLandIndexes in new[] { true, false })
+        {
+            string conn = NewMySQLDatabase();
+            Admin(new MySqlConnection(conn), """
+                CREATE TABLE migrations(name varchar(100), version int);
+                INSERT INTO migrations VALUES ('RegionStore', 71);
+                CREATE TABLE prims(Text varchar(255) CHARACTER SET utf8mb3, KeyframeMotion blob);
+                CREATE TABLE primitems(id int);
+                CREATE TABLE land(RegionUUID char(36));
+                CREATE TABLE landaccesslist(LandUUID char(36));
+                INSERT INTO prims(Text, KeyframeMotion) VALUES ('existing', X'01');
+                """);
+            if (hasLandIndexes)
+                Admin(new MySqlConnection(conn), """
+                    ALTER TABLE prims ADD SitTargetActive tinyint;
+                    ALTER TABLE primitems ADD experienceID char(36);
+                    CREATE INDEX old_region ON land(RegionUUID);
+                    CREATE INDEX old_parcel ON landaccesslist(LandUUID);
+                    """);
+            else
+                Admin(new MySqlConnection(conn), """
+                    ALTER TABLE prims MODIFY Text varchar(255) CHARACTER SET utf8mb4,
+                        MODIFY KeyframeMotion mediumblob;
+                    """);
+
+            new MySQLSimulationData(conn);
+            using MySqlConnection db = new(conn);
+            db.Open();
+            using var check = db.CreateCommand();
+            check.CommandText = "SELECT COUNT(*) FROM prims WHERE Text='existing' AND KeyframeMotion=X'01'";
+            Assert.Equal(1L, Convert.ToInt64(check.ExecuteScalar()));
+            check.CommandText = "UPDATE prims SET Text=@text, KeyframeMotion=@motion, SitTargetActive=1";
+            check.Parameters.AddWithValue("@text", "🌍");
+            byte[] motion = new byte[65536];
+            check.Parameters.AddWithValue("@motion", motion);
+            Assert.Equal(1, check.ExecuteNonQuery());
+            check.CommandText = "SELECT Text, KeyframeMotion FROM prims";
+            using (var row = check.ExecuteReader())
+            {
+                Assert.True(row.Read());
+                Assert.Equal("🌍", row.GetString(0));
+                Assert.Equal(motion, (byte[])row.GetValue(1));
+            }
+            check.CommandText = "SELECT COUNT(experienceID) FROM primitems";
+            Assert.Equal(0L, Convert.ToInt64(check.ExecuteScalar()));
+            const string indexes = "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=@table AND column_name=@column AND seq_in_index=1";
+            Assert.True(HasIndex(db, indexes, "land", "RegionUUID"));
+            Assert.True(HasIndex(db, indexes, "landaccesslist", "LandUUID"));
+        }
+    }
+
     [PGSQLServerFact]
     public void PGSQL_Migrations_IndexLandAccessListAndLand()
     {
