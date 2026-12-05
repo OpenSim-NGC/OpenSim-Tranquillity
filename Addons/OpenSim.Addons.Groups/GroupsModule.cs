@@ -511,24 +511,27 @@ public class GroupsModule : ISharedRegionModule, IGroupsModule
 
                 // Send notice out to everyone that wants notices: at once to those in this process, and through the
                 // notice sender, a few at a time, to the others (see GroupNoticeSender).
-                List<GridInstantMessage> away = new List<GridInstantMessage>();
-                foreach (GroupMembersData member in m_groupData.GetGroupMembers(remoteAgentIDstr, GroupID))
+                Util.FireAndForget(_ =>
                 {
-                    // to the members who take notices and whose roles give "Receive notices"
-                    if (!member.AcceptNotices || (member.AgentPowers & (ulong)GroupPowers.ReceiveNotices) == 0)
-                        continue;
+                    List<GridInstantMessage> away = new List<GridInstantMessage>();
+                    foreach (GroupMembersData member in m_groupData.GetGroupMembers(remoteAgentIDstr, GroupID))
+                    {
+                        // to the members who take notices and whose roles give "Receive notices"
+                        if (!member.AcceptNotices || (member.AgentPowers & (ulong)GroupPowers.ReceiveNotices) == 0)
+                            continue;
 
-                    // Build notice IIM, one of reach, because the sending may be async
-                    GridInstantMessage msg = CreateGroupNoticeIM(UUID.Zero, NoticeID, (byte)InstantMessageDialog.GroupNotice);
-                    msg.toAgentID = member.AgentID.Guid;
-                    IClientAPI local = GetActiveRootClient(member.AgentID);
-                    if (local != null)
-                        local.SendInstantMessage(msg);
-                    else
-                        away.Add(msg);
-                }
-                if (away.Count > 0)
-                    m_noticeSender.Send(away);
+                        // Build notice IIM, one of reach, because the sending may be async
+                        GridInstantMessage msg = CreateGroupNoticeIM(UUID.Zero, NoticeID, (byte)InstantMessageDialog.GroupNotice);
+                        msg.toAgentID = member.AgentID.Guid;
+                        IClientAPI local = GetActiveRootClient(member.AgentID);
+                        if (local != null)
+                            local.SendInstantMessage(msg);
+                        else
+                            away.Add(msg);
+                    }
+                    if (away.Count > 0)
+                        m_noticeSender.Send(away);
+                }, null, "Groups.SendNotice");
             }
         }
 
