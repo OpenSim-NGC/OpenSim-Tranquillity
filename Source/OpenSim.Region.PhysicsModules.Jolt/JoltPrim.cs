@@ -2774,16 +2774,28 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         // Per-frame drive, called by JoltScene.Simulate BEFORE the physics step (the Jolt
         // equivalent of BulletSim's BeforeStep event): snapshot the live body, run the controller,
         // which pushes velocity changes/forces/torques back through the backend for this step.
+        // Set while the vehicle is selected or dragged and StepVehicle leaves its controller alone; read and cleared on the same thread.
+        private bool _vehicleSteppingPaused;
+
         internal void StepVehicle(float timeStep)
         {
             _vehicleStepProvider?.Disarm();   // armed for one Update at a time, and only by the branch below that steps the vehicle
-            if (_vehicle == null || !_vehicle.IsActive || !_isPhysical || !_body.IsValid || _selected)
+            if (_vehicle == null || !_vehicle.IsActive || !_isPhysical || !_body.IsValid)
                 return;
             // InWorldz: a drag overrides the vehicle, "otherwise severe squirming and tossing will happen" (VehicleDynamics.Simulate,
             // GrabTargetTau != 0 returns before anything else). The controller's clock does not run, so a drag of more than a second
             // ends with the motors reset, as a vehicle that has not been stepped for that long always is (CheckResetMotors).
-            if (GrabOverridesVehicle)
+            if (_selected || GrabOverridesVehicle)
+            {
+                _vehicleSteppingPaused = true;
                 return;
+            }
+            // Stepped again after a selection or a drag: what the host did to the body meanwhile is not an impact.
+            if (_vehicleSteppingPaused)
+            {
+                _vehicleSteppingPaused = false;
+                _vehicle.NoteSteppingResumed();
+            }
             // Assert buoyancy on restart: re-assert the vehicle body params on the step-thread steps
             // of the first ReassertVehicleSeconds after (re)activation, so the gravity-cancellation that the load-path restore
             // set (but that the deferred body activation clobbered back to GravityFactor=1) actually takes -

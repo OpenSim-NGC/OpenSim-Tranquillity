@@ -2977,6 +2977,14 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
         /// </summary>
         public void NoteHostMotionWrite() => System.Threading.Interlocked.Increment(ref _hostWrites);
 
+        /// <summary>
+        /// The host held the vehicle without stepping the controller (selected in the build tool, or dragged under InWorldz,
+        /// where the drag runs in place of the controller) and steps it again. The body was stopped or moved meanwhile by the
+        /// host, not by contacts, so the tally and its baseline start again. A gap of over a second already does this, through
+        /// the motor reset (<see cref="CheckResetMotors"/>).
+        /// </summary>
+        public void NoteSteppingResumed() => RestartImpactTally();
+
         // Host writes so far (NoteHostMotionWrite), and the count at the start of the last update and of the two before it.
         private int _hostWrites, _hostWritesAtUpdate, _hostWritesBeforeUpdate, _hostWritesTwoUpdatesBefore;
 
