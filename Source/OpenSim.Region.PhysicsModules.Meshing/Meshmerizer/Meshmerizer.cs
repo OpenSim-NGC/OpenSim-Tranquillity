@@ -651,7 +651,7 @@ public class Meshmerizer : IMesher, IMesherShapeData, INonSharedRegionModule
 
         if (cacheSculptMaps && !primShape.SculptTexture.IsZero())
         {
-            decodedSculptFileName = System.IO.Path.Combine(decodedSculptMapPath, "smap_" + primShape.SculptTexture.ToString());
+            decodedSculptFileName = System.IO.Path.Combine(decodedSculptMapPath, "smap2_" + primShape.SculptTexture.ToString());
             try
             {
                 if (File.Exists(decodedSculptFileName))
@@ -677,7 +677,7 @@ public class Meshmerizer : IMesher, IMesherShapeData, INonSharedRegionModule
             try
             {
                 var j2k = J2kImage.FromBytes(primShape.SculptData, decoderConfig);
-                idata = j2k?.As<SKBitmap>();
+                idata = OpenSim.Framework.SculptMapPixels.MakeOpaque(j2k?.As<SKBitmap>());
 
                 if (idata == null)
                 {

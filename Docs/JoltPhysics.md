@@ -624,6 +624,7 @@ mesher decodes, unless it has already decoded and cached that map.
   the cook only, so the part's own shape never holds them.
 - A prim removed before the asset arrives is not touched when it arrives, and a prim whose shape has
   changed to another mesh meanwhile is left alone.
+- A sculpt map stores vertex coordinates in RGB even at zero alpha. The mesher rebuilds the decoded PNG cache under the `smap2_` prefix as sculpts are used. Existing object assets need no conversion. The separate ubODE cooked-mesh cache can be pointed at a fresh cache directory when an affected object already has a cached shape.
 - An asset that is missing, empty or unreadable leaves its prims bounding boxes and is logged once per
   asset. Another prim that needs it asks again only after ten minutes, in case the asset service was down.
 - A non-physical mesh under 0.05 m on every side is a box and asks for no asset. Second Life says nothing
