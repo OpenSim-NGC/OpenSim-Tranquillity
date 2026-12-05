@@ -118,6 +118,14 @@ public class UserManagementDisplayNameTests : OpenSimTestCase
     }
 
     [Fact]
+    public void CreatorDisplayNameIsReadFromTheAccount()
+    {
+        m_umm.AddCreatorUser(ResidentID, ";Kanika Resident");
+
+        Assert.Equal("Kitty", DisplayNamesLookup().DisplayName);
+    }
+
+    [Fact]
     public void FailedBatchLookupIsAskedAgain()
     {
         ResidentArrives();
