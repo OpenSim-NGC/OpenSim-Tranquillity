@@ -2385,8 +2385,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             if (_linkRoot != null) { _linkRoot.AddForce(force, pushforce); return; }
             if (!_body.IsValid || !_isPhysical || _selected || !force.IsFinite())
                 return;
-            Vector3 f = pushforce ? force * _module.PushForceScale : force / _module.LastTimeStep;
             _vehicle?.NoteHostMotionWrite();
+            Vector3 f = pushforce ? force * _module.PushForceScale : force / _module.LastTimeStep;
             _backend.ApplyForce(_body, ToS(f));   // wakes a sleeping body
             _pushedSinceVehicleStep = true;
         }
