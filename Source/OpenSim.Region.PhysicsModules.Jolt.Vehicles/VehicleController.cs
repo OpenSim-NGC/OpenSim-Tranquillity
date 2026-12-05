@@ -1055,6 +1055,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
         public void BeginUpdate(float pTimestep)
         {
             if (!IsActive) return;
+            _hostWritesTwoUpdatesBefore = _hostWritesBeforeUpdate;
             _hostWritesBeforeUpdate = _hostWritesAtUpdate;
             _hostWritesAtUpdate = System.Threading.Volatile.Read(ref _hostWrites);
             RefreshSnapshot();
@@ -2933,10 +2934,12 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
                 _engineLossSeconds = 0f;
                 _tallyLeftValid = false;
             }
-            // A host write since the start of the update before this one (a velocity or position set, or a force or impulse
-            // the engine applies in its next step): the change is not the contacts', and is not noted until a whole engine
-            // step has gone by without one. The baseline is still taken at the end of each step.
-            if (!InWorldz || !_tallyLeftValid || System.Threading.Volatile.Read(ref _hostWrites) != _hostWritesBeforeUpdate)
+            // A host write since the start of the update two before this one (a velocity or position set, or a force or
+            // impulse the engine applies in its next step): the change is not the contacts', and nothing is noted until two
+            // whole engine steps have gone by without one. Two, because the engine adds a force after the step listeners of each
+            // collision step, so the controller first sees a force handed over before an update in the update after it. The
+            // baseline is still taken at the end of each step.
+            if (!InWorldz || !_tallyLeftValid || System.Threading.Volatile.Read(ref _hostWrites) != _hostWritesTwoUpdatesBefore)
                 return;
             Vector3 change = (_rawWorldLinearVel - _tallyLeftLinear) * Quaternion.Inverse(_rotation);
             Vector3 dir = _sp.Dynamics.LinearDirection;
@@ -2974,8 +2977,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
         /// </summary>
         public void NoteHostMotionWrite() => System.Threading.Interlocked.Increment(ref _hostWrites);
 
-        // Host writes so far (NoteHostMotionWrite), and the count at the start of the last update and of the one before it.
-        private int _hostWrites, _hostWritesAtUpdate, _hostWritesBeforeUpdate;
+        // Host writes so far (NoteHostMotionWrite), and the count at the start of the last update and of the two before it.
+        private int _hostWrites, _hostWritesAtUpdate, _hostWritesBeforeUpdate, _hostWritesTwoUpdatesBefore;
 
         // The tally's own baseline: the velocity the controller left the body with at the end of the last collision step,
         // moved by what BeginUpdate wrote since. Separate from the spike cut's, so nothing done for the tally changes the cut.

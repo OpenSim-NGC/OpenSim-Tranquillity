@@ -961,6 +961,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             {
                 if (_away != Away.None || !_body.IsValid)
                     return;
+                _vehicle?.NoteHostMotionWrite();
                 _backend.SetBodyTransform(_body, ToS(_position), BodyOrientationOf(_orientation), activate: true);
                 _backend.SetBodyLinearVelocity(_body, ToS(_velocity));
                 _module.MoveCharactersStandingOn(_body, before, _position);
@@ -2385,9 +2386,9 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             if (!_body.IsValid || !_isPhysical || _selected || !force.IsFinite())
                 return;
             Vector3 f = pushforce ? force * _module.PushForceScale : force / _module.LastTimeStep;
+            _vehicle?.NoteHostMotionWrite();
             _backend.ApplyForce(_body, ToS(f));   // wakes a sleeping body
             _pushedSinceVehicleStep = true;
-            _vehicle?.NoteHostMotionWrite();
         }
 
         // A non-push angular force is llApplyRotationalImpulse's impulse (SceneObjectGroup.ApplyAngularImpulse): it acts
