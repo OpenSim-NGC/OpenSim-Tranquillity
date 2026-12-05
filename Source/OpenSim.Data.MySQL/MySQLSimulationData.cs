@@ -87,7 +87,8 @@ public class MySQLSimulationData : ISimulationDataStore
     {
         m_connectionString = connectionString;
 
-        using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
+        var migrationConnection = new MySqlConnectionStringBuilder(m_connectionString) { AllowUserVariables = true };
+        using (MySqlConnection dbcon = new MySqlConnection(migrationConnection.ConnectionString))
         {
             dbcon.Open();
 
