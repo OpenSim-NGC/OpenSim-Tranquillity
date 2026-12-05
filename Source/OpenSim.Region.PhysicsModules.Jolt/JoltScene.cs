@@ -1717,7 +1717,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 // answer reads a cached mesh's objects only for a request with isPhysical false under 0.2 m on every side,
                 // and this scene asks such a request first (for a prim that is not a mesh), or never (a mesh asset).
                 ReadMeshArrays(mesh, true, out float[] verts, out indices);
-                if (verts == null || indices == null || verts.Length < 12 || indices.Length < 3 || (indices.Length % 3) != 0)
+                if (verts == null || indices == null || verts.Length < 9 || verts.Length % 3 != 0 || indices.Length < 3 || (indices.Length % 3) != 0)
                 {
                     if (RepeatingWarnings.MesherGeometryUnusable.ShouldLog(out long occurrence))
                         m_log.LogWarning($"{LogHeader} mesher geometry unusable (verts={verts?.Length ?? 0}, indices={indices?.Length ?? 0}); bounding-box fallback.{RepeatLimiter.Suffix(occurrence)}");
@@ -1763,14 +1763,15 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 return ShapeId.Invalid;
             }
 
-            _lastMeshStats = CharacterizeMesh(points, indices);   // honest read-out of REAL mesher output
+            var meshStats = CharacterizeMesh(points, indices);
+            _lastMeshStats = meshStats;
 
             // An out-of-range index would be a native out-of-bounds read in Jolt's Sanitize (the
             // backend rejects it too). Name the counts once and take the bbox fallback.
-            if (_lastMeshStats.OutOfRangeIndices > 0)
+            if (meshStats.OutOfRangeIndices > 0)
             {
                 if (RepeatingWarnings.MesherIndicesOutOfRange.ShouldLog(out long occurrence))
-                    m_log.LogWarning($"{LogHeader} mesher output has {_lastMeshStats.OutOfRangeIndices} out-of-range indices (verts={_lastMeshStats.Verts}, tris={_lastMeshStats.Tris}); bounding-box fallback.{RepeatLimiter.Suffix(occurrence)}");
+                    m_log.LogWarning($"{LogHeader} mesher output has {meshStats.OutOfRangeIndices} out-of-range indices (verts={meshStats.Verts}, tris={meshStats.Tris}); bounding-box fallback.{RepeatLimiter.Suffix(occurrence)}");
                 return ShapeId.Invalid;
             }
 
@@ -1809,6 +1810,18 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             // here creates nothing to leak - caller falls back to a full bbox.
             try
             {
+                // An uploaded physics surface may consist of one triangle, sometimes indexed in both directions.
+                // Static PRIM keeps the surface exactly. A convex body needs volume for inertia, so give the same
+                // footprint two faces 2 mm either side of its plane. An authored hull list has already taken priority.
+                if (points.Length == 3 && isPhysical)
+                {
+                    if (meshStats.DegenerateTris == meshStats.Tris)
+                        return ShapeId.Invalid;
+                    SVector3 normal = SVector3.Normalize(SVector3.Cross(points[1] - points[0], points[2] - points[0]));
+                    SVector3 offset = normal * 0.002f;
+                    points = [points[0] - offset, points[1] - offset, points[2] - offset,
+                              points[0] + offset, points[1] + offset, points[2] + offset];
+                }
                 ShapeId shape = isPhysical
                     ? backend.CreateConvexHullShape(points)   // physical: hull (mesh Volume=0 -> mass 0)
                     : backend.CreateMeshShape(points, indices); // non-physical: real triangle mesh

@@ -624,6 +624,7 @@ mesher decodes, unless it has already decoded and cached that map.
   the cook only, so the part's own shape never holds them.
 - A prim removed before the asset arrives is not touched when it arrives, and a prim whose shape has
   changed to another mesh meanwhile is left alone.
+- A valid three-vertex surface keeps its triangular footprint. A static part uses the triangle itself. When a physical part needs a convex hull and has no authored hull, Jolt gives the triangle 2 mm of thickness on each side for inertia.
 - An asset that is missing, empty or unreadable leaves its prims bounding boxes and is logged once per
   asset. Another prim that needs it asks again only after ten minutes, in case the asset service was down.
 - A non-physical mesh under 0.05 m on every side is a box and asks for no asset. Second Life says nothing
