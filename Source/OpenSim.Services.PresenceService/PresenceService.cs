@@ -85,7 +85,15 @@ public class PresenceService : PresenceServiceBase, IPresenceService
         data.Data = new Dictionary<string, string>();
         data.Data["SecureSessionID"] = secureSessionID.ToString();
 
-        m_Database.Store(data);
+        // MySQLFramework turns a statement error (deadlock, lock timeout, read-only server) into false.
+        // A session the provider did not store must not be reported or cached as logged in.
+        if (!m_Database.Store(data))
+        {
+            m_log.LogWarning("[PRESENCE SERVICE]: LoginAgent: could not store session {0} for user {1}",
+                sessionID, userID);
+            return false;
+        }
+
         BySessionCache.Add(sessionID, data, EXPIREMS);
         ByUserCache.Add(userID, data, EXPIREMS);
 
