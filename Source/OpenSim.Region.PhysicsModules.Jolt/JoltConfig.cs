@@ -586,7 +586,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             return def;
         }
 
-        private static bool B(IConfig cfg, string key, bool def, List<string> warnings)
+        internal static bool B(IConfig cfg, string key, bool def, List<string> warnings)
         {
             string raw = cfg.GetString(key, null);
             if (raw == null) return def;
