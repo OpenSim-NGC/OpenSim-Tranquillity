@@ -4,7 +4,6 @@
     <AssemblyTitle>OpenSim.Server.MoneyServer</AssemblyTitle>
     <Product>OpenSim.Server.MoneyServer</Product>
     <IsPublishable>true</IsPublishable>
-    <EnableSdkContainerSupport>true</EnableSdkContainerSupport>
   </PropertyGroup>
   
   <ItemGroup>
@@ -40,12 +39,6 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
     </Content>
-
-    <!-- Include all JSON configuration files matching the pattern 'appsettings*.json' -->
-    <!-- <Content Include="appsettings*.json">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-    </Content> -->
   </ItemGroup>
 
 </Project>

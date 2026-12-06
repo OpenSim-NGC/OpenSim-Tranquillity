@@ -5,7 +5,6 @@
     <Product>OpenSim.Server.GridServer</Product>
     <Description>The executable for grid services</Description>
     <IsPublishable>true</IsPublishable>
-    <EnableSdkContainerSupport>true</EnableSdkContainerSupport>
   </PropertyGroup>
   
   <ItemGroup>
@@ -82,12 +81,6 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
     </Content>
-
-    <!-- Include all JSON configuration files matching the pattern 'appsettings*.json' -->
-    <!-- <Content Include="appsettings*.json">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-    </Content> -->
   </ItemGroup>
 
 </Project>

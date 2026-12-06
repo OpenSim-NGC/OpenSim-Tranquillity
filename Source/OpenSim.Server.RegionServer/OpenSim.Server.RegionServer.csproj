@@ -5,8 +5,6 @@
     <Product>OpenSim.Server.RegionServer</Product>
     <Description>The executable for regions simulator</Description>
     <IsPublishable>true</IsPublishable>
-    <EnableSdkContainerSupport>true</EnableSdkContainerSupport>
-    <StartupObject>OpenSim.Server.RegionServer.Program</StartupObject>
   </PropertyGroup>
   
   <ItemGroup>
@@ -78,9 +76,6 @@
     <ProjectReference Include="../../Source/OpenSim.Region.PhysicsModules.Jolt/OpenSim.Region.PhysicsModules.Jolt.csproj" />
     <ProjectReference Include="../../Source/OpenSim.Region.ScriptEngine.Shared/OpenSim.Region.ScriptEngine.Shared.csproj" />
     <ProjectReference Include="../../Source/OpenSim.Region.ScriptEngine.YEngine/OpenSim.Region.ScriptEngine.YEngine.csproj" />
-    <!-- Phlox flows to output like YEngine so its full dependency closure (InWorldz.Phlox,
-         C5, protobuf-net, Antlr4, System.Data.SQLite/e_sqlite3) deploys automatically —
-         no manual DLL copying, no compile/runtime identity splits. -->
     <ProjectReference Include="../../Source/Phlox.ScriptEngine/Phlox.ScriptEngine.csproj" />
     <ProjectReference Include="../../Addons/os-webrtc-janus/WebRtcVoiceRegionModule/WebRtcVoiceRegionModule.csproj" />
     <ProjectReference Include="../../Addons/os-webrtc-janus/WebRtcVoiceServiceModule/WebRtcVoiceServiceModule.csproj" />
@@ -103,7 +98,6 @@
   <!-- The Jolt physics module's native joltc comes from the JoltPhysics.Native package, under runtimes/<rid>/native/
        (see Docs/JoltcNative.md); this keeps the package's unused double-precision build out of the output. -->
   <Import Project="../../Source/OpenSim.Region.PhysicsModules.Jolt.Backend/JoltNative.targets" />
-
   <ItemGroup>
     <!-- Include all files within the 'AppData' folder and its subfolders. -->
     <Content Include="AppData\**">
@@ -111,12 +105,6 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
     </Content>
-
-    <!-- Include all JSON configuration files matching the pattern 'appsettings*.json' -->
-    <!-- <Content Include="appsettings*.json">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-    </Content> -->
 
   </ItemGroup>
 

@@ -1,22 +1,35 @@
 services:
-  moneyserver:
-    image: opensim.server.moneyserver
-    stdin_open: true
-    tty: true
-    stop_grace_period: 60s
-    build:
-      context: .
-      dockerfile: Source/OpenSim.Server.MoneyServer/Dockerfile
-      pull: true
-      args:
-        configuration: Release
 
-  gridserver:
+  gridserver-grid:
     image: opensim.server.gridserver
     stdin_open: true
     tty: true
     stop_grace_period: 60s
-    command: ["${GRID_SERVICE_NAME:-}"]
+    ports:
+      - "8002:8002"
+      - "8003:8003"
+      - "8004:8004"
+      - "8005:8005"
+    volumes:
+      - type: bind
+        source: ${CONFIGDIR:-/var/opt/opensim/config}
+        target: /app/config
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LOGDIR:-/var/opt/opensim/logs}
+        target: /app/logdata
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DATADIR:-/var/opt/opensim/data}
+        target: /app/data
+        bind:
+          create_host_path: false
+    command: ["--inifile", "/app/config/GridServer.Grid.ini", "--inidirectory", "/app/config", "--console", "local"]
+    networks:
+      - private-network
     build:
       context: .
       dockerfile: Source/OpenSim.Server.GridServer/Dockerfile
@@ -24,15 +37,74 @@ services:
       args:
         configuration: Release
 
-  regionserver:
+  moneyserver:
+    image: opensim.server.moneyserver
+    stdin_open: true
+    tty: true
+    stop_grace_period: 60s
+    ports:
+      - "8008:8008"
+    depends_on:
+      - gridserver-grid
+    volumes:
+      - type: bind
+        source: ${CONFIGDIR:-/var/opt/opensim/config}
+        target: /app/config
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LOGDIR:-/var/opt/opensim/logs}
+        target: /app/logdata
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DATADIR:-/var/opt/opensim/data}
+        target: /app/data
+        bind:
+          create_host_path: false
+    command: ["--inifile", "/app/config/MoneyServer.ini", "--inidirectory", "/app/config", "--console", "local"]
+    networks:
+      - private-network
+    build:
+      context: .
+      dockerfile: Source/OpenSim.Server.MoneyServer/Dockerfile
+      pull: true
+      args:
+        configuration: Release
+
+  regionserver-welcome:
     image: opensim.server.regionserver
     stdin_open: true
     tty: true
     stop_grace_period: 60s
-    command: ["${REGION_NAME:-}"]
+    volumes:
+      - type: bind
+        source: ${CONFIGDIR:-/var/opt/opensim/config}
+        target: /app/config
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LOGDIR:-/var/opt/opensim/logs}
+        target: /app/logdata
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DATADIR:-/var/opt/opensim/data}
+        target: /app/data
+        bind:
+          create_host_path: false
+    command: ["--inimaster", "RegionServerDefaults.ini", "--inifile", "/app/config/RegionServer.ini", "--inidirectory", "/app/config/regions/Welcome", "--console", "local", "Welcome", ]
+    networks:
+      - private-network
     build:
       context: .
       dockerfile: Source/OpenSim.Server.RegionServer/Dockerfile
       pull: true
       args:
         configuration: Release
+
+networks:
+  private-network:
+    driver: bridge
