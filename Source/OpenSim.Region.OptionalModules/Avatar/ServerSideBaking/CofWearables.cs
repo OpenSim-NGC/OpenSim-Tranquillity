@@ -115,9 +115,13 @@ public static class CofWearables
     /// when an unresolvable link's type cannot be read, or the read found no wearable link at all, nothing is
     /// emptied. An unresolvable link whose own inventory type is a known non-wearable type (<see cref="IsKnownNonWearable"/>)
     /// is ignored.</item>
-    /// <item><see cref="AvatarWearable.Add"/> caps a type at five items and ignores <see cref="UUID.Zero"/> item
-    /// ids, so a sixth link of a type and a link to nothing are both dropped here, as they are on every other
-    /// path into the wearable table.</item>
+    /// <item>As the viewer reads its Current Outfit (<c>LLAppearanceMgr::updateAppearanceFromCOF</c>: <c>removeDuplicateItems</c>,
+    /// then <c>filterWearableItems(wear_items, 0, MAX_CLOTHING_LAYERS, true)</c>), a second link to the same item is
+    /// skipped, at most <see cref="AvatarWearable.MAX_CLOTHING_LAYERS"/> clothing links are read in the order given,
+    /// and body part links are read whatever their place. There is no limit per type: the viewer has none, so nine
+    /// layers of one type are all baked.</item>
+    /// <item><see cref="AvatarWearable.Add"/> ignores <see cref="UUID.Zero"/> item ids, so a link to nothing is
+    /// dropped here, as it is on every other path into the wearable table.</item>
     /// </list>
     /// </remarks>
     /// <param name="existing">The agent's current wearables. May be null (treated as empty).</param>
@@ -135,9 +139,13 @@ public static class CofWearables
 
         var byType = new Dictionary<int, List<CofWearableLink>>();
         var length = existing.Length;
+        var seen = new HashSet<UUID>();
+        var clothing = 0;
         foreach (var link in links)
         {
             if (link is null || link.WearableType < 0) continue;
+            if (!seen.Add(link.TargetItemId)) continue;
+            if (IsClothing(link.WearableType) && clothing++ >= AvatarWearable.MAX_CLOTHING_LAYERS) continue;
             if (!byType.TryGetValue(link.WearableType, out var list)) byType[link.WearableType] = list = new List<CofWearableLink>();
             list.Add(link);
             if (link.WearableType >= length) length = link.WearableType + 1;
