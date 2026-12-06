@@ -166,13 +166,15 @@ internal sealed class BehaviourRig
 
     /// <summary>One engine step of <paramref name="h"/> seconds split into <paramref name="collisionSteps"/> collision steps, as
     /// the engine's step listener runs the controller: the Update-rate part once, then the per-step part before each collision
-    /// step, the body advancing by the collision step between them.</summary>
-    public void StepUpdate(double h, int collisionSteps)
+    /// step, the body advancing by the collision step between them. <paramref name="engine"/>, if given, is called before each
+    /// collision step with its index: a test's stand-in for what the engine's contacts do to the body in the step before.</summary>
+    public void StepUpdate(double h, int collisionSteps, Action<int> engine = null)
     {
         Car.BeginUpdate((float)h);
         double sub = h / collisionSteps;
         for (int i = 0; i < collisionSteps; i++)
         {
+            engine?.Invoke(i);
             Car.StepOnce((float)sub, Body);
             Body.Advance(sub);
             _now += sub;

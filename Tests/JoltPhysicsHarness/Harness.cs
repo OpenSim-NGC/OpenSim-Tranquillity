@@ -265,6 +265,9 @@ public sealed class Summary
     public float Penetration = float.NaN;
     /// <summary>1 if the object passed through what it hit, else 0.</summary>
     public int Tunneled;
+    /// <summary>The axes on which the InWorldz linear motor found the vehicle hit and bounced and left its velocity alone
+    /// for a motor step, added over the scenario's vehicles (VehicleController.ImpactAxesTaken; not in the CSV).</summary>
+    public int ImpactAxes;
     /// <summary>A vehicle held against what it hit: how far its centre moved along x (range, m) from 2 to 6 s after
     /// the impact, and from 6 to 10 s.</summary>
     public float PushRangeEarly = float.NaN;
@@ -1942,6 +1945,8 @@ public static class Harness
                 }
             }
             result.Summary = Summarise(r, sc, result.Samples);
+            result.Summary.ImpactAxes = ((r.Actor as JoltPrim)?.VehicleControl?.ImpactAxesTaken ?? 0)
+                + (r.Other != r.Actor ? (r.Other as JoltPrim)?.VehicleControl?.ImpactAxesTaken ?? 0 : 0);
             foreach (HarnessPart p in r.Parts)
                 p.EndPosition = p.Actor?.Position ?? p.Position;
             result.Parts.AddRange(r.Parts);
