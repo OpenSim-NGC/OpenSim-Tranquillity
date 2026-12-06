@@ -2584,7 +2584,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                     IEntityTransferModule m_agentTransfer = m_scene.RequestModuleInterface<IEntityTransferModule>();
                     m_agentTransfer?.EnableChildAgents(this);
 
-                    m_lastChildUpdatesTime = Util.EnvironmentTickCount() + 10000;
+                    m_lastChildUpdatesTime = Util.EnvironmentTickCount();
                     m_lastChildAgentUpdatePosition = AbsolutePosition;
                     m_lastChildAgentCheckPosition = m_lastChildAgentUpdatePosition;
                     m_lastChildAgentUpdateDrawDistance = DrawDistance;
@@ -4396,7 +4396,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
                 m_reprioritizationLastPosition = AbsolutePosition;
                 m_reprioritizationLastDrawDistance = DrawDistance;
-                m_reprioritizationLastTime = Util.EnvironmentTickCount() + 15000; // delay it
+                m_reprioritizationLastTime = Util.EnvironmentTickCount();
 
                 m_reprioritizationBusy = false;
             }
@@ -4407,7 +4407,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                 IEntityTransferModule m_agentTransfer = m_scene.RequestModuleInterface<IEntityTransferModule>();
                 m_agentTransfer?.EnableChildAgents(this);
 
-                m_lastChildUpdatesTime = Util.EnvironmentTickCount() + 10000;
+                m_lastChildUpdatesTime = Util.EnvironmentTickCount();
                 m_lastChildAgentUpdatePosition = AbsolutePosition;
                 m_lastChildAgentCheckPosition = m_lastChildAgentUpdatePosition;
                 m_lastChildAgentUpdateDrawDistance = DrawDistance;
