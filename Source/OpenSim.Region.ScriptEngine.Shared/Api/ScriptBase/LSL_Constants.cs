@@ -256,6 +256,11 @@ public partial class ScriptBaseClass
     public const int ATTACH_LPEC = 30;
     public const int ATTACH_LEFT_PEC = 29; // Same value as ATTACH_RPEC, see https://jira.secondlife.com/browse/SVC-580
     public const int ATTACH_RIGHT_PEC = 30; // Same value as ATTACH_LPEC, see https://jira.secondlife.com/browse/SVC-580
+    public const int FILTER_INCLUDE = 1;
+    public const int FILTER_FLAGS = 2;
+    public const int FILTER_FLAG_HUDS = 1;
+    public const int ATTACH_ANY_HUD = -1;
+
     public const int ATTACH_HUD_CENTER_2 = 31;
     public const int ATTACH_HUD_TOP_RIGHT = 32;
     public const int ATTACH_HUD_TOP_CENTER = 33;

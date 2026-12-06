@@ -399,7 +399,10 @@ public class LSL_Api : ILSL_Api, IScriptApi
         if (World.RegionInfo.EstateSettings.AllowedExperiences.Contains(experience))
             return true;
 
-        var land = World.LandChannel.GetLandObject(pos);
+        var land = World.LandChannel?.GetLandObject(pos);
+        if (land?.LandData?.ParcelAccessList is null)
+            return false;
+
         int idx = land.LandData.ParcelAccessList.FindIndex(
                         delegate (LandAccessEntry e)
                         {
@@ -7837,6 +7840,50 @@ public void llDetachFromAvatar()
         }
 
         return AttachmentsList;
+    }
+
+    public LSL_List llGetAttachedListFiltered(LSL_Key id, LSL_List options)
+    {
+        if (!UUID.TryParse(id, out UUID avatarID) || !World.TryGetScenePresence(avatarID, out ScenePresence avatar) || avatar.IsDeleted)
+            return new LSL_List("NOT FOUND");
+        if (avatar.IsChildAgent || avatar.IsInTransit)
+            return new LSL_List("NOT ON REGION");
+
+        HashSet<int> points = new();
+        int flags = 0;
+        for (int i = 0; i + 1 < options.Length; i += 2)
+        {
+            if (options.Data[i] is not (int or LSL_Integer) || options.Data[i + 1] is not (int or LSL_Integer))
+                continue;
+            int argument = options.GetIntegerItem(i + 1);
+            switch (options.GetIntegerItem(i))
+            {
+                case ScriptBaseClass.FILTER_INCLUDE: points.Add(argument); break;
+                case ScriptBaseClass.FILTER_FLAGS: flags |= argument; break;
+            }
+        }
+
+        UUID experience = m_item?.ExperienceID ?? UUID.Zero;
+        bool showHuds = (flags & ScriptBaseClass.FILTER_FLAG_HUDS) != 0
+            && experience != UUID.Zero && World.ExperienceModule?.IsExperienceEnabled(experience) == true
+            && !World.RegionInfo.EstateSettings.BlockedExperiences.Contains(experience)
+            && CheckExperienceAccessAtPos(m_host.AbsolutePosition, experience)
+            && CheckExperienceAccessAtPos(avatar.AbsolutePosition, experience)
+            && World.ExperienceModule.GetExperiencePermission(avatarID, experience) == ExperiencePermission.Allowed;
+
+        LSL_List result = new();
+        foreach (var attachment in avatar.GetAttachments())
+        {
+            bool hud = attachment.HasPrivateAttachmentPoint;
+            if (points.Count > 0 && !points.Contains((int)attachment.AttachmentPoint)
+                && !(hud && points.Contains(ScriptBaseClass.ATTACH_ANY_HUD)))
+                continue;
+            if (hud && (!showHuds || !attachment.Parts.Any(part =>
+                part.Inventory.GetInventoryItems(InventoryType.LSL).Any(script => script.ExperienceID == experience))))
+                continue;
+            result.Add(new LSL_Key(attachment.UUID.ToString()));
+        }
+        return result;
     }
 
     public virtual LSL_Integer llGetFreeMemory()
