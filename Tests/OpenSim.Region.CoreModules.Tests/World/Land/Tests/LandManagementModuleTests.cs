@@ -35,6 +35,44 @@ namespace OpenSim.Region.CoreModules.World.Land.Tests;
 
 public class LandManagementModuleTests : OpenSimTestCase
 {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(100)]
+    [InlineData(1000000)]
+    public void ParcelFloorIsPooledAcrossTheOwnersParcelsAndCappedByRegionCapacity(int minimum)
+    {
+        var config = new Nini.Config.IniConfigSource();
+        config.AddConfig("PrimLimitsModule").Set("MinimumParcelPrims", minimum);
+        var scene = new SceneHelpers().SetupScene("parcel test", UUID.Random(), 1000, 1000, 256, 256, config);
+        var land = new LandManagementModule();
+        SceneHelpers.SetupSceneModules(scene, config, land, new PrimCountModule());
+        UUID owner = UUID.Random();
+
+        ILandObject SmallParcel(int west, UUID parcelOwner)
+        {
+            var parcel = new LandObject(parcelOwner, false, scene);
+            parcel.SetLandBitmap(parcel.GetSquareLandBitmap(west, 0, west + 4, 4));
+            return land.AddLandObject(parcel);
+        }
+
+        var first = SmallParcel(0, owner);
+        SmallParcel(4, owner);
+        var neighboring = SmallParcel(8, UUID.Random());
+        land.EventManagerOnParcelPrimCountUpdate();
+        int capacity = scene.RegionInfo.ObjectCapacity;
+        int PerArea(int area) => (int)(area * (double)capacity / (256 * 256) + 0.5);
+        int parcelLimit = Math.Min(capacity, Math.Max(minimum, PerArea(16)));
+        Assert.Equal(parcelLimit, first.GetParcelMaxPrimCount());
+        Assert.Equal(minimum == 0 ? PerArea(32) : Math.Min(capacity, 2 * parcelLimit), first.GetSimulatorMaxPrimCount());
+
+        var existing = SceneHelpers.CreateSceneObject(2, neighboring.LandData.OwnerID);
+        existing.AbsolutePosition = new OpenMetaverse.Vector3(10, 2, 25);
+        scene.AddNewSceneObject(existing, false);
+        land.EventManagerOnParcelPrimCountUpdate();
+        Assert.Equal(2, neighboring.PrimCounts.Total);
+        Assert.Equal(minimum == 0 ? PerArea(32) : Math.Min(capacity - 2, 2 * parcelLimit), first.GetSimulatorMaxPrimCount());
+    }
+
     [Fact]
     public void TestAddLandObject()
     {

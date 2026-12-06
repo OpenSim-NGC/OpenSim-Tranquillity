@@ -501,6 +501,11 @@
     ;; Leave this false if you would like to generate a new tile every time the region starts
     ; OnlyGenerateIfMissing = false
 
+[PrimLimitsModule]
+    ;; Minimum prim allowance per parcel, pooled across an owner's parcels in the region.
+    ;; Zero uses the standard area-based calculation. The region capacity still applies.
+    ; MinimumParcelPrims = 0
+
 [Permissions]
     ;# {permissionmodules} {} {Permission modules to use (may specify multiple modules, separated by comma} {} DefaultPermissionsModule
     ;; Permission modules to use, separated by comma.

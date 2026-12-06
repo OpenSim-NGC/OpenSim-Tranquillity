@@ -433,6 +433,8 @@ public class LandObject : ILandObject
         overrideSimulatorMaxPrimCount = overrideDel;
     }
 
+    internal int MinimumParcelPrims { get; set; }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int GetParcelMaxPrimCount()
     {
@@ -450,6 +452,7 @@ public class LandObject : ILandObject
                           / (double)(m_regionSizeX * m_regionSizeY)
                           + 0.5 );
 
+            parcelMax = Math.Max(MinimumParcelPrims, parcelMax);
             if(parcelMax > m_regionInfo.ObjectCapacity)
                 parcelMax = m_regionInfo.ObjectCapacity;
 
@@ -465,6 +468,21 @@ public class LandObject : ILandObject
         if (overrideSimulatorMaxPrimCount is not null)
         {
             return overrideSimulatorMaxPrimCount(this);
+        }
+        if (MinimumParcelPrims > 0)
+        {
+            // Parcel allowances are pooled by owner. When floors overcommit the
+            // region, land held by other owners still consumes physical capacity.
+            long ownerAllowance = 0;
+            long remainingCapacity = m_regionInfo.ObjectCapacity;
+            foreach (var parcel in m_scene.LandChannel.AllParcels())
+            {
+                if (parcel.LandData.OwnerID == LandData.OwnerID)
+                    ownerAllowance += parcel.GetParcelMaxPrimCount();
+                else
+                    remainingCapacity -= parcel.PrimCounts?.Total ?? 0;
+            }
+            return (int)Math.Max(0, Math.Min(ownerAllowance, remainingCapacity));
         }
         else
         {
