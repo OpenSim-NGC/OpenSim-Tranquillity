@@ -141,6 +141,14 @@ namespace osWebRtcVoice.Tests
                 TestAssert.WithMessage(() => Assert.Equal(0, assertedValue), "both seats are back");
             }
             g.Service.Sweep();
+            Assert.Null(g.Stored().Token);
+            Assert.True(g.Stored().IsDead);
+            g.Clock.Now += NonSpatialVoiceSessionEngine.DefaultIdleTtl;
+            Assert.Equal(HttpStatusCode.NotFound, ChatSessionRequestLogic.Decide(new OSDMap
+            {
+                ["method"] = OSD.FromString("call"), ["session-id"] = OSD.FromUUID(CallId)
+            }, Bob, g.B).Status);
+            g.Service.Sweep();
             {
                 var assertedValue = g.Service.SessionCount;
                 TestAssert.WithMessage(() => Assert.Equal(0, assertedValue), "and the store lets the call go");

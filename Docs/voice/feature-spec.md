@@ -117,6 +117,11 @@ process is rung through a grid instant message: signed with `CarrierSecret` unde
 checked against the session service under `grid`. The callee's join, decline and hang-up are carried back the
 same way. Unanswered invitations expire.
 
+After a completed call ends, either participant can call again from the same IM window until the
+call's idle timeout elapses. Hang-up releases both seats and invalidates the credential immediately.
+Redial creates a fresh invitation and credential. In grid session-store mode the region and the
+Robust voice session service must both support redial.
+
 ### 4.3 Group voice (#354) and conferences (#355) (Implemented, off by default)
 
 Group voice requires the group's session-join power, and the session-voice power unless

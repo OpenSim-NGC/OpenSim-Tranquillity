@@ -149,6 +149,39 @@ namespace osWebRtcVoice.Tests
         }
 
         [Fact(Timeout = 60000)]
+        public void RedialAfterSweep_UsesTheStoredPairAcrossRegionConnections()
+        {
+            TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
+            VoiceSessionService service = VoiceSessionServiceTests.NewService();
+            using TestServer server = new TestServer(NewHandler(service));
+            var firstRegion = VoiceSessionServiceTests.NewRegion(NewClient(server));
+            var secondRegion = VoiceSessionServiceTests.NewRegion(NewClient(server));
+            UUID id = A2ACalls.ComputeSessionId(Alice, Bob);
+            Assert.True(firstRegion.Start(NonSpatialSessionType.P2P, Alice, Bob, id, RegionA).Ok);
+            string original = firstRegion.IssueToken(id, Alice);
+            Assert.False(string.IsNullOrEmpty(original));
+            Assert.True(firstRegion.Accept(id, Alice, RegionA, "first").Ok);
+            Assert.True(secondRegion.Accept(id, Bob, RegionB, "second").Ok);
+            firstRegion.DepartByViewerSession(Alice, "first", DepartureReason.VoiceTeardown);
+            secondRegion.DepartByViewerSession(Bob, "second", DepartureReason.VoiceTeardown);
+            service.Sweep();
+
+            Assert.False(secondRegion.Redial(id, Bob, UUID.Random(), RegionB).Ok);
+            SessionOutcome next = secondRegion.Redial(id, Bob, Alice, RegionB);
+            Assert.True(next.Created);
+            Assert.Equal(Bob, next.Session.Creator);
+            string token = secondRegion.IssueToken(id, Bob);
+            Assert.False(string.IsNullOrEmpty(token));
+            Assert.NotEqual(original, token);
+            // An overlapping request from the former caller sees the same new call.
+            SessionOutcome retry = firstRegion.Redial(id, Alice, Bob, RegionA);
+            Assert.True(retry.Ok);
+            Assert.False(retry.Created);
+            Assert.Equal(Bob, retry.Session.Creator);
+            Assert.Equal(token, firstRegion.IssueToken(id, Alice));
+        }
+
+        [Fact(Timeout = 60000)]
         public void TheCredentialCrossesTheWireOnlyToAMember()
         {
             TestContext.Current.CancellationToken.ThrowIfCancellationRequested();

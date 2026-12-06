@@ -282,6 +282,7 @@ namespace osWebRtcVoice.Tests
         {
             public int Calls;
             private SessionReply Down() { Calls++; return null; }
+            public SessionReply Redial(UUID sessionId, UUID caller, UUID peer, UUID originRegion) => Down();
             public SessionReply Start(int type, UUID creator, UUID otherOrOwner, UUID tempSessionId, UUID originRegion, int requestedCap) => Down();
             public SessionReply StartAdhoc(UUID creator, UUID tempSessionId, UUID originRegion, IReadOnlyList<UUID> invitees, int requestedCap) => Down();
             public SessionReply CheckInviteCount(UUID sessionId, UUID inviter, IReadOnlyList<UUID> asked) => Down();
