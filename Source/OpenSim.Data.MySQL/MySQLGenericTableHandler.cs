@@ -26,6 +26,7 @@
  */
 
 using System.Data;
+using System.Globalization;
 using System.Reflection;
 using System.Text;
 using MySqlConnector;
@@ -264,7 +265,12 @@ public class MySQLGenericTableHandler<T> : MySqlFramework where T: class, new()
 
                     foreach (string col in m_ColumnNames)
                     {
-                        data[col] = reader[col].ToString();
+                        // A date in the process culture ("11/25/2026 3:04:05 PM" in en-US) is not a value
+                        // MySQL accepts back, so Store would fail on a row read here. Use the form MySQL reads.
+                        object value = reader[col];
+                        data[col] = value is DateTime dt
+                            ? dt.ToString("yyyy-MM-dd HH:mm:ss.FFFFFF", CultureInfo.InvariantCulture)
+                            : value.ToString();
                         if (data[col] == null)
                             data[col] = String.Empty;
                     }
