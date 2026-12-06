@@ -36,6 +36,22 @@ namespace InWorldz.Phlox.VM
         /// </summary>
         public bool AnswersOtherScript;
 
+        /// <summary>
+        /// A touch_start or touch_end whose change to the script's touch state (the touch() repeat) has been made. The
+        /// scheduler makes it once: when the event arrives, or, for one queued without it (a script held for a
+        /// crossing, a restored queue), when it is taken from the queue. Never serialized: a restored event is not
+        /// marked.
+        /// </summary>
+        public bool TouchStateApplied;
+
+        /// <summary>
+        /// A touch() that was checked against the script's touch state when it arrived and was kept: it came before any
+        /// touch_end that arrives after it, so it keeps its place in the script's queue and runs when taken. A touch()
+        /// queued without that check (a script held for a crossing, a restored queue) is checked when it is taken.
+        /// Never serialized.
+        /// </summary>
+        public bool TouchCheckedOnArrival;
+
         public void SignalCompleted()
         {
             Action c = Completed;
