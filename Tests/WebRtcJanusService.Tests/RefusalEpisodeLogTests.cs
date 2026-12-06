@@ -167,16 +167,20 @@ namespace osWebRtcVoice.Tests
         public void AStartedLog_ClosesQuietEpisodesOnItsOwn()
         {
             TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
-            using RefusalEpisodeLog log = new RefusalEpisodeLog(LoggerProvider(), "[TEST]", TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(100));
+            // The test clock says when the episode is quiet and when the cache window ends; only the timer is real.
+            using RefusalEpisodeLog log = new RefusalEpisodeLog(LoggerProvider(), "[TEST]", TimeSpan.FromSeconds(5),
+                TimeSpan.FromMilliseconds(100), () => Interlocked.Read(ref _now));
             int suppressed = log.Cache.RecordRefusal(Agent, Region, "no");
             log.Refused(Agent, Region, " in \"R\"", string.Empty, suppressed);
             log.Cache.TryGetRefusal(Agent, Region, out _);
             log.Cache.TryGetRefusal(Agent, Region, out _);
 
             log.Start(TimeSpan.FromMilliseconds(50));
+            Interlocked.Add(ref _now, 100);   // quiet for the quiet period
 
+            // Wait for the line itself: the sweep takes the episode out of Open before it writes the line.
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (log.Open > 0 && clock.ElapsedMilliseconds < 8000)
+            while (_log.AtInfoOrAbove("[TEST]").Count < 2 && clock.ElapsedMilliseconds < 8000)
                 Thread.Sleep(20);
             {
                 var assertedValue = log.Open;
