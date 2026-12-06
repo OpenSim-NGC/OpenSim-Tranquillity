@@ -87,7 +87,8 @@ public class RegionStoreSitTargetMigrationTests
             .ToArray();
     }
 
-    private const string AddsTheColumn = @"ADD\s+COLUMN\s+[`""]?SitTargetActive[`""]?\s";
+    // Match direct DDL. DarkHearts step 72 also contains quoted DDL for databases which skipped step 70.
+    private const string AddsTheColumn = @"(?m)^\s*ALTER\s+TABLE\s+\S+\s+ADD\s+COLUMN\s+[`""]?SitTargetActive[`""]?\s";
 
     [Theory]
     [MemberData(nameof(Stores))]
@@ -115,12 +116,23 @@ public class RegionStoreSitTargetMigrationTests
 
         string[] statements = Statements(step.Text);
         string sql = Assert.Single(statements);
-        Assert.Matches(new Regex(@"^ALTER\s+TABLE\s+\S+\s+" + AddsTheColumn, RegexOptions.IgnoreCase), sql);
+        Assert.Matches(new Regex(AddsTheColumn, RegexOptions.IgnoreCase), sql);
         Assert.DoesNotMatch(new Regex(@"NOT\s+NULL", RegexOptions.IgnoreCase), sql);
         Match def = Regex.Match(sql, @"DEFAULT\s+(\S+?)\s*;?$", RegexOptions.IgnoreCase);
         if (def.Success)
             Assert.Equal("NULL", def.Groups[1].Value.ToUpperInvariant());
         Assert.DoesNotContain(statements, s => Regex.IsMatch(s, @"\b(UPDATE|DELETE|DROP|INSERT)\b", RegexOptions.IgnoreCase));
+    }
+
+    [Fact]
+    public void MySqlChecksBothSkippedColumnsAfterTheDarkHeartsWatermark()
+    {
+        var step = Steps(ReadRegionStoreMigrations("MySQL")).Single(s => s.Version == 72);
+        foreach (var (table, column) in new[] { ("prims", "SitTargetActive"), ("primitems", "experienceID") })
+        {
+            Assert.Contains($"table_name = '{table}' AND column_name = '{column}'", step.Text);
+            Assert.Contains($"ALTER TABLE {table} ADD COLUMN {column}", step.Text);
+        }
     }
 
     [Fact]
