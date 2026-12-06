@@ -4004,10 +4004,11 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         Quaternion rot = Rotation;
         if (!Flying && !IsNPC)
         {
-            // force rotation to be around Z only, if not flying
-            // needed for mouselook
+            // Removing the viewer's pitch shortens the quaternion. A vector
+            // rotated by that non-unit quaternion veers sideways when looking down.
             rot.X = 0;
             rot.Y = 0;
+            rot = IsUsableRotation(rot) ? Quaternion.Normalize(rot) : Quaternion.Identity;
         }
 
         Vector3 direc = vec * rot;
