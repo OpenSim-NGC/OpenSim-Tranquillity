@@ -171,6 +171,71 @@ public class FSAssetDamagedFileTests : IDisposable
         Assert.Empty(Directory.GetFiles(m_spool));
     }
 
+    [Fact]
+    public void Get_SpoolCopyDamagedStoreCopyIntact_ServesTheStoreCopy()
+    {
+        FSAssetConnector service = Service();
+        byte[] data = Content(4096);
+        string id = Row(data, AssetType.Texture);
+        WriteStored(service, data);
+        File.WriteAllBytes(SpoolFile(data), Content(4096));
+
+        Assert.Equal(data, service.Get(id)?.Data);
+        Assert.Equal(data, service.GetData(id));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Store_SpoolCopyDamaged_RewritesTheSpoolCopy(bool storeCopyIntact)
+    {
+        FSAssetConnector service = Service();
+        byte[] data = Content(4096);
+        Row(data, AssetType.Texture);
+        if (storeCopyIntact)
+            WriteStored(service, data);
+        File.WriteAllBytes(SpoolFile(data), Content(4096));
+
+        AssetBase again = new AssetBase(UUID.Random(), "again", (sbyte)AssetType.Texture, UUID.Random().ToString()) { Data = data };
+        Assert.Equal(again.ID, service.Store(again));
+
+        Assert.Equal(data, File.ReadAllBytes(SpoolFile(data)));
+        Assert.Equal(data, service.Get(again.ID)?.Data);
+    }
+
+    [Fact]
+    public void WriteSpooledFiles_SpoolCopyDamagedStoreCopyIntact_KeepsTheStoreCopy()
+    {
+        FSAssetConnector service = Service();
+        byte[] data = Content(4096);
+        string id = Row(data, AssetType.Texture);
+        string file = WriteStored(service, data);
+        File.WriteAllBytes(SpoolFile(data), Content(4096));
+
+        Assert.True(WriteSpooledFiles(service));
+
+        Assert.False(File.Exists(SpoolFile(data)));
+        Assert.Equal(data, Gunzip(file));
+        Assert.Equal(data, service.Get(id)?.Data);
+    }
+
+    [Fact]
+    public void WriteSpooledFiles_SpoolCopyIntactStoreCopyDamaged_RewritesTheStoreCopy()
+    {
+        FSAssetConnector service = Service();
+        byte[] data = Content(4096);
+        string id = Row(data, AssetType.Texture);
+        string file = WriteStored(service, data);
+        Truncate(file);
+        File.WriteAllBytes(SpoolFile(data), data);
+
+        Assert.True(WriteSpooledFiles(service));
+
+        Assert.False(File.Exists(SpoolFile(data)));
+        Assert.Equal(data, Gunzip(file));
+        Assert.Equal(data, service.Get(id)?.Data);
+    }
+
     private static byte[] Content(int length)
     {
         byte[] data = new byte[length];
@@ -207,6 +272,21 @@ public class FSAssetDamagedFileTests : IDisposable
         using GZipStream gz = new GZipStream(new FileStream(file, FileMode.Create), CompressionMode.Compress);
         gz.Write(data, 0, data.Length);
     }
+
+    private string SpoolFile(byte[] data) => Path.Combine(m_spool, Util.SHA256Hash(data) + ".asset");
+
+    private static byte[] Gunzip(string file)
+    {
+        using GZipStream gz = new GZipStream(File.OpenRead(file), CompressionMode.Decompress);
+        using MemoryStream ms = new MemoryStream();
+        gz.CopyTo(ms);
+        return ms.ToArray();
+    }
+
+    /// <summary>One pass of the service's writer over the spool, as its thread makes.</summary>
+    private static bool WriteSpooledFiles(FSAssetConnector service) =>
+        (bool)(typeof(FSAssetConnector).GetMethod("WriteSpooledFiles", BindingFlags.NonPublic | BindingFlags.Instance)
+            ?? throw new MissingMethodException(nameof(FSAssetConnector), "WriteSpooledFiles")).Invoke(service, null)!;
 
     private static void Truncate(string file)
     {
