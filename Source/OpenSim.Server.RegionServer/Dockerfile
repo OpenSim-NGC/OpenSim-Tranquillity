@@ -1,6 +1,8 @@
 FROM mcr.microsoft.com/dotnet/runtime:10.0 AS base
 WORKDIR /app
-RUN mkdir -p /app/config /app/data /app/logdata && chown app:app /app/logdata
+RUN mkdir -p /app/config /app/data /app/logdata && chown app:app /app/config /app/data /app/logdata
+ENV CONFIGDIR=/app/config
+ENV DATADIR=/app/data
 ENV LOGDIR=/app/logdata
 
 USER app
@@ -18,4 +20,4 @@ RUN dotnet publish "Source/OpenSim.Server.RegionServer/OpenSim.Server.RegionServ
 FROM base AS opensim.server.regionserver
 WORKDIR /app
 COPY --from=publish /app/publish .
-ENTRYPOINT ["/app/Scripts/region-start.sh"]
+ENTRYPOINT ["dotnet", "OpenSim.Server.RegionServer.dll"]
