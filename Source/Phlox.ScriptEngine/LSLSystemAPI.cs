@@ -4205,9 +4205,9 @@ namespace Phlox.ScriptEngine
                     flags |= AGENT_SCRIPTED;
             }
 
-            // AGENT_CONTROL_AWAY = 0x00400000, AGENT_CONTROL_MOUSELOOK = 0x00020000
-            if ((ctrlFlags & 0x00400000u) != 0) flags |= AGENT_AWAY;
-            if ((ctrlFlags & 0x00020000u) != 0) flags |= AGENT_MOUSELOOK;
+            // the viewer's own control flags (Halcyon llGetAgentInfo; YEngine LSL_Api; ScenePresence)
+            if ((ctrlFlags & (uint)AgentManager.ControlFlags.AGENT_CONTROL_AWAY) != 0) flags |= AGENT_AWAY;
+            if ((ctrlFlags & (uint)AgentManager.ControlFlags.AGENT_CONTROL_MOUSELOOK) != 0) flags |= AGENT_MOUSELOOK;
 
             // Halcyon LSLSystemAPI.cs:7173-7212 (and YEngine llGetAgentInfo): typing from the agent state; busy from
             // the BUSY animation (there is no server-side busy mode); crouching and walking from the movement
@@ -7625,7 +7625,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             {
                 ScenePresence avatar = World?.GetScenePresence(group.AttachedAvatar);
                 if (avatar != null)
-                    return (avatar.AgentControlFlags & 0x00020000u) != 0  // AGENT_CONTROL_MOUSELOOK
+                    return (avatar.AgentControlFlags & (uint)AgentManager.ControlFlags.AGENT_CONTROL_MOUSELOOK) != 0
                         ? avatar.CameraRotation
                         : avatar.GetWorldRotation();
                 return group.GroupRotation;
