@@ -712,10 +712,11 @@ public class GroupsServiceRemoteConnector
 
         // Each request has its own HTTP request and response, so the region's groups calls run side by side; they
         // used to wait for each other behind one lock, every arrival and member list behind the slowest call.
+        // No redirects: the groups key (GroupsSecretKeyAuth) goes only to the configured groups server.
         string reply = SynchronousRestFormsRequester.MakeRequest("POST",
                      m_ServerURI + "groups",
                      ServerUtils.BuildQueryString(sendData),
-                     m_Auth);
+                     auth: m_Auth, followRedirects: false);
 
         if (reply.Length == 0)
             return null;

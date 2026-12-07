@@ -278,8 +278,9 @@ public sealed class GroupsChangeNotifier : IGroupsChangeNotifier, IDisposable
 
     private static bool Post(string url, string body, string key)
     {
+        // No redirects: the groups key goes only to the region server the grid service lists.
         string reply = SynchronousRestFormsRequester.MakePostRequest(url, body, new GroupsSecretKeyAuth(key, null),
-            PostTimeoutSeconds, keepalive: false);
+            PostTimeoutSeconds, keepalive: false, followRedirects: false);
         return reply == "OK";
     }
 

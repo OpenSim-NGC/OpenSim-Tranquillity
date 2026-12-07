@@ -1232,8 +1232,10 @@ public static class SynchronousRestFormsRequester
     ///
     /// <exception cref="System.Net.WebException">Thrown if we encounter a network issue while posting
     /// the request.  You'll want to make sure you deal with this as they're not uncommon</exception>
+    /// <param name="followRedirects">False for a request whose headers must reach only <paramref name="requestUrl"/>:
+    /// a redirect answer is then an error. HttpClient drops Authorization on a redirect, but not other headers.</param>
     public static string MakeRequest(string method, string requestUrl, string obj, int timeoutsecs = -1,
-             IServiceAuth auth = null, bool keepalive = true)
+             IServiceAuth auth = null, bool keepalive = true, bool followRedirects = true)
     {
         int reqnum = WebUtil.RequestNumber++;
 
@@ -1249,7 +1251,9 @@ public static class SynchronousRestFormsRequester
         int rcvlen = 0;
         try
         {
-            client = WebUtil.GetNewGlobalHttpClient(timeoutsecs * 1000);
+            client = followRedirects
+                ? WebUtil.GetNewGlobalHttpClient(timeoutsecs * 1000)
+                : WebUtil.GetGlobalNoRedirHttpClient(timeoutsecs * 1000);
 
             request = new(new HttpMethod(method), requestUrl);
 
@@ -1326,8 +1330,9 @@ public static class SynchronousRestFormsRequester
         return MakeRequest(verb, requestUrl, obj, -1, auth);
     }
 
+    /// <param name="followRedirects">As in <see cref="MakeRequest(string, string, string, int, IServiceAuth, bool, bool)"/>.</param>
     public static string MakePostRequest(string requestUrl, string obj,
-             IServiceAuth auth = null, int timeoutsecs = -1, bool keepalive = true)
+             IServiceAuth auth = null, int timeoutsecs = -1, bool keepalive = true, bool followRedirects = true)
     {
         int reqnum = WebUtil.RequestNumber++;
 
@@ -1343,7 +1348,9 @@ public static class SynchronousRestFormsRequester
         int rcvlen = 0;
         try
         {
-            client = WebUtil.GetNewGlobalHttpClient(timeoutsecs * 1000);
+            client = followRedirects
+                ? WebUtil.GetNewGlobalHttpClient(timeoutsecs * 1000)
+                : WebUtil.GetGlobalNoRedirHttpClient(timeoutsecs * 1000);
             request = new(HttpMethod.Post, requestUrl);
 
             auth?.AddAuthorization(request.Headers);
