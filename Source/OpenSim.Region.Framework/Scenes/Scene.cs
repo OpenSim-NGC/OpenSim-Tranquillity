@@ -2017,12 +2017,12 @@ public partial class Scene : SceneBase
     }
 
     /// <summary>
-    /// Adds the execution time of one script to the total scripts execution time for this region.
+    /// Adds time a script engine spent running scripts to the region's script time (the ScriptMS statistic).
+    /// Engines report time per run slice here and finished events through <see cref="AddScriptEvents"/>.
     /// </summary>
     /// <param name="ticks">Elapsed Stopwatch ticks</param>
     public void AddScriptExecutionTime(long ticks)
     {
-        StatsReporter.addScriptEvents(1);
         Interlocked.Add(ref m_scriptExecutionTime, ticks);
     }
 
@@ -2039,10 +2039,12 @@ public partial class Scene : SceneBase
 
     // Warning: this is now called from StatsReporter, and can't be shared
 
-    public long GetAndResetScriptExecutionTime()
+    public float GetAndResetScriptExecutionTime()
     {
+        // fractional milliseconds: this is read every frame, and a whole-millisecond result would drop a light
+        // script load to 0 each time
         long ticks = Interlocked.Exchange(ref m_scriptExecutionTime, 0);
-        return (ticks * 1000L) / Stopwatch.Frequency;
+        return (float)(ticks * 1000.0 / Stopwatch.Frequency);
     }
 
     public void AddGroupTarget(SceneObjectGroup grp)
