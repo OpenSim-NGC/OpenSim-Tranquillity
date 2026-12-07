@@ -277,6 +277,8 @@ public interface ILSL_Api
           void llLoopSound(string sound, double volume);
           void llLoopSoundMaster(string sound, double volume);
           void llLoopSoundSlave(string sound, double volume);
+   LSL_Integer llReturnObjectsByOwner(LSL_Key owner, int scope);
+   LSL_Integer llReturnObjectsByID(LSL_List objects);
    LSL_Integer llManageEstateAccess(int action, string avatar);
           void llMakeExplosion(int particles, double scale, double vel, double lifetime, double arc, string texture, LSL_Vector offset);
           void llMakeFire(int particles, double scale, double vel, double lifetime, double arc, string texture, LSL_Vector offset);
