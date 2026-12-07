@@ -121,6 +121,14 @@ public class AuthenticationServiceBase : ServiceBase
             auth.Data["accountType"] = "UserAccount";
             auth.Data["webLoginKey"] = UUID.Zero.ToString();
         }
+        else
+        {
+            // An existing account: write only the password columns. The stores update just the columns given, so
+            // anything changed since the row was read, such as a web login key that has been used, stays as it is.
+            auth = new AuthenticationData();
+            auth.PrincipalID = principalID;
+            auth.Data = new System.Collections.Generic.Dictionary<string, object>();
+        }
         auth.Data["passwordHash"] = md5PasswdHash;
         auth.Data["passwordSalt"] = passwordSalt;
         if (!m_Database.Store(auth))

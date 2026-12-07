@@ -50,7 +50,17 @@ public class NullAuthenticationData : IAuthenticationData
     public bool Store(AuthenticationData data)
     {
         lock (s_lock)
-            m_DataByUUID[data.PrincipalID] = data;
+        {
+            // As the SQL stores do: an existing row gets only the columns given, a new one is added whole.
+            if (m_DataByUUID.TryGetValue(data.PrincipalID, out AuthenticationData existing) && existing.Data != null)
+            {
+                if (!ReferenceEquals(existing, data) && data.Data != null)
+                    foreach (KeyValuePair<string, object> column in data.Data)
+                        existing.Data[column.Key] = column.Value;
+            }
+            else
+                m_DataByUUID[data.PrincipalID] = data;
+        }
         return true;
     }
 
