@@ -91,6 +91,17 @@ public class LslOnLuauFlagNotSentTests
     }
 
     [Fact]
+    public void ThumbnailAndViewerFlagsSurviveTogether()
+    {
+        UUID thumbnail = UUID.Random();
+        osUTF8 buffer = LLSDxmlEncode2.Start(4096);
+        ScriptItem(Bit | LuaSubtype | SlamPerm).ToLLSDxml(buffer, ~Bit, thumbnail);
+        OSDMap map = (OSDMap)OSDParser.DeserializeLLSDXml(LLSDxmlEncode2.End(buffer));
+        Assert.Equal(thumbnail, map["thumbnail_id"].AsUUID());
+        Assert.Equal((int)(LuaSubtype | SlamPerm), map["flags"].AsInteger());
+    }
+
+    [Fact]
     public void AnItemMapWithAMaskIsStillCutByTheMask()
     {
         Assert.Equal((int)LuaSubtype, FlagsInItemMap(ScriptItem(Bit | LuaSubtype | SlamPerm), 0xff));
