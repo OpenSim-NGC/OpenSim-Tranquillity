@@ -35,7 +35,7 @@ namespace OpenSim.Region.Framework.Scenes.Tests
 {
     public class EntityManagerTests : OpenSimTestCase
     {
-        static public Random random;
+        static public Random random = new Random();
         SceneObjectGroup found;
         Scene scene = new SceneHelpers().SetupScene();
 
