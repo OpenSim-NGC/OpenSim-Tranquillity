@@ -17927,24 +17927,38 @@ public void llDetachFromAvatar()
                 if (!isGroup || !estate.GroupAccess(id)) return 0;
                 estate.RemoveEstateGroup(id);
                 break;
+            // The ban list itself, as the estate tools check it: IsBanned(id, flags) also applies DenyAnonymous and
+            // DenyMinors, which make it true for a stranger who has no ban.
             case ScriptBaseClass.ESTATE_ACCESS_BANNED_AGENT_ADD:
                 if (!isAccount) return 0;
                 if(World.Permissions.IsAdministrator(id)) return 0;
-                if (estate.IsBanned(id, World.GetUserFlags(id))) return 1;
+                if (HasEstateBan(estate, id)) return 1;
                 EstateBan ban = new()
                 {
                     EstateID = estate.EstateID,
-                    BannedUserID = id
+                    BannedUserID = id,
+                    BanningUserID = m_host.OwnerID,
+                    BanTime = Util.UnixTimeSinceEpoch()
                 };
                 estate.AddBan(ban);
                 break;
             case ScriptBaseClass.ESTATE_ACCESS_BANNED_AGENT_REMOVE:
-                if (!isAccount || !estate.IsBanned(id, World.GetUserFlags(id))) return 0;
+                if (!isAccount || !HasEstateBan(estate, id)) return 0;
                 estate.RemoveBan(id);
                 break;
             default: return 0;
         }
+
+        // As the estate tools do (EstateManagementModule): store the estate, then raise the estate change, which
+        // brings the estate's other regions up to date.
+        World.EstateDataServiceSafe?.StoreEstateSettings(estate);
+        World.RequestModuleInterface<IEstateModule>()?.TriggerEstateInfoChange();
         return 1;
+    }
+
+    private static bool HasEstateBan(EstateSettings estate, UUID id)
+    {
+        return Array.Exists(estate.EstateBans, b => b.BannedUserID.Equals(id));
     }
 
     public LSL_Integer llGetMemoryLimit()
