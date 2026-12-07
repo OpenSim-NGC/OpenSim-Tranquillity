@@ -210,6 +210,22 @@ public class Warp3DMapTileTests
         Assert.Equal(afterFirst, CountingAssets.Gets(counting));
     }
 
+    /// <summary>WriteJpeg2000Image gives JPEG 2000 (it gave JPEG), a 256 pixel tile for a 256 m region.</summary>
+    [Fact]
+    public void WriteJpeg2000Image_GivesAJpeg2000Tile()
+    {
+        Scene scene = GreyTerrainScene((x, y) => 25f);
+        byte[] bytes = AddModule(scene).WriteJpeg2000Image();
+
+        Assert.NotNull(bytes);
+        bool codestream = bytes.Length > 4 && bytes[0] == 0xFF && bytes[1] == 0x4F;
+        bool jp2 = bytes.Length > 12 && bytes[4] == (byte)'j' && bytes[5] == (byte)'P';
+        Assert.True(codestream || jp2, "not JPEG 2000: " + Convert.ToHexString(bytes, 0, Math.Min(12, bytes.Length)));
+        using SKBitmap decoded = CoreJ2K.J2kImage.FromBytes(bytes).As<SKBitmap>();
+        Assert.Equal(256, decoded.Width);
+        Assert.Equal(256, decoded.Height);
+    }
+
     /// <summary>An asset service that counts Get calls and passes everything through.</summary>
     public class CountingAssets : System.Reflection.DispatchProxy
     {

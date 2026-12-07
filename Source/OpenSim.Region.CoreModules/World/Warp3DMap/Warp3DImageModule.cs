@@ -28,6 +28,7 @@
 using System.Reflection;
 
 using CoreJ2K;
+using CoreJ2K.Configuration;
 using SkiaSharp;
 using Nini.Config;
 using Warp3D;
@@ -366,28 +367,6 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         return skbitmap ?? new SKBitmap(viewWidth, viewHeight, SKColorType.Rgb888x, SKAlphaType.Opaque);
     }
 
-    /// <summary>
-    /// Helper method to encode an SKBitmap to JPEG format.
-    /// Note: This currently encodes to JPEG instead of JPEG2000 as a temporary solution.
-    /// </summary>
-    private byte[] EncodeSkBitmapToJpeg(SKBitmap bitmap, bool lossless = false)
-    {
-        if (bitmap == null) return null;
-
-        try
-        {
-            using (SKImage skImage = SKImage.FromBitmap(bitmap))
-            using (SKData encoded = skImage.Encode(SKEncodedImageFormat.Jpeg, lossless ? 100 : 95))
-            {
-                return encoded.ToArray();
-            }
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
     // A map tile draws a texture at no more than 256 pixels (warp_Texture reduces it to that), a colour average
     // needs a few dozen: decode no more than that.
     private const int TEXTURE_DECODE_SIZE = 256;
@@ -412,12 +391,16 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
     {
         try
         {
-            SKBitmap sk = CreateMapTile();
+            using SKBitmap sk = CreateMapTile();
             if (sk == null)
                 return null;
 
-            // Encode SKBitmap to JPEG format
-            return EncodeSkBitmapToJpeg(sk);
+            // JPEG 2000, encoded as the legacy MapImageModule encodes its tiles
+            return J2kImage.ToBytes(sk, new J2KEncoderConfiguration()
+                .WithQuality(0.85)
+                .WithTiles(t => t.SetSize(sk.Width, sk.Height))
+                .WithWavelet(w => w.UseIrreversible97().WithDecompositionLevels(7))
+                .WithProgression(p => p.WithOrder(ProgressionOrder.RPCL)));
         }
         catch (Exception e)
         {
