@@ -906,12 +906,14 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
     {
 //            m_log.LogDebug("[INVENTORY ACCESS MODULE]: RezObject for {0}, item {1}", remoteClient.Name, itemID);
         InventoryItemBase item = m_Scene.InventoryService.GetItem(remoteClient.AgentId, itemID);
+        bool fromLibrary = false;
 
         if (item is null)
         {
             item = m_Scene.LibraryService.GetItem(itemID);
             if (item == null)
                 return null;
+            fromLibrary = true;
         }
 
         if (attachment && (item.Flags & (uint)InventoryItemFlags.ObjectHasMultipleItems) != 0)
@@ -919,6 +921,21 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
             if (remoteClient is not null && remoteClient.IsActive)
                 remoteClient.SendAlertMessage("You can't attach multiple objects to one spot");
             return null;
+        }
+
+        // A no-copy item is rezzed once. RezObject packets are handled on several threads, so reserve the item and
+        // read it again: a rez or give of the same item may have used it up while this request was reading it.
+        // Wearing does not use the item up; AttachmentsModule reserves it for the attach.
+        bool singleUse = !attachment && !fromLibrary && IsSingleUse(item);
+        using IDisposable reservation = singleUse ? m_Scene.ItemsInUse.TryReserve(itemID) : null;
+        if (singleUse)
+        {
+            if (reservation is null)
+                return null;
+
+            item = m_Scene.InventoryService.GetItem(remoteClient.AgentId, itemID);
+            if (item is null)
+                return null;
         }
 
         item.Owner = remoteClient.AgentId;
@@ -1035,6 +1052,17 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
         if (item is not null && !DoPreRezWhenFromItem(remoteClient, item, objlist, pos, veclist, attachment))
             return null;
 
+        // The no-copy item is removed before the object goes into the scene, and the rez is refused if it cannot be.
+        // Not for attachments: a worn item stays in inventory.
+        if (item is not null && !attachment && IsSingleUse(item) &&
+                !m_Scene.RemoveUsedNoCopyItem(item.Owner, item.ID))
+        {
+            // The viewer has already taken a no-copy item out of the folder; show it again.
+            remoteClient.SendBulkUpdateInventory(item);
+            remoteClient.SendAgentAlertMessage($"Unable to rez {item.Name}: it could not be removed from inventory", false);
+            return null;
+        }
+
         for (int i = 0; i < objlist.Count; i++)
         {
             group = objlist[i];
@@ -1127,9 +1155,6 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
         }
 
         //group.SetGroup(remoteClient.ActiveGroupId, remoteClient);
-
-        if (item is not null)
-            DoPostRezWhenFromItem(item, attachment);
 
         return group;
     }
@@ -1312,21 +1337,12 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
     }
 
     /// <summary>
-    /// Do post-rez processing when the object comes from an item.
+    /// True when rezzing the item uses it up: a no-copy item while permissions are enforced.
     /// </summary>
-    /// <param name="item"></param>
-    /// <param name="isAttachment"></param>
-    private void DoPostRezWhenFromItem(InventoryItemBase item, bool isAttachment)
+    private bool IsSingleUse(InventoryItemBase item)
     {
-        if (!m_Scene.Permissions.BypassPermissions())
-        {
-            if (!isAttachment && (item.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
-            {
-                // If this is done on attachments, no
-                // copy ones will be lost, so avoid it
-                m_Scene.InventoryService.DeleteItems(item.Owner, new List<UUID>(){ item.ID });
-            }
-        }
+        return !m_Scene.Permissions.BypassPermissions() &&
+            (item.CurrentPermissions & (uint)PermissionMask.Copy) == 0;
     }
 
     protected void AddUserData(SceneObjectGroup sog)

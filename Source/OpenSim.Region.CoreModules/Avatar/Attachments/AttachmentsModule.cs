@@ -770,6 +770,18 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
                 "[ATTACHMENTS MODULE]: RezSingleAttachmentFromInventory to point {0} from item {1} for {2} in {3}",
                 (AttachmentPoint)AttachmentPt, itemID, sp.Name, m_scene.Name);
 
+        // An item is worn once. Attach requests are handled on several threads, so a second request for the same
+        // item can arrive while the first is still rezzing it, before the appearance lists it. The reservation also
+        // keeps a no-copy item from being rezzed or given while the attach is under way.
+        using IDisposable reservation = itemID.IsZero() ? null : m_scene.ItemsInUse.TryReserve(itemID);
+        if (itemID.IsNotZero() && reservation is null)
+        {
+            if (DebugLevel > 0)
+                m_log.LogDebug(
+                    $"[ATTACHMENTS MODULE]: Ignoring request by {sp.Name} to wear item {itemID} at {AttachmentPt} since it is already being used");
+            return null;
+        }
+
         // We check the attachments in the avatar appearance here rather than the objects attached to the
         // ScenePresence itself so that we can ignore calls by viewer 2/3 to attach objects on startup.  We are
         // already doing this in ScenePresence.MakeRootAgent().  Simulator-side attaching needs to be done
@@ -849,10 +861,32 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
             m_log.LogDebug(
                 $"[ATTACHMENTS MODULE]: In DetachSingleAttachmentToGround(), object is {so.Name} {so.LocalId}, associated item is {inventoryID}");
 
+        // A no-copy attachment is dropped once, and only while its item is still in inventory: the item is removed
+        // before the object goes in world. Reserve it so that a rez or give of the same item cannot run meanwhile.
+        InventoryItemBase item = m_scene.InventoryService.GetItem(sp.UUID, inventoryID);
+        bool singleUse = !m_scene.Permissions.BypassPermissions() &&
+            ((so.EffectiveOwnerPerms & (uint)PermissionMask.Copy) == 0 ||
+             (item is not null && (item.CurrentPermissions & (uint)PermissionMask.Copy) == 0));
+        using IDisposable reservation = singleUse ? m_scene.ItemsInUse.TryReserve(inventoryID) : null;
+        if (singleUse && reservation is null)
+            return;
+
         lock (sp.AttachmentsSyncLock)
         {
+            // Checked again under the lock: a drop that ran meanwhile has already detached it.
+            if (so.AttachedAvatar.NotEqual(sp.UUID) || so.FromItemID.NotEqual(inventoryID))
+                return;
+
             if (!m_scene.Permissions.CanRezObject(so.PrimCount, sp.UUID, sp.AbsolutePosition))
                 return;
+
+            if (singleUse && (m_scene.InventoryService.GetItem(sp.UUID, inventoryID) is null ||
+                    !m_scene.RemoveUsedNoCopyItem(sp.UUID, inventoryID)))
+            {
+                m_log.LogWarning(
+                    $"[ATTACHMENTS MODULE]: Not dropping no-copy attachment {so.Name} {so.UUID} of {sp.Name}: its item {inventoryID} is no longer in inventory or could not be removed");
+                return;
+            }
 
             bool changed = false;
             if (inventoryID.IsNotZero())
@@ -887,8 +921,11 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
 
             rootPart.ClearUndoState();
 
-            List<UUID> uuids = new() { inventoryID };
-            m_scene.InventoryService.DeleteItems(sp.UUID, uuids);
+            if (!singleUse)
+            {
+                List<UUID> uuids = new() { inventoryID };
+                m_scene.InventoryService.DeleteItems(sp.UUID, uuids);
+            }
             sp.ControllingClient.SendRemoveInventoryItem(inventoryID);
         }
 

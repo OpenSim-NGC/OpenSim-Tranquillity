@@ -55,6 +55,31 @@ public partial class Scene
     protected AsyncInventorySender m_asyncInventorySender;
 
     /// <summary>
+    /// The user inventory items that a rez, give, wear or drop is working on right now.
+    /// </summary>
+    public InventoryItemsInUse ItemsInUse { get; } = new();
+
+    /// <summary>
+    /// Remove a no-copy item that a rez, give or drop uses up. Call it before the object or the gift is created.
+    /// </summary>
+    /// <returns>False when the item could not be removed; the operation is then refused.</returns>
+    public bool RemoveUsedNoCopyItem(UUID ownerID, UUID itemID)
+    {
+        if (InventoryService.DeleteItems(ownerID, new List<UUID> { itemID }))
+            return true;
+
+        // A Hypergrid visitor's items stay on their home grid, whose suitcase service does not let other grids remove
+        // them (HGSuitcaseInventoryService.DeleteItems always answers false). Their items work as they did before.
+        IInventoryAccessModule invAccess = RequestModuleInterface<IInventoryAccessModule>();
+        if (invAccess is not null && invAccess.IsForeignUser(ownerID, out string _))
+            return true;
+
+        m_log.LogWarning(
+            $"[AGENT INVENTORY]: Could not remove no-copy item {itemID} from the inventory of {ownerID}; the rez, give or drop that uses it is refused");
+        return false;
+    }
+
+    /// <summary>
     /// Creates all the scripts in the scene which should be started.
     /// </summary>
     /// <returns>
@@ -1223,6 +1248,26 @@ public partial class Scene
             return null;
         }
 
+        // A no-copy item is given once. Reserve it and read it again: a rez or give of the same item may have used it
+        // up while this request was reading it.
+        bool singleUse = !Permissions.BypassPermissions() && (item.CurrentPermissions & (uint)PermissionMask.Copy) == 0;
+        using IDisposable reservation = singleUse ? ItemsInUse.TryReserve(itemId) : null;
+        if (singleUse)
+        {
+            if (reservation is null)
+            {
+                message = "The item is already being used.";
+                return null;
+            }
+
+            item = InventoryService.GetItem(senderId, itemId);
+            if (item is null)
+            {
+                message = string.Format("Item not found: {0}.", itemId);
+                return null;
+            }
+        }
+
         if (item.AssetType == (int)AssetType.Link || item.AssetType == (int)AssetType.LinkFolder)
         {
             message = "inventory links not supported.";
@@ -1429,15 +1474,21 @@ public partial class Scene
 
         IInventoryAccessModule invAccess = RequestModuleInterface<IInventoryAccessModule>();
         invAccess?.TransferInventoryAssets(itemCopy, senderId, recipient);
-        AddInventoryItem(itemCopy, false);
 
-        if (!Permissions.BypassPermissions())
+        // The sender's no-copy item is removed before the recipient gets it, and the give is refused if it cannot be.
+        if (singleUse && !RemoveUsedNoCopyItem(senderId, itemId))
         {
-            if ((item.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
-            {
-                List<UUID> items = new() { itemId };
-                InventoryService.DeleteItems(senderId, items);
-            }
+            message = "The item could not be removed from the sender's inventory.";
+            return null;
+        }
+
+        if (!AddInventoryItem(itemCopy, false) && singleUse)
+        {
+            // The recipient did not get it: give the sender back the item removed for it.
+            if (InventoryService.GetItem(senderId, itemId) is null)
+                InventoryService.AddItem(item);
+            message = "The item could not be added to the recipient's inventory.";
+            return null;
         }
 
         message = null;
@@ -3389,10 +3440,13 @@ public partial class Scene
         if (!Permissions.CanRezObject(totalPrims, newowner, pos))
             return null;
 
+        // A no-copy item is rezzed once. Scripts rez on a worker thread after finding the item, so another rez may
+        // have removed it already; then this one is refused.
         if (!Permissions.BypassPermissions())
         {
-            if ((item.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
-                sourcePart.Inventory.RemoveInventoryItem(item.ItemID);
+            if ((item.CurrentPermissions & (uint)PermissionMask.Copy) == 0 &&
+                    sourcePart.Inventory.RemoveInventoryItem(item.ItemID) < 0)
+                return null;
         }
 
         SceneObjectGroup sog;
@@ -3526,10 +3580,13 @@ public partial class Scene
         if (!Permissions.CanRezObject(totalPrims, sourcePart.OwnerID, pos))
             return null;
 
+        // A no-copy item is rezzed once. Scripts rez on a worker thread after finding the item, so another rez may
+        // have removed it already; then this one is refused.
         if (!Permissions.BypassPermissions())
         {
-            if ((item.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
-                sourcePart.Inventory.RemoveInventoryItem(item.ItemID);
+            if ((item.CurrentPermissions & (uint)PermissionMask.Copy) == 0 &&
+                    sourcePart.Inventory.RemoveInventoryItem(item.ItemID) < 0)
+                return null;
         }
 
         //  position adjust
