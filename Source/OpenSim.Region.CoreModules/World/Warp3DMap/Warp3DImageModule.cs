@@ -65,6 +65,8 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
     private Dictionary<UUID, warp_Texture> m_warpTextures;
     private Dictionary<UUID, int> m_colors;
     private Dictionary<UUID, MapMaterials.BaseColor?> m_materials;
+    // what each terrain slot's PBR id turned out to be (a texture or a material), kept across renders
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<UUID, MapMaterials.BaseColor?> m_terrainLayers = new();
 
     private bool m_drawPrimVolume = true;   // true if should render the prims on the tile
     private bool m_textureTerrain = true;   // true if to create terrain splatting texture
@@ -386,9 +388,16 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         }
     }
 
-    // Helper: convert J2K bytes to SKBitmap via CoreJ2K
-    private SKBitmap J2kBytesToSKBitmap(byte[] j2kData)
+    // A map tile draws a texture at no more than 256 pixels (warp_Texture reduces it to that), a colour average
+    // needs a few dozen: decode no more than that.
+    private const int TEXTURE_DECODE_SIZE = 256;
+    private const int AVERAGE_DECODE_SIZE = 32;
+
+    // Helper: convert J2K bytes to SKBitmap via CoreJ2K, at a resolution whose larger side is at least minSize
+    private SKBitmap J2kBytesToSKBitmap(byte[] j2kData, int minSize = int.MaxValue)
     {
+        if (minSize != int.MaxValue)
+            return MapJ2k.Decode(j2kData, minSize);
         try
         {
             var j2k = J2kImage.FromBytes(j2kData);
@@ -512,10 +521,14 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         // Each slot holds a texture or a GLTF material; a material is drawn by its base colour texture and factor.
         MapMaterials.BaseColor[] layers =
         {
-            MapMaterials.ResolveTerrainLayer(m_scene.AssetService, regionInfo.TerrainPBR1, regionInfo.TerrainTexture1),
-            MapMaterials.ResolveTerrainLayer(m_scene.AssetService, regionInfo.TerrainPBR2, regionInfo.TerrainTexture2),
-            MapMaterials.ResolveTerrainLayer(m_scene.AssetService, regionInfo.TerrainPBR3, regionInfo.TerrainTexture3),
-            MapMaterials.ResolveTerrainLayer(m_scene.AssetService, regionInfo.TerrainPBR4, regionInfo.TerrainTexture4),
+            MapMaterials.ResolveTerrainLayer(m_scene.AssetService, regionInfo.TerrainPBR1, regionInfo.TerrainTexture1,
+                m_terrainLayers),
+            MapMaterials.ResolveTerrainLayer(m_scene.AssetService, regionInfo.TerrainPBR2, regionInfo.TerrainTexture2,
+                m_terrainLayers),
+            MapMaterials.ResolveTerrainLayer(m_scene.AssetService, regionInfo.TerrainPBR3, regionInfo.TerrainTexture3,
+                m_terrainLayers),
+            MapMaterials.ResolveTerrainLayer(m_scene.AssetService, regionInfo.TerrainPBR4, regionInfo.TerrainTexture4,
+                m_terrainLayers),
         };
         UUID[] textureIDs = new UUID[4];
         SKColor[] tints = new SKColor[4];
@@ -942,7 +955,7 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
             AssetBase asset = m_scene.AssetService.Get(leaves.ToString());
             if (asset?.Data is not null)
             {
-                using SKBitmap bmp = J2kBytesToSKBitmap(asset.Data);
+                using SKBitmap bmp = J2kBytesToSKBitmap(asset.Data, 64);
                 if (bmp is not null)
                     mean = MapPlants.VisibleMean(bmp);
             }
@@ -1013,7 +1026,7 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         {
             try
             {
-                using SKBitmap skImg = J2kBytesToSKBitmap(asset.Data);
+                using SKBitmap skImg = J2kBytesToSKBitmap(asset.Data, TEXTURE_DECODE_SIZE);
                 if (skImg != null)
                 {
                     // Create warp_Texture directly from SKBitmap with reduction level 8 (reduce textures size to 256 * 256)
@@ -1076,6 +1089,7 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         return normal;
     }
 
+    // width and height are those of the decoded image, a reduced resolution of the texture
     public Color4 GetAverageColor(UUID textureID, byte[] j2kData, out int width, out int height)
     {
         ulong r = 0;
@@ -1086,7 +1100,7 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
 
         try
         {
-            SKBitmap sk = J2kBytesToSKBitmap(j2kData);
+            SKBitmap sk = J2kBytesToSKBitmap(j2kData, AVERAGE_DECODE_SIZE);
             if (sk == null)
             {
                 width = 0;

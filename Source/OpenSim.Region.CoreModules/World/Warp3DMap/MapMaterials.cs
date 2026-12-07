@@ -7,6 +7,7 @@
  * with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 
+using System.Collections.Concurrent;
 using System.Text.Json;
 using OpenMetaverse;
 using OpenMetaverse.StructuredData;
@@ -100,27 +101,28 @@ internal static class MapMaterials
 
     /// <summary>
     /// What a terrain slot holds: a texture, or a material whose base colour stands in for one. The slot's PBR id
-    /// (what current viewers draw) is tried first, then its legacy texture.
+    /// (what current viewers draw) is tried first, then its legacy texture. An asset never changes, so what a PBR id
+    /// turned out to be is kept in <paramref name="known"/> and not fetched again; a missing asset is not kept, as it
+    /// may arrive later.
     /// </summary>
-    public static BaseColor ResolveTerrainLayer(IAssetService assets, UUID pbr, UUID legacy)
+    public static BaseColor ResolveTerrainLayer(IAssetService assets, UUID pbr, UUID legacy,
+        ConcurrentDictionary<UUID, BaseColor?> known)
     {
-        if (pbr.IsNotZero() && assets is not null)
+        if (pbr.IsZero() || assets is null)
+            return new BaseColor(legacy, Color4.White, false);
+
+        if (!known.TryGetValue(pbr, out BaseColor? found))
         {
             AssetBase asset = assets.Get(pbr.ToString());
-            if (asset is not null)
-            {
-                if (asset.Type == (sbyte)AssetType.Material)
-                {
-                    if (TryReadBaseColor(asset.Data, out BaseColor material))
-                        return material;
-                }
-                else
-                {
-                    return new BaseColor(pbr, Color4.White, false);
-                }
-            }
+            if (asset is null)
+                return new BaseColor(legacy, Color4.White, false);
+            if (asset.Type != (sbyte)AssetType.Material)
+                found = new BaseColor(pbr, Color4.White, false);
+            else
+                found = TryReadBaseColor(asset.Data, out BaseColor material) ? material : null;
+            known[pbr] = found;
         }
-        return new BaseColor(legacy, Color4.White, false);
+        return found ?? new BaseColor(legacy, Color4.White, false);
     }
 
     /// <summary>

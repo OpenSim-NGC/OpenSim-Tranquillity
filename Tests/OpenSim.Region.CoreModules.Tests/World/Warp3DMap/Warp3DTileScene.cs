@@ -98,6 +98,19 @@ internal static class Warp3DTileScene
         return id;
     }
 
+    /// <summary>
+    /// Puts a wrapper that counts Get calls in place of the scene's asset service, so what a render fetches can be
+    /// counted (Warp3DMapTileTests.CountingAssets.Gets).
+    /// </summary>
+    public static OpenSim.Services.Interfaces.IAssetService CountFetches(Scene scene)
+    {
+        var field = typeof(Scene).GetField("m_AssetService",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var counting = Warp3DMapTileTests.CountingAssets.Wrap(scene.AssetService);
+        field.SetValue(scene, counting);
+        return counting;
+    }
+
     public static void Store(Scene scene, UUID id, sbyte type, byte[] data)
         => scene.AssetService.Store(new AssetBase(id, "asset", type, UUID.Zero.ToString()) { Data = data });
 

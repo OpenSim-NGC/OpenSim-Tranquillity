@@ -26,7 +26,6 @@
  */
 
 using SkiaSharp;
-using CoreJ2K;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
@@ -166,12 +165,8 @@ public static SKBitmap Splat(ITerrainChannel terrain, UUID[] textureIDs,
                         {
                             try
                             {
-                                var j2k = J2kImage.FromBytes(asset.Data);
-                                if (j2k != null)
-                                {
-                                    // CoreJ2K.Skia only registers an image creator for SKBitmap, not SKImage.
-                                    detailTexture[i] = j2k.As<SKBitmap>();
-                                }
+                                // only detailSize pixels are kept: decode no more than that
+                                detailTexture[i] = MapJ2k.Decode(asset.Data, detailSize);
                             }
                             catch(Exception ex)
                             {

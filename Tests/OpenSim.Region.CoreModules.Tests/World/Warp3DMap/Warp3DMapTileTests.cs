@@ -189,6 +189,27 @@ public class Warp3DMapTileTests
                 Assert.Equal(first.GetPixel(x, y), second.GetPixel(x, y));
     }
 
+    /// <summary>
+    /// The terrain's textures are fetched and decoded once: a second map tile takes the slots' kinds and the detail
+    /// textures from what the first left, and fetches nothing.
+    /// </summary>
+    [Fact]
+    public void Tile_ASecondRenderFetchesNothingForTheTerrain()
+    {
+        Scene scene = NewScene((x, y) => 25f + x * 0.2f, withAssetCache: true);
+        SetTerrain(scene, AddTexture(scene, new SKColor(200, 40, 40)), AddTexture(scene, new SKColor(40, 200, 40)),
+            AddTexture(scene, new SKColor(40, 40, 200)), AddTexture(scene, new SKColor(200, 200, 40)));
+        var counting = CountFetches(scene);
+        var module = AddModule(scene);
+
+        using (SKBitmap first = module.CreateMapTile()) { }
+        int afterFirst = CountingAssets.Gets(counting);
+        using (SKBitmap second = module.CreateMapTile()) { }
+
+        Assert.True(afterFirst > 0, "the first render fetched nothing");
+        Assert.Equal(afterFirst, CountingAssets.Gets(counting));
+    }
+
     /// <summary>An asset service that counts Get calls and passes everything through.</summary>
     public class CountingAssets : System.Reflection.DispatchProxy
     {
