@@ -50,6 +50,35 @@ public class HGInstantMessageServiceTests
         message = "hello"
     };
 
+    public class EmptyLocator : System.Reflection.DispatchProxy
+    {
+        public int Calls;
+        protected override object Invoke(System.Reflection.MethodInfo method, object[] args)
+        {
+            Assert.Equal(nameof(IUserAgentService.LocateUser), method.Name);
+            Calls++;
+            return string.Empty;
+        }
+    }
+
+    [Fact]
+    public void ASecondMessageToAnUnlocatedUserReusesTheMiss()
+    {
+        var field = typeof(HGInstantMessageService).GetField("m_UserAgentService",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+        var previous = field.GetValue(null);
+        var locator = System.Reflection.DispatchProxy.Create<IUserAgentService, EmptyLocator>();
+        field.SetValue(null, locator);
+        try
+        {
+            var message = MessageToOfflineResident(InstantMessageDialog.MessageFromAgent);
+            Assert.False(Service.OutgoingInstantMessage(message, string.Empty, false));
+            Assert.False(Service.OutgoingInstantMessage(message, string.Empty, false));
+            Assert.Equal(1, ((EmptyLocator)(object)locator).Calls);
+        }
+        finally { field.SetValue(null, previous); }
+    }
+
     [Fact]
     public void MessageKeptOfflineIsDelivered()
     {

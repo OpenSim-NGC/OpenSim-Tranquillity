@@ -165,17 +165,17 @@ public class HGMessageTransferModule : ISharedRegionModule, IMessageTransferModu
         }
 
         // m_log.LogDebug("[HG INSTANT MESSAGE]: Delivering IM to {0} via XMLRPC", im.toAgentID);
-        // Is the user a local user?
-        string url = string.Empty;
-        bool foreigner = false;
-        if (UserManagementModule != null) // foreign user
-        {
-            foreigner = !UserManagementModule.IsLocalGridUser(toAgentID);
-            if(foreigner)
-                url = UserManagementModule.GetUserServerURL(toAgentID, "IMServerURI");
-        }
         Util.FireAndForget(delegate
             {
+                // Is the user a local user?
+                string url = string.Empty;
+                bool foreigner = false;
+                if (UserManagementModule != null) // foreign user
+                {
+                    foreigner = !UserManagementModule.IsLocalGridUser(toAgentID);
+                    if(foreigner)
+                        url = UserManagementModule.GetUserServerURL(toAgentID, "IMServerURI");
+                }
                 UUID toDelAgentID = new UUID(im.toAgentID);
                 bool success = false;
                 if (foreigner && url.Length == 0) // we don't know about this user
