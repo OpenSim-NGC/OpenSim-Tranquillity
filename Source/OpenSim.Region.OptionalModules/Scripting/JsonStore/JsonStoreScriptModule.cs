@@ -779,6 +779,12 @@ public class JsonStoreScriptModule  : INonSharedRegionModule
             }
 
             group.RezzerID = host.RootPart.UUID;
+
+            // As Scene.RezObject does for llRezObject: an object rezzed by a script dies at a void edge only when
+            // [EntityTransfer] ScriptRezzedObjectsDieAtEdge says so.
+            if (m_scene.ScriptRezzedObjectsDieAtEdge)
+                group.DieAtVoidEdge = true;
+
             m_scene.AddNewSceneObject(group, true, curpos, rot, vel);
 
             UUID storeID = group.UUID;
@@ -790,7 +796,6 @@ public class JsonStoreScriptModule  : INonSharedRegionModule
 
             // We can only call this after adding the scene object, since the scene object references the scene
             // to find out if scripts should be activated at all.
-            group.RootPart.SetDieAtEdge(true);
             group.CreateScriptInstances(0, true, m_scene.DefaultScriptEngine, 3);
             group.ResumeScripts();
 
