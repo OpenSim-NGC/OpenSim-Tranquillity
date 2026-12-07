@@ -40,9 +40,12 @@ public class RAW32 : ITerrainLoader
         get { return ".r32"; }
     }
 
+    // Heights are stored as 32-bit floats, so any height the terrain can hold fits. TerrainModule.SaveToStream
+    // writes nothing when SupportedHeight is not above the terrain's highest point, and the OAR writer then
+    // stores an empty terrain member that cannot be loaded again.
     public int SupportedHeight
     {
-        get { return 4096; }
+        get { return int.MaxValue; }
     }
 
     public ITerrainChannel LoadFile(string filename)
