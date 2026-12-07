@@ -688,7 +688,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             if (m_mesher == null)
                 m_log.LogWarning($"{LogHeader} no IMesher available - shape cooking will need it.");
 
-            scene.PhysicsEnabled = true;
+            // scene.PhysicsEnabled stays as the scene set it from the region's stored DisablePhysics. The module has no
+            // engine-side switch to pass it on to, and setting it here would undo a stored disable at every start.
 
             // Test scaffolding of the diagnostics assembly (gated by [Startup] JoltAutoDropTest, and only when
             // [Jolt] TestCommands is true and that assembly is loaded): a few physical boxes dropped at region load.
