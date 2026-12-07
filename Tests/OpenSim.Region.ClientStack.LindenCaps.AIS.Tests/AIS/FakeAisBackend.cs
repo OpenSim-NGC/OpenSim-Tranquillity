@@ -142,6 +142,9 @@ public sealed class FakeAisBackend : IAisInventoryBackend
         };
     }
 
+    public IReadOnlyList<InventoryItemBase> GetOrphanedItems(UUID agentId)
+        => agentId == Owner ? Items.Values.Where(item => !Folders.ContainsKey(item.Folder)).ToList() : [];
+
     public IReadOnlyList<InventoryFolderBase> GetSubFolders(UUID agentId, UUID folderId)
     {
         Record($"GetSubFolders({folderId})");

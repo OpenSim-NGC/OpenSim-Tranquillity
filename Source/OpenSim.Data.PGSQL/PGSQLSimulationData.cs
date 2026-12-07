@@ -564,9 +564,9 @@ public class PGSQLSimulationData : ISimulationDataStore
         sql =
             @"INSERT INTO primitems (
             ""itemID"",""primID"",""assetID"",""parentFolderID"",""invType"",""assetType"",""name"",""description"",""creationDate"",""creatorID"",""ownerID"",""lastOwnerID"",""groupID"",
-            ""nextPermissions"",""currentPermissions"",""basePermissions"",""everyonePermissions"",""groupPermissions"",""flags"",""experienceID"")
+            ""nextPermissions"",""currentPermissions"",""basePermissions"",""everyonePermissions"",""groupPermissions"",""flags"",""experienceID"",""thumbnailID"")
             VALUES (:itemID,:primID,:assetID,:parentFolderID,:invType,:assetType,:name,:description,:creationDate,:creatorID,:ownerID,
-            :lastOwnerID,:groupID,:nextPermissions,:currentPermissions,:basePermissions,:everyonePermissions,:groupPermissions,:flags,:experienceID)";
+            :lastOwnerID,:groupID,:nextPermissions,:currentPermissions,:basePermissions,:everyonePermissions,:groupPermissions,:flags,:experienceID,:thumbnailID)";
 
         using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
         using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
@@ -1588,6 +1588,7 @@ public class PGSQLSimulationData : ISimulationDataStore
         taskItem.GroupPermissions = Convert.ToUInt32(inventoryRow["groupPermissions"]);
         taskItem.Flags = Convert.ToUInt32(inventoryRow["flags"]);
         taskItem.ExperienceID = DBGuid.FromDB(inventoryRow["experienceID"]);
+        taskItem.ThumbnailID = DBGuid.FromDB(inventoryRow["thumbnailID"]);
 
         return taskItem;
     }
@@ -1626,6 +1627,7 @@ public class PGSQLSimulationData : ISimulationDataStore
         parameters.Add(_Database.CreateParameter("groupPermissions", taskItem.GroupPermissions));
         parameters.Add(_Database.CreateParameter("flags", taskItem.Flags));
         parameters.Add(_Database.CreateParameter("experienceID", taskItem.ExperienceID));
+        parameters.Add(_Database.CreateParameter("thumbnailID", taskItem.ThumbnailID.GetValueOrDefault()));
 
         return parameters.ToArray();
     }

@@ -1264,7 +1264,8 @@ public partial class Scene
             InvType = item.InvType,
             Folder = recipientFolderId,
             Flags = item.Flags,
-            ExperienceID = item.ExperienceID
+            ExperienceID = item.ExperienceID,
+            ThumbnailID = item.ThumbnailID
         };
 
         if (Permissions.PropagatePermissions() && recipient != senderId)
@@ -1626,7 +1627,7 @@ public partial class Scene
                 remoteClient, item.CreatorId, item.CreatorData, newFolderID,
                 newName, item.Description, item.Flags, callbackID, item.AssetID, (sbyte)item.AssetType, (sbyte)item.InvType,
                 item.BasePermissions, item.CurrentPermissions, item.EveryOnePermissions,
-                item.NextPermissions, item.GroupPermissions, Util.UnixTimeSinceEpoch(), item.ExperienceID);
+                item.NextPermissions, item.GroupPermissions, Util.UnixTimeSinceEpoch(), item.ExperienceID, item.ThumbnailID);
         }
         else
         {
@@ -1639,7 +1640,7 @@ public partial class Scene
                     remoteClient, item.CreatorId, item.CreatorData, newFolderID, newName, item.Description, item.Flags, callbackID,
                     item.AssetID, (sbyte)item.AssetType, (sbyte)item.InvType,
                     item.NextPermissions, item.NextPermissions, item.EveryOnePermissions & item.NextPermissions,
-                    item.NextPermissions, item.GroupPermissions, Util.UnixTimeSinceEpoch(), item.ExperienceID);
+                    item.NextPermissions, item.GroupPermissions, Util.UnixTimeSinceEpoch(), item.ExperienceID, item.ThumbnailID);
             }
         }
     }
@@ -1746,7 +1747,7 @@ public partial class Scene
         IClientAPI remoteClient, string creatorID, string creatorData, UUID folderID,
         string name, string description, uint flags, uint callbackID, UUID assetID, sbyte assetType, sbyte invType,
         uint baseMask, uint currentMask, uint everyoneMask, uint nextOwnerMask, uint groupMask, int creationDate,
-        UUID experienceID)
+        UUID experienceID, UUID? thumbnailID = null)
     {
         InventoryItemBase item = new()
         {
@@ -1767,7 +1768,8 @@ public partial class Scene
             GroupPermissions = groupMask,
             BasePermissions = baseMask,
             CreationDate = creationDate,
-            ExperienceID = experienceID
+            ExperienceID = experienceID,
+            ThumbnailID = thumbnailID
         };
         // special AnimationSet case
         if (item.InvType == (int)CustomInventoryType.AnimationSet)
@@ -1979,7 +1981,8 @@ public partial class Scene
             AssetType = taskItem.Type,
             InvType = taskItem.InvType,
             Flags = taskItem.Flags,
-            ExperienceID = taskItem.ExperienceID
+            ExperienceID = taskItem.ExperienceID,
+            ThumbnailID = taskItem.ThumbnailID
         };
 
         // The code below isn't OK. It doesn't account for flags being changed
@@ -2197,7 +2200,8 @@ public partial class Scene
             Flags = srcTaskItem.Flags,
 
             // The Experience belongs to the compiled script, so the copy keeps it.
-            ExperienceID = srcTaskItem.ExperienceID
+            ExperienceID = srcTaskItem.ExperienceID,
+            ThumbnailID = srcTaskItem.ThumbnailID
         };
 
         if (destPart.OwnerID.NotEqual(part.OwnerID))
@@ -2399,6 +2403,28 @@ public partial class Scene
                 client.AgentId, folder.ID, contents.Items, contents.Folders,
                 containingFolder.Version, descendents, fetchFolders, fetchItems);
         }
+    }
+
+    public bool CanUpdateTaskInventoryThumbnail(UUID agentId, UUID partId, UUID itemId)
+    {
+        var part = GetSceneObjectPart(partId);
+        return part?.ParentGroup is { IsDeleted: false }
+            && part.Inventory.GetInventoryItem(itemId) is not null
+            && Permissions.CanEditObjectInventory(partId, agentId);
+    }
+
+    public bool UpdateTaskInventoryThumbnail(UUID agentId, UUID partId, UUID itemId, UUID thumbnail)
+    {
+        if (!CanUpdateTaskInventoryThumbnail(agentId, partId, itemId)) return false;
+        var part = GetSceneObjectPart(partId);
+        var current = part?.Inventory.GetInventoryItem(itemId);
+        if (current is null) return false;
+        var item = (TaskInventoryItem)current.Clone();
+        item.ThumbnailID = thumbnail;
+        if (!part.Inventory.UpdateInventoryItem(item, false)) return false;
+        var client = GetScenePresence(agentId)?.ControllingClient;
+        if (client is not null) part.SendPropertiesToClient(client);
+        return true;
     }
 
     /// <summary>
@@ -2819,7 +2845,8 @@ public partial class Scene
             Flags = srcTaskItem.Flags,
 
             // The Experience belongs to the compiled script, so the copy keeps it.
-            ExperienceID = srcTaskItem.ExperienceID
+            ExperienceID = srcTaskItem.ExperienceID,
+            ThumbnailID = srcTaskItem.ThumbnailID
         };
 
         if (destPart.OwnerID.NotEqual(srcPart.OwnerID))

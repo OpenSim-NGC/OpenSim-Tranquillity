@@ -69,8 +69,8 @@ advertises.
 - **Depth.** A requested depth is clamped to 50, the viewer's own ceiling (§1c-bis).
 - **Not implemented** (501): creating inventory items through `CreateInventory` with a non-empty `items` array.
   Stock viewers never send this (A5 checklist); they create items over the legacy UDP path.
-- **Dropped silently:** folder thumbnails and the favourite flag. This tree's `InventoryFolderBase` has no
-  column for either.
+- **Metadata:** item and folder thumbnails and favorites are stored. Undefined values clear them.
+  Database upgrades add optional metadata columns; see `VIEWER-PARITY.md` for rollout and audit details.
 - **Hypergrid inventory:** `HGInventoryService` and `HGSuitcaseInventoryService` refuse folder deletion
   whatever AIS asks.
 
@@ -145,8 +145,9 @@ A `simulate` query parameter does **not** appear anywhere in `llaisapi.cpp`, so 
 
 - `current` is the Current Outfit folder, used as `{inv}/category/current/links` by `FetchCOF` (`:692`). It is
   the only alias literal in `llaisapi.cpp`.
-- The string-identifier overload of `FetchCategoryChildren` (`:500-549`) accepts any identifier, so
-  `current/children` is a legal request shape. Which callers use it is **UNVERIFIED**.
+- The string-identifier overload of `FetchCategoryChildren` accepts system-folder aliases listed in
+  `llaisapi.cpp`. The handler resolves these through the agent-bound backend, including `current/children`
+  and `root/children`. Unknown aliases and missing system folders return 404; no folders are created on fetch.
 
 ## 1c. Response envelope
 
@@ -228,9 +229,8 @@ gets no descendent count and so no version (§1e), and the viewer keeps re-fetch
 `llaisapi.cpp` hands each object map to `LLViewerInventoryItem::unpackMessage(const LLSD&)` /
 `LLViewerInventoryCategory::unpackMessage(const LLSD&)` (`:1223`, `:1268`, `:1368`). The LLSD readers in
 `indra/llinventory/llinventory.cpp` are `LLInventoryItem::fromLLSD` (`:984-1183`) and
-`LLInventoryCategory::fromLLSD` (`:1289-1352`). That the viewer subclasses delegate to these is **UNVERIFIED**
-(it would be settled in `llviewerinventory.cpp`). They are the only LLSD readers for these types, and the label
-constants below are theirs.
+`LLInventoryCategory::fromLLSD` (`:1289-1352`). The viewer subclasses delegate to these in
+`llviewerinventory.cpp:503-505,951-953`. The label constants below belong to these base readers.
 
 **Item** (`fromLLSD`, label constants at `:45-63`). Any key not listed is ignored:
 
@@ -240,8 +240,8 @@ constants below are theirs.
 | `parent_id` | uuid | `:1010` | |
 | `thumbnail` | map with `asset_id` | `:1016-1035` | or `thumbnail_id` (uuid) at `:1037` |
 | `favorite` | map with `toggled` (bool) | `:1043-1051` | |
-| `permissions` | map | `:1054` | inner keys read by `LLPermissions::importLLSD` (**UNVERIFIED**, `llpermissions.cpp`) |
-| `sale_info` | map | `:1060` | inner keys read by `LLSaleInfo::fromLLSD` (**UNVERIFIED**) |
+| `permissions` | map | `:1054` | inner keys read by `LLPermissions::importLLSD` (`llpermissions.cpp`) |
+| `sale_info` | map | `:1060` | inner keys read by `LLSaleInfo::fromLLSD` (`llsaleinfo.cpp`) |
 | `shadow_id` | uuid | `:1087` | XOR-obfuscated asset id; an alternative to `asset_id` |
 | `asset_id` | uuid | `:1094` | |
 | `linked_id` | uuid | `:1100` | read **into the asset id**; its presence also selects `parseLink` (§1c) |
@@ -287,8 +287,8 @@ the result.
 | `thumbnail` | `:1265-1268` | `{ asset_id: mThumbnailUUID }`, **only when non-null** |
 | `favorite` | `:1270-1273` | `{ toggled: mFavorite }`, **only when true** |
 
-Nothing else. The server honours the body's `parent_id` when it names a folder. `thumbnail` and `favorite` are
-accepted and dropped, because `InventoryFolderBase` has no column for either.
+The body parent must match the URL parent when supplied. `thumbnail` and `favorite` are validated before
+creation and stored with the new category.
 
 ### The link map the viewer builds for a slam
 
@@ -400,14 +400,18 @@ to send anything except a single-key `{thumbnail}` or `{favorite}` map (`update_
 | `permissions` | `:939` `ll_fill_sd_from_permissions` (`llpermissions.cpp:1082-1094`) | `next_owner_mask`, `everyone_mask`, `group_mask` **applied**, each masked by the item's own base; `base_mask` / `owner_mask` and the id fields ignored |
 | `name`, `desc` | `:979-980` | **applied** |
 | `flags` | `:976` | **applied** |
-| `sale_info` | `:977` (`llsaleinfo.cpp:97-107`: `sale_type`, `sale_price`) | **applied** |
+| `sale_info` | `:977` (`llsaleinfo.cpp:97-107`: `sale_type`, `sale_price`) | **applied**, including viewer names `not`, `orig`, `copy`, `cntn` and legacy integers |
 | `parent_id` | `:938` | the item's own parent: no change. **Any other value is refused 400**, nothing written: SL's Item-PATCH `modifyItem` schema has no `parent_id` and moving is the separate MOVE verb (wiki.secondlife.com/wiki/Linden_Lab_Official:Inventory_API_v3); the viewer moves by `MoveInventoryItem` (`llviewerinventory.cpp:558`) |
 | `type`, `inv_type` | `:966-975` | **ignored**: invariants; `XInventoryService.UpdateItem` refuses to change them anyway |
 | `created_at` | `:981` | **ignored** |
 | `item_id` | `:937` | the URL's id: no change; any other id is refused 400 |
-| `thumbnail`, `favorite` | `:942-951` | no column in this tree: absent or cleared is no change; **a value to set is refused 400** rather than answered 200 and dropped |
+| `thumbnail`, `favorite` | `:942-951` | persisted; absent leaves unchanged, undefined clears, malformed values are refused before writing |
 
-`UpdateCategory` follows the same rule: SL's Category-PATCH `modifyCategory` schema is `name` alone. A body whose `parent_id`, `item_id`/`category_id` or `type`/`type_default` differs from the folder's own, or that sets a `thumbnail` or `favorite`, is refused 400 naming those keys, and nothing is written. A refusal carries no `_updated_category_versions`.
+`UpdateCategory` accepts names, metadata, and transitions between unprotected folder types, following
+`LLViewerInventoryCategory::changeType` and `LLFolderType::lookupIsProtectedType`. Protected types cannot
+be converted. A different `parent_id` or object ID, inconsistent type aliases, or malformed metadata is
+refused 400 before writing. A refusal carries no `_updated_category_versions`. Moving remains a separate
+viewer UDP operation.
 
 If the asset-transaction module refuses the save, the PATCH answers 403 and lists no
 `_updated_category_versions`. The viewer's folder version then does not advance, and its next fetch sees the
@@ -419,10 +423,12 @@ change that is silently dropped therefore stays invisible until the next login.
 
 ## 1e-bis. GET /orphans scope
 
-`/orphans` reports **folder orphans only**: folders whose `ParentID` names a folder absent from the agent's
-inventory. `IInventoryService` has no query for orphaned items. Finding them would mean listing the contents of
-every folder, so items are never reported. **An empty response means "no orphan folders", not "no orphans of
-any kind".**
+`/orphans` reports folders and items whose parent folder is absent from the agent's inventory. The
+owner-scoped `IInventoryService.GetOrphanedItems` query reaches item rows that ordinary folder traversal
+cannot find, including links. The Robust connector carries the query to the inventory service. Item replies
+use a zero `parent_id`, which makes `AISUpdate` queue the viewer's Lost And Found recovery; fetching does not
+move the stored rows. Hypergrid's restricted inventory services return no orphan items because an item
+without a parent cannot establish suitcase membership; recovery must run at the home inventory service.
 
 ## 1c-bis. The depth contract
 
@@ -473,9 +479,16 @@ parses its `_embedded` at `depth - 1` (`:1461-1464`). Together with the `depth >
 > **fewer** generations than N is always safe: the unversioned folders are queued and fetched on the next round,
 > at the cost of a round trip.
 
-Two corollaries:
+Consequences:
 
-- Every category the server **expands** carries all three `_embedded` collections *and* a `version`. Otherwise
+- A `children=` subset uses the same depth measured from the requested parent. At depth 0 selected child
+  folders are stubs; at depth 1 each selected child includes its direct contents. Recursive subset requests
+  expand only those selected branches, to the depth-50 limit. The parent remains a partial listing, which
+  `AISUpdate::parseContent` deliberately skips when handling `FETCHCATEGORYSUBSET`.
+
+- The `/categories` route uses the same depth limit and stops cycles, but includes only the `categories`
+  collection at each expanded level. This deliberately leaves item/descendent completeness unknown.
+- For `/children`, every category the server **expands** carries all three `_embedded` collections *and* a `version`. Otherwise
   the viewer cannot count its descendents, will not version it, and will re-request it forever.
 - Every category the server **does not** expand is a stub with no `_embedded`. Sending `version` on a stub is
   harmless: the version gate sits inside the descendents-known branch, so an unexpanded category stays

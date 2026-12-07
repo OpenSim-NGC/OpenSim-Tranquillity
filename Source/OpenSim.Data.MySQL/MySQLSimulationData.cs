@@ -1345,6 +1345,7 @@ public class MySQLSimulationData : ISimulationDataStore
             taskItem.GroupPermissions     = Column(row, "groupPermissions", 0u);
             taskItem.Flags         = Convert.ToUInt32(row["flags"]);
             taskItem.ExperienceID  = ExperienceId(row, taskItem.ItemID);
+            taskItem.ThumbnailID = DBGuid.FromDB(row["thumbnailID"]);
 
             return taskItem;
         }
@@ -1816,6 +1817,7 @@ public class MySQLSimulationData : ISimulationDataStore
         cmd.Parameters.AddWithValue("groupPermissions", taskItem.GroupPermissions);
         cmd.Parameters.AddWithValue("flags", taskItem.Flags);
         cmd.Parameters.AddWithValue("experienceID", taskItem.ExperienceID.ToString());
+        cmd.Parameters.AddWithValue("thumbnailID", taskItem.ThumbnailID.GetValueOrDefault().ToString());
     }
 
     /// <summary>
@@ -2090,14 +2092,14 @@ public class MySQLSimulationData : ISimulationDataStore
                             "everyonePermissions, groupPermissions, " +
                             "flags, itemID, primID, assetID, " +
                             "parentFolderID, creatorID, ownerID, " +
-                            "groupID, lastOwnerID, experienceID) values (?invType, " +
+                            "groupID, lastOwnerID, experienceID, thumbnailID) values (?invType, " +
                             "?assetType, ?name, ?description, " +
                             "?creationDate, ?nextPermissions, " +
                             "?currentPermissions, ?basePermissions, " +
                             "?everyonePermissions, ?groupPermissions, " +
                             "?flags, ?itemID, ?primID, ?assetID, " +
                             "?parentFolderID, ?creatorID, ?ownerID, " +
-                            "?groupID, ?lastOwnerID, ?experienceID)";
+                            "?groupID, ?lastOwnerID, ?experienceID, ?thumbnailID)";
 
                     foreach (TaskInventoryItem item in items)
                     {

@@ -148,6 +148,37 @@ namespace OpenSim.Region.Framework.Scenes.Tests
                     $"animation {animation} not gathered");
         }
 
+        /// <summary>
+        /// An object read from its serialized asset (an object in inventory, as an IAR export gathers it) gives up
+        /// the thumbnail texture of each task item, as the live object does.
+        /// </summary>
+        [Fact]
+        public void SerializedObject_TaskItemThumbnail_IsGatheredAsATexture()
+        {
+            Scene scene = new SceneHelpers().SetupScene();
+            SceneObjectGroup so = SceneHelpers.CreateSceneObject(1, TestHelpers.ParseTail(0x10), "boxed", 0x70);
+            UUID thumbnail = TestHelpers.ParseTail(0x71);
+            so.RootPart.Inventory.AddInventoryItem(new TaskInventoryItem
+            {
+                ItemID = TestHelpers.ParseTail(0x72),
+                AssetID = TestHelpers.ParseTail(0x73),
+                Name = "notecard",
+                Type = (int)AssetType.Notecard,
+                InvType = (int)InventoryType.Notecard,
+                ThumbnailID = thumbnail,
+            }, false);
+
+            UUID assetId = TestHelpers.ParseTail(0x74);
+            scene.AssetService.Store(AssetHelpers.CreateAsset(assetId, so));
+
+            UuidGatherer gatherer = new(scene.AssetService);
+            gatherer.AddForInspection(assetId);
+            gatherer.GatherAll();
+
+            Assert.True(gatherer.GatheredUuids.TryGetValue(thumbnail, out sbyte type) && type == (sbyte)AssetType.Texture,
+                "the task item's thumbnail was not gathered from the serialized object");
+        }
+
         [Fact]
         public void TestTaskItems()
         {

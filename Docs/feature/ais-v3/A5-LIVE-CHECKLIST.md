@@ -51,6 +51,21 @@ These checks can leave the test avatar partly dressed if something is wrong.
 | 11 | Take off one garment, wait about ten seconds, then relog. | It stays off and the rest of the outfit is untouched. The wait matters: appearance saves are deferred by `[Appearance] DelayBeforeAppearanceSave` (5 s by default), so a faster relog tests the save on logout rather than the take-off. |
 | 12 | Edit a wearable you own, change its colour, save, then close and reopen Appearance. | The saved colour. Reopening makes the viewer re-read the item instead of drawing on its own cache. |
 
+## Metadata and recovery checks
+
+All checks below are **pending** until an operator records the viewer version and result on a local test grid.
+
+| # | Do | Expect |
+|---|---|---|
+| 13 | Assign an existing texture, upload a file, and take a snapshot for item and folder thumbnails. | Each thumbnail appears; relog and restart retain it. |
+| 14 | Upload a thumbnail for an item inside an object you may edit. | The object's inventory shows it after reopening and after region restart. |
+| 15 | Toggle item/folder favorites and clear their thumbnails, then relog. | Favorite and cleared thumbnail states persist, including system folders. |
+| 16 | Rename an item with sale settings and change its allowed permissions. | Sale type/price and permitted masks are retained after refetch. |
+| 17 | Change an unprotected folder type through the viewer's supported UI. | The type persists; protected folders retain their type. |
+| 18 | Save and reload an IAR containing nested folders, thumbnails and favorites. | Metadata and thumbnail textures survive export/import. |
+| 19 | On disposable data only, recover an orphan-item fixture. | Recovery places the item in Lost And Found without duplication. |
+| 20 | Open folder links and wear linked library clothing after clearing the cache. | Targets resolve with their actual names and types. |
+
 ## Known limits
 
 - **Creating inventory items** through AIS (`CreateInventory` with a non-empty `items` array) answers 501.
@@ -59,10 +74,14 @@ These checks can leave the test avatar partly dressed if something is wrong.
   and clothing therefore work normally.
 - **Hypergrid inventory.** `HGInventoryService` and `HGSuitcaseInventoryService` refuse folder deletion, so a
   folder delete by a Hypergrid visitor fails whatever AIS does.
-- **Folder thumbnails and favourites** are accepted and not stored. `InventoryFolderBase` has no column for
-  either, so they do not survive a relog.
-- **Orphans.** `GET /orphans` reports orphaned folders only, never orphaned items (§1e-bis).
-- **Library.** `LibraryAPIv3` is read-only: every mutation on it answers 405.
+- **Thumbnails and favorites** require the new inventory schema on the grid service; task thumbnails also
+  require the region-store migration. Upgrade the grid service before regions. `InventoryThumbnailUpload`
+  is advertised with AIS and accepts JPEG2000 thumbnails from 64 to 256 pixels.
+- **Orphans.** Item recovery is supported by the home inventory service. Restricted Hypergrid inventory
+  views cannot classify missing-parent items as suitcase contents (§1e-bis).
+- **Retries.** Transaction receipts last five minutes within one capability lifetime. They are bounded and
+  are not durable across region restarts. See `VIEWER-PARITY.md`.
+- **Library.** `LibraryAPIv3` permits COPY into owned inventory; other library mutations answer 405.
 
 ## Turning it off
 
