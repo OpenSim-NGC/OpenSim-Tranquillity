@@ -26,6 +26,7 @@
  */
 
 using System.Reflection;
+using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Services.Base;
 using OpenSim.Services.Interfaces;
@@ -65,8 +66,9 @@ public class XBakes : ServiceBase, IBakedTextureService
 
     public byte[] Get(string id)
     {
-        string file = HashToFile(id);
-        string diskFile = Path.Combine(m_FSBase, file);
+        string diskFile = DiskFile(id);
+        if (diskFile is null)
+            return Array.Empty<byte>();
 
         try
         {
@@ -81,8 +83,12 @@ public class XBakes : ServiceBase, IBakedTextureService
 
     public void Store(string id, byte[] data, int dataLength)
     {
-        string file = HashToFile(id);
-        string diskFile = Path.Combine(m_FSBase, file);
+        string diskFile = DiskFile(id);
+        if (diskFile is null)
+        {
+            m_log.LogWarning("[BAKES]: bakes not stored: the id is not a UUID");
+            return;
+        }
 
         Directory.CreateDirectory(Path.GetDirectoryName(diskFile));
 
@@ -99,8 +105,12 @@ public class XBakes : ServiceBase, IBakedTextureService
             return;
         }
 
-        string file = HashToFile(args[2]);
-        string diskFile = Path.Combine(m_FSBase, file);
+        string diskFile = DiskFile(args[2]);
+        if (diskFile is null)
+        {
+            MainConsole.Instance.Output("Syntax: delete bakes <ID>, where ID is a UUID");
+            return;
+        }
 
         if (File.Exists(diskFile))
         {
@@ -109,6 +119,21 @@ public class XBakes : ServiceBase, IBakedTextureService
             return;
         }
         MainConsole.Instance.Output("Bakes not found");
+    }
+
+    /// <summary>
+    /// The cache file for a bake id, or null when the id is not a UUID. Ids are agent UUIDs (XBakesModule sends
+    /// <c>UUID.ToString()</c>). The file is named from the UUID's canonical form, so it is always below BaseDirectory;
+    /// the final check keeps that true whatever HashToFile builds.
+    /// </summary>
+    private string DiskFile(string id)
+    {
+        if (!UUID.TryParse(id, out UUID uuid))
+            return null;
+
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(m_FSBase)) + Path.DirectorySeparatorChar;
+        string diskFile = Path.GetFullPath(Path.Combine(root, HashToFile(uuid.ToString())));
+        return diskFile.StartsWith(root, StringComparison.Ordinal) ? diskFile : null;
     }
 
     public string HashToPath(string hash)
