@@ -186,6 +186,12 @@ public class HeapTrackerObject: HeapTrackerBase
     // public so it can be used by XMRArray
     public static int Size(object obj)
     {
+        return Size(obj, null);
+    }
+
+    // seen holds the reference-type arrays already measured in this call
+    private static int Size(object obj, HashSet<Array> seen)
+    {
         if(obj == null)
             return 0;
 
@@ -229,10 +235,16 @@ public class HeapTrackerObject: HeapTrackerBase
             Type et = ar.GetType().GetElementType();
             if(et.IsValueType)
                 return Size(ar.GetValue(0)) * len;
+
+            // An array reached again, for example one that contains itself, is counted once.
+            seen ??= new HashSet<Array>(ReferenceEqualityComparer.Instance);
+            if(!seen.Add(ar))
+                return 0;
+
             int size = 0;
             for(int i = 0; i < len; i++)
             {
-                size += Size(ar.GetValue(i));
+                size += Size(ar.GetValue(i), seen);
             }
             return size;
         }
