@@ -5138,6 +5138,11 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         if (!IsChildAgent)
             return;
 
+        // Marks the arrival before the position is copied, so that a position update checked after this cannot
+        // overwrite it (see UpdateChildAgent(AgentPosition)). CopyFrom sets the same value again.
+        lock (m_originRegionIDAccessLock)
+            m_originRegionID = cAgentData.RegionID;
+
         CopyFrom(cAgentData);
         m_updateAgentReceivedAfterTransferEvent?.Set();
     }
@@ -5153,11 +5158,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         if (!IsChildAgent)
             return;
 
-        GodController.SetState(cAgentData.GodData);
-
-        RegionHandle = cAgentData.RegionHandle;
-        uint rRegionX = (uint)(RegionHandle >> 40);
-        uint rRegionY = (((uint)RegionHandle) >> 8);
+        uint rRegionX = (uint)(cAgentData.RegionHandle >> 40);
+        uint rRegionY = (((uint)cAgentData.RegionHandle) >> 8);
         uint tRegionX = m_scene.RegionInfo.RegionLocX;
         uint tRegionY = m_scene.RegionInfo.RegionLocY;
 
@@ -5167,7 +5169,22 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
         Vector3 offset = new(shiftx, shifty, 0f);
 
-        m_pos = cAgentData.Position + offset;
+        lock (m_originRegionIDAccessLock)
+        {
+            // The agent is on its way into this region: the region it comes from has sent its agent data here
+            // (m_originRegionID is set until MakeChildAgent clears it when the agent leaves). A position update is
+            // where the avatar was in the region it leaves; one sent just before the transfer can arrive after the
+            // agent data, and CompleteMovement then made the avatar root at that position, outside this region.
+            if (!m_originRegionID.IsZero())
+                return;
+
+            m_pos = cAgentData.Position + offset;
+        }
+
+        GodController.SetState(cAgentData.GodData);
+
+        RegionHandle = cAgentData.RegionHandle;
+
         CameraPosition = cAgentData.Center + offset;
         DrawDistance = cAgentData.Far;
 
