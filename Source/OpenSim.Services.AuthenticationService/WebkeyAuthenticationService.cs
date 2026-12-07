@@ -48,6 +48,10 @@ public class WebkeyAuthenticationService :
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(
             MethodBase.GetCurrentMethod().DeclaringType);
 
+    // A key is read, compared and cleared under this lock, so two logins with one key in this process cannot both
+    // read it before either clears it.
+    private static readonly object s_keyLock = new();
+
     public WebkeyAuthenticationService(IConfigSource config, IUserAccountService userService) :
             base(config, userService)
     {
@@ -76,7 +80,7 @@ public class WebkeyAuthenticationService :
         {
             m_log.LogDebug("[AUTH SERVICE]: UUID.Zero is not a valid web_login_key on PrincipalID {0}", principalID);
         }
-        else
+        else lock (s_keyLock)
         {
             AuthenticationData data = m_Database.Get(principalID);
             if (data != null && data.Data != null)
@@ -86,8 +90,13 @@ public class WebkeyAuthenticationService :
                     string key = data.Data["webLoginKey"].ToString();
                     if (key == password)
                     {
+                        // The key is used once: no token unless the store has cleared it.
                         data.Data["webLoginKey"] = UUID.Zero.ToString();
-                        m_Database.Store(data);
+                        if (!m_Database.Store(data))
+                        {
+                            m_log.LogWarning("[AUTH SERVICE]: web login refused for PrincipalID {0}: the web_login_key could not be cleared", principalID);
+                            return String.Empty;
+                        }
                         return GetToken(principalID, lifetime);
                     }
                     else
