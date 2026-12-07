@@ -607,12 +607,13 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
             (sbyte)AssetType.Object,
             Utils.StringToBytes(itemXml),
             objlist[0].OwnerID.ToString());
-        m_Scene.AssetService.Store(asset);
+        if (!UUID.TryParse(m_Scene.AssetService.Store(asset), out UUID storedAsset) || storedAsset == UUID.Zero)
+            return null;
 
         item.Description = desc;
         item.Name = name;
         item.AssetType = (int)AssetType.Object;
-        item.AssetID = asset.FullID;
+        item.AssetID = storedAsset;
 
         if (action == DeRezAction.SaveToExistingUserInventoryItem)
         {
@@ -628,7 +629,8 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
             else
                AddPermissions(item, objlist[0], objlist, remoteClient);
 
-            m_Scene.AddInventoryItem(item);
+            if (!m_Scene.AddInventoryItem(item))
+                return null;
 
             if (isowner)
             {

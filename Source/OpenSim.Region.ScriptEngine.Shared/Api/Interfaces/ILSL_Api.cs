@@ -59,6 +59,7 @@ public interface ILSL_Api
      LSL_Float llAsin(LSL_Float val);
                //ApiDesc Returns the angle whose tangent is the y/x
      LSL_Float llAtan2(LSL_Float y, LSL_Float x);
+          LSL_Integer llTransferOwnership(LSL_Key agent, int flags, LSL_List options);
           void llAttachToAvatar(LSL_Integer attachment);
           void llAttachToAvatarTemp(LSL_Integer attachmentPoint);
        LSL_Key llAvatarOnSitTarget();

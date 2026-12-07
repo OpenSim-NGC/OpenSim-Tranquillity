@@ -4210,6 +4210,13 @@ public class LSL_Api : ILSL_Api, IScriptApi
         }
     }
 
+    public LSL_Integer llTransferOwnership(LSL_Key agent, int flags, LSL_List options) =>
+        ScriptedOwnershipTransfer.Transfer(World, m_host, agent, flags, options.Length, () =>
+        {
+            m_item.PermsGranter = UUID.Zero;
+            m_item.PermsMask = 0;
+        }, message => llShout(ScriptBaseClass.DEBUG_CHANNEL, message));
+
     public void llAttachToAvatar(LSL_Integer attachmentPoint)
     {
         bool is_experience = CheckExperiencePermissions();
