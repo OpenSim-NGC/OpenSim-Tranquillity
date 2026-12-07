@@ -12741,6 +12741,16 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
                 {
                     ClientChangeObject updatehandler = c.onClientChangeObject;
 
+                    // Each of position (0x01), rotation (0x02) and scale (0x04) takes 12 bytes,
+                    // in that order (Firestorm LLSelectMgr::packMultipleUpdate).
+                    int needed = 12 * System.Numerics.BitOperations.PopCount((uint)(block.Type & 0x07));
+                    if (block.Data.Length < needed)
+                    {
+                        m_log.LogDebug("[CLIENT]: MultipleObjUpdate type {0} for {1} has {2} bytes of data, ignoring",
+                            block.Type, localId, block.Data.Length);
+                        continue;
+                    }
+
                     if (updatehandler != null)
                     {
                         ObjectChangeData udata = new();
