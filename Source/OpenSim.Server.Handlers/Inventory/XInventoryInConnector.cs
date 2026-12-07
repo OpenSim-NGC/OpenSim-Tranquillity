@@ -131,6 +131,8 @@ public class XInventoryConnectorPostHandler : BaseStreamHandler
                     return HandleCreateUserInventory(request);
                 case "GETINVENTORYSKELETON":
                     return HandleGetInventorySkeleton(request);
+                case "GETORPHANEDITEMS":
+                    return HandleGetOrphanedItems(request);
                 case "GETROOTFOLDER":
                     return HandleGetRootFolder(request);
                 case "GETFOLDERFORTYPE":
@@ -185,6 +187,7 @@ public class XInventoryConnectorPostHandler : BaseStreamHandler
         return method switch
         {
             "GETINVENTORYSKELETON" or
+            "GETORPHANEDITEMS" or
             "GETROOTFOLDER" or
             "GETFOLDERFORTYPE" or
             "GETFOLDERCONTENT" or
@@ -275,6 +278,17 @@ public class XInventoryConnectorPostHandler : BaseStreamHandler
 
         //m_log.LogDebug("[XXX]: resp string: {0}", xmlString);
         return Util.UTF8NoBomEncoding.GetBytes(xmlString);
+    }
+
+    byte[] HandleGetOrphanedItems(Dictionary<string, object> request)
+    {
+        if (!request.TryGetValue("PRINCIPAL", out var value)
+            || !UUID.TryParse(value?.ToString(), out var owner) || owner.IsZero()) return FailureResult();
+        var items = new Dictionary<string, object>();
+        foreach (var item in m_InventoryService.GetOrphanedItems(owner) ?? [])
+            if (item.Owner == owner) items[item.ID.ToString()] = EncodeItem(item);
+        return Util.UTF8NoBomEncoding.GetBytes(ServerUtils.BuildXmlResponse(
+            new Dictionary<string, object> { ["ITEMS"] = items }));
     }
 
     byte[] HandleGetRootFolder(Dictionary<string,object> request)
@@ -730,7 +744,7 @@ public class XInventoryConnectorPostHandler : BaseStreamHandler
         ret["Owner"] = f.Owner.ToString();
         ret["ID"] = f.ID.ToString();
 
-        return ret;
+        return InventoryMetadata.Write(f, ret);
     }
 
     private Dictionary<string, object> EncodeItem(InventoryItemBase item)
@@ -766,7 +780,7 @@ public class XInventoryConnectorPostHandler : BaseStreamHandler
         ret["SalePrice"] = item.SalePrice.ToString();
         ret["SaleType"] = item.SaleType.ToString();
 
-        return ret;
+        return InventoryMetadata.Write(item, ret);
     }
 
     private InventoryFolderBase BuildFolder(Dictionary<string,object> data)
@@ -780,6 +794,7 @@ public class XInventoryConnectorPostHandler : BaseStreamHandler
         folder.Owner =  new UUID(data["Owner"].ToString());
         folder.ID = new UUID(data["ID"].ToString());
 
+        InventoryMetadata.Read(folder, data);
         return folder;
     }
 
@@ -812,6 +827,7 @@ public class XInventoryConnectorPostHandler : BaseStreamHandler
         if (data.TryGetValue("ExperienceID", out object experience) && UUID.TryParse(experience?.ToString(), out UUID experienceID))
             item.ExperienceID = experienceID;
 
+        InventoryMetadata.Read(item, data);
         return item;
     }
 

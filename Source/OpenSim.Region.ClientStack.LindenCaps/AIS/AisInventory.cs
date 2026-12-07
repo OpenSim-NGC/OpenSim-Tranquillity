@@ -76,7 +76,7 @@ public static class AisInventory
                 ids.Add(link.AssetID);
         if (ids.Count == 0) return System.Array.Empty<InventoryItemBase>();
 
-        var resolved = backend.GetItems(agentId, ids) ?? (IReadOnlyList<InventoryItemBase>)System.Array.Empty<InventoryItemBase>();
+        var resolved = backend.GetLinkTargets(agentId, ids) ?? (IReadOnlyList<InventoryItemBase>)System.Array.Empty<InventoryItemBase>();
         var targets = new List<InventoryItemBase>(resolved.Count);
         foreach (var item in resolved)
             if (item is not null && item.AssetType != (int)AssetType.Link) targets.Add(item);
@@ -196,23 +196,16 @@ public static class AisInventory
     }
 
     /// <summary>
-    /// Folders whose <c>ParentID</c> names a folder that is not in the agent's skeleton — the only orphan class
-    /// this tree can find without walking every folder's contents. Orphaned **items** are not reported: the
-    /// inventory service has no query for them and finding them would mean listing every folder
-    /// (<c>IInventoryService</c> surface). An empty result is therefore "no orphan folders", not
-    /// "no orphans of any kind", and the route says so in its own documentation.
+    /// Missing-parent folders and items, scoped to the backend's inventory view.
     /// </summary>
     public static AisOrphans FindOrphans(IAisInventoryBackend backend, UUID agentId)
     {
         var skeleton = backend.GetInventorySkeleton(agentId);
-        if (skeleton is null || skeleton.Count == 0)
-            return new AisOrphans(System.Array.Empty<InventoryFolderBase>(), System.Array.Empty<InventoryItemBase>());
-
         var known = new HashSet<UUID>();
-        foreach (var folder in skeleton) known.Add(folder.ID);
+        foreach (var folder in skeleton ?? System.Array.Empty<InventoryFolderBase>()) known.Add(folder.ID);
         var orphans = new List<InventoryFolderBase>();
-        foreach (var folder in skeleton)
+        foreach (var folder in skeleton ?? System.Array.Empty<InventoryFolderBase>())
             if (!folder.ParentID.IsZero() && !known.Contains(folder.ParentID)) orphans.Add(folder);
-        return new AisOrphans(orphans, System.Array.Empty<InventoryItemBase>());
+        return new AisOrphans(orphans, backend.GetOrphanedItems(agentId) ?? System.Array.Empty<InventoryItemBase>());
     }
 }

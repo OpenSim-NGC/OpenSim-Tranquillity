@@ -174,6 +174,9 @@ public class RemoteXInventoryServicesConnector : ISharedRegionModule, IInventory
         return m_RemoteConnector.GetInventorySkeleton(userId);
     }
 
+    public List<InventoryItemBase> GetOrphanedItems(UUID userId)
+        => m_RemoteConnector.GetOrphanedItems(userId);
+
     public InventoryFolderBase GetRootFolder(UUID userID)
     {
         return m_RemoteConnector.GetRootFolder(userID);

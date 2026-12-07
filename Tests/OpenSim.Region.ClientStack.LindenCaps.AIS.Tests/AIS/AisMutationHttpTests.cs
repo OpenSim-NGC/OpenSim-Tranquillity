@@ -38,7 +38,7 @@ public class AisMutationHttpTests
     private static readonly UUID Shirt = new("22222222-2222-4222-8222-222222222222");
     private static readonly UUID PartyHat = new("33333333-3333-4333-8333-333333333331");
 
-    private sealed class MutTestRequest : OpenSim.Framework.Servers.HttpServer.IOSHttpRequest
+    internal sealed class MutTestRequest : OpenSim.Framework.Servers.HttpServer.IOSHttpRequest
     {
         /// <summary>
         /// The body is <see cref="OSD"/>, not <see cref="OSDMap"/>. It used to be <c>OSDMap</c>, and that
@@ -91,9 +91,9 @@ public class AisMutationHttpTests
         return b;
     }
 
-    private static (int Status, OSDMap Body) Send(FakeAisBackend backend, string verb, string path, OSD body = null, AisMode mode = AisMode.Inventory)
+    private static (int Status, OSDMap Body) Send(FakeAisBackend backend, string verb, string path, OSD body = null, AisMode mode = AisMode.Inventory, AisHandler handler = null)
     {
-        var handler = new AisHandler(Cap, Agent, backend, mode);
+        handler ??= new AisHandler(Cap, Agent, backend, mode);
         var response = new TestOSHttpResponse();
         handler.Handle(new MutTestRequest(verb, Cap + path, body), response);
         Assert.Equal("application/llsd+xml", response.ContentType);
@@ -106,6 +106,46 @@ public class AisMutationHttpTests
     {
         Assert.True(body.ContainsKey("_updated_category_versions"), "without this key the viewer skips the folder entirely: 'Skipping version increment for non-updated category' (llaisapi.cpp:1625-1629)");
         return (OSDMap)body["_updated_category_versions"];
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CreateInventory_RetryWithSameTransaction_ReplaysWithoutDuplicateWrites(bool failPartway)
+    {
+        var backend = Inventory();
+        var handler = new AisHandler(Cap, Agent, backend);
+        var path = $"/category/{Party}?tid={UUID.Random()}";
+        var request = new OSDMap { ["categories"] = new OSDArray
+        {
+            new OSDMap { ["name"] = "First", ["type_default"] = -1 },
+            new OSDMap { ["name"] = "Second", ["type_default"] = -1 },
+        }};
+        if (failPartway) backend.AddFolderGate = folder => folder.Name != "Second";
+        var first = Send(backend, "POST", path, request, handler: handler);
+        int writes = backend.Writes.Count;
+
+        var retry = Send(backend, "POST", path, request, handler: handler);
+
+        Assert.Equal(failPartway ? 500 : 200, first.Status);
+        Assert.Equal(first.Status, retry.Status);
+        Assert.Equal(OSDParser.SerializeLLSDXmlString(first.Body), OSDParser.SerializeLLSDXmlString(retry.Body));
+        Assert.Equal(writes, backend.Writes.Count);
+        request["categories"] = new OSDArray { new OSDMap { ["name"] = "Different" } };
+        Assert.Equal(409, Send(backend, "POST", path, request, handler: handler).Status);
+        Assert.Equal(writes, backend.Writes.Count);
+    }
+
+    [Theory]
+    [InlineData("categories")]
+    [InlineData("links")]
+    public void CreateInventory_MalformedLaterEntry_RefusesBeforeAnyWrite(string key)
+    {
+        var backend = Inventory();
+        var body = new OSDMap { [key] = new OSDArray { new OSDMap { ["name"] = "Valid", ["linked_id"] = Shirt, ["type"] = (int)AssetType.Link }, OSD.FromInteger(7) } };
+        var (status, _) = Send(backend, "POST", $"/category/{Party}", body);
+        Assert.Equal(400, status);
+        Assert.Empty(backend.Writes);
     }
 
     // ------------------------------------------------------------------ PATCH /item
@@ -191,6 +231,61 @@ public class AisMutationHttpTests
         Assert.Equal(250, b.Items[Shirt].SalePrice);
         Assert.Equal(2, b.Items[Shirt].SaleType);
         Assert.Equal(4u, b.Items[Shirt].Flags);
+    }
+
+    [Theory]
+    [InlineData("not", 0)]
+    [InlineData("orig", 1)]
+    [InlineData("copy", 2)]
+    [InlineData("cntn", 3)]
+    public void UpdateItem_ViewerSaleTypeName_PreservesSaleOnRename(string saleType, byte expected)
+    {
+        var backend = Inventory();
+        backend.Items[Shirt].SaleType = expected;
+        backend.Items[Shirt].SalePrice = 250;
+
+        // LLInventoryItem::asLLSD uses LLSaleInfo::asLLSD, which emits names, not numbers.
+        var (status, response) = Send(backend, "PATCH", $"/item/{Shirt}", new OSDMap
+        {
+            ["name"] = "Renamed shirt",
+            ["sale_info"] = new OSDMap { ["sale_type"] = saleType, ["sale_price"] = 250 },
+        });
+
+        Assert.Equal(200, status);
+        Assert.Equal(expected, backend.Items[Shirt].SaleType);
+        Assert.Equal(expected, ((OSDMap)response["sale_info"])["sale_type"].AsInteger());
+        Assert.Equal(250, backend.Items[Shirt].SalePrice);
+        Assert.Equal("Renamed shirt", backend.Items[Shirt].Name);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UpdateMetadata_ThumbnailAndFavorite_RoundTripAndClear(bool folder)
+    {
+        var backend = Inventory();
+        var path = folder ? $"/category/{Clothing}" : $"/item/{Shirt}";
+        var thumbnail = UUID.Random();
+
+        var (status, saved) = Send(backend, "PATCH", path, new OSDMap
+        {
+            ["thumbnail"] = new OSDMap { ["asset_id"] = thumbnail.ToString() },
+            ["favorite"] = new OSDMap { ["toggled"] = true },
+        });
+
+        Assert.Equal(200, status);
+        Assert.Equal(thumbnail, ((OSDMap)saved["thumbnail"])["asset_id"].AsUUID());
+        Assert.True(((OSDMap)saved["favorite"])["toggled"].AsBoolean());
+
+        var (clearStatus, cleared) = Send(backend, "PATCH", path, new OSDMap
+        {
+            ["thumbnail"] = new OSD(),
+            ["favorite"] = new OSD(),
+        });
+
+        Assert.Equal(200, clearStatus);
+        Assert.Equal(UUID.Zero, ((OSDMap)cleared["thumbnail"])["asset_id"].AsUUID());
+        Assert.False(((OSDMap)cleared["favorite"])["toggled"].AsBoolean());
     }
 
     // ------------------------------------------------------------------ A16: the asset id
@@ -578,6 +673,7 @@ public class AisMutationHttpTests
     [InlineData((short)FolderType.Outfit, false)]
     [InlineData((short)FolderType.MarketplaceListings, false)]
     [InlineData((short)FolderType.MarkplaceStock, false)]
+    [InlineData((short)55, false)]   // FT_MARKETPLACE_VERSION, which a retype may also set
     [InlineData((short)30, false)]
     [InlineData((short)FolderType.Clothing, true)]
     [InlineData((short)FolderType.Trash, true)]
@@ -779,22 +875,22 @@ public class AisMutationHttpTests
     }
 
     [Fact]
-    public void patching_an_item_thumbnail_is_400_because_this_tree_cannot_store_it()
+    public void UpdateItem_MalformedThumbnail_IsRefused()
     {
         var b = Inventory();
 
-        var (status, body) = Send(b, "PATCH", $"/item/{Shirt}", new OSDMap { ["thumbnail"] = new OSDMap { ["asset_id"] = UUID.Random() } });
+        var (status, body) = Send(b, "PATCH", $"/item/{Shirt}", new OSDMap { ["thumbnail"] = new OSDMap { ["asset_id"] = "not-a-uuid" } });
 
         AssertRefusedNaming(status, body, "thumbnail");
         Assert.Empty(b.Writes);
     }
 
     [Fact]
-    public void marking_an_item_favorite_is_400_because_this_tree_cannot_store_it()
+    public void UpdateItem_MalformedFavorite_IsRefused()
     {
         var b = Inventory();
 
-        var (status, body) = Send(b, "PATCH", $"/item/{Shirt}", new OSDMap { ["favorite"] = new OSDMap { ["toggled"] = true } });
+        var (status, body) = Send(b, "PATCH", $"/item/{Shirt}", new OSDMap { ["favorite"] = new OSDMap { ["toggled"] = "yes" } });
 
         AssertRefusedNaming(status, body, "favorite");
         Assert.Empty(b.Writes);
@@ -885,7 +981,7 @@ public class AisMutationHttpTests
         var b = Inventory();
         var type = b.Folders[Party].Type;
 
-        var (status, body) = Send(b, "PATCH", $"/category/{Party}", new OSDMap { ["type"] = (int)FolderType.Outfit });
+        var (status, body) = Send(b, "PATCH", $"/category/{Party}", new OSDMap { ["type"] = (int)FolderType.Root });
 
         AssertRefusedNaming(status, body, "type");
         Assert.Equal(type, b.Folders[Party].Type);
@@ -897,10 +993,27 @@ public class AisMutationHttpTests
     {
         var b = Inventory();
 
-        var (status, body) = Send(b, "PATCH", $"/category/{Party}", new OSDMap { ["type_default"] = (int)FolderType.Outfit });
+        var (status, body) = Send(b, "PATCH", $"/category/{Party}", new OSDMap { ["type_default"] = (int)FolderType.Root });
 
         AssertRefusedNaming(status, body, "type_default");
         Assert.Empty(b.Writes);
+    }
+
+    [Theory]
+    [InlineData("type", 47)]
+    [InlineData("type_default", 26)]
+    [InlineData("type", 45)]
+    [InlineData("type", 54)]
+    public void UpdateCategory_UserFolderType_ChangesAndCanReturnToPlainFolder(string key, int type)
+    {
+        var backend = Inventory();
+        var (status, body) = Send(backend, "PATCH", $"/category/{Party}", new OSDMap { [key] = type });
+        Assert.Equal(200, status);
+        Assert.Equal(type, backend.Folders[Party].Type);
+        Assert.Equal(type, body["type_default"].AsInteger());
+        var (reset, _) = Send(backend, "PATCH", $"/category/{Party}", new OSDMap { [key] = -1 });
+        Assert.Equal(200, reset);
+        Assert.Equal(-1, backend.Folders[Party].Type);
     }
 
     [Fact]
@@ -916,13 +1029,13 @@ public class AisMutationHttpTests
     }
 
     [Fact]
-    public void a_category_thumbnail_or_favorite_is_400_because_this_tree_cannot_store_it()
+    public void UpdateCategory_MalformedMetadata_IsRefused()
     {
         // The one PATCH the viewer sends for a protected folder (update_inventory_category, llviewerinventory.cpp:1436-1457).
         var b = Inventory();
 
-        var (tStatus, tBody) = Send(b, "PATCH", $"/category/{Clothing}", new OSDMap { ["thumbnail"] = new OSDMap { ["asset_id"] = UUID.Random() } });
-        var (fStatus, fBody) = Send(b, "PATCH", $"/category/{Clothing}", new OSDMap { ["favorite"] = new OSDMap { ["toggled"] = true } });
+        var (tStatus, tBody) = Send(b, "PATCH", $"/category/{Clothing}", new OSDMap { ["thumbnail"] = new OSDMap { ["asset_id"] = "not-a-uuid" } });
+        var (fStatus, fBody) = Send(b, "PATCH", $"/category/{Clothing}", new OSDMap { ["favorite"] = new OSDMap { ["toggled"] = "yes" } });
 
         AssertRefusedNaming(tStatus, tBody, "thumbnail");
         AssertRefusedNaming(fStatus, fBody, "favorite");

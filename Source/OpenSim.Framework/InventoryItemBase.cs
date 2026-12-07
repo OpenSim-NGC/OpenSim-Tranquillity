@@ -434,6 +434,7 @@ public class InventoryItemBase : InventoryNodeBase, ICloneable
             LLSDxmlEncode2.AddElem_parent_id(Folder, lsl);
             LLSDxmlEncode2.AddElem_asset_id( AssetID, lsl);
             LLSDxmlEncode2.AddElem_item_id( ID, lsl);
+            InventoryMetadata.WriteViewerXml(this, lsl);
 
             LLSDxmlEncode2.AddMap("permissions",lsl);
                 LLSDxmlEncode2.AddElem_creator_id(CreatorIdAsUuid, lsl);

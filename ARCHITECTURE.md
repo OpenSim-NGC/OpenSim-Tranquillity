@@ -399,6 +399,17 @@ The implementations:
 | `OpenSim.Services.UserAccountService` | User accounts, grid user, agent preferences, user aliases. |
 | `OpenSim.Services.UserProfilesService` | Profiles, picks, classifieds. |
 
+Inventory thumbnail and favorite metadata travels through `InventoryNodeBase` and the optional Robust
+fields encoded by `OpenSim.Framework.InventoryMetadata`. `XInventoryService` preserves omitted fields
+from older writers; explicit zero/false clears them. Both inventory tables store the values. The AIS
+`InventoryThumbnailHandler` implements bounded, two-stage JPEG2000 uploads for agent and task inventory;
+scene permission checks govern task updates. Task thumbnails persist in `primitems`, object XML and task
+inventory metadata. IAR folder metadata uses optional `inventory-metadata/` sidecars, and archive asset
+gathering includes thumbnails. `GetOrphanedItems` provides an owner-scoped service query for AIS recovery;
+restricted Hypergrid services leave this to the home inventory. `AisTransactions` retains bounded receipts
+for mutation retries within a capability lifetime. See
+[AIS viewer compatibility](Docs/feature/ais-v3/VIEWER-PARITY.md) for migration versions and upgrade order.
+
 ### Data
 
 | Project | Role |

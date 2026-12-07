@@ -1468,6 +1468,7 @@ public class SQLiteSimulationData : ISimulationDataStore
         createCol(items, "groupPermissions", typeof(UInt32));
         createCol(items, "flags", typeof(UInt32));
         createCol(items, "experienceID", typeof(String));
+        createCol(items, "thumbnailID", typeof(String));
 
         items.PrimaryKey = new DataColumn[] { items.Columns["itemID"] };
 
@@ -1996,6 +1997,7 @@ public class SQLiteSimulationData : ISimulationDataStore
         taskItem.GroupPermissions = Convert.ToUInt32(row["groupPermissions"]);
         taskItem.Flags = Convert.ToUInt32(row["flags"]);
         taskItem.ExperienceID = DBGuid.FromDB(row["experienceID"]);
+        taskItem.ThumbnailID = DBGuid.FromDB(row["thumbnailID"]);
 
         return taskItem;
     }
@@ -2430,6 +2432,7 @@ public class SQLiteSimulationData : ISimulationDataStore
         row["groupPermissions"] = taskItem.GroupPermissions;
         row["flags"] = taskItem.Flags;
         row["experienceID"] = taskItem.ExperienceID.ToString();
+        row["thumbnailID"] = taskItem.ThumbnailID.GetValueOrDefault().ToString();
     }
 
     /// <summary>

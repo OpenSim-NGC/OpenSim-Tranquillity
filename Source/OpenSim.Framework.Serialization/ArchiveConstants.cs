@@ -48,6 +48,8 @@ public class ArchiveConstants
     /// Path for the inventory data
     /// </value>
     public const string INVENTORY_PATH = "inventory/";
+    // Optional sidecars: older IAR readers ignore this directory and still load the inventory.
+    public const string INVENTORY_METADATA_PATH = "inventory-metadata/";
 
     /// <value>
     /// Path for regions in a multi-region archive
