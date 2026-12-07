@@ -2991,8 +2991,11 @@ public partial class Scene
             }
         }
 
+        // These ids have no live object here, so Scene.SendKillObject would drop them all. Kill them for the
+        // requester only, as the MultipleObjectUpdate ghost check in LLClientView does; everyone else already got
+        // the kill when the object was deleted.
         if(deleteIDs.Count > 0)
-            SendKillObject(deleteIDs);
+            remoteClient?.SendKillObject(deleteIDs);
 
         if (noPermtakeCopyGroups.Count > 0 && remoteClient is not null)
         {

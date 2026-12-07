@@ -99,6 +99,64 @@ namespace OpenSim.Region.Framework.Scenes.Tests
             Assert.Null(retrievedPart);
         }
 
+        [Fact]
+        public void DeRezObjects_UnknownLocalId_KillsItForTheRequesterOnly()
+        {
+            UUID userId = UUID.Parse("10000000-0000-0000-0000-000000000001");
+            UUID otherId = UUID.Parse("10000000-0000-0000-0000-000000000002");
+
+            TestScene scene = new SceneHelpers().SetupScene();
+            IConfigSource configSource = new IniConfigSource();
+            IConfig config = configSource.AddConfig("Startup");
+            config.Set("serverside_object_permissions", true);
+            SceneHelpers.SetupSceneModules(scene, configSource, new object[] { new DefaultPermissionsModule() });
+            TestClient client = (TestClient)SceneHelpers.AddScenePresence(scene, userId).ControllingClient;
+            TestClient other = (TestClient)SceneHelpers.AddScenePresence(scene, otherId).ControllingClient;
+
+            uint ghostId = 0x7fff0001;
+            Assert.Null(scene.GetSceneObjectPart(ghostId));
+            client.ReceivedKills.Clear();
+            other.ReceivedKills.Clear();
+
+            scene.DeRezObjects(client, new List<uint> { ghostId }, UUID.Zero, DeRezAction.Delete, UUID.Zero);
+
+            Assert.Equal(new List<uint> { ghostId }, client.ReceivedKills);
+            Assert.Empty(other.ReceivedKills);
+        }
+
+        [Fact]
+        public void DeRezObjects_RootAlreadyBeingDeleted_KillsItForTheRequesterOnly()
+        {
+            UUID userId = UUID.Parse("10000000-0000-0000-0000-000000000001");
+            UUID otherId = UUID.Parse("10000000-0000-0000-0000-000000000002");
+
+            TestScene scene = new SceneHelpers().SetupScene();
+            IConfigSource configSource = new IniConfigSource();
+            IConfig config = configSource.AddConfig("Startup");
+            config.Set("serverside_object_permissions", true);
+            SceneHelpers.SetupSceneModules(scene, configSource, new object[] { new DefaultPermissionsModule() });
+            TestClient client = (TestClient)SceneHelpers.AddScenePresence(scene, userId).ControllingClient;
+            TestClient other = (TestClient)SceneHelpers.AddScenePresence(scene, otherId).ControllingClient;
+
+            // No inventory access module: the deleter cannot copy the object to inventory, so the group stays
+            // registered and marked deleted, as it does while a real copy to inventory is still running.
+            AsyncSceneObjectGroupDeleter sogd = scene.SceneObjectGroupDeleter;
+            sogd.Enabled = false;
+
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(scene, "so1", userId);
+            uint soLocalId = so.LocalId;
+            scene.DeRezObjects(client, new List<uint> { soLocalId }, UUID.Zero, DeRezAction.Delete, UUID.Zero);
+            Assert.True(so.IsDeleted);
+            Assert.Same(so, scene.SceneGraph.GetGroupByPrim(soLocalId));
+            client.ReceivedKills.Clear();
+            other.ReceivedKills.Clear();
+
+            scene.DeRezObjects(client, new List<uint> { soLocalId }, UUID.Zero, DeRezAction.Delete, UUID.Zero);
+
+            Assert.Equal(new List<uint> { soLocalId }, client.ReceivedKills);
+            Assert.Empty(other.ReceivedKills);
+        }
+
         /// <summary>
         /// Test that child and root agents correctly receive KillObject notifications.
         /// </summary>
