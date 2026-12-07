@@ -25,6 +25,7 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+using System.Diagnostics;
 using OpenMetaverse;
 using Nini.Config;
 using Xunit;
@@ -46,6 +47,21 @@ public class ChatModuleTests : OpenSimTestCase
     /// The circuit of a root agent's child in a neighbour region: the same agent and session, as a region gives
     /// its neighbours (the session is what a neighbour checks on the root's position updates).
     /// </summary>
+    /// <summary>
+    /// Runs both scenes until <paramref name="done"/> holds, for at most 10 s. A root agent sends its child agents'
+    /// positions at most every ScenePresence.CHILDUPDATES_TIME (2 s), counted from its arrival.
+    /// </summary>
+    private static void UpdateUntil(Func<bool> done, Scene first, Scene second)
+    {
+        Stopwatch watch = Stopwatch.StartNew();
+        while (!done() && watch.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            first.Update(1);
+            second.Update(1);
+            Thread.Sleep(50);
+        }
+    }
+
     private static AgentCircuitData ChildOf(ScenePresence root)
     {
         AgentCircuitData acd = SceneHelpers.GenerateAgentData(root.UUID);
@@ -151,11 +167,8 @@ public class ChatModuleTests : OpenSimTestCase
         }
         sp1.DrawDistance += 64;
         sp2.DrawDistance += 64;
-        for (int i = 0; i < 6; ++i)
-        {
-            sceneWest.Update(1);
-            sceneEast.Update(1);
-        }
+        UpdateUntil(() => sp1ChildClient.SceneAgent.AbsolutePosition == new Vector3(sp1Position.X + sceneEast.RegionInfo.RegionSizeX, sp1Position.Y, sp1Position.Z)
+            && sp2ChildClient.SceneAgent.AbsolutePosition == new Vector3(sp2Position.X - sceneWest.RegionInfo.RegionSizeX, sp2Position.Y, sp2Position.Z), sceneWest, sceneEast);
 
         // Check child positions are correct.
         Assert.Equal(
@@ -258,11 +271,8 @@ public class ChatModuleTests : OpenSimTestCase
         }
         sp1.DrawDistance += 64;
         sp2.DrawDistance += 64;
-        for (int i = 0; i < 6; ++i)
-        {
-            sceneNorth.Update(1);
-            sceneSouth.Update(1);
-        }
+        UpdateUntil(() => sp1ChildClient.SceneAgent.AbsolutePosition == new Vector3(sp1Position.X, sp1Position.Y - sceneNorth.RegionInfo.RegionSizeY, sp1Position.Z)
+            && sp2ChildClient.SceneAgent.AbsolutePosition == new Vector3(sp2Position.X, sp2Position.Y + sceneSouth.RegionInfo.RegionSizeY, sp2Position.Z), sceneNorth, sceneSouth);
 
         // Check child positions are correct.
         Assert.Equal(
