@@ -127,6 +127,10 @@ public class TokenBucket
     {
         get { return (m_dripRate == 0 ? m_totalDripRequest : m_dripRate); }
         set {
+            // Only a finite rate is accepted; RegisterRequest passes it on to the parent buckets.
+            if (!float.IsFinite(value))
+                return;
+
             m_dripRate = (value < 0 ? 0 : value);
             m_totalDripRequest = m_dripRate;
 

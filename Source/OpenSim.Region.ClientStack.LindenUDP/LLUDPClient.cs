@@ -404,6 +404,15 @@ public sealed class LLUDPClient
         float texture = Utils.BytesToFloat(adjData, 20) * scale;
         float asset = Utils.BytesToFloat(adjData, 24) * scale;
 
+        // A viewer sends seven finite rates (Firestorm LLViewerThrottleGroup::sendToSim).
+        // Math.Clamp passes NaN through, so keep the current rates instead.
+        if (!float.IsFinite(resend) || !float.IsFinite(land) || !float.IsFinite(wind) || !float.IsFinite(cloud) ||
+            !float.IsFinite(task) || !float.IsFinite(texture) || !float.IsFinite(asset))
+        {
+            m_log.LogDebug("[LLUDPCLIENT]: ignoring throttles with a non-finite rate from {0}", AgentID);
+            return;
+        }
+
         resend = Math.Clamp(resend, 1000, m_maxRate);
         land = Math.Clamp(land, 1000, m_maxRate);
         wind = Math.Clamp(wind, 50, m_maxRate);
