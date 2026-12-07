@@ -1267,11 +1267,13 @@ public class SQLiteSimulationData : ISimulationDataStore
         createCol(prims, "GroupID", typeof(String));
         createCol(prims, "LastOwnerID", typeof(String));
         createCol(prims, "RezzerID", typeof(String));
-        createCol(prims, "OwnerMask", typeof(Int32));
-        createCol(prims, "NextOwnerMask", typeof(Int32));
-        createCol(prims, "GroupMask", typeof(Int32));
-        createCol(prims, "EveryoneMask", typeof(Int32));
-        createCol(prims, "BaseMask", typeof(Int32));
+        // The masks are uint and the table columns are INTEGER (64-bit). Int64 holds every mask, bit 31
+        // included, and every value an existing database can hold, so filling the table never fails on one.
+        createCol(prims, "OwnerMask", typeof(Int64));
+        createCol(prims, "NextOwnerMask", typeof(Int64));
+        createCol(prims, "GroupMask", typeof(Int64));
+        createCol(prims, "EveryoneMask", typeof(Int64));
+        createCol(prims, "BaseMask", typeof(Int64));
         // vectors
         createCol(prims, "PositionX", typeof(Double));
         createCol(prims, "PositionY", typeof(Double));
