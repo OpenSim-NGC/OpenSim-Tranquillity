@@ -318,6 +318,9 @@ public class OutboundUrlFilter
         return null;
     }
 
+    private static bool IsUnspecified(IPAddress addr)
+        => IPAddress.Any.Equals(AsIPv4(addr)) || IPAddress.IPv6Any.Equals(addr);
+
     /// <summary>
     /// Is a connection to this address and port allowed? True when the address is IPv4 (or IPv4-mapped IPv6) and is
     /// either outside the blocked ranges and endpoints or matches an exception. Other IPv6 addresses are never
@@ -435,6 +438,11 @@ public class OutboundUrlFilter
         bool foundIpv4Address = false;
 
         IPAddress[] addresses = null;
+
+        // The unspecified address (0.0.0.0, or :: in IPv6) names this machine, not a remote host. Uri reads
+        // http://0/ as 0.0.0.0, and the lookup below throws for these addresses, which would allow them.
+        if (IPAddress.TryParse(url.DnsSafeHost, out IPAddress literal) && IsUnspecified(literal))
+            return false;
 
         RefreshHostExceptions(CancellationToken.None).AsTask().GetAwaiter().GetResult();
 
