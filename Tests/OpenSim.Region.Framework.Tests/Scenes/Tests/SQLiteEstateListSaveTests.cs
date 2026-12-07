@@ -257,4 +257,28 @@ public class SQLiteEstateListSaveTests : OpenSimTestCase
         Assert.Equal(ids.Length, reloaded.Length);
         Assert.Equal(new HashSet<UUID>(ids), new HashSet<UUID>(reloaded));
     }
+
+    // The store loads the ban list before the managers and allowed users. EstateSettings.AddBan used to skip a ban
+    // whenever IsBanned answered true, and with DenyAnonymous set that is everyone the estate does not know yet.
+    [Fact]
+    public void LoadEstateSettings_DenyAnonymousEstate_KeepsEveryBan()
+    {
+        string conn = NewMemoryDatabase();
+        SQLiteEstateStore store = OpenStore(conn);
+        EstateSettings es = store.LoadEstateSettings(s_region, true);
+        UUID manager = UUID.Random();
+        UUID allowed = UUID.Random();
+        UUID stranger = UUID.Random();
+        es.EstateOwner = s_owner;
+        es.EstateManagers = new[] { manager };
+        es.EstateAccess = new[] { allowed };
+        Set(es, EstateList.Bans, new[] { manager, allowed, stranger });
+        es.DenyAnonymous = true;
+        es.Save();
+
+        EstateSettings reloaded = Reload(conn);
+
+        Assert.True(reloaded.DenyAnonymous);
+        Assert.Equal(new HashSet<UUID> { manager, allowed, stranger }, new HashSet<UUID>(Get(reloaded, EstateList.Bans)));
+    }
 }
