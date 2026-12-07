@@ -121,52 +121,8 @@ public class FetchInvDescHandler
             return;
         }
 
-        if (folders is null || folders.Count == 0)
-        {
-            if(bad_folders.Count == 0)
-            {
-                httpResponse.RawBuffer = EmptyResponse;
-                return;
-            }
-
-            osUTF8 osu = OSUTF8Cached.Acquire();
-            osu.AppendASCII("[WEB FETCH INV DESC HANDLER]: Unable to fetch folders owned by Unknown user:");
-            int limit = 5;
-            int count = 0;
-            foreach (UUID bad in bad_folders)
-            {
-                if (BadRequests.ContainsKey(bad))
-                    continue;
-                osu.Append((byte)' ');
-                osu.AppendASCII(bad.ToString());
-                ++count;
-                if (--limit < 0)
-                    break;
-            }
-
-            if(count > 0)
-            {
-                if (limit < 0)
-                    osu.AppendASCII(" ...");
-                m_log.LogWarning(osu.ToString());
-            }
-
-            osu.Clear();
-
-            osu.AppendASCII("<llsd><map><key>folders</key><array /></map><map><key>bad_folders</key><array>");
-            foreach (UUID bad in bad_folders)
-            {
-                osu.AppendASCII("<map><key>folder_id</key><uuid>");
-                osu.AppendASCII(bad.ToString());
-                osu.AppendASCII("</uuid><key>error</key><string>Unknown</string></map>");
-            }
-            osu.AppendASCII("</array></map></llsd>");
-            httpResponse.RawBuffer = OSUTF8Cached.GetArrayAndRelease(osu);
-            return;
-        }
-
-        UUID requester = folders[0].owner_id;
-
+        int cachedMissing = bad_folders.Count;
+        UUID requester = folders.Count > 0 ? folders[0].owner_id : UUID.Zero;
         List<InventoryCollection> invcollSet = Fetch(folders, bad_folders);
         //m_log.LogDebug("[XXX]: Got {0} folders from a request of {1}", invcollSet.Count, folders.Count);
 
@@ -230,42 +186,38 @@ public class FetchInvDescHandler
                 LLSDxmlEncode2.AddEndMap(lastresponse);
                 invcollSet[i] = null;
             }
-            LLSDxmlEncode2.AddEndArrayAndMap(lastresponse);
+            LLSDxmlEncode2.AddEndArray(lastresponse);
         }
         else
         {
-            lastresponse.AppendASCII("<map><key>folders</key><array /></map>");
+            lastresponse.AppendASCII("<map><key>folders</key><array />");
         }
 
         if (bad_folders.Count > 0)
         {
-            lastresponse.AppendASCII("<map><key>bad_folders</key><array>");
+            lastresponse.AppendASCII("<key>bad_folders</key><array>");
             foreach (UUID bad in bad_folders)
             {
-                BadRequests.Add(bad);
                 lastresponse.AppendASCII("<map><key>folder_id</key><uuid>");
                 lastresponse.AppendASCII(bad.ToString());
                 lastresponse.AppendASCII("</uuid><key>error</key><string>Unknown</string></map>");
             }
-            lastresponse.AppendASCII("</array></map>");
+            lastresponse.AppendASCII("</array>");
 
-            StringBuilder sb = osStringBuilderCache.Acquire();
-            sb.Append("[WEB FETCH INV DESC HANDLER]: Unable to fetch folders owned by ");
-            sb.Append(requester.ToString());
-            sb.Append(" :");
-            int limit = 9;
-            foreach (UUID bad in bad_folders)
-            {
-                sb.Append(' ');
-                sb.Append(bad.ToString());
-                if(--limit < 0)
-                    break;
-            }
-            if(limit < 0)
-                sb.Append(" ...");
-            m_log.LogWarning(osStringBuilderCache.GetStringAndRelease(sb));
         }
 
+        // A retry must not extend the negative cache. A folder created during
+        // the cache window must be fetched again when the original entry expires.
+        if (bad_folders.Count > cachedMissing)
+        {
+            for (int i = cachedMissing; i < bad_folders.Count; i++)
+                BadRequests.Add(bad_folders[i]);
+
+            m_log.LogWarning("[WEB FETCH INV DESC HANDLER]: Unable to fetch {Count} folders owned by {Owner}: {Folders}",
+                bad_folders.Count - cachedMissing, requester, string.Join(", ", bad_folders.Skip(cachedMissing).Take(10)));
+        }
+
+        LLSDxmlEncode2.AddEndMap(lastresponse);
         httpResponse.RawBuffer = LLSDxmlEncode2.EndToBytes(lastresponse);
     }
 
@@ -374,12 +326,12 @@ public class FetchInvDescHandler
                     if (BadFolder(freq, contents, bad_folders))
                         continue;
 
+                    // The viewer caches the total number of direct children even on a filtered fetch.
+                    contents.Descendents = contents.Items.Count + contents.Folders.Count;
                     if(!freq.fetch_folders)
                         contents.Folders.Clear();
                     if(!freq.fetch_items)
                         contents.Items.Clear();
-
-                    contents.Descendents = contents.Items.Count + contents.Folders.Count;
 
                     // Next: link management
                     ProcessLinks(freq, contents);
@@ -403,9 +355,9 @@ public class FetchInvDescHandler
             return true;
         }
 
-        // The inventory server isn't sending FolderID in the collection...
-        // Must fetch it individually
-        if (contents.FolderID.IsZero())
+        // Older services omit the ID. XInventory also echoes an unknown ID with
+        // version zero. Confirm the folder exists before the viewer caches it.
+        if (contents.FolderID.IsZero() || contents.Version == 0)
         {
             InventoryFolderBase containingFolder = m_InventoryService.GetFolder(freq.owner_id, freq.folder_id);
             if (containingFolder is null)

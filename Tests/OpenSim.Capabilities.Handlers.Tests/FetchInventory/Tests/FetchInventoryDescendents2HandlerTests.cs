@@ -26,6 +26,8 @@
  */
 
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using OpenMetaverse.StructuredData;
 
 using OpenMetaverse;
 
@@ -118,17 +120,62 @@ namespace OpenSim.Capabilities.Handlers.FetchInventory.Tests
             return scene;
         }
 
-        private string dorequest(FetchInvDescHandler handler, string request)
+        private string dorequest(FetchInvDescHandler handler, string request, UUID cachedMissing = default)
         {
             TestOSHttpRequest req = new TestOSHttpRequest();
             TestOSHttpResponse resp = new TestOSHttpResponse();
             using(ExpiringKey<UUID> bad = new ExpiringKey<UUID>(5000)) // bad but this is test
             using (MemoryStream ms = new MemoryStream(Utils.StringToBytes(request), false))
             {
+                if (cachedMissing != UUID.Zero) bad.Add(cachedMissing);
                 req.InputStream = ms;
                 handler.FetchInventoryDescendentsRequest(req, resp, bad);
             }
             return Util.UTF8.GetString(resp.RawBuffer);
+        }
+
+        [Fact]
+        public void FolderOnlyFetchReportsTheLinksEvenWhenTheirItemsAreNotRequested()
+        {
+            var scene = Init();
+            var handler = new FetchInvDescHandler(scene.InventoryService, null, scene);
+            const string folder = "f0000000-0000-0000-0000-00000000000f";
+            string request = $"<llsd><map><key>folders</key><array><map><key>folder_id</key><uuid>{folder}</uuid>"
+                + $"<key>owner_id</key><uuid>{m_userID}</uuid><key>fetch_items</key><boolean>0</boolean>"
+                + "<key>fetch_folders</key><boolean>1</boolean></map></array></map></llsd>";
+
+            var map = (OSDMap)OSDParser.DeserializeLLSDXml(dorequest(handler, request));
+            var folders = (OSDArray)map["folders"];
+            var category = (OSDMap)folders[0];
+            Assert.Equal(2, category["descendents"].AsInteger());
+            Assert.Empty((OSDArray)category["items"]);
+        }
+
+        [Theory]
+        [InlineData(true, true)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(false, false)]
+        public void MissingFolderAndOutfitLinksAreReportedInOneViewerResponse(bool includeOutfit, bool cached)
+        {
+            var scene = Init();
+            var handler = new FetchInvDescHandler(scene.InventoryService, null, scene);
+            UUID missing = UUID.Random();
+            UUID outfit = new UUID("f0000000-0000-0000-0000-00000000000f");
+            string Folder(UUID id) => $"<map><key>folder_id</key><uuid>{id}</uuid><key>owner_id</key><uuid>{m_userID}</uuid>"
+                + "<key>fetch_items</key><boolean>1</boolean><key>fetch_folders</key><boolean>1</boolean></map>";
+            string request = "<llsd><map><key>folders</key><array>" + Folder(missing)
+                + (includeOutfit ? Folder(outfit) : "") + "</array></map></llsd>";
+
+            string xml = dorequest(handler, request, cached ? missing : UUID.Zero);
+            var map = Assert.Single(XDocument.Parse(xml).Root.Elements());
+            Assert.Equal("map", map.Name.LocalName);
+            var fields = map.Elements("key").ToDictionary(k => k.Value, k => k.ElementsAfterSelf().First());
+            Assert.Contains(missing.ToString(), fields["bad_folders"].Value);
+            if (includeOutfit)
+                Assert.Contains("Link to notecard", fields["folders"].Value);
+            else
+                Assert.Empty(fields["folders"].Elements());
         }
 
         [Fact]
