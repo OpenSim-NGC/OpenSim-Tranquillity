@@ -72,6 +72,30 @@ public class Warp3DMapTileTests
         Assert.True(grass.G > grass.R + 15 && grass.G > grass.B + 15, $"no grass: {grass}, ground {ground}");
     }
 
+    /// <summary>
+    /// A Linden tree texture is an atlas: opaque bark in its left half, leaves on transparency in its right half. The
+    /// tree is drawn in its leaves' colour, not the bark's.
+    /// </summary>
+    [Fact]
+    public void Plants_ATreeTakesItsLeavesColourNotItsBarks()
+    {
+        Scene scene = GreyTerrainScene((x, y) => 25f);
+        using (SKBitmap atlas = new(64, 64, SKColorType.Bgra8888, SKAlphaType.Unpremul))
+        {
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++)
+                    atlas.SetPixel(x, y, x < 32 ? new SKColor(120, 80, 50)
+                        : x >= 40 && x < 56 && y >= 8 && y < 24 ? new SKColor(40, 140, 40) : SKColors.Transparent);
+            Assert.True(SkiaImageUtils.TryEncodeToJ2KLossless(atlas, out byte[] j2k), "texture encode");
+            Store(scene, new UUID("6de37e4e-7029-61f5-54b8-f5e63f983f58"), (sbyte)AssetType.Texture, j2k);
+        }
+        AddPlant(scene, PCode.Tree, (byte)Tree.Plumeria, new Vector3(128, 128, 25), new Vector3(8, 8, 10));
+        using SKBitmap tile = Render(scene);
+
+        var tree = Mean(tile, 128, 128, 1);
+        Assert.True(tree.G > tree.R + 30, $"the tree is not in its leaves' green: {tree}");
+    }
+
     [Fact]
     public void Plants_DrawPlantsOnMapTileFalse_LeavesThemOut()
     {

@@ -68,24 +68,35 @@ internal static class MapPlants
     public static bool IsPlant(PCode pcode) => pcode is PCode.Tree or PCode.NewTree or PCode.Grass;
 
     /// <summary>
-    /// The mean colour of a leaf texture's visible pixels, each weighted by its alpha (most of a leaf texture is
-    /// transparent). Null when nothing in it is visible.
+    /// The mean colour of a plant texture's leaves: its mostly opaque pixels (most of a leaf texture is transparent).
+    /// A Linden tree texture is an atlas whose left half is opaque bark and whose right half holds the leaves; when
+    /// the left half is opaque, only the right half counts. Null when nothing in it is visible.
     /// </summary>
     public static SKColor? VisibleMean(SKBitmap leaves)
     {
-        // GetPixel answers unpremultiplied colour whatever the bitmap's layout; leaf textures are at most 512 square.
-        long r = 0, g = 0, b = 0, a = 0;
-        for (int y = 0; y < leaves.Height; y++)
-            for (int x = 0; x < leaves.Width; x++)
+        // GetPixel answers unpremultiplied colour whatever the bitmap's layout; plant textures are at most 512 square.
+        int w = leaves.Width, h = leaves.Height, half = w / 2;
+        long opaqueLeft = 0;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < half; x++)
+                if (leaves.GetPixel(x, y).Alpha >= 250)
+                    opaqueLeft++;
+        int x0 = half > 0 && opaqueLeft >= 0.95 * half * h ? half : 0;
+
+        long r = 0, g = 0, b = 0, n = 0;
+        for (int y = 0; y < h; y++)
+            for (int x = x0; x < w; x++)
             {
                 SKColor c = leaves.GetPixel(x, y);
-                r += c.Red * c.Alpha;
-                g += c.Green * c.Alpha;
-                b += c.Blue * c.Alpha;
-                a += c.Alpha;
+                if (c.Alpha < 192)
+                    continue;
+                r += c.Red;
+                g += c.Green;
+                b += c.Blue;
+                n++;
             }
-        if (a == 0)
+        if (n == 0)
             return null;
-        return new SKColor((byte)(r / a), (byte)(g / a), (byte)(b / a));
+        return new SKColor((byte)(r / n), (byte)(g / n), (byte)(b / n));
     }
 }
