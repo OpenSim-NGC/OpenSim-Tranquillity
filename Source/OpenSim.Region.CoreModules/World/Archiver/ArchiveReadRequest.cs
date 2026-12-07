@@ -472,12 +472,12 @@ public class ArchiveReadRequest
 
                 // Process the file
 
-                if (filePath.StartsWith(ArchiveConstants.OBJECTS_PATH))
+                if (filePath.StartsWith(ArchiveConstants.OBJECTS_PATH, StringComparison.Ordinal))
                 {
                     if(!m_noObjects)
                         sceneContext.SerialisedSceneObjects.Add(Encoding.UTF8.GetString(data));
                 }
-                else if (filePath.StartsWith(ArchiveConstants.ASSETS_PATH))
+                else if (filePath.StartsWith(ArchiveConstants.ASSETS_PATH, StringComparison.Ordinal))
                 {
                     if(!m_skipAssets)
                     {
@@ -495,17 +495,17 @@ public class ArchiveReadRequest
                         }
                     }
                 }
-                else if (filePath.StartsWith(ArchiveConstants.TERRAINS_PATH))
+                else if (filePath.StartsWith(ArchiveConstants.TERRAINS_PATH, StringComparison.Ordinal))
                 {
                     if(!m_merge || m_mergeTerrain)
                         LoadTerrain(scene, filePath, data);
                 }
-                else if (filePath.StartsWith(ArchiveConstants.SETTINGS_PATH))
+                else if (filePath.StartsWith(ArchiveConstants.SETTINGS_PATH, StringComparison.Ordinal))
                 {
                     if(!m_merge)
                         LoadRegionSettings(scene, filePath, data, dearchivedScenes);
                 }
-                else if (filePath.StartsWith(ArchiveConstants.LANDDATA_PATH))
+                else if (filePath.StartsWith(ArchiveConstants.LANDDATA_PATH, StringComparison.Ordinal))
                 {
                     if(!m_merge || m_mergeParcels)
                         sceneContext.SerialisedParcels.Add(Encoding.UTF8.GetString(data));
