@@ -8,6 +8,7 @@
  */
 
 using OpenSim.Framework;
+using OpenSim.Region.CoreModules.Framework.InventoryAccess;
 using OpenSim.Region.CoreModules.World.Permissions;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Tests.Common;
@@ -18,12 +19,16 @@ namespace OpenSim.Region.Framework.Scenes.Tests;
 
 /// <summary>
 /// A friend the owner has granted the right to modify their objects may delete them, as they may edit and move
-/// them, but may not take them. The grant is the one the owner gave the acting friend.
+/// them, and may take them when they are transferable, as in Second Life. A taken object gets the next owner
+/// permissions; a deleted one goes to the owner's Lost And Found. The grant is the one the owner gave the acting
+/// friend.
 /// </summary>
 public class FriendObjectRightsTests : OpenSimTestCase
 {
     private static readonly UUID Owner = TestHelpers.ParseTail(0x1);
     private static readonly UUID Friend = TestHelpers.ParseTail(0x2);
+    private const uint NextOwnerMask = (uint)(PermissionMask.Copy | PermissionMask.Transfer | PermissionMask.Move);
+    private const uint NoTransfer = (uint)(PermissionMask.All & ~PermissionMask.Transfer);
 
     private sealed class Rig
     {
@@ -36,15 +41,38 @@ public class FriendObjectRightsTests : OpenSimTestCase
         {
             IConfigSource config = new IniConfigSource();
             config.AddConfig("Startup").Set("serverside_object_permissions", true);
-            SceneHelpers.SetupSceneModules(Scene, config, new object[] { new DefaultPermissionsModule() });
+            config.AddConfig("Modules").Set("InventoryAccessModule", "BasicInventoryAccessModule");
+            SceneHelpers.SetupSceneModules(Scene, config,
+                new object[] { new DefaultPermissionsModule(), new BasicInventoryAccessModule() });
             Scene.RegisterModuleInterface<IFriendsModule>(Friends);
+            Scene.SceneObjectGroupDeleter.Enabled = false;
+
+            UserAccountHelpers.CreateUserWithInventory(Scene, Owner);
+            UserAccountHelpers.CreateUserWithInventory(Scene, Friend);
 
             Sog = SceneHelpers.AddSceneObject(Scene, 2, Owner, "part", 0x10);
             foreach (SceneObjectPart part in Sog.Parts)
+            {
+                part.BaseMask = ownerMask;
                 part.OwnerMask = ownerMask;
+                part.NextOwnerMask = NextOwnerMask;
+            }
             Sog.InvalidateDeepEffectivePerms();
 
             Sp = SceneHelpers.AddScenePresence(Scene, Friend);
+        }
+
+        public void DeRez(DeRezAction action)
+        {
+            Scene.DeRezObjects(Sp.ControllingClient, new List<uint> { Sog.LocalId }, UUID.Zero, action, UUID.Zero);
+            Scene.SceneObjectGroupDeleter.InventoryDeQueueAndDelete();
+        }
+
+        public List<InventoryItemBase> Items(UUID user, FolderType type)
+        {
+            InventoryFolderBase folder = Scene.InventoryService.GetFolderForType(user, type);
+            Assert.NotNull(folder);
+            return Scene.InventoryService.GetFolderItems(user, folder.ID);
         }
 
         public UUID ChildID => Sog.Parts.First(p => p != Sog.RootPart).UUID;
@@ -73,17 +101,70 @@ public class FriendObjectRightsTests : OpenSimTestCase
             "a friend with the owner's modify grant cannot delete the object by a child prim's id");
     }
 
-    [Theory]
-    [InlineData((uint)PermissionMask.All)]
-    [InlineData((uint)(PermissionMask.All & ~PermissionMask.Transfer))]
-    public void CanTakeObject_FriendWithModifyGrant_Refused(uint ownerMask)
+    [Fact]
+    public void CanTakeObject_FriendWithModifyGrantOnTransferableObject_Allowed()
     {
-        Rig r = new(ownerMask);
+        Rig r = new();
+        r.Friends.Grant(Friend, Owner, (int)FriendRights.CanModifyObjects);
+
+        Assert.True(r.Scene.Permissions.CanTakeObject(r.Sog, r.Sp),
+            "a friend with the owner's modify grant cannot take a transferable object");
+    }
+
+    [Fact]
+    public void CanTakeObject_FriendWithModifyGrantOnNoTransferObject_Refused()
+    {
+        Rig r = new(NoTransfer);
         r.Friends.Grant(Friend, Owner, (int)FriendRights.CanModifyObjects);
 
         Assert.True(r.Scene.Permissions.CanDeleteObject(r.Sog, r.Sp.ControllingClient), "delete");
         Assert.False(r.Scene.Permissions.CanTakeObject(r.Sog, r.Sp),
-            "a friend with the owner's modify grant can take the owner's object");
+            "a friend with the owner's modify grant can take a no-transfer object");
+    }
+
+    [Fact]
+    public void Take_FriendWithModifyGrant_ObjectGoesToTheFriendWithNextOwnerPermissions()
+    {
+        Rig r = new();
+        r.Friends.Grant(Friend, Owner, (int)FriendRights.CanModifyObjects);
+
+        r.DeRez(DeRezAction.Take);
+
+        Assert.True(r.Sog.IsDeleted, "the friend's take left the object in the region");
+        InventoryItemBase item = Assert.Single(r.Items(Friend, FolderType.Object));
+        Assert.Equal(Friend, item.Owner);
+        Assert.Equal(0u, item.CurrentPermissions & (uint)PermissionMask.Modify);
+        Assert.NotEqual(0u, item.CurrentPermissions & (uint)PermissionMask.Transfer);
+        Assert.NotEqual(0u, item.Flags & (uint)InventoryItemFlags.ObjectSlamPerm);
+    }
+
+    [Fact]
+    public void Take_FriendWithModifyGrantOnNoTransferObject_LeavesIt()
+    {
+        Rig r = new(NoTransfer);
+        r.Friends.Grant(Friend, Owner, (int)FriendRights.CanModifyObjects);
+
+        r.DeRez(DeRezAction.Take);
+
+        Assert.False(r.Sog.IsDeleted);
+        Assert.Empty(r.Items(Friend, FolderType.Object));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Delete_FriendWithModifyGrant_ObjectGoesToTheOwnersLostAndFound(bool useTrashOnDelete)
+    {
+        Rig r = new();
+        r.Scene.m_useTrashOnDelete = useTrashOnDelete;
+        r.Friends.Grant(Friend, Owner, (int)FriendRights.CanModifyObjects);
+
+        r.DeRez(DeRezAction.Delete);
+
+        Assert.True(r.Sog.IsDeleted, "the friend's delete left the object in the region");
+        InventoryItemBase item = Assert.Single(r.Items(Owner, FolderType.LostAndFound));
+        Assert.Equal(Owner, item.Owner);
+        Assert.Empty(r.Items(Friend, FolderType.Object));
     }
 
     [Theory]

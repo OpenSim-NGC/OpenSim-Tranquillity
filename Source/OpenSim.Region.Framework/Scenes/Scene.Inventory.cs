@@ -2959,7 +2959,7 @@ public partial class Scene
                 {
                     if (Permissions.CanDeleteObject(grp, remoteClient))
                     {
-                        if(m_useTrashOnDelete || (sp.IsGod && grp.OwnerID.NotEqual(sp.UUID)))
+                        if(m_useTrashOnDelete || grp.OwnerID.NotEqual(sp.UUID))
                             takeDeleteGroups.Add(grp);
                         else
                             deleteGroups.Add(grp);
