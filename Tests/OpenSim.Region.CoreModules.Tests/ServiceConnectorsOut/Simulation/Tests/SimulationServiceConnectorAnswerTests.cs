@@ -11,9 +11,15 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using Nini.Config;
 using OpenMetaverse;
+using OpenMetaverse.StructuredData;
 using OpenSim.Framework;
+using OpenSim.Server.Handlers.Base;
+using OpenSim.Server.Handlers.Simulation;
 using OpenSim.Services.Connectors.Simulation;
+using OpenSim.Services.Interfaces;
+using OpenSim.Tests.Common;
 using Xunit;
 using GridRegion = OpenSim.Services.Interfaces.GridRegion;
 
@@ -32,6 +38,7 @@ public class SimulationServiceConnectorAnswerTests
         private readonly HttpListener m_listener = new();
         public string Url { get; }
         public ConcurrentQueue<string> Requests { get; } = new();
+        public ConcurrentQueue<string> Bodies { get; } = new();
 
         public Answering(HttpStatusCode status, string body)
         {
@@ -50,6 +57,8 @@ public class SimulationServiceConnectorAnswerTests
                     try { ctx = await m_listener.GetContextAsync(); }
                     catch { return; }
                     Requests.Enqueue(ctx.Request.HttpMethod + " " + ctx.Request.Url?.PathAndQuery);
+                    using (var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
+                        Bodies.Enqueue(reader.ReadToEnd());
                     byte[] bytes = Encoding.UTF8.GetBytes(body);
                     ctx.Response.StatusCode = (int)status;
                     ctx.Response.ContentType = "application/json";
@@ -135,5 +144,59 @@ public class SimulationServiceConnectorAnswerTests
 
         Assert.Equal("No room", reason);
         Assert.Equal(new[] { offered }, features);
+    }
+
+    /// <summary>The agent handler of the destination, opened up so that a test can hand it a query.</summary>
+    private sealed class QueryAccessHandler : AgentSimpleHandler
+    {
+        public QueryAccessHandler(ISimulationService service)
+            : base(service, new ControlPlaneAccess(new IniConfigSource()))
+        {
+        }
+
+        public void Query(OSDMap args, UUID agentID, UUID regionID) =>
+            DoQueryAccess(args, new TestOSHttpResponse(), agentID, regionID);
+    }
+
+    /// <summary>
+    /// Sends a query through the connector and hands the body the destination received to the destination's agent
+    /// handler. Answers the viaTeleport value the handler passed on to its simulation service.
+    /// </summary>
+    private static bool ViaTeleportAsReceived(bool viaTeleport)
+    {
+        string answer =
+            "{\"success\":true,\"reason\":\"\",\"version\":\"SIMULATION/0.7\"," +
+            "\"negotiated_inbound_version\":0.7,\"negotiated_outbound_version\":0.7,\"features\":[]}";
+        using var server = new Answering(HttpStatusCode.OK, answer);
+        new SimulationServiceConnector().QueryAccess(
+            Destination(server.Url), UUID.Random(), null!, viaTeleport, new Vector3(128, 128, 30), new List<UUID>(),
+            new EntityTransferContext(), out _);
+        OSDMap sent = (OSDMap)OSDParser.DeserializeJson(Assert.Single(server.Bodies));
+
+        bool? received = null;
+        ISimulationService service = StubProxy.Create<ISimulationService>((method, args) =>
+        {
+            if (method.Name != nameof(ISimulationService.QueryAccess))
+                return (false, null);
+            received = (bool)args[3];
+            args[7] = string.Empty;
+            return (true, true);
+        });
+        new QueryAccessHandler(service).Query(sent, UUID.Random(), UUID.Random());
+
+        Assert.True(received.HasValue, "the destination did not ask its simulation service");
+        return received.Value;
+    }
+
+    [Fact]
+    public void QueryAccess_BorderCross_ReachesTheDestinationAsNotATeleport()
+    {
+        Assert.False(ViaTeleportAsReceived(false), "a border cross reached the destination as a teleport");
+    }
+
+    [Fact]
+    public void QueryAccess_Teleport_ReachesTheDestinationAsATeleport()
+    {
+        Assert.True(ViaTeleportAsReceived(true), "a teleport reached the destination as a border cross");
     }
 }
