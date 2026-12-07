@@ -683,39 +683,37 @@ public class PGSQLSimulationData : ISimulationDataStore
     /// <param name="regionID">regionID.</param>
     public void StoreTerrain(TerrainData terrData, UUID regionID)
     {
-        //Delete old terrain map
-        string sql = @"delete from terrain where ""RegionUUID""=:RegionUUID";
-        using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
-        {
-            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
-            {
-                cmd.Parameters.Add(_Database.CreateParameter("RegionUUID", regionID));
-                conn.Open();
-                cmd.ExecuteNonQuery();
-
-                _Log.LogInformation("{0} Deleted terrain revision id = {1}", LogHeader, regionID);
-            }
-        }
-
         int terrainDBRevision;
         Array terrainDBblob;
         terrData.GetDatabaseBlob(out terrainDBRevision, out terrainDBblob);
 
-        sql = @"insert into terrain(""RegionUUID"", ""Revision"", ""Heightfield"") values(:RegionUUID, :Revision, :Heightfield)";
-
+        // The delete and the insert run in one transaction: an insert that fails leaves the old row in place
         using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
         {
-            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
+            conn.Open();
+            using NpgsqlTransaction transaction = conn.BeginTransaction();
+
+            //Delete old terrain map
+            string sql = @"delete from terrain where ""RegionUUID""=:RegionUUID";
+            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
+            {
+                cmd.Parameters.Add(_Database.CreateParameter("RegionUUID", regionID));
+                cmd.ExecuteNonQuery();
+            }
+
+            sql = @"insert into terrain(""RegionUUID"", ""Revision"", ""Heightfield"") values(:RegionUUID, :Revision, :Heightfield)";
+            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
             {
                 cmd.Parameters.Add(_Database.CreateParameter("RegionUUID", regionID));
                 cmd.Parameters.Add(_Database.CreateParameter("Revision", terrainDBRevision));
                 cmd.Parameters.Add(_Database.CreateParameter("Heightfield", terrainDBblob));
-                conn.Open();
                 cmd.ExecuteNonQuery();
-
-                _Log.LogInformation("{0} Stored terrain id = {1}, terrainSize = <{2},{3}>",
-                                LogHeader, regionID, terrData.SizeX, terrData.SizeY);
             }
+
+            transaction.Commit();
+
+            _Log.LogInformation("{0} Stored terrain id = {1}, terrainSize = <{2},{3}>",
+                            LogHeader, regionID, terrData.SizeX, terrData.SizeY);
         }
 
     }
@@ -727,39 +725,37 @@ public class PGSQLSimulationData : ISimulationDataStore
     /// <param name="regionID">regionID.</param>
     public void StoreBakedTerrain(TerrainData terrData, UUID regionID)
     {
-        //Delete old terrain map
-        string sql = @"delete from bakedterrain where ""RegionUUID""=:RegionUUID";
-        using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
-        {
-            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
-            {
-                cmd.Parameters.Add(_Database.CreateParameter("RegionUUID", regionID));
-                conn.Open();
-                cmd.ExecuteNonQuery();
-
-                _Log.LogInformation("{0} Deleted bakedterrain id = {1}", LogHeader, regionID);
-            }
-        }
-
         int terrainDBRevision;
         Array terrainDBblob;
         terrData.GetDatabaseBlob(out terrainDBRevision, out terrainDBblob);
 
-        sql = @"insert into bakedterrain(""RegionUUID"", ""Revision"", ""Heightfield"") values(:RegionUUID, :Revision, :Heightfield)";
-
+        // The delete and the insert run in one transaction: an insert that fails leaves the old row in place
         using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
         {
-            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
+            conn.Open();
+            using NpgsqlTransaction transaction = conn.BeginTransaction();
+
+            //Delete old terrain map
+            string sql = @"delete from bakedterrain where ""RegionUUID""=:RegionUUID";
+            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
+            {
+                cmd.Parameters.Add(_Database.CreateParameter("RegionUUID", regionID));
+                cmd.ExecuteNonQuery();
+            }
+
+            sql = @"insert into bakedterrain(""RegionUUID"", ""Revision"", ""Heightfield"") values(:RegionUUID, :Revision, :Heightfield)";
+            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
             {
                 cmd.Parameters.Add(_Database.CreateParameter("RegionUUID", regionID));
                 cmd.Parameters.Add(_Database.CreateParameter("Revision", terrainDBRevision));
                 cmd.Parameters.Add(_Database.CreateParameter("Heightfield", terrainDBblob));
-                conn.Open();
                 cmd.ExecuteNonQuery();
-
-                _Log.LogInformation("{0} Stored bakedterrain id = {1}, terrainSize = <{2},{3}>",
-                                LogHeader, regionID, terrData.SizeX, terrData.SizeY);
             }
+
+            transaction.Commit();
+
+            _Log.LogInformation("{0} Stored bakedterrain id = {1}, terrainSize = <{2},{3}>",
+                            LogHeader, regionID, terrData.SizeX, terrData.SizeY);
         }
     }
 
@@ -911,28 +907,28 @@ public class PGSQLSimulationData : ISimulationDataStore
 
     public void StoreRegionEnvironmentSettings(UUID regionUUID, string settings)
     {
+        // The delete and the insert run in one transaction: an insert that fails leaves the old row in place
+        using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
         {
-            string sql = "DELETE FROM regionenvironment WHERE region_id = :region_id ;";
+            conn.Open();
+            using NpgsqlTransaction transaction = conn.BeginTransaction();
 
-            using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
-            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
+            string sql = "DELETE FROM regionenvironment WHERE region_id = :region_id ;";
+            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
             {
                 cmd.Parameters.Add(_Database.CreateParameter("region_id", regionUUID));
-                conn.Open();
                 cmd.ExecuteNonQuery();
             }
 
             sql = "INSERT INTO regionenvironment (region_id, llsd_settings) VALUES (:region_id, :llsd_settings) ;";
-
-            using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
-            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
+            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
             {
                 cmd.Parameters.Add(_Database.CreateParameter("region_id", regionUUID));
                 cmd.Parameters.Add(_Database.CreateParameter("llsd_settings", settings));
-
-                conn.Open();
                 cmd.ExecuteNonQuery();
             }
+
+            transaction.Commit();
         }
     }
 
