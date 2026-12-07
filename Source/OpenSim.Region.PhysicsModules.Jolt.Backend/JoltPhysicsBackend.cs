@@ -2074,7 +2074,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                     throw new ArgumentException($"CreateCompoundShape: child {i} ({c.Shape}) is not a live shape.");
                 // Create() AddRefs each child, so the child native survives via the compound even after
                 // the caller releases the child's handle.
-                settings.AddShape(c.Position, c.Orientation, childRec.NativeShape!, c.UserData);
+                settings.AddShape(c.Position, UnitRotation(c.Orientation), childRec.NativeShape!, c.UserData);
                 childUserData[i] = c.UserData;
             }
 
@@ -2299,6 +2299,13 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             => float.IsFinite(q.X) && float.IsFinite(q.Y) && float.IsFinite(q.Z) && float.IsFinite(q.W)
                && q.LengthSquared() >= MinQuaternionLengthSq;
 
+        // Every rotation handed to Jolt goes through this. Jolt's rotation matrix and vector rotation assume a unit
+        // quaternion (Mat44::sRotation, Quat::operator*(Vec3)): another length skews the body's transform, shears a
+        // compound child and turns a kinematic move by the wrong angle. Callers that refuse an unusable rotation have
+        // done so already; where none is refused (a compound child), a zero or non-finite rotation is no rotation.
+        private static Quaternion UnitRotation(Quaternion q)
+            => IsUsable(q) ? Quaternion.Normalize(q) : Quaternion.Identity;
+
         // Mutator policy: a call carrying a non-finite value is DROPPED and counted, never passed to
         // Jolt (Release Jolt keeps a NaN velocity and it spreads through every contact). Surfaced through
         // GetCapacityStats().RejectedNonFinite. Checked before any lock, so no lock scope changes.
@@ -2336,7 +2343,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
 
             var objectLayer = new ObjectLayer((uint)desc.Layer);
             var bcs = new BodyCreationSettings(
-                shapeRec.NativeShape!, desc.Position, desc.Orientation, joltMotion, objectLayer);
+                shapeRec.NativeShape!, desc.Position, UnitRotation(desc.Orientation), joltMotion, objectLayer);
             float mass = 0f;
             try
             {
@@ -2616,7 +2623,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 {
                     if (rec.SharedTurnFriction)
                         rec.Contacts.Clear();   // the vehicle turn rule's contact points are where the body was
-                    _bodyInterface.SetPositionAndRotation(jid, position, orientation,
+                    _bodyInterface.SetPositionAndRotation(jid, position, UnitRotation(orientation),
                         activate ? Activation.Activate : Activation.DontActivate);
                 }
             }
@@ -2635,7 +2642,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             {
                 if (_disposed) return;
                 if (TryResolve(body, out JoltBodyRecord rec, out BodyID jid) && rec.MotionType == BodyMotionType.Kinematic)
-                    _bodyInterface.MoveKinematic(jid, position, orientation, seconds);
+                    _bodyInterface.MoveKinematic(jid, position, UnitRotation(orientation), seconds);
             }
         }
 
@@ -2651,7 +2658,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 {
                     if (rec.SharedTurnFriction)
                         rec.Contacts.Clear();   // the vehicle turn rule's contact points are where the body was
-                    _bodyInterface.SetPositionRotationAndVelocity(jid, position, orientation, linearVelocity, angularVelocity);
+                    _bodyInterface.SetPositionRotationAndVelocity(jid, position, UnitRotation(orientation), linearVelocity, angularVelocity);
                 }
             }
         }
@@ -3399,7 +3406,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                     inner.Dispose();
                     return CharacterId.Invalid;
                 }
-                var character = new CharacterVirtual(settings, desc.Position, desc.Orientation, desc.UserData, system);
+                var character = new CharacterVirtual(settings, desc.Position, UnitRotation(desc.Orientation), desc.UserData, system);
                 character.MaxSlopeAngle = desc.MaxSlopeAngle;
                 character.UserData = desc.UserData;
 
@@ -3432,7 +3439,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 // HANGS, solid presence changes push) was a SIMULATION-collision problem; a query-only
                 // marker never enters the solve, so a query sees it regardless of the collision matrix.
                 var markerBcs = new BodyCreationSettings(
-                    wrapper, desc.Position, desc.Orientation, MotionType.Kinematic,
+                    wrapper, desc.Position, UnitRotation(desc.Orientation), MotionType.Kinematic,
                     new ObjectLayer((uint)PhysicsLayer.AvatarQuery));
                 markerBcs.UserData = desc.UserData;
                 BodyID markerId;
@@ -4150,7 +4157,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 if (_characters.TryGet(character.Value, out JoltCharacterRecord rec) && rec.Character != null)
                 {
                     rec.Character.Position = position;
-                    rec.Character.Rotation = orientation;
+                    rec.Character.Rotation = UnitRotation(orientation);
                     rec.Placed = true;
                 }
             }
@@ -5148,7 +5155,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             float cr = MathF.Max(0f, MathF.Min(DefaultConvexRadius, minHalf * 0.1f));
             using var box = new BoxShape(halfExtents, cr);
             // A box's centre of mass IS its centre, so the COM transform is just rotate-then-translate.
-            Matrix4x4 com = Matrix4x4.CreateFromQuaternion(orientation);
+            Matrix4x4 com = Matrix4x4.CreateFromQuaternion(UnitRotation(orientation));
             com.Translation = center;
             var found = new List<CollideShapeResult>();
             var cs = DefaultCollideSettings();
@@ -5205,7 +5212,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 return false;
 
             Vector3 castVec = direction / len * maxDistance; // Jolt encodes cast length in the vector magnitude.
-            Matrix4x4 com = Matrix4x4.CreateFromQuaternion(orientation);
+            Matrix4x4 com = Matrix4x4.CreateFromQuaternion(UnitRotation(orientation));
             com.Translation = origin;
             var results = new List<ShapeCastResult>();
             var scs = DefaultCastSettings();
