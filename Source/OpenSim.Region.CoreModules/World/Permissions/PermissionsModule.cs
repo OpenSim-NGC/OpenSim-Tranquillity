@@ -1272,7 +1272,7 @@ public class DefaultPermissionsModule : INonSharedRegionModule, IPermissionsModu
         if (sp.IsGod)
             return true;
 
-        if (IsFriendWithPerms(sog.UUID, sog.OwnerID))
+        if (IsFriendWithPerms(sp.UUID, sog.OwnerID))
             return true;
 
         if (sog.GroupID.IsNotZero())
@@ -1311,7 +1311,7 @@ public class DefaultPermissionsModule : INonSharedRegionModule, IPermissionsModu
         if (IsAdministrator(userID))
             return true;
 
-        if (IsFriendWithPerms(objectID, sog.OwnerID))
+        if (IsFriendWithPerms(userID, sog.OwnerID))
             return true;
 
         if (sog.GroupID.IsNotZero())
@@ -1983,8 +1983,9 @@ public class DefaultPermissionsModule : INonSharedRegionModule, IPermissionsModu
         if((sog.EffectiveOwnerPerms & (uint)PermissionMask.Transfer) == 0)
             return false;
 
-        if (IsFriendWithPerms(sog.UUID, sog.OwnerID))
-            return true;
+        // A friend's modify grant does not cover take: a friend may edit and delete the owner's objects, but only the
+        // owner takes them, transferable or not (the viewer offers Take to a non-owner only for an object it may
+        // both transfer and modify, which a friend's grant never makes it).
 
         if (sog.GroupID.IsNotZero())
         {
