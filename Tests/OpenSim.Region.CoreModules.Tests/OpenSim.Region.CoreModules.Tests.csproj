@@ -37,6 +37,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="../../Source/OpenSim.Server.RegionServer/AppData/config-include/object-mail.mysql.sql" Link="object-mail.mysql.sql" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="World\Archiver\Tests\Resources\test-sound.wav" />
     <EmbeddedResource Include="World\Wind\Fixtures\*.bin" />
   </ItemGroup>

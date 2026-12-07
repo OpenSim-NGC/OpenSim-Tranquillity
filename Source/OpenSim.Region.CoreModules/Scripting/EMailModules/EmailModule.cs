@@ -99,6 +99,7 @@ public class EmailModule : ISharedRegionModule, IEmailModule
 
     private static SslPolicyErrors m_SMTP_SslPolicyErrorsMask;
     private bool m_checkSpecName;
+    private GridObjectMail m_gridMail;
 
     private object m_queuesLock = new object();
 
@@ -194,6 +195,16 @@ public class EmailModule : ISharedRegionModule, IEmailModule
                 m_MaxEmailSize = 4096;
             }
 
+            string store = SMTPConfig.GetString("ObjectMailConnectionString", "").Trim();
+            if (m_enableEmailToExternalObjects && store.Length > 0)
+            {
+                try { m_gridMail = new GridObjectMail(store, m_log); }
+                catch (ArgumentException)
+                {
+                    m_log.LogError("[EMAIL]: Invalid ObjectMailConnectionString");
+                    return;
+                }
+            }
         }
         catch (Exception e)
         {
@@ -233,6 +244,10 @@ public class EmailModule : ISharedRegionModule, IEmailModule
 
     public void RemoveRegion(Scene scene)
     {
+        lock (m_Scenes)
+            if (m_Scenes.TryGetValue(scene.RegionInfo.RegionHandle, out Scene current) && current == scene)
+                m_Scenes.Remove(scene.RegionInfo.RegionHandle);
+        m_gridMail?.RemoveRegion(scene);
     }
 
     public void PostInitialise()
@@ -241,6 +256,7 @@ public class EmailModule : ISharedRegionModule, IEmailModule
 
     public void Close()
     {
+        m_gridMail?.Dispose();
     }
 
     public string Name
@@ -261,6 +277,11 @@ public class EmailModule : ISharedRegionModule, IEmailModule
 
     public void AddPartMailBox(UUID objectID)
     {
+        if (m_gridMail != null)
+        {
+            m_gridMail.SetListening(objectID, true);
+            return;
+        }
         if (m_Enabled)
         {
             lock (m_queuesLock)
@@ -268,7 +289,6 @@ public class EmailModule : ISharedRegionModule, IEmailModule
                 if (!m_MailQueues.TryGetValue(objectID, out List<Email> elist))
                 {
                     m_MailQueues[objectID] = null;
-                    //TODO external global
                 }
             }
         }
@@ -276,15 +296,17 @@ public class EmailModule : ISharedRegionModule, IEmailModule
 
     public void RemovePartMailBox(UUID objectID)
     {
+        if (m_gridMail != null)
+        {
+            m_gridMail.SetListening(objectID, false);
+            return;
+        }
         if (m_Enabled)
         {
             lock (m_queuesLock)
             {
                 m_LastGetEmailCall.Remove(objectID);
-                if (m_MailQueues.Remove(objectID))
-                {
-                    //TODO external global
-                }
+                m_MailQueues.Remove(objectID);
             }
         }
     }
@@ -553,18 +575,10 @@ public class EmailModule : ISharedRegionModule, IEmailModule
                           "\nRegion: " + LastObjectRegionName + "\nLocal-Position: " +
                           LastObjectPosition + "\n\n" + body;
 
-            if (IsLocal(toID))
-            {
-                // object in this instance
+            if (m_gridMail != null)
+                m_gridMail.Send(toID, email, m_MaxQueueSize);
+            else if (IsLocal(toID))
                 InsertEmail(toID, email);
-            }
-            else
-            {
-                if (!m_enableEmailToExternalObjects)
-                    return;
-                // object on another region
-                // TODO FIX
-            }
         }
     }
 
@@ -633,6 +647,9 @@ public class EmailModule : ISharedRegionModule, IEmailModule
             }
         }
 
+        if (m_gridMail != null)
+            return m_gridMail.Receive(objectID, sender, subject);
+
         lock (m_queuesLock)
         {
             m_LastGetEmailCall[objectID] = now + m_QueueTimeout;
@@ -661,16 +678,12 @@ public class EmailModule : ISharedRegionModule, IEmailModule
                 {
                     if (queue.Count > 0)
                     {
-                        bool emptySender = string.IsNullOrEmpty(sender);
-                        bool emptySubject = string.IsNullOrEmpty(subject);
-
                         int i;
                         Email ret;
                         for (i = 0; i < queue.Count; i++)
                         {
                             ret = queue[i];
-                            if (emptySender || sender.Equals(ret.sender, StringComparison.InvariantCultureIgnoreCase) &&
-                               (emptySubject || subject.Equals(ret.subject, StringComparison.InvariantCultureIgnoreCase)))
+                            if (Matches(sender, ret.sender) && Matches(subject, ret.subject))
                             {
                                 if (queue.Count == 1)
                                 {
@@ -692,4 +705,7 @@ public class EmailModule : ISharedRegionModule, IEmailModule
         }
         return null;
     }
+
+    internal static bool Matches(string filter, string value) =>
+        string.IsNullOrEmpty(filter) || filter.Equals(value, StringComparison.InvariantCultureIgnoreCase);
 }

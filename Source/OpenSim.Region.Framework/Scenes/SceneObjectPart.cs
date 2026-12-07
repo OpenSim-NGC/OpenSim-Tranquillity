@@ -3217,11 +3217,6 @@ public class SceneObjectPart : EntityBase, IDisposable
             {
                 if ((ev & (scriptEvents.anyTarget)) != 0 && ParentGroup != null)
                     ParentGroup.RemoveScriptTargets(scriptid);
-                if ((AggregatedScriptEvents & scriptEvents.email) != 0)
-                {
-                    IEmailModule scriptEmail = ParentGroup.Scene.RequestModuleInterface<IEmailModule>();
-                    scriptEmail?.RemovePartMailBox(UUID);
-                }
                 m_scriptEvents.Remove(scriptid);
                 aggregateScriptEvents();
             }
@@ -5453,15 +5448,17 @@ public class SceneObjectPart : EntityBase, IDisposable
         if (ParentGroup == null || ParentGroup.RootPart == null)
             return;
 
-        AggregatedScriptEvents = 0;
-
-        // Aggregate script events
         lock (m_scriptEvents)
         {
+            bool hadEmail = (AggregatedScriptEvents & scriptEvents.email) != 0;
+            AggregatedScriptEvents = 0;
             foreach (scriptEvents s in m_scriptEvents.Values)
-            {
                 AggregatedScriptEvents |= s;
-            }
+
+            if ((AggregatedScriptEvents & scriptEvents.email) != 0)
+                ParentGroup.Scene?.RequestModuleInterface<IEmailModule>()?.AddPartMailBox(UUID);
+            else if (hadEmail)
+                ParentGroup.Scene?.RequestModuleInterface<IEmailModule>()?.RemovePartMailBox(UUID);
         }
 
         uint objectflagupdate = 0;
@@ -5481,12 +5478,6 @@ public class SceneObjectPart : EntityBase, IDisposable
         }
 
         m_localFlags = (PrimFlags)objectflagupdate;
-
-        if ((AggregatedScriptEvents & scriptEvents.email) != 0)
-        {
-            IEmailModule imm = ParentGroup.Scene.RequestModuleInterface<IEmailModule>();
-            imm?.AddPartMailBox(UUID);
-        }
 
         if (ParentGroup.RootPart == this)
         {
