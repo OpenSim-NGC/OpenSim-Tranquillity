@@ -1013,7 +1013,7 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         {
             try
             {
-                SKBitmap skImg = J2kBytesToSKBitmap(asset.Data);
+                using SKBitmap skImg = J2kBytesToSKBitmap(asset.Data);
                 if (skImg != null)
                 {
                     // Create warp_Texture directly from SKBitmap with reduction level 8 (reduce textures size to 256 * 256)
