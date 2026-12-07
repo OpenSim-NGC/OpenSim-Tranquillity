@@ -369,6 +369,14 @@ public sealed class LLUDPClient
 
     public void SetThrottles(byte[] throttleData, float factor)
     {
+        // The block holds seven floats (Firestorm LLViewerThrottleGroup::sendToSim);
+        // keep the current rates when it is shorter.
+        if (throttleData is null || throttleData.Length < 7 * 4)
+        {
+            m_log.LogDebug("[LLUDPCLIENT]: ignoring a throttle block of {0} bytes from {1}", throttleData?.Length ?? 0, AgentID);
+            return;
+        }
+
         byte[] adjData;
 
         if (!BitConverter.IsLittleEndian)
