@@ -1310,8 +1310,13 @@ public class ArchiveReadRequest
 
         bool multiRegion = false;
 
-        while (xtr.Read())
+        // ReadElementContentAsString leaves the reader on the node after the element's end tag. When no
+        // whitespace separates the elements, that node is the next element, so the loop must not Read() again.
+        bool atNextNode = false;
+
+        while (atNextNode || xtr.Read())
         {
+            atNextNode = false;
             if (xtr.NodeType == XmlNodeType.Element)
             {
                 if (xtr.Name.ToString() == "archive")
@@ -1332,6 +1337,7 @@ public class ArchiveReadRequest
                 {
                     if (Int32.TryParse(xtr.ReadElementContentAsString(), out int value))
                         dearchivedScenes.LoadedCreationDateTime = value;
+                    atNextNode = true;
                 }
                 else if (xtr.Name.ToString() == "row")
                 {
@@ -1345,6 +1351,7 @@ public class ArchiveReadRequest
                 else if (xtr.Name.ToString() == "id")
                 {
                     string id = xtr.ReadElementContentAsString();
+                    atNextNode = true;
                     dearchivedScenes.DefaultOriginalID = id;
                     if(multiRegion)
                         dearchivedScenes.SetRegionOriginalID(id);
@@ -1352,10 +1359,12 @@ public class ArchiveReadRequest
                 else if (xtr.Name.ToString() == "dir")
                 {
                     dearchivedScenes.SetRegionDirectory(xtr.ReadElementContentAsString());
+                    atNextNode = true;
                 }
                 else if (xtr.Name.ToString() == "size_in_meters")
                 {
                     string size = $"<{xtr.ReadElementContentAsString()},0>";
+                    atNextNode = true;
                     if (Vector3.TryParse(size, out Vector3 value))
                     {
                         m_incomingRegionSize = value;
