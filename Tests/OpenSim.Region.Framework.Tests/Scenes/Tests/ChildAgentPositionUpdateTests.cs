@@ -80,4 +80,84 @@ public class ChildAgentPositionUpdateTests : OpenSimTestCase
         Assert.Equal(far, sp.DrawDistance);
         Assert.Equal(new Vector3(10, 20, 30), sp.AbsolutePosition);
     }
+
+    /// <summary>
+    /// The region an avatar teleports from sends its child agents position updates asynchronously while the avatar is
+    /// still root there. One sent just before the teleport could reach the destination after the teleport's agent
+    /// data, while the arriving presence was still a child: it put the avatar back at its position in the region it
+    /// left, in this region's coordinates (outside it), and CompleteMovement made it root there, clamped to the edge.
+    /// </summary>
+    private static (AgentData data, AgentPosition late) Arrival(ScenePresence sp)
+    {
+        RegionInfo here = sp.Scene.RegionInfo;
+        ulong west = Util.RegionGridLocToHandle(here.RegionLocX - 1, here.RegionLocY);
+        AgentData data = new()
+        {
+            AgentID = sp.UUID,
+            SessionID = sp.ControllingClient.SessionId,
+            RegionID = UUID.Random(),
+            Position = new Vector3(128, 128, 30),
+            Center = new Vector3(128, 128, 32),
+            AtAxis = Vector3.UnitX,
+            LeftAxis = Vector3.UnitY,
+            UpAxis = Vector3.UnitZ,
+            Far = 128,
+        };
+        AgentPosition late = new()
+        {
+            AgentID = sp.UUID,
+            SessionID = sp.ControllingClient.SessionId,
+            RegionHandle = west,
+            Position = new Vector3(128, 128, 26),
+            Center = new Vector3(128, 128, 28),
+            Far = 128,
+            Size = new Vector3(0.45f, 0.6f, 1.9f),
+        };
+        return (data, late);
+    }
+
+    [Fact]
+    public void IncomingUpdateChildAgent_PositionUpdateAfterArrivalData_KeepsArrivalPosition()
+    {
+        TestHelpers.InMethod();
+        Scene scene = new SceneHelpers().SetupScene();
+        ScenePresence sp = SceneHelpers.AddChildScenePresence(scene, TestHelpers.ParseTail(0x3));
+        (AgentData data, AgentPosition late) = Arrival(sp);
+
+        Assert.True(scene.IncomingUpdateChildAgent(data));
+        scene.IncomingUpdateChildAgent(late);
+
+        Assert.Equal(new Vector3(128, 128, 30), sp.AbsolutePosition);
+    }
+
+    [Fact]
+    public void CompleteMovement_PositionUpdateAfterArrivalData_RootIsAtArrivalPosition()
+    {
+        TestHelpers.InMethod();
+        Scene scene = new SceneHelpers().SetupScene();
+        ScenePresence sp = SceneHelpers.AddChildScenePresence(scene, TestHelpers.ParseTail(0x4));
+        (AgentData data, AgentPosition late) = Arrival(sp);
+
+        Assert.True(scene.IncomingUpdateChildAgent(data));
+        scene.IncomingUpdateChildAgent(late);
+        sp.CompleteMovement(sp.ControllingClient, false);
+
+        Assert.False(sp.IsChildAgent);
+        Assert.Equal(128f, sp.AbsolutePosition.X, 0.5f);
+        Assert.Equal(128f, sp.AbsolutePosition.Y, 0.5f);
+    }
+
+    [Fact]
+    public void IncomingUpdateChildAgent_PositionUpdateFromNeighbourWithoutArrival_IsApplied()
+    {
+        TestHelpers.InMethod();
+        Scene scene = new SceneHelpers().SetupScene();
+        ScenePresence sp = SceneHelpers.AddChildScenePresence(scene, TestHelpers.ParseTail(0x5));
+        (_, AgentPosition update) = Arrival(sp);
+
+        Assert.True(scene.IncomingUpdateChildAgent(update));
+
+        // a child agent of an avatar in the region to the west, in this region's coordinates
+        Assert.Equal(new Vector3(128 - 256, 128, 26), sp.AbsolutePosition);
+    }
 }
