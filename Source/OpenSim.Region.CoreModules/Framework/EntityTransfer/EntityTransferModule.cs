@@ -2775,10 +2775,25 @@ public class EntityTransferModule : INonSharedRegionModule, IEntityTransferModul
 
             bool regionAccepted = scene.SimulationService.CreateAgent(reg, reg, agentCircData, (uint)TeleportFlags.Default, null, out string reason);
 
+            // The avatar left while the neighbour was creating its child. The close sent then may have reached the
+            // neighbour before it stored the circuit, and found nothing to close. A failed answer is closed too,
+            // since the connector cannot tell a refusal from a request whose answer was lost.
+            if (ClosedAsRoot(sp))
+            {
+                CloseChildAfterLogout(scene, sp, agentCircData, reg);
+                return;
+            }
+
             if (regionAccepted)
             {
                 // give  time for createAgent to finish, since it is async and does grid services access
                 Thread.Sleep(500);
+
+                if (ClosedAsRoot(sp))
+                {
+                    CloseChildAfterLogout(scene, sp, agentCircData, reg);
+                    return;
+                }
 
                 if (m_eqModule != null)
                 {
@@ -2811,6 +2826,23 @@ public class EntityTransferModule : INonSharedRegionModule, IEntityTransferModul
             }
         }
 
+    }
+
+    /// <summary>
+    /// Whether the presence was closed while it was root here: a logout, or a viewer that timed out. Its removal
+    /// closes the regions it knows (Scene.RemoveClient). A presence that became a child first, by teleporting or
+    /// crossing away, is not one: the region it went to may have renewed the same child agents.
+    /// </summary>
+    private static bool ClosedAsRoot(ScenePresence sp)
+        => !sp.IsChildAgent && (sp.IsDeleted || sp.LifecycleState == ScenePresenceState.Removing);
+
+    private void CloseChildAfterLogout(Scene scene, ScenePresence sp, AgentCircuitData agentCircData, GridRegion reg)
+    {
+        m_log.LogDebug(
+            "[ENTITY TRANSFER MODULE]: {0} {1} left {2} while {3} created its child agent; closing the child there",
+            sp.Name, sp.UUID, scene.RegionInfo.RegionName, reg.RegionName);
+
+        scene.SimulationService.CloseAgent(reg, sp.UUID, agentCircData.SessionID.ToString());
     }
 
     // all this code should be moved to scene replacing the now bad one there

@@ -400,7 +400,7 @@ public class TestClient : IClientAPI, IClientCore
         get { return FirstName + " " + LastName; }
     }
 
-    public int PingTimeMS { get { return 0; } }
+    public int PingTimeMS { get; set; }
 
     public bool IsActive { get; set; } = true;
 
@@ -424,21 +424,26 @@ public class TestClient : IClientAPI, IClientCore
         set { }
     }
 
+    /// <summary>
+    /// Test seam: the groups this client is a member of, with its powers in each. Empty by default.
+    /// </summary>
+    public Dictionary<UUID, ulong> GroupMemberships { get; } = new();
+
     public bool IsGroupMember(UUID groupID)
     {
-        return false;
+        return GroupMemberships.ContainsKey(groupID);
     }
 
     public Dictionary<UUID, ulong> GetGroupPowers()
     {
-        return new Dictionary<UUID, ulong>();
+        return new Dictionary<UUID, ulong>(GroupMemberships);
     }
 
     public void SetGroupPowers(Dictionary<UUID, ulong> powers) { }
 
     public ulong GetGroupPowers(UUID groupID)
     {
-        return 0;
+        return GroupMemberships.TryGetValue(groupID, out ulong powers) ? powers : 0;
     }
 
     public virtual int NextAnimationSequenceNumber
@@ -895,6 +900,15 @@ public class TestClient : IClientAPI, IClientCore
         OnUpdateEstateAccessDeltaRequest?.Invoke(this, invoice, estateAccessType, user);
     }
 
+    /// <summary>
+    /// Test seam: raise <see cref="OnEstateChangeCovenantRequest"/> as LLClientView does for an EstateOwnerMessage
+    /// "estatechangecovenantid" from an estate manager.
+    /// </summary>
+    public void TriggerEstateChangeCovenant(UUID covenant)
+    {
+        OnEstateChangeCovenantRequest?.Invoke(this, covenant);
+    }
+
     public void SendTriggeredSound(UUID soundID, UUID ownerID, UUID objectID, UUID parentID, ulong handle, Vector3 position, float gain)
     {
     }
@@ -963,6 +977,14 @@ public class TestClient : IClientAPI, IClientCore
     public void TriggerUploadTerrain(string clientFileName)
     {
         OnUploadTerrain?.Invoke(this, clientFileName);
+    }
+
+    /// <summary>
+    /// Test seam: raise <see cref="OnAgentCameraUpdate"/> as if the viewer had sent an agent update that moved its camera.
+    /// </summary>
+    public void TriggerAgentCameraUpdate(AgentUpdateArgs args)
+    {
+        OnAgentCameraUpdate?.Invoke(this, args);
     }
 
     public void SendInitiateDownload(string simFileName, string clientFileName)
@@ -1174,8 +1196,14 @@ public class TestClient : IClientAPI, IClientCore
     /// </summary>
     public event Action<int, ILandObject> OnSentLandProperties;
 
+    /// <summary>
+    /// Test seam: the region flags sent with the last ParcelProperties.
+    /// </summary>
+    public uint LastSentLandRegionFlags { get; private set; }
+
     public void SendLandProperties(int sequence_id, bool snap_selection, int request_result, ILandObject lo, float simObjectBonusFactor, int parcelObjectCapacity, int simObjectCapacity, uint regionFlags)
     {
+        LastSentLandRegionFlags = regionFlags;
         OnSentLandProperties?.Invoke(sequence_id, lo);
     }
 

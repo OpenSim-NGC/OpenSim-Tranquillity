@@ -370,8 +370,8 @@ public class LandManagementModuleTests : OpenSimTestCase
         IClientAPI client = SceneHelpers.AddScenePresence(f.Scene, TestHelpers.ParseTail(0x3)).ControllingClient;
         f.Module.Clear(false);
 
-        Task send = Task.Run(() => f.Module.SendParcelOverlay(client));
-        Assert.True(send.Wait(TimeSpan.FromSeconds(10)), "the overlay was never sent");
+        Task send = Task.Run(() => f.Module.SendParcelOverlay(client), TestContext.Current.CancellationToken);
+        Assert.True(send.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken), "the overlay was never sent");
     }
 
     // About Land compared the selection's south edge with the region's width: in a region taller than wide nothing
@@ -447,9 +447,11 @@ public class LandManagementModuleTests : OpenSimTestCase
     {
         TestHelpers.InMethod();
         ParcelFixture f = new ParcelFixture();
-        object landList = typeof(LandManagementModule)
+        System.Reflection.FieldInfo landListField = typeof(LandManagementModule)
             .GetField("m_landList", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
-            .GetValue(f.Module);
+            ?? throw new MissingFieldException(typeof(LandManagementModule).FullName, "m_landList");
+        object landList = landListField.GetValue(f.Module)
+            ?? throw new InvalidOperationException("Land management module has no land list.");
         List<string> locked = new();
         int events = 0;
         void Check(string what)
@@ -533,6 +535,73 @@ public class LandManagementModuleTests : OpenSimTestCase
         ILandObject loAtCoord2 = lmm.GetLandObject((int)Constants.RegionSize - 1, ((int)Constants.RegionSize - 1));
         // TODO: Assert.Equal(,); - incomplete assertion
         // TODO: Assert.Equal(,); - incomplete assertion
+    }
+
+    // A lone stored parcel grows to cover the region on load. Everything taken from its cells (the bitmap sent
+    // to viewers, area, bounds, fake id, start and centre) must describe the whole region, as for a parcel
+    // stored that way.
+    [Fact]
+    public void IncomingLandDataFromStorage_LoneParcelCoveringPart_FootprintIsTheWholeRegion()
+    {
+        UUID userId = TestHelpers.ParseTail(0x1);
+        int size = (int)Constants.RegionSize;
+
+        SceneHelpers sh = new SceneHelpers();
+        LandManagementModule lmm = new LandManagementModule();
+        Scene scene = sh.SetupScene();
+        // the prim counts give the simwide area once the load is done
+        SceneHelpers.SetupSceneModules(scene, lmm, new PrimCountModule());
+
+        ILandObject stored = new LandObject(userId, false, scene);
+        stored.SetLandBitmap(stored.GetSquareLandBitmap(size / 4, size / 4, size / 2, size / 2));
+        UUID oldFakeID = stored.LandData.FakeID;
+        sh.SimDataService.StoreLandObject(stored);
+
+        ILandObject whole = new LandObject(userId, false, scene);
+        whole.SetLandBitmap(whole.GetSquareLandBitmap(0, 0, size, size));
+
+        scene.loadAllLandObjectsFromStorage(scene.RegionInfo.RegionID);
+
+        ILandObject lo = lmm.GetLandObject(size - 1, size - 1);
+        Assert.Same(lo, lmm.GetLandObject(0, 0));
+        Assert.Equal(size * size, lo.LandData.Area);
+        Assert.Equal(size * size, lo.LandData.SimwideArea);
+        Assert.Equal(whole.LandData.Bitmap, lo.LandData.Bitmap);
+        Assert.Equal(whole.LandData.AABBMin, lo.LandData.AABBMin);
+        Assert.Equal(whole.LandData.AABBMax, lo.LandData.AABBMax);
+        Assert.Equal(whole.StartPoint, lo.StartPoint);
+        Assert.Equal(whole.CenterPoint, lo.CenterPoint);
+        Assert.Equal(whole.LandData.FakeID, lo.LandData.FakeID);
+        Assert.NotEqual(oldFakeID, lo.LandData.FakeID);
+        Assert.Same(lo, lmm.GetLandObjectByfakeID(lo.LandData.FakeID));
+        Assert.Equal(scene.RegionInfo.ObjectCapacity, lo.GetParcelMaxPrimCount());
+    }
+
+    // A parcel cut from the grown parcel may be larger than the footprint it was stored with.
+    [Fact]
+    public void Subdivide_LoneParcelGrownOnLoad_CutLargerThanStoredFootprintIsMade()
+    {
+        UUID userId = TestHelpers.ParseTail(0x1);
+        int size = (int)Constants.RegionSize;
+
+        SceneHelpers sh = new SceneHelpers();
+        LandManagementModule lmm = new LandManagementModule();
+        Scene scene = sh.SetupScene();
+        SceneHelpers.SetupSceneModules(scene, lmm);
+
+        ILandObject stored = new LandObject(userId, false, scene);
+        stored.SetLandBitmap(stored.GetSquareLandBitmap(0, 0, size / 4, size / 4));
+        sh.SimDataService.StoreLandObject(stored);
+
+        scene.loadAllLandObjectsFromStorage(scene.RegionInfo.RegionID);
+        ILandObject grown = lmm.GetLandObject(0, 0);
+
+        lmm.Subdivide(0, 0, size / 2, size / 2, userId);
+
+        ILandObject cut = lmm.GetLandObject(0, 0);
+        Assert.NotEqual(grown.LandData.LocalID, cut.LandData.LocalID);
+        Assert.Equal(size * size / 4, cut.LandData.Area);
+        Assert.Equal(size * size * 3 / 4, lmm.GetLandObject(size - 1, size - 1).LandData.Area);
     }
 
     /// <summary>

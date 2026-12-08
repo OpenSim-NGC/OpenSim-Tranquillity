@@ -11,9 +11,13 @@ services, which hold users, inventory, assets and the region directory.
 ## Build basics
 
 - C# on .NET 10, one solution: [Tranquillity.sln](Tranquillity.sln). [global.json](global.json) pins the SDK.
-  [Directory.Build.props](Directory.Build.props) sets `net10.0`, `ImplicitUsings` on and `Nullable` off for every
-  project, and adds Nerdbank.GitVersioning ([version.json](version.json)), `nini-core` (INI configuration) and
-  the `UtopiaSkye.OpenMetaverse*` packages (viewer protocol types and packets).
+  [Directory.Build.props](Directory.Build.props) sets `net10.0`, `ImplicitUsings` on, annotation-only nullable
+  support and the .NET 10 recommended analyzer level for every project. Projects being migrated can enable full
+  nullable flow analysis. It also adds Nerdbank.GitVersioning ([version.json](version.json)), `nini-core` (INI
+  configuration) and the `UtopiaSkye.OpenMetaverse*` packages (viewer protocol types and packets).
+- [.editorconfig](.editorconfig) provides shared C# formatting and modern-language preferences. Recommended
+  analyzer findings start as suggestions so converted projects can promote them to warnings and then errors
+  without suppressing the legacy baseline.
 - Each server project references its libraries and plugins, so they land in its output folder, where plugins are
   found at run time (see [Plugin discovery](#plugin-discovery)).
 
@@ -395,6 +399,17 @@ The implementations:
 | `OpenSim.Services.UserAccountService` | User accounts, grid user, agent preferences, user aliases. |
 | `OpenSim.Services.UserProfilesService` | Profiles, picks, classifieds. |
 
+Inventory thumbnail and favorite metadata travels through `InventoryNodeBase` and the optional Robust
+fields encoded by `OpenSim.Framework.InventoryMetadata`. `XInventoryService` preserves omitted fields
+from older writers; explicit zero/false clears them. Both inventory tables store the values. The AIS
+`InventoryThumbnailHandler` implements bounded, two-stage JPEG2000 uploads for agent and task inventory;
+scene permission checks govern task updates. Task thumbnails persist in `primitems`, object XML and task
+inventory metadata. IAR folder metadata uses optional `inventory-metadata/` sidecars, and archive asset
+gathering includes thumbnails. `GetOrphanedItems` provides an owner-scoped service query for AIS recovery;
+restricted Hypergrid services leave this to the home inventory. `AisTransactions` retains bounded receipts
+for mutation retries within a capability lifetime. See
+[AIS viewer compatibility](Docs/feature/ais-v3/VIEWER-PARITY.md) for migration versions and upgrade order.
+
 ### Data
 
 | Project | Role |
@@ -427,7 +442,8 @@ All are referenced by the region server project and found by plugin discovery.
   `HGFSAssetService`, `HGRemoteAssetService`). On the region, `[Modules] AssetServices = "RegionAssetConnector"`
   ([RegionAssetConnectorModule.cs](Source/OpenSim.Region.CoreModules/ServiceConnectorsOut/Asset/RegionAssetConnectorModule.cs))
   serves `IAssetService` to the scene, backed by the local or remote service and the region asset cache
-  (`FlotsamAssetCache`, configured by `config-include/FlotsamCache.ini.example`).
+  (`FlotsamAssetCache`, with its `[AssetCache]` defaults in `RegionServerDefaults.ini`; the options are described in
+  `config-include/FlotsamCache.ini.example`).
 - **Region datastore.** `[SimulationDataStore] LocalServiceModule = "OpenSim.Services.SimulationService.dll:SimulationDataService"`
   loads an `ISimulationDataStore` (interface in
   [Source/OpenSim.Region.Framework/Interfaces/ISimulationDataStore.cs](Source/OpenSim.Region.Framework/Interfaces/ISimulationDataStore.cs))

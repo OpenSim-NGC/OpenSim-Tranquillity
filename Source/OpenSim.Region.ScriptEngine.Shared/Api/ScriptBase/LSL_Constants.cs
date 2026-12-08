@@ -1195,6 +1195,10 @@ public partial class ScriptBaseClass
     public const int SIT_FLAG_NO_DAMAGE     = 0x20; // always true: a seated avatar takes no damage here
     public const int SIT_FLAG_OPENSIMFORCED = SIT_FLAG_ALLOW_UNSIT | SIT_FLAG_NO_COLLIDE | SIT_FLAG_NO_DAMAGE;
 
+    public const int OBJECT_RETURN_PARCEL = 1;
+    public const int OBJECT_RETURN_PARCEL_OWNER = 2;
+    public const int OBJECT_RETURN_REGION = 4;
+
     public const int ERR_GENERIC              = -1;
     public const int ERR_PARCEL_PERMISSIONS   = -2;
     public const int ERR_MALFORMED_PARAMS     = -3;

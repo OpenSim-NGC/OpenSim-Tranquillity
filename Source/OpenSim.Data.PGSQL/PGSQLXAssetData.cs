@@ -26,7 +26,6 @@
  */
 
 using System.Data;
-using System.IO.Compression;
 using System.Reflection;
 using System.Security.Cryptography;
 using OpenMetaverse;
@@ -51,7 +50,6 @@ public class PGSQLXAssetData : IXAssetDataPlugin
     /// </summary>
     private const int DaysBetweenAccessTimeUpdates = 30;
 
-    private bool m_enableCompression = false;
     private PGSQLManager m_database;
     private string m_connectionString;
     private object m_dbLock = new();
@@ -167,23 +165,6 @@ public class PGSQLXAssetData : IXAssetDataPlugin
                                 asset.Temporary = Convert.ToBoolean(dbReader["temporary"]);
                                 asset.Flags = StoredAssetFlags.FromStored(Convert.ToInt32(dbReader["asset_flags"]), asset.ID);
 
-                                if (m_enableCompression)
-                                {
-                                    using(MemoryStream ms = new MemoryStream(asset.Data))
-                                    using(GZipStream decompressionStream = new GZipStream(ms, CompressionMode.Decompress))
-                                    {
-                                        using(MemoryStream outputStream = new MemoryStream())
-                                        {
-                                            decompressionStream.CopyTo(outputStream,int.MaxValue);
-                                            //                                        int compressedLength = asset.Data.Length;
-                                            asset.Data = outputStream.ToArray();
-                                        }
-                                        //                                        m_log.LogDebug(
-                                        //                                            "[XASSET DB]: Decompressed {0} {1} to {2} bytes from {3}",
-                                        //                                            asset.ID, asset.Name, asset.Data.Length, compressedLength);
-                                    }
-                                }
-
                                 UpdateAccessTime(asset.Metadata, (int)dbReader["access_time"]);
                             }
                         }
@@ -237,24 +218,7 @@ public class PGSQLXAssetData : IXAssetDataPlugin
                             asset.Description, asset.ID, asset.Description.Length, assetDescription.Length);
                     }
 
-                    if (m_enableCompression)
-                    {
-                        MemoryStream outputStream = new MemoryStream();
-
-                        using (GZipStream compressionStream = new GZipStream(outputStream, CompressionMode.Compress, false))
-                        {
-                            // We have to close the compression stream in order to make sure it writes everything out to the underlying memory output stream.
-                            compressionStream.Close();
-                            byte[] compressedData = outputStream.ToArray();
-                            asset.Data = compressedData;
-                        }
-                    }
-
                     byte[] hash = hasher.ComputeHash(asset.Data);
-
-                    //m_log.LogDebug(
-                    //      "[XASSET DB]: Compressed data size for {0} {1}, hash {2} is {3}",
-                    //      asset.ID, asset.Name, hash, compressedData.Length);
 
                     try
                     {
@@ -300,13 +264,31 @@ public class PGSQLXAssetData : IXAssetDataPlugin
                         return;
                     }
 
-                    if (!ExistsData(dbcon, transaction, hash))
+                    bool dataExists;
+                    try
+                    {
+                        dataExists = ExistsData(dbcon, transaction, hash);
+                    }
+                    catch (Exception e)
+                    {
+                        m_log.LogError("[XASSET DB]: PGSQL failure looking up the data of asset {0} with name \"{1}\". Error: {2}",
+                            asset.FullID, asset.Name, e.Message);
+
+                        transaction.Rollback();
+
+                        return;
+                    }
+
+                    if (!dataExists)
                     {
                         try
                         {
+                            // Another store of the same bytes, in this or another process, can insert this hash
+                            // between the lookup and here. That row holds the same data, so the insert leaves it as it
+                            // is and this asset's metadata still commits.
                             using (NpgsqlCommand cmd =
                                 new NpgsqlCommand(
-                                    @"INSERT INTO XAssetsData(hash, data) VALUES(:Hash, :Data)",
+                                    @"INSERT INTO XAssetsData(hash, data) VALUES(:Hash, :Data) ON CONFLICT (hash) DO NOTHING",
                                     dbcon))
                             {
                                 cmd.Parameters.Add(m_database.CreateParameter("Hash", hash));
@@ -379,7 +361,7 @@ public class PGSQLXAssetData : IXAssetDataPlugin
     }
 
     /// <summary>
-    /// We assume we already have the m_dbLock.
+    /// We assume we already have the m_dbLock. A failed lookup throws: it does not say that the data is missing.
     /// </summary>
     /// TODO: need to actually use the transaction.
     /// <param name="dbcon"></param>
@@ -396,22 +378,13 @@ public class PGSQLXAssetData : IXAssetDataPlugin
         {
             cmd.Parameters.Add(m_database.CreateParameter("Hash", hash));
 
-            try
+            using (NpgsqlDataReader dbReader = cmd.ExecuteReader(CommandBehavior.SingleRow))
             {
-                using (NpgsqlDataReader dbReader = cmd.ExecuteReader(CommandBehavior.SingleRow))
+                if (dbReader.Read())
                 {
-                    if (dbReader.Read())
-                    {
-                        // m_log.LogDebug("[ASSETS DB]: Found asset {0}", uuid);
-                        exists = true;
-                    }
+                    // m_log.LogDebug("[ASSETS DB]: Found asset {0}", uuid);
+                    exists = true;
                 }
-            }
-            catch (Exception e)
-            {
-                m_log.LogError(
-                    "[XASSETS DB]: PGSql failure in ExistsData fetching hash {0}.  Exception {1}{2}",
-                    hash, e.Message, e.StackTrace);
             }
         }
 

@@ -8,8 +8,9 @@
 // The [Jolt] config section.
 //
 // Every knob the module used to hardcode, read once in Initialise. The rule: every default reproduces the
-// module's built-in behaviour exactly (PhysicsBackendSettings.Default + CollisionSteps 6 + VelocityIterations 20 + the
-// MaxBodies area rule + today's step-buffer caps). Scaling the pair/contact caps with region area is opt-in (ScaleCapsWithArea). The
+// module's built-in behaviour exactly (PhysicsBackendSettings.Default + CollisionSteps 6 + VelocityIterations 20 + today's
+// step-buffer caps), except MaxBodies: left at 0 it comes from the region's object and agent capacity, never below 65536
+// (ToBackendSettings). Scaling the pair/contact caps with region area is opt-in (ScaleCapsWithArea). The
 // avatar speed factors are the exception: their defaults give Second Life's documented speeds (see below).
 // Invalid values (unparsable, non-finite, out of range) warn and fall back to the default - a typo in the INI
 // must never take a region down or silently change physics.
@@ -31,8 +32,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         /// <summary>Whose basic-forces behaviour the engine follows where InWorldz and Second Life differ: for now the physics material presets.</summary>
         internal enum BasicForces { InWorldz = 0, SecondLife }
 
-        // 65536 bodies per standard 256 x 256 m region, scaled by AREA for varregions.
+        // The least the automatic MaxBodies can be, and the automatic MaxBodyPairs and MaxContactConstraints.
         internal const int BaseMaxBodies = 65536;
+        internal const int BaseMaxBodyPairs = 65536;
+        internal const int BaseMaxContactConstraints = 16384;
         internal const long BaseArea = 256L * 256L;
 
         public float Gravity = -9.80665f;          // world Z gravity, m/s^2
@@ -41,9 +44,9 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         public int VelocityIterations = 20;        // Jolt's own is 10, at which ten stacked boxes do not fall asleep at 45 Hz
         public int ThreadCount = 0;                // all pools together; 0 = automatic: each pool's share of ProcessorCount - 1, at most 4 (first region wins)
         public bool DeterministicMode = false;
-        public int MaxBodies = 0;                  // 0 = BaseMaxBodies scaled by area
-        public int MaxBodyPairs = 65536;
-        public int MaxContactConstraints = 16384;
+        public int MaxBodies = 0;                  // 0 = automatic, from the region's capacity (ToBackendSettings)
+        public int MaxBodyPairs = 0;               // 0 = automatic: BaseMaxBodyPairs
+        public int MaxContactConstraints = 0;      // 0 = automatic: BaseMaxContactConstraints
         public bool ScaleCapsWithArea = false;     // true: scale MaxBodyPairs / MaxContactConstraints by area too
         public int BodyUpdateBufferMax = 65536;
         public int CharacterUpdateBufferMax = 1024;
@@ -129,11 +132,30 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         // under 0.02 also changes how other contacts settle. See "Seams between prims" in Docs/JoltPhysics.md.
         public float SpeculativeContactDistance = 0.02f;
 
-        // Jolt's point velocity sleep threshold in metres per second (PhysicsSettings mPointVelocitySleepThreshold; the engine's
-        // own value is 0.03, which is the default). A body falls asleep once every point of it, and of everything resting on it,
-        // has moved slower than this for the engine's time before sleep. A tall stack sways a little above 0.03 at one physics
-        // step per heartbeat, and whether it falls asleep then depends on float rounding, which differs between CPUs.
-        public float SleepVelocityThreshold = 0.03f;
+        // Jolt's point velocity sleep threshold in metres per second (PhysicsSettings mPointVelocitySleepThreshold). A body falls
+        // asleep once every point of it, and of everything resting on it, has moved slower than this for the engine's time
+        // before sleep. Used only when the operator sets it (SleepVelocityThresholdSet); otherwise the region's physics rate
+        // picks it (DefaultSleepVelocityThresholdAt).
+        public float SleepVelocityThreshold = EngineSleepVelocityThreshold;
+        public bool SleepVelocityThresholdSet = false;   // SleepVelocityThreshold came from a valid value in the configuration
+
+        // Jolt's own point velocity sleep threshold (PhysicsSettings mPointVelocitySleepThreshold).
+        internal const float EngineSleepVelocityThreshold = 0.03f;
+
+        // The threshold below the default physics rate. A ten-box stack of 0.5 m boxes sways a little above 0.03 there and
+        // stays awake: at 22.5 Hz on Windows x64, and at one physics step per heartbeat (rate 0, 11 Hz heartbeat) on Linux
+        // x64. Measured on both with the stack on the ground: it falls asleep at rate 0 from 0.045 up (not at 0.042, Linux),
+        // and at 22.5 Hz from 0.035 up (not at 0.03, Windows); at every value tried from there up to 0.1 it sleeps by 3.1 s
+        // with its top box moved under 1 cm. 0.06 keeps clear of both ends of that range.
+        internal const float SlowRateSleepVelocityThreshold = 0.06f;
+
+        /// <summary>
+        /// The sleep threshold a region that takes <paramref name="physicsRate"/> physics steps a second gets when the
+        /// operator sets none: Jolt's own 0.03 from the default rate of 45 Hz up, where stacks sleep at it, and
+        /// <see cref="SlowRateSleepVelocityThreshold"/> below it. 0 (the rate not known) counts as below.
+        /// </summary>
+        internal static float DefaultSleepVelocityThresholdAt(float physicsRate)
+            => physicsRate >= DefaultPhysicsStepRate - 1e-3f ? EngineSleepVelocityThreshold : SlowRateSleepVelocityThreshold;
 
         // true: avatars and physical objects standing on a prim that keyframed motion (llSetKeyframedMotion) is moving are
         // carried with it, as Second Life does. false: the prim is a fixed body that is set to each new place, and what
@@ -210,8 +232,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             c.ThreadCount = I(cfg, "ThreadCount", c.ThreadCount, 0, 256, warnings);
             c.DeterministicMode = B(cfg, "DeterministicMode", c.DeterministicMode, warnings);
             c.MaxBodies = I(cfg, "MaxBodies", c.MaxBodies, 0, 8_388_607, warnings);   // Jolt's BodyID index limit
-            c.MaxBodyPairs = I(cfg, "MaxBodyPairs", c.MaxBodyPairs, 1, 8_388_607, warnings);
-            c.MaxContactConstraints = I(cfg, "MaxContactConstraints", c.MaxContactConstraints, 1, 8_388_607, warnings);
+            c.MaxBodyPairs = I(cfg, "MaxBodyPairs", c.MaxBodyPairs, 0, 8_388_607, warnings);
+            c.MaxContactConstraints = I(cfg, "MaxContactConstraints", c.MaxContactConstraints, 0, 8_388_607, warnings);
             c.ScaleCapsWithArea = B(cfg, "ScaleCapsWithArea", c.ScaleCapsWithArea, warnings);
             c.AllowUnrecordedNative = B(cfg, "AllowUnrecordedNative", c.AllowUnrecordedNative, warnings);
             c.HonourConvexMesh = B(cfg, "HonourConvexMesh", c.HonourConvexMesh, warnings);
@@ -219,7 +241,16 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             c.AvatarEnhancedEdgeRemoval = B(cfg, "AvatarEnhancedEdgeRemoval", c.AvatarEnhancedEdgeRemoval, warnings);
             c.TwoSidedMeshCollision = B(cfg, "TwoSidedMeshCollision", c.TwoSidedMeshCollision, warnings);
             c.SpeculativeContactDistance = F(cfg, "SpeculativeContactDistance", c.SpeculativeContactDistance, 0f, 0.5f, warnings);
-            c.SleepVelocityThreshold = F(cfg, "SleepVelocityThreshold", c.SleepVelocityThreshold, 0.001f, 1f, warnings);
+            // An invalid value warns, as every other key does, and does not count as set: the physics rate then picks it.
+            string sleep = cfg.GetString("SleepVelocityThreshold", null);
+            c.SleepVelocityThresholdSet = TryF(sleep, 0.001f, 1f, out float sleepValue);
+            if (c.SleepVelocityThresholdSet)
+                c.SleepVelocityThreshold = sleepValue;
+            else if (sleep != null)
+                warnings?.Add($"[{Section}] SleepVelocityThreshold = \"{sleep}\" is invalid (expected a finite number in [0.001, 1]); " +
+                              $"using the threshold for the region's physics rate ({EngineSleepVelocityThreshold.ToString(CultureInfo.InvariantCulture)} " +
+                              $"at {DefaultPhysicsStepRate.ToString(CultureInfo.InvariantCulture)} Hz and above, " +
+                              $"{SlowRateSleepVelocityThreshold.ToString(CultureInfo.InvariantCulture)} below).");
             c.KeyframedMotionCarriesRiders = B(cfg, "KeyframedMotionCarriesRiders", c.KeyframedMotionCarriesRiders, warnings);
             c.MovedPrimsCarryRiders = B(cfg, "MovedPrimsCarryRiders", c.MovedPrimsCarryRiders, warnings);
             c.PhysicsSit = B(cfg, "PhysicsSit", c.PhysicsSit, warnings);
@@ -385,7 +416,51 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         private static int ScaleByArea(int value, uint sizeX, uint sizeY)
             => (int)Math.Min((long)value * AreaFactorNumerator(sizeX, sizeY) / BaseArea, int.MaxValue);
 
-        /// <summary>The backend settings for a region of this size - what AddRegion hands Initialize.</summary>
+        // The region's object capacity ([Region] MaxPrims) and agent capacity ([Region] MaxAgents) when nothing else is known,
+        // RegionInfo's own defaults.
+        internal const int StandardObjectCapacity = 15000;
+        internal const int StandardAgentCapacity = 100;
+
+        // The highest MaxBodies Jolt takes (its BodyID index has 23 bits).
+        internal const int JoltMaxBodies = 8_388_607;
+
+        /// <summary>
+        /// The most bodies a region can legitimately hold: one for each prim of its object capacity (a prim has at most one
+        /// body, and the parts of a welded linkset share one, so the prim count is the upper bound), one for each avatar of its
+        /// agent capacity (an avatar's query body; its character is not a body), and the terrain. The object capacity is
+        /// taken as at least 15000 per 256 x 256 m of area, so a var region whose MaxPrims was never raised keeps room for
+        /// the content it may already hold: core enforces MaxPrims only when PrimLimitsModule is on.
+        /// </summary>
+        internal static int AutoBodyBound(uint sizeX, uint sizeY, int objectCapacity, int agentCapacity)
+        {
+            long areaPrims = StandardObjectCapacity * AreaFactorNumerator(sizeX, sizeY) / BaseArea;
+            long prims = Math.Max(Math.Max(objectCapacity, 0), areaPrims);
+            return (int)Math.Min(prims + Math.Max(agentCapacity, 0) + 1, JoltMaxBodies);
+        }
+
+        private static int RoundUpTo1024(long v) => (int)Math.Min((v + 1023) / 1024 * 1024, JoltMaxBodies);
+
+        /// <summary>
+        /// The backend settings for a region of this size and capacity. MaxBodies left at 0 is automatic: half as much again
+        /// as <see cref="AutoBodyBound"/> (a full region stays under the 80 % warning, with room for content past an
+        /// unenforced MaxPrims), and never below 65536. MaxBodyPairs and MaxContactConstraints left at 0 are 65536 and
+        /// 16384. An explicit value is used as it is, and ScaleCapsWithArea scales the pair and contact caps by area.
+        /// </summary>
+        internal PhysicsBackendSettings ToBackendSettings(uint sizeX, uint sizeY, float stepRate, int objectCapacity, int agentCapacity,
+            float heartbeatSeconds = 0f)
+        {
+            PhysicsBackendSettings s = SettingsWithoutLimits(stepRate, heartbeatSeconds);
+            int bound = AutoBodyBound(sizeX, sizeY, objectCapacity, agentCapacity);
+            s.MaxBodies = MaxBodies > 0 ? MaxBodies : Math.Max(BaseMaxBodies, RoundUpTo1024(bound + (bound + 1) / 2));
+            int pairs = MaxBodyPairs > 0 ? MaxBodyPairs : BaseMaxBodyPairs;
+            int contacts = MaxContactConstraints > 0 ? MaxContactConstraints : BaseMaxContactConstraints;
+            s.MaxBodyPairs = ScaleCapsWithArea ? ScaleByArea(pairs, sizeX, sizeY) : pairs;
+            s.MaxContactConstraints = ScaleCapsWithArea ? ScaleByArea(contacts, sizeX, sizeY) : contacts;
+            return s;
+        }
+
+        /// <summary>The backend settings for a region of this size at one physics step per heartbeat, the heartbeat not
+        /// known.</summary>
         internal PhysicsBackendSettings ToBackendSettings(uint sizeX, uint sizeY) => ToBackendSettings(sizeX, sizeY, substepping: false);
 
         /// <summary>As above; with <paramref name="substepping"/> the solver takes CollisionStepsAt(PhysicsStepRate) per step.</summary>
@@ -412,18 +487,21 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 : CollisionSteps;
 
         /// <summary>As above, for a region whose physics steps at <paramref name="stepRate"/> a second (0: one step per
-        /// heartbeat).</summary>
+        /// heartbeat), with the standard object and agent capacity.</summary>
         internal PhysicsBackendSettings ToBackendSettings(uint sizeX, uint sizeY, float stepRate)
+            => ToBackendSettings(sizeX, sizeY, stepRate, StandardObjectCapacity, StandardAgentCapacity);
+
+        // Everything but the three engine limits, which ToBackendSettings sets. With stepRate 0 the region takes one physics
+        // step per heartbeat, so its physics rate is the heartbeat's (0 when that is not known).
+        private PhysicsBackendSettings SettingsWithoutLimits(float stepRate, float heartbeatSeconds)
         {
+            float physicsRate = stepRate > 0f ? stepRate : heartbeatSeconds > 0f ? 1f / heartbeatSeconds : 0f;
             PhysicsBackendSettings s = PhysicsBackendSettings.Default;
             s.Gravity = new SVector3(0f, 0f, Gravity);
             s.FrictionCombine = FrictionCombine;
             s.RestitutionCombine = RestitutionCombine;
             s.TerrainFriction = TerrainFriction;
             s.TerrainRestitution = TerrainRestitution;
-            s.MaxBodies = MaxBodies > 0 ? MaxBodies : ScaleByArea(BaseMaxBodies, sizeX, sizeY);
-            s.MaxBodyPairs = ScaleCapsWithArea ? ScaleByArea(MaxBodyPairs, sizeX, sizeY) : MaxBodyPairs;
-            s.MaxContactConstraints = ScaleCapsWithArea ? ScaleByArea(MaxContactConstraints, sizeX, sizeY) : MaxContactConstraints;
             s.ThreadCount = ThreadCount;
             s.PositionIterations = PositionIterations;
             s.VelocityIterations = VelocityIterations;
@@ -438,7 +516,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             s.AvatarInternalEdgeRemoval = AvatarEnhancedEdgeRemoval;
             s.TwoSidedMeshes = TwoSidedMeshCollision;
             s.SpeculativeContactDistance = SpeculativeContactDistance;
-            s.SleepVelocityThreshold = SleepVelocityThreshold;
+            s.SleepVelocityThreshold = SleepVelocityThresholdSet ? SleepVelocityThreshold : DefaultSleepVelocityThresholdAt(physicsRate);
             s.RayCastBudgetMs = RayCastBudgetMs;
             s.RayCastSimulatorBudgetMs = RayCastSimulatorBudgetMs;
             s.RayCastMaxTestedHits = RayCastMaxTestedHits;
@@ -508,7 +586,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             return def;
         }
 
-        private static bool B(IConfig cfg, string key, bool def, List<string> warnings)
+        internal static bool B(IConfig cfg, string key, bool def, List<string> warnings)
         {
             string raw = cfg.GetString(key, null);
             if (raw == null) return def;

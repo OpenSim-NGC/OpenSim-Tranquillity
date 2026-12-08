@@ -239,7 +239,9 @@ public class MySQLFSAssetData : IFSAssetDataPlugin
         return kept.ToString();
     }
 
-    public bool Store(AssetMetadata meta, string hash)
+    public bool Store(AssetMetadata meta, string hash) => Store(meta, hash, false);
+
+    public bool Store(AssetMetadata meta, string hash, bool force)
     {
         try
         {
@@ -265,13 +267,15 @@ public class MySQLFSAssetData : IFSAssetDataPlugin
                     return ExecuteNonQuery(cmd);
                 }
 
-                //cmd.CommandText = String.Format("update {0} set hash = ?hash, access_time = UNIX_TIMESTAMP() where id = ?id", m_Table);
-
-                //ExecuteNonQuery(cmd);
-
+                // "force import": the row points at the new content; its name, description, type, flags and
+                // creation time stay.
+                if (force)
+                {
+                    cmd.CommandText = String.Format("update {0} set hash = ?hash, access_time = UNIX_TIMESTAMP() where id = ?id", m_Table);
+                    return ExecuteNonQuery(cmd);
+                }
             }
 
-//                return false;
             // if the asset already exits
             // assume it was already correctly stored
             // or regions will keep retry.
@@ -463,6 +467,12 @@ public class MySQLFSAssetData : IFSAssetDataPlugin
                 if (count != -1)
                 {
                     limit = String.Format(" limit {0},{1}", start, count);
+                }
+                else if (start > 0)
+                {
+                    // A start with no count reads every row from row start. MySQL has no offset without a row
+                    // count, and its manual gives the largest BIGINT UNSIGNED as the count for "to the end".
+                    limit = String.Format(" limit {0},18446744073709551615", start);
                 }
 
                 cmd.CommandText = String.Format("select * from {0}{1}", table, limit);

@@ -232,6 +232,56 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Equal((part.UUID, yengine.ItemID, m_avatar.UUID, m_blocked, YEngineExperienceMask, XP_ERROR_NOT_PERMITTED_LAND), revoked);
         }
 
+        public class RecordingAttachments : DispatchProxy
+        {
+            public readonly List<SceneObjectGroup> Detached = new();
+            protected override object Invoke(MethodInfo method, object[] args)
+            {
+                if (method.Name != nameof(IAttachmentsModule.DetachSingleAttachmentToInv))
+                    throw new NotSupportedException(method.Name);
+                var wearer = (IScenePresence)args[0];
+                var group = (SceneObjectGroup)args[1];
+                Assert.Equal(wearer.UUID, group.AttachedAvatar);
+                Detached.Add(group);
+                return null;
+            }
+        }
+
+        [Fact]
+        public void LeavingAllowedLandDetachesOnlyTheWearersScopedAttachmentInItsOwnRegion()
+        {
+            var otherAvatar = SceneHelpers.AddScenePresence(m_scene, UUID.Random());
+            SceneObjectGroup Wear(ScenePresence wearer, UUID experience)
+            {
+                var group = SceneHelpers.AddSceneObject(m_scene, "worn", wearer.UUID);
+                group.IsAttachment = true;
+                group.AttachedAvatar = wearer.UUID;
+                group.AttachmentPoint = 1;
+                group.AttachedExperienceID = experience;
+                wearer.AddAttachment(group);
+                return group;
+            }
+            var mine = Wear(m_avatar, m_blocked);
+            Wear(otherAvatar, m_blocked);
+            Wear(m_avatar, UUID.Zero);
+            var recorder = DispatchProxy.Create<IAttachmentsModule, RecordingAttachments>();
+            m_scene.AttachmentsModule = recorder;
+            var detached = ((RecordingAttachments)(object)recorder).Detached;
+
+            Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true));
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(m_avatar, 1, m_scene.RegionInfo.RegionID);
+            Assert.Empty(detached);
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = Array.Empty<UUID>();
+
+            var second = new SceneHelpers().SetupScene();
+            second.RegisterModuleInterface<IExperienceService>(StubExperienceService.Create());
+            m_module.AddRegion(second);
+            m_module.RegionLoaded(second);
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(m_avatar, 1, m_scene.RegionInfo.RegionID);
+            Assert.Same(mine, Assert.Single(detached));
+        }
+
         private (SceneObjectPart part, TaskInventoryItem item) AddScript(UUID experience, UUID granter, int mask)
         {
             SceneObjectPart part = SceneHelpers.AddSceneObject(m_scene, "Test Object", UUID.Random()).RootPart;

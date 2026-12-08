@@ -893,7 +893,7 @@ public class LLUDPServer : OpenSimUDPBase
         return zb;
     }
 
-    public void SendUDPPacket(
+    public virtual void SendUDPPacket(
         LLUDPClient udpClient, UDPPacketBuffer buffer, ThrottleOutPacketType category, UnackedPacketMethod method, bool zerocode)
     {
         if (zerocode)
@@ -1363,7 +1363,15 @@ public class LLUDPServer : OpenSimUDPBase
 
         #region ACK Sending
 
-        if (packet.Header.Reliable)
+        // A client that already holds a child circuit sends UseCircuitCode again when it crosses into the region.
+        // Some viewer protocol clients (LibreMetaverse's NetworkManager.Connect) wait for its ACK before they send
+        // CompleteAgentMovement, so it goes now, as for a new circuit, and not with the next periodic ACK send.
+        if (packet.Header.Reliable && packet is UseCircuitCodePacket useCircuitCode
+                && IsForChildCircuit(useCircuitCode, lclient))
+        {
+            SendAckImmediate(endPoint, packet.Header.Sequence);
+        }
+        else if (packet.Header.Reliable)
         {
             //m_log.LogDebug(
             //    "[LLUDPSERVER]: Adding ack request for {0} {1} from {2} in {3}",
@@ -1579,6 +1587,16 @@ public class LLUDPServer : OpenSimUDPBase
         }
 
         return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal;
+    }
+
+    // True when the packet names the circuit this connection already has and its agent is a child agent.
+    private static bool IsForChildCircuit(UseCircuitCodePacket useCircuitCode, LLClientView client)
+    {
+        UseCircuitCodePacket.CircuitCodeBlock ucb = useCircuitCode.CircuitCode;
+        return client.SceneAgent is { IsChildAgent: true }
+            && ucb.Code == client.CircuitCode
+            && ucb.ID == client.AgentId
+            && ucb.SessionID == client.SessionId;
     }
 
     protected void HandleUseCircuitCode(object o)

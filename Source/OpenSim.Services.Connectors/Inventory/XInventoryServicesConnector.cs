@@ -62,6 +62,10 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
     private const double CACHE_EXPIRATION_SECONDS = 30.0;
     private static readonly ExpiringCacheOS<UUID, InventoryItemBase> m_ItemCache = new(15000);
 
+    // Raised before and after each move. An item read while a move was in flight may be the copy from before the
+    // move, so a read caches what it got only if no move started or ended while it was being read.
+    private static long m_moveGeneration;
+
     public XInventoryServicesConnector()
     {
     }
@@ -171,6 +175,18 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
         }
 
         return fldrs;
+    }
+
+    public List<InventoryItemBase> GetOrphanedItems(UUID userId)
+    {
+        var response = MakeRequest($"METHOD=GETORPHANEDITEMS&PRINCIPAL={userId}");
+        if (response is null || !response.TryGetValue("ITEMS", out var value)
+            || value is not Dictionary<string, object> items) return [];
+        var result = new List<InventoryItemBase>();
+        foreach (var entry in items.Values)
+            if (entry is Dictionary<string, object> data && BuildItem(data) is { } item && item.Owner == userId)
+                result.Add(item);
+        return result;
     }
 
     public InventoryFolderBase GetRootFolder(UUID principalID)
@@ -339,7 +355,7 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
 
     public bool AddFolder(InventoryFolderBase folder)
     {
-        Dictionary<string,object> ret = MakeRequest(
+        Dictionary<string,object> ret = MakeRequest(InventoryMetadata.Write(folder,
                 new Dictionary<string,object> {
                     { "METHOD", "ADDFOLDER"},
                     { "ParentID", folder.ParentID.ToString() },
@@ -348,17 +364,24 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
                     { "Name", folder.Name.ToString() },
                     { "Owner", folder.Owner.ToString() },
                     { "ID", folder.ID.ToString() }
-                });
+                }));
 
         return CheckReturn(ret);
     }
 
     public bool UpdateFolder(InventoryFolderBase folder)
     {
-        Dictionary<string,object> ret = MakeRequest(
-            $"METHOD=UPDATEFOLDER&ParentID={folder.ParentID}&Type={folder.Type}&Version={folder.Version}&Name={HttpUtility.UrlEncode(folder.Name)}&Owner={folder.Owner}&ID={folder.ID}");
-
-        return CheckReturn(ret);
+        var request = InventoryMetadata.Write(folder, new Dictionary<string, object>
+        {
+            ["METHOD"] = "UPDATEFOLDER",
+            ["ParentID"] = folder.ParentID.ToString(),
+            ["Type"] = folder.Type.ToString(),
+            ["Version"] = folder.Version.ToString(),
+            ["Name"] = folder.Name,
+            ["Owner"] = folder.Owner.ToString(),
+            ["ID"] = folder.ID.ToString(),
+        });
+        return CheckReturn(MakeRequest(request));
     }
 
     public bool MoveFolder(InventoryFolderBase folder)
@@ -411,7 +434,7 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
         item.Description ??= string.Empty;
         item.CreatorData ??= string.Empty;
         item.CreatorId ??= string.Empty;
-        Dictionary<string, object> ret = MakeRequest(
+        Dictionary<string, object> ret = MakeRequest(InventoryMetadata.Write(item,
                 new Dictionary<string,object> {
                     { "METHOD", "ADDITEM"},
                     { "AssetID", item.AssetID.ToString() },
@@ -436,7 +459,7 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
                     { "Flags", item.Flags.ToString() },
                     { "CreationDate", item.CreationDate.ToString() },
                     { "ExperienceID", item.ExperienceID.ToString() }
-                });
+                }));
 
         return CheckReturn(ret);
     }
@@ -444,7 +467,7 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
     public bool UpdateItem(InventoryItemBase item)
     {
         item.CreatorData ??= string.Empty;
-        Dictionary<string,object> ret = MakeRequest(
+        Dictionary<string,object> ret = MakeRequest(InventoryMetadata.Write(item,
                 new Dictionary<string,object> {
                     { "METHOD", "UPDATEITEM"},
                     { "AssetID", item.AssetID.ToString() },
@@ -469,7 +492,7 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
                     { "Flags", item.Flags.ToString() },
                     { "CreationDate", item.CreationDate.ToString() },
                     { "ExperienceID", item.ExperienceID.ToString() }
-                });
+                }));
 
         bool result = CheckReturn(ret);
         if (result)
@@ -485,6 +508,7 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
         List<string> idlist = new();
         List<string> destlist = new();
 
+        Interlocked.Increment(ref m_moveGeneration);
         foreach (InventoryItemBase item in items)
         {
             idlist.Add(item.ID.ToString());
@@ -499,6 +523,11 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
                     { "IDLIST", idlist },
                     { "DESTLIST", destlist }
                 });
+
+        // A GetItem made while the move was on its way may have cached the item in its old folder.
+        Interlocked.Increment(ref m_moveGeneration);
+        foreach (InventoryItemBase item in items)
+            m_ItemCache.Remove(item.ID);
 
         return CheckReturn(ret);
     }
@@ -528,6 +557,7 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
         if (m_ItemCache.TryGetValue(itemID, out InventoryItemBase retrieved))
             return retrieved;
 
+        long generation = Interlocked.Read(ref m_moveGeneration);
         try
         {
             Dictionary<string, object> ret = MakeRequest($"METHOD=GETITEM&ID={itemID}&PRINCIPAL={principalID}");
@@ -538,10 +568,13 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
         }
         catch (Exception e)
         {
+            // Not cached: the next GetItem asks the server again.
             m_log.LogError("[XINVENTORY SERVICES CONNECTOR]: Exception in GetItem: " + e.Message);
+            return null;
         }
 
-        m_ItemCache.AddOrUpdate(itemID, retrieved, CACHE_EXPIRATION_SECONDS);
+        if (retrieved is not null && Interlocked.Read(ref m_moveGeneration) == generation)
+            m_ItemCache.AddOrUpdate(itemID, retrieved, CACHE_EXPIRATION_SECONDS);
 
         return retrieved;
     }
@@ -578,6 +611,7 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
         sb.Remove(sb.Length - 1, 1);
         sb.Append($"&COUNT={pending}");
 
+        long generation = Interlocked.Read(ref m_moveGeneration);
         try
         {
             Dictionary<string, object> resultSet = MakeRequest(sb.ToString());
@@ -595,7 +629,8 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
                     if (kvp.Value is Dictionary<string, object> dic)
                     {
                         item = ReadItem(dic);
-                        m_ItemCache.AddOrUpdate(item.ID, item, CACHE_EXPIRATION_SECONDS);
+                        if (Interlocked.Read(ref m_moveGeneration) == generation)
+                            m_ItemCache.AddOrUpdate(item.ID, item, CACHE_EXPIRATION_SECONDS);
                         itemArr[i++] = item;
                     }
                     else
@@ -707,6 +742,7 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
                 Owner = new UUID((string)data["Owner"]),
                 ID = new UUID((string)data["ID"])
             };
+            InventoryMetadata.Read(folder, data);
             return folder;
         }
         catch (Exception e)
@@ -764,6 +800,7 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
             // Absent from a server that predates the field: no Experience.
             if (data.TryGetValue("ExperienceID", out object oExperienceID) && UUID.TryParse(oExperienceID as string, out UUID experienceID))
                 item.ExperienceID = experienceID;
+            InventoryMetadata.Read(item, data);
             return item;
         }
         catch (Exception e)

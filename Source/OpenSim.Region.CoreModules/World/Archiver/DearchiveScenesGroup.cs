@@ -204,7 +204,7 @@ public class DearchiveScenesInfo
             return true;
         }
 
-        if (!fullPath.StartsWith(ArchiveConstants.REGIONS_PATH))
+        if (!fullPath.StartsWith(ArchiveConstants.REGIONS_PATH, StringComparison.Ordinal))
             return true;    // this file doesn't belong to a region
 
         string[] parts = fullPath.Split(new Char[] { '/' }, 3);

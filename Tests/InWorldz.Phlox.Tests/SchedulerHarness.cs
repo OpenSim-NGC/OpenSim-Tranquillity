@@ -686,6 +686,28 @@ public sealed class SchedulerHarness : IDisposable
         m_exe.GetType().GetMethod("PostEvent")!.Invoke(m_exe, new object[] { itemId, evt });
     }
 
+    /// <summary>Post an event of the given type with one integer argument, as <see cref="PostTouch"/> does.</summary>
+    public void PostEventOf(UUID itemId, global::InWorldz.Phlox.Types.SupportedEventList.Events type)
+    {
+        var evt = new global::InWorldz.Phlox.VM.PostedEvent { EventType = type, Args = new object[] { 1 } };
+        m_exe.GetType().GetMethod("PostEvent")!.Invoke(m_exe, new object[] { itemId, evt });
+    }
+
+    /// <summary>Post a grab update (a touch() carrying the latest detect data) the way the region does while a prim is held.</summary>
+    public void PostGrabUpdate(UUID itemId)
+    {
+        var evt = new global::InWorldz.Phlox.VM.PostedEvent
+        {
+            EventType = global::InWorldz.Phlox.Types.SupportedEventList.Events.TOUCH,
+            Args = new object[] { 1 },
+        };
+        m_exe.GetType().GetMethod("PostGrabUpdate")!.Invoke(m_exe, new object[] { itemId, evt });
+    }
+
+    /// <summary>Hold the prim's scripts for a crossing, or end the hold as a failed crossing does.</summary>
+    public void RequestCrossingHold(bool hold)
+        => ((global::Phlox.ScriptEngine.PhloxExecutionScheduler)m_exe).RequestCrossingHold(Prim.ParentGroup, hold);
+
     /// <summary>The live interpreter for an item, or null if the scheduler never created one.</summary>
     public object InterpreterFor(UUID itemId)
     {

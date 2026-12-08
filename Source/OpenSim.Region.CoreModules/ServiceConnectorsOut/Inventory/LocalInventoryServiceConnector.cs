@@ -153,6 +153,9 @@ public class LocalInventoryServicesConnector : ISharedRegionModule, IInventorySe
         return m_InventoryService.GetInventorySkeleton(userId);
     }
 
+    public List<InventoryItemBase> GetOrphanedItems(UUID userId)
+        => m_InventoryService.GetOrphanedItems(userId);
+
     public InventoryFolderBase GetRootFolder(UUID userID)
     {
         return m_InventoryService.GetRootFolder(userID);

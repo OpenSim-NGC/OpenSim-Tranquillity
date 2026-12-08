@@ -13,7 +13,6 @@ using OpenSim.Framework;
 using OpenSim.Region.PhysicsModules.Jolt.Backend;
 using OpenSim.Region.PhysicsModules.SharedBase;
 using Xunit;
-using Xunit.Abstractions;
 using static OpenSim.Region.PhysicsModules.Jolt.Tests.MeshShapesTodayTests;
 using static OpenSim.Region.PhysicsModules.Jolt.Tests.PrimHullProbeTests;
 using SVector3 = System.Numerics.Vector3;
@@ -338,7 +337,7 @@ public class PrimCellCacheTests
         }
         long after = NativeBytes();
         parts.Add(string.Create(CultureInfo.InvariantCulture, $"restarts_x20_kb={(after - before) / 1024} restarts_x20_shapes_left={restartShapesLeft}"));
-        Console.WriteLine("PRIM-CELL-CACHE-MEMORY " + string.Join(" ", parts));
+        _out.WriteLine("PRIM-CELL-CACHE-MEMORY " + string.Join(" ", parts));
     }
 
 #if DEBUG

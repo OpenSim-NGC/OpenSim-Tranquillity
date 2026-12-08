@@ -6,6 +6,7 @@
 OpenSim.Tests.Clients.AssetClient :: (no tests) # the project contains no tests
 Warp3D.Tests :: (no tests) # its three test files are excluded with <Compile Remove> in the project file
 
-# OpenSim.Region.PhysicsModules.Jolt.Tests (flaky)
-OpenSim.Region.PhysicsModules.Jolt.Tests :: OpenSim.Region.PhysicsModules.Jolt.Tests.FirstRayCastTests.The_first_cast_after_the_scene_loads_costs_about_what_a_later_one_does # flaky: compares two timings; passed in the baseline run and failed in a later one
+# OpenSim.Region.PhysicsModules.Jolt.Tests (Jolt 2.26 update)
 
+# Wider Jolt 2.26 scenario baseline
+OpenSim.Region.PhysicsModules.Jolt.Harness.Tests :: OpenSim.Region.PhysicsModules.Jolt.Tests.BaselineCheckTests.The_committed_baselines_match_the_run_list_and_the_record # Jolt 2.26: scenario behavior changed

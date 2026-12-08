@@ -76,7 +76,11 @@ public class HarnessTests
         // 9.363 with the vehicle run in each collision step (9.462 run once per heartbeat; 45 Hz 9.453 then, 9.367 now with the feed below):
         // at one step per heartbeat it now gives the 45 Hz figure to within 0.1%.
         Assert.InRange(m.DistanceBeforeRelease, 9.31f, 9.41f);
-        Assert.InRange(m.TimeToRest, 3.05, 3.45);                  // 3.182 s after release (before 4.818, was 3.727); 3.364 with the vehicle run in each collision step: one 11 Hz heartbeat (0.091 s) later
+        // The time to rest is counted in whole 11 Hz heartbeats: 35 (3.182 s) on Windows and 38 (3.455 s) on Linux since
+        // Jolt 5.6, 37 (3.364 s) before it. Contact friction is pinned at 0 here, so the move comes from 5.6 making more
+        // contact points per manifold, not from its friction model. (Before the documented model 4.818 s, was 3.727.)
+        int heartbeats = (int)Math.Round(m.TimeToRest * 11.0);
+        Assert.InRange(heartbeats, 35, 38);
         Assert.InRange(m.MaxTilt, 0f, 1f);
     }
 

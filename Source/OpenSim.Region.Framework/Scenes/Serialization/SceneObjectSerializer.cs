@@ -28,6 +28,7 @@
 using System.Collections.Frozen;
 using System.Reflection;
 using System.Xml;
+using System.Xml.Linq;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Framework.Serialization.External;
@@ -567,7 +568,8 @@ public class SceneObjectSerializer
         {"PermsMask", ProcessTIPermsMask },
         {"Type", ProcessTIType },
         {"OwnerChanged", ProcessTIOwnerChanged },
-        {"ExperienceID", ProcessTIExperienceID }
+        {"ExperienceID", ProcessTIExperienceID },
+        {"ThumbnailID", (item, reader) => item.ThumbnailID = Util.ReadUUID(reader, "ThumbnailID") }
     }.ToFrozenDictionary();
 
     private static readonly FrozenDictionary<string, Action<PrimitiveBaseShape, XmlReader>> m_ShapeXmlProcessors = new Dictionary<string, Action<PrimitiveBaseShape, XmlReader>>()
@@ -1080,29 +1082,41 @@ public class SceneObjectSerializer
         obj.RezzerID = Util.ReadUUID(reader, "RezzerID");
     }
 
+    /// <summary>
+    /// Read a permission mask. The writer stores masks as unsigned decimal, so a mask with bit 31 set is above
+    /// int.MaxValue. Older data can hold the same mask as a negative signed value; both forms are accepted.
+    /// </summary>
+    private static uint ReadMask(XmlReader reader, string name)
+    {
+        long value = reader.ReadElementContentAsLong(name, string.Empty);
+        if (value < int.MinValue || value > uint.MaxValue)
+            throw new XmlException(string.Format("{0} value {1} is out of range", name, value));
+        return unchecked((uint)value);
+    }
+
     private static void ProcessBaseMask(SceneObjectPart obj, XmlReader reader)
     {
-        obj.BaseMask = (uint)reader.ReadElementContentAsInt("BaseMask", string.Empty);
+        obj.BaseMask = ReadMask(reader, "BaseMask");
     }
 
     private static void ProcessOwnerMask(SceneObjectPart obj, XmlReader reader)
     {
-        obj.OwnerMask = (uint)reader.ReadElementContentAsInt("OwnerMask", string.Empty);
+        obj.OwnerMask = ReadMask(reader, "OwnerMask");
     }
 
     private static void ProcessGroupMask(SceneObjectPart obj, XmlReader reader)
     {
-        obj.GroupMask = (uint)reader.ReadElementContentAsInt("GroupMask", string.Empty);
+        obj.GroupMask = ReadMask(reader, "GroupMask");
     }
 
     private static void ProcessEveryoneMask(SceneObjectPart obj, XmlReader reader)
     {
-        obj.EveryoneMask = (uint)reader.ReadElementContentAsInt("EveryoneMask", string.Empty);
+        obj.EveryoneMask = ReadMask(reader, "EveryoneMask");
     }
 
     private static void ProcessNextOwnerMask(SceneObjectPart obj, XmlReader reader)
     {
-        obj.NextOwnerMask = (uint)reader.ReadElementContentAsInt("NextOwnerMask", string.Empty);
+        obj.NextOwnerMask = ReadMask(reader, "NextOwnerMask");
     }
 
     private static void ProcessFlags(SceneObjectPart obj, XmlReader reader)
@@ -1563,27 +1577,16 @@ public class SceneObjectSerializer
 
     private static void ProcessShpMedia(PrimitiveBaseShape shp, XmlReader reader)
     {
-        string value;
-        try
-        {
-            // The STANDARD content of Media elemet is escaped XML string (with &gt; etc).
-            value = reader.ReadElementContentAsString("Media", string.Empty);
-            shp.Media = PrimitiveBaseShape.MediaList.FromXml(value);
-        }
-        catch (XmlException)
-        {
-            // There are versions of OAR files that contain unquoted XML.
-            // ie ONE comercial fork that never wanted their oars to be read by our code
-            try
-            {
-                value = reader.ReadInnerXml();
-                shp.Media = PrimitiveBaseShape.MediaList.FromXml(value);
-            }
-            catch
-            {
-                m_log.LogError("[SERIALIZER] Failed parsing halcyon MOAP information");
-            }
-        }
+        // Read the whole element first, so the reader always ends after </Media> whatever it holds and the
+        // rest of the shape still reads.
+        XElement media = (XElement)XNode.ReadFrom(reader);
+
+        // The STANDARD content of Media elemet is escaped XML string (with &gt; etc).
+        // There are versions of OAR files that contain unquoted XML, as child elements.
+        string value = media.HasElements
+            ? string.Concat(media.Nodes().Select(n => n.ToString(SaveOptions.DisableFormatting)))
+            : media.Value;
+        shp.Media = PrimitiveBaseShape.MediaList.FromXml(value);
     }
 
     private static void ProcessShpMatOvrd(PrimitiveBaseShape shp, XmlReader reader)
@@ -1944,6 +1947,8 @@ public class SceneObjectSerializer
 
                 if (item.ExperienceID.IsNotZero())
                     WriteUUID(writer, "ExperienceID", item.ExperienceID, options);
+                if (item.ThumbnailID is { } thumbnail && thumbnail.IsNotZero())
+                    WriteUUID(writer, "ThumbnailID", thumbnail, options);
 
                 writer.WriteEndElement(); // TaskInventoryItem
             }
@@ -2062,6 +2067,10 @@ public class SceneObjectSerializer
             throw new XmlException(string.Format("Error parsing object {0} {1}", obj.Name, obj.UUID));
 
         reader.ReadEndElement(); // SceneObjectPart
+
+        // A part with no Shape element gets the shape an empty Shape element reads as, so that the
+        // object can be measured and written again.
+        obj.Shape ??= new PrimitiveBaseShape();
 
         obj.AggregateInnerPerms();
         // m_log.LogDebug("[SceneObjectSerializer]: parsed SOP {0} {1}", obj.Name, obj.UUID);

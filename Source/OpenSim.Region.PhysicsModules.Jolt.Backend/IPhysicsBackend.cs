@@ -404,7 +404,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         public Vector3 Point;
         /// <summary>Points from A toward B.</summary>
         public Vector3 Normal;
-        /// <summary>Newton-seconds. Feeds collision sound volume and damage models.</summary>
+        /// <summary>Newton-seconds: Jolt's estimate of the contact's impulse, made when a body in the pair wants contact
+        /// events; otherwise zero, as on an End report. Nothing in Source reads it today.</summary>
         public float Impulse;
         /// <summary>How fast B moves away from A along <see cref="Normal"/> where they touch (m/s), from their velocities
         /// before the contact acts on them: below zero while they close. The same number for either side, since both its
@@ -768,6 +769,12 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// the world's rule is, so a part whose friction is 0 stays frictionless on any surface. false (the default of a new
         /// body): the world's rule.</summary>
         void SetBodyFrictionMin(BodyId body, bool min);
+        /// <summary>true: when this body slides and turns on a contact at once, its turn is braked as Jolt 5.5 braked it, by
+        /// each contact point's one friction budget shared between the slide and the turn, instead of 5.6's separate whole
+        /// budget for the turn (for vehicles, whose scripts were tuned against the old rule). Only the turn is changed: the
+        /// slide is braked by Jolt's rule. Only its ground contacts take part: those with a static body whose normal is within
+        /// 60 degrees of up. false (the default of a new body): Jolt's rule.</summary>
+        void SetBodySharedTurnFriction(BodyId body, bool shared);
         /// <summary>A live shape's geometric volume (m^3); 0 for an unknown handle.</summary>
         float GetShapeVolume(ShapeId shape);
         /// <summary>A live shape's centre of mass in the shape's own frame (m), as Jolt computes it from the geometry at a
@@ -880,8 +887,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// command. The avatar keeps it while it is off the ground; on the ground it gives way to the velocity the avatar's
         /// controls ask for, over a tenth of a second, so an avatar holding a key goes on
         /// at its walking speed and one holding none comes to rest. The vertical part is the controller's own.
+        /// With <paramref name="holdSeconds"/> above zero, for an avatar that has just arrived, the fade first waits for
+        /// the first movement request that is not zero: for that long, measured from this call, and not past the request.
         /// </summary>
-        void SetCharacterCarry(CharacterId character, Vector3 velocity);
+        void SetCharacterCarry(CharacterId character, Vector3 velocity, float holdSeconds = 0f);
 
         void SetCharacterMovement(
             CharacterId character, Vector3 desiredVelocity, bool jump, bool flying);
@@ -968,9 +977,15 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             Vector3 center, Vector3 halfExtents, Quaternion orientation,
             QueryFilter filter, Span<BodyId> results);
 
+        /// <summary>
+        /// Sweeps a shape, given where its origin starts (a body's position, not its centre of mass), and reports the
+        /// nearest thing it meets. With
+        /// <paramref name="movingBody"/> the sweep is that body's own way: the body itself is not counted, and only a
+        /// surface that faces the motion is, so what the body rests on or slides along is not a hit.
+        /// </summary>
         bool ShapeCast(
             ShapeId shape, Vector3 origin, Quaternion orientation, Vector3 direction,
-            float maxDistance, QueryFilter filter, out RayHit hit);
+            float maxDistance, QueryFilter filter, out RayHit hit, BodyId movingBody = default);
 
         /// <summary>
         /// Whether the body, where it is now, sinks deeper than <paramref name="tolerance"/> into another static or dynamic
@@ -1152,6 +1167,12 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// own, so what the budgets admit, refuse and charge can be checked without the machine's timing.
         /// </summary>
         public TimeProvider? RayCastClock;
+
+        /// <summary>
+        /// The clock the hold of an arrival's velocity is measured on (SetCharacterCarry). Null (an unset struct) means
+        /// <see cref="TimeProvider.System"/>. A test passes its own.
+        /// </summary>
+        public TimeProvider? ArrivalClock;
 
         /// <summary>
         /// Pushes on avatars (<see cref="IPhysicsBackend.AddCharacterImpulse"/>): the most speed, in m/s, pushes can

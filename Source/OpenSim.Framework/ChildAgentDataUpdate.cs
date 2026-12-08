@@ -422,9 +422,11 @@ public class AgentData : IAgentData
     {
         if (value.X == 0 && value.Y == 0)
         {
+            // no heading: the default frame, as the viewer's LLCoordFrame and the X look-at that
+            // EntityTransferModule.TeleportAgentWithinRegion falls back to
             AtAxis = Vector3.UnitX;
             LeftAxis = Vector3.UnitY;
-            AtAxis = Vector3.UnitZ;
+            UpAxis = Vector3.UnitZ;
             return;
         }
         AtAxis = new Vector3(value.X, value.Y, 0);
@@ -746,6 +748,10 @@ public class AgentData : IAgentData
                 if (o is OSDMap om)
                     Anims[i++] = new Animation(om);
             }
+            // An entry that is not a map carries no animation and was skipped: drop its slot, so
+            // that ScenePresence.CopyFrom does not read a null.
+            if (i < Anims.Length)
+                Array.Resize(ref Anims, i);
         }
 
         if (args.TryGetValue("default_animation", out tmp) && tmp is OSDMap tmpm)

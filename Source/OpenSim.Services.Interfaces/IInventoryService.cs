@@ -52,6 +52,9 @@ public interface IInventoryService
     /// <returns></returns>
     List<InventoryFolderBase> GetInventorySkeleton(UUID userId);
 
+    /// <summary>Owned items whose parent folder is absent. Restricted inventory views must not expose items outside their view.</summary>
+    List<InventoryItemBase> GetOrphanedItems(UUID userId) => [];
+
     /// <summary>
     /// Retrieve the root inventory folder for the given user.
     /// </summary>

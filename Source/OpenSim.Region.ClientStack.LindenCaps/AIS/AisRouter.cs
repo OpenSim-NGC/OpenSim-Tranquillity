@@ -107,6 +107,31 @@ public static class AisRouter
 {
     public const string CurrentOutfitAlias = "current";
 
+    // AISAPI::FetchCategoryChildren(string) documents these names in llaisapi.cpp.
+    public static FolderType FolderTypeForAlias(string alias) => alias.ToLowerInvariant() switch
+    {
+        "animatn" => FolderType.Animation,
+        "bodypart" => FolderType.BodyPart,
+        "clothing" => FolderType.Clothing,
+        "current" => FolderType.CurrentOutfit,
+        "favorite" => FolderType.Favorites,
+        "gesture" => FolderType.Gesture,
+        "inbox" => (FolderType)50,
+        "landmark" => FolderType.Landmark,
+        "lsltext" => FolderType.LSLText,
+        "lstndfnd" => FolderType.LostAndFound,
+        "my_otfts" => FolderType.MyOutfits,
+        "notecard" => FolderType.Notecard,
+        "object" => FolderType.Object,
+        "outbox" => (FolderType)51,
+        "root" => FolderType.Root,
+        "snapshot" => FolderType.Snapshot,
+        "sound" => FolderType.Sound,
+        "texture" => FolderType.Texture,
+        "trash" => FolderType.Trash,
+        _ => FolderType.None,
+    };
+
     public static AisRoute Parse(string verb, string pathAndQuery, string capPath = "")
     {
         if (string.IsNullOrEmpty(verb) || pathAndQuery is null) return AisRoute.None;
@@ -155,10 +180,14 @@ public static class AisRouter
         var collection = segments[0].ToLowerInvariant();
         var identifier = segments[1];
         var isAlias = !UUID.TryParse(identifier, out var objectId);
-        if (isAlias && !identifier.Equals(CurrentOutfitAlias, System.StringComparison.OrdinalIgnoreCase))
+        if (isAlias && (collection != "category" || FolderTypeForAlias(identifier) == FolderType.None))
             return Route(AisOperation.Unknown, identifier, UUID.Zero, true);
         if (isAlias) objectId = UUID.Zero;
         var sub = segments.Length == 3 ? segments[2].ToLowerInvariant() : "";
+
+        if (isAlias && verb != "GET"
+            && !(verb == "PUT" && sub == "links" && identifier.Equals(CurrentOutfitAlias, System.StringComparison.OrdinalIgnoreCase)))
+            return Route(AisOperation.Unknown, identifier, UUID.Zero, true);
 
         AisOperation op = AisOperation.Unknown;
         if (collection == "item" && sub.Length == 0)
@@ -177,7 +206,8 @@ public static class AisRouter
                 ("DELETE", "children") => AisOperation.PurgeDescendents,
                 ("GET", "children") => children.Count > 0 ? AisOperation.FetchCategorySubset : AisOperation.FetchCategoryChildren,
                 ("GET", "categories") => AisOperation.FetchCategoryCategories,
-                ("GET", "links") => isAlias ? AisOperation.FetchCOF : AisOperation.FetchCategoryLinks,
+                ("GET", "links") => isAlias && identifier.Equals(CurrentOutfitAlias, System.StringComparison.OrdinalIgnoreCase)
+                    ? AisOperation.FetchCOF : AisOperation.FetchCategoryLinks,
                 _ => AisOperation.Unknown,
             };
         }

@@ -848,6 +848,54 @@ public partial class SceneObjectGroup : EntityBase, ISceneObject, IDisposable
     /// </summary>
     public double ArrivedWithRidersAtMs { get; set; } = double.NaN;
 
+    // When this region took the position and velocity a crossing sends the object with (Scene.CrossingClock, ms); NaN
+    // when it has not. Only this region's clock is read against it.
+    private double m_crossSampleAtMs = double.NaN;
+
+    // The age (ms) an object that crossed in was handed over with, until the region gives it to the object's engine
+    private double m_crossSampleAgeMs = double.NaN;
+
+    // How far the engine had cut that position back (PhysicsActor.CrossingCutOffset); read only along with the age
+    private Vector3 m_crossCutOffset;
+
+    /// <summary>When (the receiving region's Scene.CrossingClock, ms) an object that crossed in was handed to the region,
+    /// until its age is given to its engine; NaN otherwise.</summary>
+    public double CrossingHandedOverAtMs { get; set; } = double.NaN;
+
+    /// <summary>
+    /// For a crossing: how long ago (ms) the position and velocity the object is sent with were taken. While this region
+    /// holds the sample it is measured on this region's clock; set, it is the age the object was handed over with (and
+    /// the sample of this region is forgotten). NaN when not known.
+    /// </summary>
+    public double CrossingSampleAgeMs
+    {
+        get
+        {
+            if (!double.IsNaN(m_crossSampleAtMs) && m_scene is not null)
+                return Math.Max(0.0, m_scene.CrossingClock() - m_crossSampleAtMs);
+            return m_crossSampleAgeMs;
+        }
+        set
+        {
+            m_crossSampleAgeMs = value;
+            m_crossSampleAtMs = double.NaN;
+        }
+    }
+
+    /// <summary>
+    /// For a crossing: how far the position the object is sent with was cut back by its engine. It belongs to the same
+    /// sample as <see cref="CrossingSampleAgeMs"/> and is zero when that age is not known.
+    /// </summary>
+    public Vector3 CrossingCutOffset
+    {
+        // reads no clock: only whether there is a sample or a handed-over age
+        get => double.IsNaN(m_crossSampleAtMs) && double.IsNaN(m_crossSampleAgeMs) ? Vector3.Zero : m_crossCutOffset;
+        set => m_crossCutOffset = value;
+    }
+
+    /// <summary>For a crossing: whether avatars cross seated or standing on the object (ISceneObject).</summary>
+    public bool CrossingCarriesAvatars { get; set; }
+
     /// <summary>
     /// Set on the frozen original of an object this region sent to another region, from the moment that region took it
     /// until it reports the crossing complete (the object is then deleted) or gives it back (see <see cref="ShowToViewers"/>):
@@ -897,6 +945,10 @@ public partial class SceneObjectGroup : EntityBase, ISceneObject, IDisposable
                 if (!inTransit)
                 {
                     inTransit = true;
+                    // the position and velocity the object crosses with are the ones its engine reports now
+                    m_crossSampleAtMs = Scene.CrossingClock();
+                    m_crossCutOffset = RootPart.PhysActor?.CrossingCutOffset ?? Vector3.Zero;
+                    CrossingCarriesAvatars = false;   // set when the crossing finds avatars aboard
                     StartCrossing(val, null, "ObjCross-" + UUID.ToString());
                 }
                 return;
@@ -970,6 +1022,9 @@ public partial class SceneObjectGroup : EntityBase, ISceneObject, IDisposable
             {
                 SceneObjectGroup stayed = CrossAsync(sog, val, tpdata);
                 crossed = stayed is null;
+                // an object that stays keeps no sample: a later teleport or crossing must not send it with this one's age
+                if (stayed is not null)
+                    stayed.m_crossSampleAtMs = double.NaN;
                 CrossAsyncCompleted(stayed);
             }
             finally
@@ -1271,6 +1326,9 @@ public partial class SceneObjectGroup : EntityBase, ISceneObject, IDisposable
             }
             return sog;
         }
+
+        // said to the region that takes the object in (ISceneObject.CrossingCarriesAvatars)
+        sog.CrossingCarriesAvatars = true;
 
         foreach (ScenePresence av in sog.m_sittingAvatars)
         {
@@ -1952,6 +2010,8 @@ public partial class SceneObjectGroup : EntityBase, ISceneObject, IDisposable
             sourceID = sourceID
         };
 
+        m_crossSampleAtMs = double.NaN;   // an object teleport is not sent with a crossing's sample age
+        CrossingCarriesAvatars = false;
         StartCrossing(targetPosition, tdata, "ObjTeleport-" + UUID.ToString());
         return 0;
     }
@@ -2731,6 +2791,14 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
                 states[kvp.Key] = kvp.Value;
         }
 
+        // Out of a scene no engine runs the scripts, so GetScriptStates has nothing to report. The state the object
+        // was read with (an archive or asset being rewritten) is then still its scripts' state; write it back.
+        if (Scene is null && m_savedScriptState is not null)
+        {
+            foreach (KeyValuePair<UUID, string> kvp in m_savedScriptState)
+                states.TryAdd(kvp.Key, kvp.Value);
+        }
+
         if (states.Count > 0)
         {
             // Now generate the necessary XML wrappings
@@ -3352,6 +3420,11 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
 
         // a copy is not in transit hopefully
         dupe.inTransit = false;
+        dupe.m_crossSampleAtMs = double.NaN;
+        dupe.m_crossSampleAgeMs = double.NaN;
+        dupe.m_crossCutOffset = Vector3.Zero;
+        dupe.CrossingCarriesAvatars = false;
+        dupe.CrossingHandedOverAtMs = double.NaN;
 
         // a copy is not being dragged: the drag belongs to the original's actor and to the subscriptions it made
         dupe.m_grabLock = new object();
@@ -6101,11 +6174,10 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
                         part.OffsetPosition = data.position;
                         updateType = UpdateType.partterse;
                     }
+                    // UpdateRotation schedules its own update only when the rotation changed, so a move that
+                    // carries the unchanged rotation keeps the terse update set above.
                     if ((change & ObjectChangeType.Rotation) != 0)
-                    {
                         part.UpdateRotation(data.rotation);
-                        updateType = UpdateType.none;
-                    }
                     if ((change & ObjectChangeType.Scale) != 0)
                     {
                         part.Resize(data.scale);

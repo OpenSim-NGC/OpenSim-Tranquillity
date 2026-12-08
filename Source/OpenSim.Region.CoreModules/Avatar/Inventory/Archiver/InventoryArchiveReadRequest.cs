@@ -30,6 +30,7 @@ using System.Reflection;
 using System.Text;
 using System.Xml.Linq;
 using OpenMetaverse;
+using OpenMetaverse.StructuredData;
 using OpenSim.Framework;
 using OpenSim.Framework.Serialization;
 using OpenSim.Framework.Serialization.External;
@@ -210,13 +211,17 @@ public class InventoryArchiveReadRequest
                 {
                     LoadControlFile(filePath, data);
                 }
-                else if (filePath.StartsWith(ArchiveConstants.ASSETS_PATH))
+                else if (filePath.StartsWith(ArchiveConstants.ASSETS_PATH, StringComparison.Ordinal))
                 {
                     LoadAssetFile(filePath, data);
                 }
-                else if (filePath.StartsWith(ArchiveConstants.INVENTORY_PATH))
+                else if (filePath.StartsWith(ArchiveConstants.INVENTORY_PATH, StringComparison.Ordinal))
                 {
                     LoadInventoryFile(filePath, entryType, data);
+                }
+                else if (filePath.StartsWith(ArchiveConstants.INVENTORY_METADATA_PATH, StringComparison.Ordinal))
+                {
+                    LoadFolderMetadata(filePath, data);
                 }
             }
 
@@ -637,6 +642,26 @@ public class InventoryArchiveReadRequest
         }
 
         m_inventoryNodesLoaded = true;
+    }
+
+    private void LoadFolderMetadata(string path, byte[] data)
+    {
+        if (!ControlFileLoaded || m_assetsLoaded || data.Length > 4096 || !path.EndsWith("/folder.xml", StringComparison.Ordinal))
+            throw new InvalidDataException("Invalid inventory folder metadata entry");
+        var folderPath = path[ArchiveConstants.INVENTORY_METADATA_PATH.Length..^"folder.xml".Length];
+        // Only folders already declared by this archive can receive metadata. Never address a user's folder by UUID.
+        if (!m_resolvedFolders.TryGetValue(folderPath, out var folder))
+            throw new InvalidDataException("Inventory metadata precedes its folder");
+        if (OSDParser.Deserialize(data) is not OSDMap metadata
+            || !UUID.TryParse(metadata["thumbnail_id"].AsString(), out var thumbnail)
+            || metadata["favorite"].Type != OSDType.Boolean)
+            throw new InvalidDataException("Invalid inventory folder metadata");
+        folder.ThumbnailID = thumbnail;
+        folder.IsFavorite = metadata["favorite"].AsBoolean();
+        if (metadata["type"].Type == OSDType.Integer && InventoryFolderBase.IsUserFolderType(folder.Type)
+            && InventoryFolderBase.IsUserFolderType(metadata["type"].AsInteger()))
+            folder.Type = (short)metadata["type"].AsInteger();
+        if (!m_InventoryService.UpdateFolder(folder)) throw new InvalidDataException("Unable to restore folder metadata");
     }
 
     private void LoadInventoryLinks()

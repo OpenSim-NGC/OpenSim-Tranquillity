@@ -25,6 +25,7 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime;
 using System.Runtime.CompilerServices;
@@ -2016,12 +2017,12 @@ public partial class Scene : SceneBase
     }
 
     /// <summary>
-    /// Adds the execution time of one script to the total scripts execution time for this region.
+    /// Adds time a script engine spent running scripts to the region's script time (the ScriptMS statistic).
+    /// Engines report time per run slice here and finished events through <see cref="AddScriptEvents"/>.
     /// </summary>
     /// <param name="ticks">Elapsed Stopwatch ticks</param>
     public void AddScriptExecutionTime(long ticks)
     {
-        StatsReporter.addScriptEvents(1);
         Interlocked.Add(ref m_scriptExecutionTime, ticks);
     }
 
@@ -2038,10 +2039,12 @@ public partial class Scene : SceneBase
 
     // Warning: this is now called from StatsReporter, and can't be shared
 
-    public long GetAndResetScriptExecutionTime()
+    public float GetAndResetScriptExecutionTime()
     {
+        // fractional milliseconds: this is read every frame, and a whole-millisecond result would drop a light
+        // script load to 0 each time
         long ticks = Interlocked.Exchange(ref m_scriptExecutionTime, 0);
-        return (ticks * 1000L) / Stopwatch.Frequency;
+        return (float)(ticks * 1000.0 / Stopwatch.Frequency);
     }
 
     public void AddGroupTarget(SceneObjectGroup grp)
@@ -2310,8 +2313,15 @@ public partial class Scene : SceneBase
     /// <summary>
     /// Loads the World heightmap
     /// </summary>
+    /// <remarks>
+    /// A stored terrain or baked terrain row that cannot be decoded is left in the database for the operator to
+    /// recover; nothing here writes over it. The region then runs on the baked terrain, or on the initial terrain
+    /// when the baked terrain is unreadable or missing, as it did when the terrain module filled in a map that
+    /// failed to load.
+    /// </remarks>
     public override void LoadWorldMap()
     {
+        bool bakedUnreadable = false;
         try
         {
             Bakedmap = null;
@@ -2323,8 +2333,10 @@ public partial class Scene : SceneBase
         }
         catch (Exception e)
         {
-            m_log.LogWarning(
-                "[TERRAIN]: Scene.cs: LoadWorldMap() baked terrain - Failed with exception {0}{1}", e.Message, e.StackTrace);
+            bakedUnreadable = true;
+            m_log.LogError(
+                "[TERRAIN]: Stored baked terrain of {0} could not be read and is left unchanged: {1}",
+                RegionInfo.RegionName, e.Message);
         }
 
         try
@@ -2340,15 +2352,8 @@ public partial class Scene : SceneBase
                 }
                 else
                 {
-                    // This should be in the Terrain module, but it isn't because
-                    // the heightmap is needed _way_ before the modules are initialized...
-                    IConfig terrainConfig = m_config.Configs["Terrain"];
-                    String m_InitialTerrain = "pinhead-island";
-                    if (terrainConfig is not null)
-                        m_InitialTerrain = terrainConfig.GetString("InitialTerrain", m_InitialTerrain);
-
-                    m_log.LogInformation("[TERRAIN]: No default terrain. Generating a new terrain {0}.", m_InitialTerrain);
-                    Heightmap = new TerrainChannel(m_InitialTerrain, (int)RegionInfo.RegionSizeX, (int)RegionInfo.RegionSizeY, (int)RegionInfo.RegionSizeZ);
+                    m_log.LogInformation("[TERRAIN]: No default terrain. Generating a new terrain.");
+                    Heightmap = MakeInitialTerrain();
 
                     SimulationDataService.StoreTerrain(Heightmap.GetTerrainData(), RegionInfo.RegionID);
                 }
@@ -2358,31 +2363,37 @@ public partial class Scene : SceneBase
                 Heightmap = new TerrainChannel(map);
             }
         }
-        catch (IOException e)
-        {
-            m_log.LogWarning(
-                "[TERRAIN]: Scene.cs: LoadWorldMap() - Regenerating as failed with exception {0}{1}",
-                e.Message, e.StackTrace);
-
-#pragma warning disable 0162
-            if ((int)Constants.RegionSize != 256)
-            {
-                Heightmap = new TerrainChannel();
-
-                SimulationDataService.StoreTerrain(Heightmap.GetTerrainData(), RegionInfo.RegionID);
-            }
-        }
         catch (Exception e)
         {
-            m_log.LogWarning(
-                "[TERRAIN]: Scene.cs: LoadWorldMap() - Failed with exception {0}{1}", e.Message, e.StackTrace);
+            m_log.LogError(
+                "[TERRAIN]: Stored terrain of {0} could not be read and is left unchanged; the region runs on {1} until the terrain is edited or loaded: {2}",
+                RegionInfo.RegionName, Bakedmap is not null ? "the baked terrain" : "the initial terrain", e.Message);
+
+            Heightmap = Bakedmap is not null ? Bakedmap.MakeCopy() : MakeInitialTerrain();
+            // The initial terrain is built with every patch tainted; the terrain module saves a tainted map on its
+            // next tick, which would write over the stored row.
+            Heightmap.GetTerrainData().ClearTaint();
         }
 
         if(Bakedmap is null && Heightmap is not null)
         {
             Bakedmap = Heightmap.MakeCopy();
-            SimulationDataService.StoreBakedTerrain(Bakedmap.GetTerrainData(), RegionInfo.RegionID);
+            if (!bakedUnreadable)
+                SimulationDataService.StoreBakedTerrain(Bakedmap.GetTerrainData(), RegionInfo.RegionID);
         }
+    }
+
+    // This should be in the Terrain module, but it isn't because
+    // the heightmap is needed _way_ before the modules are initialized...
+    private TerrainChannel MakeInitialTerrain()
+    {
+        IConfig terrainConfig = m_config.Configs["Terrain"];
+        String initialTerrain = "pinhead-island";
+        if (terrainConfig is not null)
+            initialTerrain = terrainConfig.GetString("InitialTerrain", initialTerrain);
+
+        m_log.LogInformation("[TERRAIN]: Generating a new terrain {0}.", initialTerrain);
+        return new TerrainChannel(initialTerrain, (int)RegionInfo.RegionSizeX, (int)RegionInfo.RegionSizeY, (int)RegionInfo.RegionSizeZ);
     }
 
     /// <summary>
@@ -3100,6 +3111,25 @@ public partial class Scene : SceneBase
         // (IncomingCreateObject with a hold) sets the stamp after this
         newObject.ArrivedWithRidersAtMs = double.NaN;
 
+        // An engine that does not use the age gets neither it nor the cut that goes with it: the object is placed where
+        // it was sent to
+        if (PhysicsScene?.AppliesCrossingSampleAge != true)
+        {
+            newObject.CrossingSampleAgeMs = double.NaN;
+            newObject.CrossingCutOffset = Vector3.Zero;
+        }
+
+        // when the object was handed to this region, for the age of its position and velocity (GiveArrivalAge)
+        newObject.CrossingHandedOverAtMs = double.IsFinite(newObject.CrossingSampleAgeMs) ? CrossingClock() : double.NaN;
+
+        // The cut is decided here, before the object is placed (AddCrossingCut). A physical object's engine adds it only
+        // once it has swept that way with the object's shape (PhysicsActor.CrossedIn): until then the object stands where
+        // it was sent to, so that nothing (its scripts, the viewers, other objects) finds it at a place the sweep would
+        // then take it back from, past something in its way. Any other object is placed with the cut added.
+        Vector3 withCut = AddCrossingCut(newObject, newPosition);
+        if (!newObject.UsesPhysics)
+            newPosition = withCut;
+
         bool taken;
         try
         {
@@ -3107,12 +3137,22 @@ public partial class Scene : SceneBase
         }
         catch (Exception e)
         {
+            newObject.CrossingSampleAgeMs = double.NaN;
+            newObject.CrossingCutOffset = Vector3.Zero;
+            newObject.CrossingCarriesAvatars = false;
+            newObject.CrossingHandedOverAtMs = double.NaN;
             // The object may be in the region already, half taken in. The sending region keeps its original when this
             // answers false, so the copy here goes: two copies of one object must not be left.
             m_log.LogError(e, $"[INTERREGION]: Taking in {newObject.Name} {newObject.UUID} failed with {e.GetType().Name}: {e.Message}");
             DiscardIncomingObject(newObject);
             return false;
         }
+
+        // an age that was not given to an engine is not kept for later, nor is what went with it
+        newObject.CrossingSampleAgeMs = double.NaN;
+        newObject.CrossingCutOffset = Vector3.Zero;
+        newObject.CrossingCarriesAvatars = false;
+        newObject.CrossingHandedOverAtMs = double.NaN;
 
         if (!taken)
             return false;
@@ -3121,6 +3161,44 @@ public partial class Scene : SceneBase
         EventManager.TriggerOnIncomingSceneObject(newObject);
 
         return true;
+    }
+
+    /// <summary>
+    /// A sending region that cuts a fast object back to just past its edge sends that position, and with the sample's age
+    /// how far it cut it (SceneObjectGroup.CrossingCutOffset). This decides where the object had really got to, kept
+    /// inside this region as an arriving object's position is (EntityTransferModule.GetObjectDestination), before its
+    /// age is applied (GiveArrivalAge); a physical object's engine adds the cut when nothing is in its way. An object
+    /// held for its riders gets no cut: carried riders are sent to the sent position plus their offset. Nor does an
+    /// object with avatars aboard that the cut would move into another parcel: the sending region checked the avatars'
+    /// access at the position it sent. Nor does any object the cut would move into a parcel that refuses it, which
+    /// would turn the crossing down. On return the
+    /// object's cut is how far it is to be moved, which is what its engine is told (PhysicsActor.CrossedIn).
+    /// </summary>
+    private Vector3 AddCrossingCut(SceneObjectGroup so, Vector3 sentPosition)
+    {
+        Vector3 cut = so.CrossingCutOffset;
+        if (so.HeldForRiders || sentPosition.IsZero() || (cut.X == 0f && cut.Y == 0f) || !double.IsFinite(so.CrossingSampleAgeMs))
+        {
+            so.CrossingCutOffset = Vector3.Zero;
+            return sentPosition;
+        }
+
+        const float enterDistance = 0.2f;
+        Vector3 moved = sentPosition;
+        moved.X = Utils.Clamp(sentPosition.X + cut.X, enterDistance, RegionInfo.RegionSizeX - enterDistance);
+        moved.Y = Utils.Clamp(sentPosition.Y + cut.Y, enterDistance, RegionInfo.RegionSizeY - enterDistance);
+        if (!InSameParcel(sentPosition, moved)
+            && (so.CrossingCarriesAvatars || !Permissions.CanObjectEntry(so, true, moved)))
+            moved = sentPosition;
+        so.CrossingCutOffset = moved - sentPosition;
+        return moved;
+    }
+
+    private bool InSameParcel(Vector3 a, Vector3 b)
+    {
+        if (LandChannel is null)
+            return true;
+        return LandChannel.GetLandObject(a.X, a.Y)?.LandData.LocalID == LandChannel.GetLandObject(b.X, b.Y)?.LandData.LocalID;
     }
 
     /// <summary>Removes an incoming object whose arrival failed half way, if this region holds that very object.</summary>
@@ -3240,10 +3318,32 @@ public partial class Scene : SceneBase
                 return false;
             }
             // false when an object with this id is already here: the caller must not go on as if this one had been added
-            return AddRestoredSceneObject(sceneObject, true, false);
+            if (!AddRestoredSceneObject(sceneObject, true, false))
+                return false;
+            GiveArrivalAge(sceneObject);
+            return true;
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Tells the engine of an object that has just crossed in how old its position and velocity are, so that its next
+    /// step moves it only as far as the time that has really passed (PhysicsActor.CrossedIn). This is done as soon as
+    /// its physics actor exists, before its scripts are started, so that no step runs in between. An object held for its
+    /// riders is held still and is not told.
+    /// </summary>
+    private void GiveArrivalAge(SceneObjectGroup so)
+    {
+        double ageMs = so.CrossingSampleAgeMs;
+        double handedOverAtMs = so.CrossingHandedOverAtMs;
+        if (!double.IsFinite(ageMs) || !double.IsFinite(handedOverAtMs))
+            return;
+        Vector3 cutAdded = so.CrossingCutOffset;   // read before the age is cleared: it is zero without one
+        so.CrossingSampleAgeMs = double.NaN;
+        so.CrossingHandedOverAtMs = double.NaN;
+        if (!so.HeldForRiders && so.UsesPhysics && so.RootPart.PhysActor is PhysicsActor actor)
+            actor.CrossedIn((float)((ageMs + Math.Max(0.0, CrossingClock() - handedOverAtMs)) / 1000.0), cutAdded);
     }
 
     private int GetStateSource(SceneObjectGroup sog)
@@ -3984,9 +4084,14 @@ public partial class Scene : SceneBase
                 {
                     AttachmentsModule?.DeRezAttachments(avatar);
 
+                    // The leaving client is still in the client list until the finally block below; it is not sent
+                    // a kill for its own avatar.
                     ForEachClient(
                         delegate(IClientAPI client)
                         {
+                            if (client.AgentId == agentID)
+                                return;
+
                             //We can safely ignore null reference exceptions.  It means the avatar is dead and cleaned up anyway
                             try { client.SendKillObject(new List<uint> { avatar.LocalId }); }
                             catch (NullReferenceException) { }
@@ -4114,6 +4219,15 @@ public partial class Scene : SceneBase
     ///
     private readonly object m_newUserConnLock = new();
 
+    private readonly ConcurrentDictionary<UUID, byte> m_replacedRoots = new();
+
+    /// <summary>
+    /// True while this region closes a stale root presence of the agent because a new connection of the same agent
+    /// arrives (a login or a teleport). The user stays in world, so that close is no logout from the grid user
+    /// service.
+    /// </summary>
+    public bool IsReplacingRoot(UUID agentID) => m_replacedRoots.ContainsKey(agentID);
+
     public bool NewUserConnection(AgentCircuitData acd, uint teleportFlags, GridRegion source, out string reason, bool requirePresenceLookup)
     {
         bool vialogin = (teleportFlags & (uint)(TPFlags.ViaLogin | TPFlags.ViaHGLogin)) != 0;
@@ -4201,6 +4315,7 @@ public partial class Scene : SceneBase
         }
 
         ScenePresence sp;
+        bool closeEarlierSession = false;
 
         lock (m_removeClientLock)
         {
@@ -4209,6 +4324,19 @@ public partial class Scene : SceneBase
             // We need to ensure that we are not already removing the scene presence before we ask it not to be
             // closed.
             if (sp is not null && !sp.IsDeleted && sp.IsChildAgent &&
+                (sp.LifecycleState == ScenePresenceState.Running || sp.LifecycleState == ScenePresenceState.PreRemove) &&
+                sp.ControllingClient is not null && sp.ControllingClient.SessionId.NotEqual(acd.SessionID))
+            {
+                // A child agent of an earlier session: a logout from a neighbour and a login here a moment later,
+                // before the old region's close of its child agents arrived. Its client belongs to the old session
+                // and circuit. Reused, it would be closed by the new session's UseCircuitCode (LLUDPServer.AddClient),
+                // and that close removes the circuit registered below with it; the old region's close could also
+                // remove it while this login uses it. Claim the close here, as CloseAgent does, and close it below
+                // before the new circuit is registered.
+                sp.LifecycleState = ScenePresenceState.Removing;
+                closeEarlierSession = true;
+            }
+            else if (sp is not null && !sp.IsDeleted && sp.IsChildAgent &&
                 (sp.LifecycleState == ScenePresenceState.Running || sp.LifecycleState == ScenePresenceState.PreRemove))
             {
                 m_log.LogDebug($"[SCENE]: Reusing existing child scene presence for {sp.Name}, state {sp.LifecycleState} in {Name}");
@@ -4242,6 +4370,17 @@ public partial class Scene : SceneBase
                     m_log.LogDebug($"[SCENE]: Set DoNotCloseAfterTeleport for child scene presence {sp.Name} in {Name} because this region will attempt end-of-teleport close from a previous close.");
                 }
             }
+        }
+
+        if (closeEarlierSession)
+        {
+            m_log.LogInformation(
+                "[SCENE]: Closing the child agent of an earlier session of {0} {1} in {2} for a new connection",
+                sp.Name, sp.UUID, Name);
+
+            // a child agent: the connection-closed handlers do not log the user out
+            sp.ControllingClient.Close(true, true);
+            sp = null;
         }
 
         // Need to poll here in case we are currently deleting an sp.  Letting threads run over each other will
@@ -4347,7 +4486,19 @@ public partial class Scene : SceneBase
                             sp.Name, sp.UUID, RegionInfo.RegionName);
 
                         if (sp.ControllingClient is not null)
-                            CloseAgent(sp.UUID, true);
+                        {
+                            // The closed root's connection-closed handlers log the user out of the grid user
+                            // service, but the same user is arriving: they were left offline while in world.
+                            m_replacedRoots[sp.UUID] = 0;
+                            try
+                            {
+                                CloseAgent(sp.UUID, true);
+                            }
+                            finally
+                            {
+                                m_replacedRoots.TryRemove(sp.UUID, out _);
+                            }
+                        }
 
                         sp = null;
                     }

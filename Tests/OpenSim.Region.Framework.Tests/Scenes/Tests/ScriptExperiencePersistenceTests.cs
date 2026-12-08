@@ -157,6 +157,8 @@ public class ScriptExperiencePersistenceTests : OpenSimTestCase
         {
             c.Open();
             using SQLiteCommand cmd = c.CreateCommand();
+            cmd.CommandText = "ALTER TABLE primitems DROP COLUMN thumbnailID";
+            cmd.ExecuteNonQuery();
             cmd.CommandText = "ALTER TABLE primitems DROP COLUMN experienceID";
             cmd.ExecuteNonQuery();
             cmd.CommandText = "ALTER TABLE prims DROP COLUMN SitTargetActive";

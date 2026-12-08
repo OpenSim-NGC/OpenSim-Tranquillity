@@ -1342,7 +1342,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
         byte[] binText = Utils.StringToBytesNoTerm(text, 1023);
 
         World.SimChat(binText,
-                      ChatTypeEnum.Shout, channelID, m_host.AbsolutePosition, m_host.Name, m_host.UUID, true);
+                      ChatTypeEnum.Shout, channelID, m_host.AbsolutePosition, m_host.Name, m_host.UUID, false);
 
         IWorldComm wComm = m_ScriptEngine.World.RequestModuleInterface<IWorldComm>();
         wComm?.DeliverMessage(ChatTypeEnum.Shout, channelID, m_host.Name, m_host.UUID, Util.UTF8.GetString(binText), m_host.AbsolutePosition);
@@ -1362,7 +1362,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
         if (channelID == ScriptBaseClass.DEBUG_CHANNEL)
         {
             World.SimChat(binText,
-                ChatTypeEnum.Shout, channelID, m_host.ParentGroup.RootPart.AbsolutePosition, m_host.Name, m_host.UUID, true);
+                ChatTypeEnum.Shout, channelID, m_host.ParentGroup.RootPart.AbsolutePosition, m_host.Name, m_host.UUID, false);
         }
 
         IWorldComm wComm = m_ScriptEngine.World.RequestModuleInterface<IWorldComm>();
@@ -3479,9 +3479,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
             foreach (SceneObjectGroup group in new_groups)
             {
-                // objects rezzed with this method are die_at_edge by default.
-                group.RootPart.SetDieAtEdge(true);
-
+                // Scene.RezObject applies [EntityTransfer] ScriptRezzedObjectsDieAtEdge, as it does for Phlox.
                 group.ResumeScripts();
 
                 m_ScriptEngine.PostObjectEvent(m_host.LocalId, new EventParams(
@@ -3934,8 +3932,10 @@ public class LSL_Api : ILSL_Api, IScriptApi
             if(groot.PhysActor != null)
                 groot.PhysActor.Building = true;
 
-            // objects rezzed with this method are die_at_edge by default.
-            groot.SetDieAtEdge(true);
+            // As Scene.RezObject does for llRezObject: an object rezzed by a script dies at a void edge only when
+            // [EntityTransfer] ScriptRezzedObjectsDieAtEdge says so.
+            if (World.ScriptRezzedObjectsDieAtEdge)
+                sog.DieAtVoidEdge = true;
 
             if((flags & ScriptBaseClass.REZ_FLAG_TEMP) != 0)
                 groot.AddFlag(PrimFlags.TemporaryOnRez);
@@ -17879,6 +17879,14 @@ public void llDetachFromAvatar()
         return 0;
     }
 
+    private ScriptedObjectReturn ObjectReturn() =>
+        new(World, m_host, m_item.ItemID, message => llShout(ScriptBaseClass.DEBUG_CHANNEL, message), m_log);
+
+    public LSL_Integer llReturnObjectsByOwner(LSL_Key owner, int scope) => ObjectReturn().ByOwner(owner, scope);
+
+    public LSL_Integer llReturnObjectsByID(LSL_List objects) =>
+        ObjectReturn().ById(objects.Length, i => objects.GetLSLStringItem(i));
+
     public LSL_Integer llManageEstateAccess(int action, string avatar)
     {
         if (!UUID.TryParse(avatar, out UUID id) || id.IsZero())
@@ -17927,24 +17935,38 @@ public void llDetachFromAvatar()
                 if (!isGroup || !estate.GroupAccess(id)) return 0;
                 estate.RemoveEstateGroup(id);
                 break;
+            // The ban list itself, as the estate tools check it: IsBanned(id, flags) also applies DenyAnonymous and
+            // DenyMinors, which make it true for a stranger who has no ban.
             case ScriptBaseClass.ESTATE_ACCESS_BANNED_AGENT_ADD:
                 if (!isAccount) return 0;
                 if(World.Permissions.IsAdministrator(id)) return 0;
-                if (estate.IsBanned(id, World.GetUserFlags(id))) return 1;
+                if (HasEstateBan(estate, id)) return 1;
                 EstateBan ban = new()
                 {
                     EstateID = estate.EstateID,
-                    BannedUserID = id
+                    BannedUserID = id,
+                    BanningUserID = m_host.OwnerID,
+                    BanTime = Util.UnixTimeSinceEpoch()
                 };
                 estate.AddBan(ban);
                 break;
             case ScriptBaseClass.ESTATE_ACCESS_BANNED_AGENT_REMOVE:
-                if (!isAccount || !estate.IsBanned(id, World.GetUserFlags(id))) return 0;
+                if (!isAccount || !HasEstateBan(estate, id)) return 0;
                 estate.RemoveBan(id);
                 break;
             default: return 0;
         }
+
+        // As the estate tools do (EstateManagementModule): store the estate, then raise the estate change, which
+        // brings the estate's other regions up to date.
+        World.EstateDataServiceSafe?.StoreEstateSettings(estate);
+        World.RequestModuleInterface<IEstateModule>()?.TriggerEstateInfoChange();
         return 1;
+    }
+
+    private static bool HasEstateBan(EstateSettings estate, UUID id)
+    {
+        return Array.Exists(estate.EstateBans, b => b.BannedUserID.Equals(id));
     }
 
     public LSL_Integer llGetMemoryLimit()
@@ -18046,13 +18068,15 @@ public void llDetachFromAvatar()
 
         group.ResetIDs();
 
+        // As Scene.RezObject does for llRezObject: an object rezzed by a script dies at a void edge only when
+        // [EntityTransfer] ScriptRezzedObjectsDieAtEdge says so.
+        if (World.ScriptRezzedObjectsDieAtEdge)
+            group.DieAtVoidEdge = true;
+
         Vector3 llpos = new((float)pos.x, (float)pos.y, (float)pos.z);
         World.AddNewSceneObject(group, true, llpos, Quaternion.Identity, Vector3.Zero);
         group.CreateScriptInstances(0, true, World.DefaultScriptEngine, 3);
         group.ScheduleGroupForFullUpdate();
-
-        // objects rezzed with this method are die_at_edge by default.
-        group.RootPart.SetDieAtEdge(true);
 
         group.ResumeScripts();
 

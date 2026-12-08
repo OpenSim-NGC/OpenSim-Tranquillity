@@ -110,6 +110,9 @@ public class HGSuitcaseInventoryService : XInventoryService, IInventoryService
         return false;
     }
 
+    // A missing parent cannot establish membership in the exported suitcase. Recover it at home.
+    public override List<InventoryItemBase> GetOrphanedItems(UUID userId) => [];
+
     public override List<InventoryFolderBase> GetInventorySkeleton(UUID principalID)
     {
         XInventoryFolder suitcase = GetSuitcaseXFolder(principalID);

@@ -158,7 +158,8 @@ public partial class SceneObjectGroup : EntityBase
             Type = item.AssetType,
             InvType = item.InvType,
             Flags = item.Flags,
-            ExperienceID = item.ExperienceID
+            ExperienceID = item.ExperienceID,
+            ThumbnailID = item.ThumbnailID
         };
 
         if (agentID.NotEqual(part.OwnerID) && m_scene.Permissions.PropagatePermissions())
@@ -268,6 +269,8 @@ public partial class SceneObjectGroup : EntityBase
     private readonly object m_PermissionsLock = new();
     private bool m_EffectivePermsInvalid = true;
     private bool m_DeepEffectivePermsInvalid = true;
+    // false until AggregatePerms first runs: before that no viewer has been sent flags built from these masks
+    private bool m_EffectivePermsAggregated;
 
     // should called when parts chanced  by their contents did not, so we know their cacche is valid
     // in case of doubt call InvalidateDeepEffectivePerms(), it only costs a bit more cpu time
@@ -438,9 +441,12 @@ public partial class SceneObjectGroup : EntityBase
 
             m_DeepEffectivePermsInvalid = false;
             m_EffectivePermsInvalid = false;
-          
-            if(needUpdate)
+
+            // The first result is not a change. It is worked out when the first viewer's update is built (the
+            // object flags read these masks), and scheduling the root again sent it to every viewer twice.
+            if(needUpdate && m_EffectivePermsAggregated)
                 RootPart.ScheduleFullUpdate();
+            m_EffectivePermsAggregated = true;
         }
     }
 

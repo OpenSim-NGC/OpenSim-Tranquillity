@@ -15,7 +15,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Phlox.ScriptEngine;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace InWorldz.Phlox.Tests;
 
@@ -64,7 +63,10 @@ public class MasterSchedulerStopTests
             {
                 PhloxMasterScheduler ms = null;
                 var exe = new PhloxExecutionScheduler(() => ms?.WorkArrived(), null);
-                ms = new PhloxMasterScheduler(exe, StoppedLoader());
+                // Normal priority: the lost stop guarded here is about the order of m_Stop and the signal, not the thread's
+                // priority. At the engine's default (Lowest), Windows can leave the thread waiting seconds for a core when
+                // every core is busy, and the stop then times as slow without any stop being lost.
+                ms = new PhloxMasterScheduler(exe, StoppedLoader(), ThreadPriority.Normal);
                 ms.Start();
                 var thread = ThreadOf(ms);
 

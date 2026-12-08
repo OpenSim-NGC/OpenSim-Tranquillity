@@ -78,7 +78,7 @@ public class SensorRepeat
     {
         m_CmdManager = CmdManager;
         maximumRange = CmdManager.m_ScriptEngine.Config.GetFloat("SensorMaxRange", 96.0f);
-        maximumToReturn = CmdManager.m_ScriptEngine.Config.GetInt("SensorMaxResults", 16);
+        maximumToReturn = CmdManager.m_ScriptEngine.Config.GetInt("SensorMaxResults", 32);
         m_npcModule = m_CmdManager.m_ScriptEngine.World.RequestModuleInterface<INPCModule>();
     }
 
@@ -94,7 +94,7 @@ public class SensorRepeat
     private const int SCRIPTED = 8;
 
     private readonly float maximumRange = 96.0f;
-    private readonly int maximumToReturn = 16;
+    private readonly int maximumToReturn = 32;
 
     //
     // Sensed entity
@@ -122,7 +122,8 @@ public class SensorRepeat
     /// Sensors to process.
     /// </summary>
     /// <remarks>
-    /// Always lock SenseRepeatListLock when updating this list.
+    /// The list is never changed in place: replace it under SenseRepeatListLock (copy-on-write), so a sweep or a
+    /// serialization can iterate the list it took while a script thread adds or removes a sensor.
     /// </remarks>
     private List<SensorInfo> SenseRepeaters = new();
     private readonly object SenseRepeatListLock = new();
@@ -157,7 +158,7 @@ public class SensorRepeat
     private void AddSenseRepeater(SensorInfo senseRepeater)
     {
         lock (SenseRepeatListLock)
-            SenseRepeaters.Add(senseRepeater);
+            SenseRepeaters = new List<SensorInfo>(SenseRepeaters) { senseRepeater };
     }
 
     public void UnSetSenseRepeaterEvents(uint m_localID, UUID m_itemID)
@@ -183,7 +184,13 @@ public class SensorRepeat
 
         List<SensorInfo> curSensors;
         lock(SenseRepeatListLock)
+        {
             curSensors = SenseRepeaters;
+            // A one-shot llSensor is swept once, in this pass: take it off the live list now, without changing the
+            // list this loop iterates.
+            if (curSensors.Exists(ts => ts.interval == 0))
+                SenseRepeaters = curSensors.FindAll(ts => ts.interval != 0);
+        }
 
         DateTime now = DateTime.UtcNow;
         foreach (SensorInfo ts in curSensors)
@@ -191,8 +198,6 @@ public class SensorRepeat
             if(ts.interval == 0)
             {
                 SensorSweep(ts);
-                lock (SenseRepeatListLock)
-                    SenseRepeaters.Remove(ts);
             }
             // Time has passed?
             else if (ts.next < now)
@@ -634,7 +639,11 @@ public class SensorRepeat
     {
         List<Object> data = new();
 
-        foreach (SensorInfo ts in SenseRepeaters)
+        List<SensorInfo> sensors;
+        lock (SenseRepeatListLock)
+            sensors = SenseRepeaters;
+
+        foreach (SensorInfo ts in sensors)
         {
             if (ts.itemID.Equals(itemID))
             {

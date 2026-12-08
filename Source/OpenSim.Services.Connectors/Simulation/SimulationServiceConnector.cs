@@ -312,7 +312,10 @@ public class SimulationServiceConnector : ISimulationService
         string uri = destination.ServerURI + AgentPath() + agentID + "/" + destination.RegionID.ToString() + "/";
 
         OSDMap request = new OSDMap();
-        request.Add("viaTeleport", OSD.FromBoolean(viaTeleport));
+        // The JSON writer leaves out a false boolean, and a destination reads a missing viaTeleport as true, so
+        // a border cross would be checked as a teleport. A string survives the writer, and AsBoolean reads
+        // "false" as false on every receiver, older ones included.
+        request.Add("viaTeleport", viaTeleport ? OSD.FromBoolean(true) : OSD.FromString("false"));
         request.Add("position", OSD.FromString(position.ToString()));
         // To those who still understad this field, we're telling them
         // the lowest version just to be safe
@@ -341,6 +344,9 @@ public class SimulationServiceConnector : ISimulationService
 
             bool success = result["success"].AsBoolean();
 
+            // The destination's answer: the parsed JSON body when there is one, otherwise the result map itself
+            OSDMap answer = result;
+
             bool has_Result = false;
             if (!result.ContainsKey("_Result"))
                 ctx.ReadAnswer(result);
@@ -348,6 +354,7 @@ public class SimulationServiceConnector : ISimulationService
             {
                 has_Result = true;
                 OSDMap data = (OSDMap)tmpOSD;
+                answer = data;
                 ctx.ReadAnswer(data);
 
                 // FIXME: If there is a _Result map then it's the success key here that indicates the true success
@@ -409,12 +416,15 @@ public class SimulationServiceConnector : ISimulationService
 
             featuresAvailable.Clear();
 
-            if (result.TryGetValue("features", out tmpOSD) && tmpOSD is OSDArray)
+            if (answer.TryGetValue("features", out tmpOSD) && tmpOSD is OSDArray)
             {
                 OSDArray array = (OSDArray)tmpOSD;
 
                 foreach (OSD o in array)
-                    featuresAvailable.Add(new UUID(o.AsString()));
+                {
+                    if (UUID.TryParse(o.AsString(), out UUID feature))
+                        featuresAvailable.Add(feature);
+                }
             }
 
             // Version stuff
@@ -462,14 +472,19 @@ public class SimulationServiceConnector : ISimulationService
 
         try
         {
-            WebUtil.ServiceOSDRequest(uri, null, "DELETE", 10000, false, false);
+            OSDMap result = WebUtil.ServiceOSDRequest(uri, null, "DELETE", 10000, false, false);
+            if (result["Success"].AsBoolean())
+                return true;
+
+            m_log.LogWarning("[REMOTE SIMULATION CONNECTOR] CloseAgent of {0} in region {1} at {2} failed: {3}",
+                id, destination.RegionID, destination.ServerURI, result["Message"].AsString());
         }
         catch (Exception e)
         {
             m_log.LogWarning("[REMOTE SIMULATION CONNECTOR] CloseAgent failed with exception; {0}",e.ToString());
         }
 
-        return true;
+        return false;
     }
 
     #endregion Agents
@@ -509,6 +524,7 @@ public class SimulationServiceConnector : ISimulationService
             args["destination_name"] = OSD.FromString(destination.RegionName);
             args["destination_uuid"] = OSD.FromString(destination.RegionID.ToString());
 
+            AddSampleAge(args, sog);
             OSDMap result = PostObjectMessage(uri, args, 40000);
 
             if (result == null)
@@ -524,6 +540,27 @@ public class SimulationServiceConnector : ISimulationService
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Adds how old the position and velocity the object is sent with are, as a duration (ms) measured by this region:
+    /// the receiving region adds its own handling time and never compares this region's clock with its own. Left out when
+    /// it is not known, so the message is then the one an older region sends. With it goes how far the position was cut
+    /// back by the engine, when it was, and then whether avatars are aboard; "new_position" itself stays the cut-back one.
+    /// </summary>
+    private static void AddSampleAge(OSDMap args, ISceneObject sog)
+    {
+        double sampleAgeMs = sog.CrossingSampleAgeMs;
+        if (!double.IsFinite(sampleAgeMs))
+            return;
+        args["sample_age_ms"] = OSD.FromReal(sampleAgeMs);
+        Vector3 cut = sog.CrossingCutOffset;
+        if (cut != Vector3.Zero)
+        {
+            args["sample_cut_offset"] = OSD.FromVector3(cut);
+            if (sog.CrossingCarriesAvatars)
+                args["sample_avatars_aboard"] = OSD.FromBoolean(true);
+        }
     }
 
     /// <summary>Sends one object message to a region's object handler. A test replaces it to take the place of the network.</summary>
@@ -615,6 +652,7 @@ public class SimulationServiceConnector : ISimulationService
                 riders.Add(OSD.FromUUID(rider));
             args["hold_riders"] = riders;
 
+            AddSampleAge(args, sog);
             OSDMap result = PostObjectMessage(uri, args, 40000);
             return result is not null && result["success"].AsBoolean();
         }

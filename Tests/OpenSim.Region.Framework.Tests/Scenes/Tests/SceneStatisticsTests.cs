@@ -62,5 +62,17 @@ namespace OpenSim.Region.Framework.Scenes.Tests
             Assert.Equal(0, m_scene.SceneGraph.GetTotalObjectsCount());
             Assert.Equal(0, m_scene.SceneGraph.GetActiveObjectsCount());
         }
+
+        [Fact]
+        public void GetAndResetScriptExecutionTime_UnderOneMillisecond_ReturnsTheFraction()
+        {
+            m_scene.GetAndResetScriptExecutionTime();
+            m_scene.AddScriptExecutionTime(System.Diagnostics.Stopwatch.Frequency / 4000); // 0.25 ms
+
+            float ms = m_scene.GetAndResetScriptExecutionTime();
+
+            Assert.InRange(ms, 0.24f, 0.26f);
+            Assert.Equal(0f, m_scene.GetAndResetScriptExecutionTime());
+        }
     }
 }

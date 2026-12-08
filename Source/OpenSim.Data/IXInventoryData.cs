@@ -31,6 +31,8 @@ namespace OpenSim.Data;
 
 public class XInventoryFolder
 {
+    public UUID thumbnailID;
+    public int isFavorite;
     public string folderName;
     public int type;
     public int version;
@@ -46,6 +48,8 @@ public class XInventoryFolder
 
 public class XInventoryItem
 {
+    public UUID thumbnailID;
+    public int isFavorite;
     public UUID assetID;
     public int assetType;
     public string inventoryName;

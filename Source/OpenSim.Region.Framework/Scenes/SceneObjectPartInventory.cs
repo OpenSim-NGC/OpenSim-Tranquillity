@@ -30,6 +30,7 @@ using System.Xml;
 using System.Collections;
 using System.Reflection;
 using OpenMetaverse;
+using OpenMetaverse.StructuredData;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
 using Microsoft.Extensions.Logging;
@@ -1429,6 +1430,7 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
             if (item.AssetID.IsZero())
                 item.AssetID = olditem.AssetID;
 
+            item.ThumbnailID ??= olditem.ThumbnailID;
             m_items[item.ItemID] = item;
             if(item.InvType == (int)InventoryType.LSL)
             {
@@ -1646,9 +1648,12 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
                 // A script's runtime as Second Life's viewer reads it from an item's metadata line: LLSD XML on one line,
                 // {"script": {"runtime": ...}} (LLInventoryItem::importLegacyStream).
                 string runtime = item.InvType == (int)InventoryType.LSL ? ScriptCompileTargets.ViewerRuntime(item.Flags) : null;
-                if (runtime is not null)
-                    invString.AddNameValueLine("metadata",
-                        "<llsd><map><key>script</key><map><key>runtime</key><string>" + runtime + "</string></map></map></llsd>");
+                var metadata = new OSDMap();
+                if (runtime is not null) metadata["script"] = new OSDMap { ["runtime"] = runtime };
+                if (item.ThumbnailID is { } thumbnail && thumbnail.IsNotZero())
+                    metadata["thumbnail"] = new OSDMap { ["asset_id"] = thumbnail };
+                if (metadata.Count > 0)
+                    invString.AddNameValueLine("metadata", OSDParser.SerializeLLSDXmlString(metadata).Replace("\n", "").Replace("\r", ""));
 
                 invString.AddSaleStart();
                 invString.AddNameValueLine("sale_type", "not");

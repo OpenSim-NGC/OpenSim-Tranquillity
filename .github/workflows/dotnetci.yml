@@ -32,13 +32,9 @@ jobs:
       id: nbgv # Instantiates environment arrays (e.g., \$NBGV_NuGetPackageVersion)
 
     - name: Restore dependencies
-      env:
-        GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
       run: dotnet restore ./Tranquillity.sln
 
     - name: Build
-      env:
-        GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
       run: dotnet build ./Tranquillity.sln --configuration Release --no-restore
 
     # Every test project in the solution runs. The job fails on a test that fails and is not in
@@ -46,6 +42,8 @@ jobs:
     # known failures that pass are listed so the file can be trimmed. See Tests/README-CI.md.
     - name: Test
       continue-on-error: true
+      env:
+        RUN_KNOWN_FAILURES: '1'
       run: >
         dotnet test ./Tranquillity.sln --configuration Release --no-build
         --logger "trx;LogFilePrefix=results" --results-directory TestResults

@@ -59,7 +59,8 @@ public class Prototype_distributor : IStatsController
     public string RenderView(Hashtable pModelResult)
     {
         string fileName = (string)pModelResult["js"];
-        using (StreamReader fs = new StreamReader(new FileStream(Util.dataDir() + "/data/" + fileName, FileMode.Open)))
+        using (StreamReader fs = new StreamReader(new FileStream(
+                   Path.Combine(Util.dataDir(), "wwwroot", fileName), FileMode.Open)))
         {
             prototypejs = fs.ReadToEnd();
             fs.Close();

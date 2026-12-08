@@ -203,6 +203,7 @@ public class FetchInvDescHandler
                         LLSDxmlEncode2.AddMap(lastresponse);
 
                         LLSDxmlEncode2.AddElem_category_id(invFolder.ID, lastresponse);
+                        InventoryMetadata.WriteViewerXml(invFolder, lastresponse);
                         LLSDxmlEncode2.AddElem_parent_id(invFolder.ParentID, lastresponse);
                         LLSDxmlEncode2.AddElem_name(invFolder.Name, lastresponse);
                         LLSDxmlEncode2.AddElem("type_default", invFolder.Type, lastresponse);

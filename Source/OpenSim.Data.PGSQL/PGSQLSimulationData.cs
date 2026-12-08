@@ -111,10 +111,12 @@ public class PGSQLSimulationData : ISimulationDataStore
     public List<SceneObjectGroup> LoadObjects(UUID regionUUID)
     {
         UUID lastGroupID = UUID.Zero;
+        UUID skippedGroupID = UUID.Zero;
 
         Dictionary<UUID, SceneObjectPart> prims = new Dictionary<UUID, SceneObjectPart>();
         Dictionary<UUID, SceneObjectGroup> objects = new Dictionary<UUID, SceneObjectGroup>();
         SceneObjectGroup grp = null;
+        bool grpRootless = false;
 
         string sql = LoadObjectsQuery;
 
@@ -127,15 +129,50 @@ public class PGSQLSimulationData : ISimulationDataStore
             {
                 while (reader.Read())
                 {
-                    SceneObjectPart sceneObjectPart = BuildPrim(reader);
-                    if (reader["Shape"] is DBNull)
-                        sceneObjectPart.Shape = PrimitiveBaseShape.Default;
-                    else
-                        sceneObjectPart.Shape = BuildShape(reader);
+                    SceneObjectPart sceneObjectPart;
+                    UUID groupID;
+                    try
+                    {
+                        // A NULL or zero group id names no linkset. Leave that prim out: the zero id also sorts
+                        // first and equals the starting lastGroupID, so it would otherwise be added to no group.
+                        groupID = reader["SceneGroupID"] is Guid storedGroup ? new UUID(storedGroup) : UUID.Zero;
+                        if (groupID.IsZero())
+                        {
+                            _Log.LogWarning(
+                                "{0} Prim {1} in region {2} was left out: it has no scene group id",
+                                LogHeader, reader["UUID"], regionUUID);
+                            continue;
+                        }
+
+                        if (!skippedGroupID.IsZero() && groupID.Equals(skippedGroupID))
+                        {
+                            _Log.LogWarning(
+                                "{0} Prim {1} in region {2} was left out: the root of its linkset {3} could not be loaded",
+                                LogHeader, reader["UUID"], regionUUID, groupID);
+                            continue;
+                        }
+
+                        sceneObjectPart = BuildPrim(reader);
+                        if (reader["Shape"] is DBNull)
+                            sceneObjectPart.Shape = PrimitiveBaseShape.Default;
+                        else
+                            sceneObjectPart.Shape = BuildShape(reader);
+                    }
+                    catch (Exception e) when (e is not NpgsqlException)
+                    {
+                        // A row that cannot be read (a NULL in a column the prim needs, a value of the wrong type)
+                        // leaves out that prim; the rest of the region still loads. When it is the first row of its
+                        // linkset, the one that would be the root, the rest of that linkset is left out too, so that
+                        // no other part is made the root and saved over the stored root.
+                        _Log.LogWarning(
+                            "{0} Prim {1} in region {2} could not be loaded and was left out: {3}",
+                            LogHeader, reader["UUID"], regionUUID, e.Message);
+                        if (reader["SceneGroupID"] is Guid failedGroup && new UUID(failedGroup).NotEqual(lastGroupID))
+                            skippedGroupID = new UUID(failedGroup);
+                        continue;
+                    }
 
                     prims[sceneObjectPart.UUID] = sceneObjectPart;
-
-                    UUID groupID = new UUID((Guid)reader["SceneGroupID"]);
 
                     if (groupID != lastGroupID) // New SOG
                     {
@@ -144,18 +181,17 @@ public class PGSQLSimulationData : ISimulationDataStore
 
                         lastGroupID = groupID;
 
-                        // There sometimes exist OpenSim bugs that 'orphan groups' so that none of the prims are
-                        // recorded as the root prim (for which the UUID must equal the persisted group UUID).  In
-                        // this case, force the UUID to be the same as the group UUID so that at least these can be
-                        // deleted (we need to change the UUID so that any other prims in the linkset can also be
-                        // deleted).
-                        if (!groupID.IsZero() && sceneObjectPart.UUID.NotEqual(groupID))
+                        // No row of this linkset has the group's id, so none is its stored root. The first part
+                        // becomes the root under its own id, so the owner can still see and delete the linkset.
+                        // Its rows, shape and items keep their ids; the next save writes the new group id on every
+                        // part's row. The MySQL and SQLite stores do the same.
+                        grpRootless = sceneObjectPart.UUID.NotEqual(groupID);
+                        if (grpRootless)
                         {
                             _Log.LogWarning(
-                                "[REGION DB]: Found root prim {0} {1} at {2} where group was actually {3}.  Forcing UUID to group UUID",
-                                sceneObjectPart.Name, sceneObjectPart.UUID, sceneObjectPart.GroupPosition, groupID);
-
-                            sceneObjectPart.UUID = groupID;
+                                "{0} Linkset {1} in region {2} has no stored root; its first part {3} {4} at {5} is made the root",
+                                LogHeader, groupID, regionUUID, sceneObjectPart.Name, sceneObjectPart.UUID,
+                                sceneObjectPart.GroupPosition);
                         }
 
                         grp = new SceneObjectGroup(sceneObjectPart);
@@ -169,11 +205,13 @@ public class PGSQLSimulationData : ISimulationDataStore
                     {
                         // Black magic to preserve link numbers
                         // Why is this needed, fix this in AddPart method.
+                        // In a linkset with no stored root the stored numbers would leave a gap after the new root,
+                        // so AddPart numbers its parts in link order.
                         int link = sceneObjectPart.LinkNum;
 
                         grp.AddPart(sceneObjectPart);
 
-                        if (link != 0)
+                        if (link != 0 && !grpRootless)
                             sceneObjectPart.LinkNum = link;
                     }
                 }
@@ -187,7 +225,8 @@ public class PGSQLSimulationData : ISimulationDataStore
         // most of which probably have no items... get a
         // list from DB of all prims which have items and
         // LoadItems only on those
-        List<SceneObjectPart> primsWithInventory = new List<SceneObjectPart>();
+        // Keyed by the prim id the rows are stored under.
+        List<KeyValuePair<UUID, SceneObjectPart>> primsWithInventory = new List<KeyValuePair<UUID, SceneObjectPart>>();
         string qry = "select distinct \"primID\" from primitems";
         using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
         using (NpgsqlCommand command = new NpgsqlCommand(qry, conn))
@@ -202,7 +241,7 @@ public class PGSQLSimulationData : ISimulationDataStore
                         if(UUID.TryParse(itemReader["primID"].ToString(), out UUID primID) &&
                                 prims.TryGetValue(primID, out SceneObjectPart sop))
                         {
-                            primsWithInventory.Add(sop);
+                            primsWithInventory.Add(new KeyValuePair<UUID, SceneObjectPart>(primID, sop));
                         }
                     }
                 }
@@ -219,18 +258,20 @@ public class PGSQLSimulationData : ISimulationDataStore
     /// <summary>
     /// Load in the prim's persisted inventory.
     /// </summary>
-    /// <param name="allPrims">all prims with inventory on a region</param>
-    private void LoadItems(List<SceneObjectPart> allPrimsWithInventory)
+    /// <param name="allPrimsWithInventory">all prims with inventory on a region, each with the prim id its
+    /// items are stored under</param>
+    private void LoadItems(List<KeyValuePair<UUID, SceneObjectPart>> allPrimsWithInventory)
     {
         string sql = @"SELECT * FROM primitems WHERE ""primID"" = :PrimID";
         using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
         using (NpgsqlCommand command = new NpgsqlCommand(sql, conn))
         {
             conn.Open();
-            foreach (SceneObjectPart objectPart in allPrimsWithInventory)
+            foreach (KeyValuePair<UUID, SceneObjectPart> entry in allPrimsWithInventory)
             {
+                SceneObjectPart objectPart = entry.Value;
                 command.Parameters.Clear();
-                command.Parameters.Add(_Database.CreateParameter("PrimID", objectPart.UUID));
+                command.Parameters.Add(_Database.CreateParameter("PrimID", entry.Key));
 
                 List<TaskInventoryItem> inventory = new List<TaskInventoryItem>();
 
@@ -238,10 +279,24 @@ public class PGSQLSimulationData : ISimulationDataStore
                 {
                     while (reader.Read())
                     {
-                        TaskInventoryItem item = BuildItem(reader);
+                        TaskInventoryItem item;
+                        try
+                        {
+                            item = BuildItem(reader);
+                        }
+                        catch (Exception e) when (e is not NpgsqlException)
+                        {
+                            // A row that cannot be read leaves out that item only; the prim and its other items
+                            // still load.
+                            _Log.LogWarning(
+                                "{0} Item {1} in prim {2} could not be loaded and was left out: {3}",
+                                LogHeader, reader["itemID"], entry.Key, e.Message);
+                            continue;
+                        }
 
                         item.ParentID = objectPart.UUID; // Values in database are
                         // often wrong
+                        item.ParentPartID = objectPart.UUID;
                         inventory.Add(item);
                     }
                 }
@@ -491,11 +546,17 @@ public class PGSQLSimulationData : ISimulationDataStore
         //Delete everything from PrimID
         //TODO add index on PrimID in DB, if not already exist
 
-        string sql = @"delete from primitems where ""primID"" = :primID";
+        // Also by item id: an item loaded from under another prim id (the original id of a root the load forced to
+        // its group id) keeps its row there, and its item id is the key, so writing it under this prim would fail.
+        string sql = @"delete from primitems where ""primID"" = :primID or ""itemID"" = any(:itemIDs)";
         using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
         using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
         {
             cmd.Parameters.Add(_Database.CreateParameter("primID", primID));
+            cmd.Parameters.Add(new NpgsqlParameter("itemIDs", NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Uuid)
+            {
+                Value = items.Select(i => i.ItemID.Guid).ToArray()
+            });
             conn.Open();
             cmd.ExecuteNonQuery();
         }
@@ -503,9 +564,9 @@ public class PGSQLSimulationData : ISimulationDataStore
         sql =
             @"INSERT INTO primitems (
             ""itemID"",""primID"",""assetID"",""parentFolderID"",""invType"",""assetType"",""name"",""description"",""creationDate"",""creatorID"",""ownerID"",""lastOwnerID"",""groupID"",
-            ""nextPermissions"",""currentPermissions"",""basePermissions"",""everyonePermissions"",""groupPermissions"",""flags"",""experienceID"")
+            ""nextPermissions"",""currentPermissions"",""basePermissions"",""everyonePermissions"",""groupPermissions"",""flags"",""experienceID"",""thumbnailID"")
             VALUES (:itemID,:primID,:assetID,:parentFolderID,:invType,:assetType,:name,:description,:creationDate,:creatorID,:ownerID,
-            :lastOwnerID,:groupID,:nextPermissions,:currentPermissions,:basePermissions,:everyonePermissions,:groupPermissions,:flags,:experienceID)";
+            :lastOwnerID,:groupID,:nextPermissions,:currentPermissions,:basePermissions,:everyonePermissions,:groupPermissions,:flags,:experienceID,:thumbnailID)";
 
         using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
         using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
@@ -622,39 +683,37 @@ public class PGSQLSimulationData : ISimulationDataStore
     /// <param name="regionID">regionID.</param>
     public void StoreTerrain(TerrainData terrData, UUID regionID)
     {
-        //Delete old terrain map
-        string sql = @"delete from terrain where ""RegionUUID""=:RegionUUID";
-        using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
-        {
-            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
-            {
-                cmd.Parameters.Add(_Database.CreateParameter("RegionUUID", regionID));
-                conn.Open();
-                cmd.ExecuteNonQuery();
-
-                _Log.LogInformation("{0} Deleted terrain revision id = {1}", LogHeader, regionID);
-            }
-        }
-
         int terrainDBRevision;
         Array terrainDBblob;
         terrData.GetDatabaseBlob(out terrainDBRevision, out terrainDBblob);
 
-        sql = @"insert into terrain(""RegionUUID"", ""Revision"", ""Heightfield"") values(:RegionUUID, :Revision, :Heightfield)";
-
+        // The delete and the insert run in one transaction: an insert that fails leaves the old row in place
         using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
         {
-            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
+            conn.Open();
+            using NpgsqlTransaction transaction = conn.BeginTransaction();
+
+            //Delete old terrain map
+            string sql = @"delete from terrain where ""RegionUUID""=:RegionUUID";
+            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
+            {
+                cmd.Parameters.Add(_Database.CreateParameter("RegionUUID", regionID));
+                cmd.ExecuteNonQuery();
+            }
+
+            sql = @"insert into terrain(""RegionUUID"", ""Revision"", ""Heightfield"") values(:RegionUUID, :Revision, :Heightfield)";
+            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
             {
                 cmd.Parameters.Add(_Database.CreateParameter("RegionUUID", regionID));
                 cmd.Parameters.Add(_Database.CreateParameter("Revision", terrainDBRevision));
                 cmd.Parameters.Add(_Database.CreateParameter("Heightfield", terrainDBblob));
-                conn.Open();
                 cmd.ExecuteNonQuery();
-
-                _Log.LogInformation("{0} Stored terrain id = {1}, terrainSize = <{2},{3}>",
-                                LogHeader, regionID, terrData.SizeX, terrData.SizeY);
             }
+
+            transaction.Commit();
+
+            _Log.LogInformation("{0} Stored terrain id = {1}, terrainSize = <{2},{3}>",
+                            LogHeader, regionID, terrData.SizeX, terrData.SizeY);
         }
 
     }
@@ -666,39 +725,37 @@ public class PGSQLSimulationData : ISimulationDataStore
     /// <param name="regionID">regionID.</param>
     public void StoreBakedTerrain(TerrainData terrData, UUID regionID)
     {
-        //Delete old terrain map
-        string sql = @"delete from bakedterrain where ""RegionUUID""=:RegionUUID";
-        using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
-        {
-            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
-            {
-                cmd.Parameters.Add(_Database.CreateParameter("RegionUUID", regionID));
-                conn.Open();
-                cmd.ExecuteNonQuery();
-
-                _Log.LogInformation("{0} Deleted bakedterrain id = {1}", LogHeader, regionID);
-            }
-        }
-
         int terrainDBRevision;
         Array terrainDBblob;
         terrData.GetDatabaseBlob(out terrainDBRevision, out terrainDBblob);
 
-        sql = @"insert into bakedterrain(""RegionUUID"", ""Revision"", ""Heightfield"") values(:RegionUUID, :Revision, :Heightfield)";
-
+        // The delete and the insert run in one transaction: an insert that fails leaves the old row in place
         using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
         {
-            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
+            conn.Open();
+            using NpgsqlTransaction transaction = conn.BeginTransaction();
+
+            //Delete old terrain map
+            string sql = @"delete from bakedterrain where ""RegionUUID""=:RegionUUID";
+            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
+            {
+                cmd.Parameters.Add(_Database.CreateParameter("RegionUUID", regionID));
+                cmd.ExecuteNonQuery();
+            }
+
+            sql = @"insert into bakedterrain(""RegionUUID"", ""Revision"", ""Heightfield"") values(:RegionUUID, :Revision, :Heightfield)";
+            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
             {
                 cmd.Parameters.Add(_Database.CreateParameter("RegionUUID", regionID));
                 cmd.Parameters.Add(_Database.CreateParameter("Revision", terrainDBRevision));
                 cmd.Parameters.Add(_Database.CreateParameter("Heightfield", terrainDBblob));
-                conn.Open();
                 cmd.ExecuteNonQuery();
-
-                _Log.LogInformation("{0} Stored bakedterrain id = {1}, terrainSize = <{2},{3}>",
-                                LogHeader, regionID, terrData.SizeX, terrData.SizeY);
             }
+
+            transaction.Commit();
+
+            _Log.LogInformation("{0} Stored bakedterrain id = {1}, terrainSize = <{2},{3}>",
+                            LogHeader, regionID, terrData.SizeX, terrData.SizeY);
         }
     }
 
@@ -850,28 +907,28 @@ public class PGSQLSimulationData : ISimulationDataStore
 
     public void StoreRegionEnvironmentSettings(UUID regionUUID, string settings)
     {
+        // The delete and the insert run in one transaction: an insert that fails leaves the old row in place
+        using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
         {
-            string sql = "DELETE FROM regionenvironment WHERE region_id = :region_id ;";
+            conn.Open();
+            using NpgsqlTransaction transaction = conn.BeginTransaction();
 
-            using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
-            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
+            string sql = "DELETE FROM regionenvironment WHERE region_id = :region_id ;";
+            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
             {
                 cmd.Parameters.Add(_Database.CreateParameter("region_id", regionUUID));
-                conn.Open();
                 cmd.ExecuteNonQuery();
             }
 
             sql = "INSERT INTO regionenvironment (region_id, llsd_settings) VALUES (:region_id, :llsd_settings) ;";
-
-            using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
-            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
+            using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
             {
                 cmd.Parameters.Add(_Database.CreateParameter("region_id", regionUUID));
                 cmd.Parameters.Add(_Database.CreateParameter("llsd_settings", settings));
-
-                conn.Open();
                 cmd.ExecuteNonQuery();
             }
+
+            transaction.Commit();
         }
     }
 
@@ -1367,10 +1424,21 @@ public class PGSQLSimulationData : ISimulationDataStore
         if (!(primRow["MediaURL"] is System.DBNull))
             prim.MediaUrl = (string)primRow["MediaURL"];
 
+        prim.DynAttrs = null;
         if (!(primRow["DynAttrs"] is System.DBNull) && (string)primRow["DynAttrs"] != "")
-            prim.DynAttrs = DAMap.FromXml((string)primRow["DynAttrs"]);
-        else
-            prim.DynAttrs = null;
+        {
+            try
+            {
+                prim.DynAttrs = DAMap.FromXml((string)primRow["DynAttrs"]);
+            }
+            catch (Exception e)
+            {
+                // A document that is not an LLSD map leaves the prim without dynamic attributes; the prim loads.
+                _Log.LogWarning(
+                    "{0} Dynamic attributes of prim {1} could not be read and were left empty: {2}",
+                    LogHeader, prim.UUID, e.Message);
+            }
+        }
 
         prim.PhysicsShapeType = Convert.ToByte(primRow["PhysicsShapeType"]);
         prim.Density = Convert.ToSingle(primRow["Density"]);
@@ -1516,6 +1584,7 @@ public class PGSQLSimulationData : ISimulationDataStore
         taskItem.GroupPermissions = Convert.ToUInt32(inventoryRow["groupPermissions"]);
         taskItem.Flags = Convert.ToUInt32(inventoryRow["flags"]);
         taskItem.ExperienceID = DBGuid.FromDB(inventoryRow["experienceID"]);
+        taskItem.ThumbnailID = DBGuid.FromDB(inventoryRow["thumbnailID"]);
 
         return taskItem;
     }
@@ -1554,6 +1623,7 @@ public class PGSQLSimulationData : ISimulationDataStore
         parameters.Add(_Database.CreateParameter("groupPermissions", taskItem.GroupPermissions));
         parameters.Add(_Database.CreateParameter("flags", taskItem.Flags));
         parameters.Add(_Database.CreateParameter("experienceID", taskItem.ExperienceID));
+        parameters.Add(_Database.CreateParameter("thumbnailID", taskItem.ThumbnailID.GetValueOrDefault()));
 
         return parameters.ToArray();
     }

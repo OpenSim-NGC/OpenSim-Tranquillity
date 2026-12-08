@@ -11,7 +11,6 @@ using OpenSim.Region.PhysicsModules.Jolt.Backend;
 using OpenSim.Region.PhysicsModules.Jolt.Harness;
 using OpenSim.Region.PhysicsModules.SharedBase;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace OpenSim.Region.PhysicsModules.Jolt.Tests;
 
@@ -498,7 +497,7 @@ public class FlyingSeatedAndFastLinksetAvatarTests
                 }
             },
         };
-        RunResult res = Run(sc, physicsHz, pinned: avatarIs == "flying" && kg < 10f && physicsHz == 0.0);
+        RunResult res = Run(sc, physicsHz);
 
         // Never through: while level with the avatar, the front part stays on its own side of it (once past, a linkset
         // thrown at a flying avatar falls away below it).
@@ -520,9 +519,9 @@ public class FlyingSeatedAndFastLinksetAvatarTests
             if (kg >= 100f)
                 Assert.True(start.X - end.X > 0.3f, $"{res.Name}: the avatar was carried only {start.X - end.X:0.000} m");
         }
-        // Not launched: on the ground it keeps its height. Flying, it may follow the linkset by up to 0.3 m: at one step per
-        // heartbeat a linkset that has struck it and fallen away can pass under its feet, and Jolt's character steps down
-        // onto it (its stick-to-floor step) or up off it, as it would onto the ground.
+        // Not launched: on the ground it keeps its height. Flying, its height may move by up to 0.3 m as the linkset strikes it
+        // and falls away: the 100 kg linkset at 50 m/s with one step per heartbeat moves it most (0.108 m up and 0.043 m down,
+        // measured on Windows x64), and the other flying rows move it 0.023 m or less.
         float holds = avatarIs == "flying" ? 0.3f : 0.05f;
         foreach ((double t, Vector3 p) in trace)
             Assert.True(MathF.Abs(p.Z - start.Z) < holds, $"{res.Name}: the avatar's height went from {start.Z:0.000} to {p.Z:0.000} at {t:0.00} s");

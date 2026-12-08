@@ -74,9 +74,9 @@ public class MySQLXInventoryData : IXInventoryData
     public bool StoreItem(XInventoryItem item)
     {
         if (item.inventoryName.Length > 64)
-            item.inventoryName = item.inventoryName[..64];
+            item.inventoryName = Util.TruncateUtf16(item.inventoryName, 64);
         if (item.inventoryDescription.Length > 128)
-            item.inventoryDescription = item.inventoryDescription[..128];
+            item.inventoryDescription = Util.TruncateUtf16(item.inventoryDescription, 128);
 
         return m_Items.Store(item);
     }

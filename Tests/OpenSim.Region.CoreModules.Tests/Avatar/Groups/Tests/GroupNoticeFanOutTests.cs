@@ -76,12 +76,19 @@ public class GroupNoticeFanOutTests : OpenSimTestCase
             return null;
         }));
         scene.RegisterModuleInterface<IUserManagement>(GroupInviteEjectResultTests.Stand<IUserManagement>.Create((_, _) => null));
+        int senderThread = Environment.CurrentManagedThreadId;
+        int membershipThread = 0;
+        List<GroupMembersData> ReadMembers()
+        {
+            membershipThread = Environment.CurrentManagedThreadId;
+            return members;
+        }
         scene.RegisterModuleInterface<V2Groups.IGroupsServicesConnector>(
             GroupInviteEjectResultTests.Stand<V2Groups.IGroupsServicesConnector>.Create((name, a) => name switch
             {
                 "GetAgentGroupMembership" => new V2Groups.ExtendedGroupMembershipData { GroupID = GroupId, GroupPowers = Powers },
                 "AddGroupNotice" => true,
-                "GetGroupMembers" => members,
+                "GetGroupMembers" => ReadMembers(),
                 "GetGroupNotice" => new V2Groups.GroupNoticeInfo { GroupID = GroupId, Message = "body" },
                 _ => null
             }));
@@ -102,9 +109,11 @@ public class GroupNoticeFanOutTests : OpenSimTestCase
             fromAgentID = SenderId.Guid, toAgentID = GroupId.Guid, fromAgentName = "Sender",
             dialog = (byte)InstantMessageDialog.GroupNotice, message = "Subject|body", binaryBucket = new byte[] { 0 },
         };
-        typeof(V2Groups.GroupsModule).GetMethod("OnInstantMessage", BindingFlags.Instance | BindingFlags.NonPublic)
+        (typeof(V2Groups.GroupsModule).GetMethod("OnInstantMessage", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new MissingMethodException(typeof(V2Groups.GroupsModule).FullName, "OnInstantMessage"))
             .Invoke(gm, new object[] { sender.ControllingClient, notice });
 
+        Assert.True(SpinWait.SpinUntil(() => { lock (received) return received.Count > 0; }, TimeSpan.FromSeconds(10)));
         lock (received)
             Assert.Single(received, im => im.dialog == (byte)InstantMessageDialog.GroupNotice);
 
@@ -116,6 +125,7 @@ public class GroupNoticeFanOutTests : OpenSimTestCase
         Assert.DoesNotContain(declined, transferred);
         Assert.DoesNotContain(noPower, transferred);
 
+        Assert.NotEqual(senderThread, membershipThread);
         gm.Close();
     }
 }

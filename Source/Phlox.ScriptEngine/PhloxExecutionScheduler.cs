@@ -1458,6 +1458,8 @@ namespace Phlox.ScriptEngine
                         if (terminated || CheckRunstateChange()) break;
                     }
                     m_SliceWatch.Stop();
+                    // the region's script time statistic (ScriptMS), as YEngine reports each run slice
+                    m_Engine?.World?.AddScriptExecutionTime(m_SliceWatch.ElapsedTicks);
 
                     // Every timeslice marks the script for saving (Halcyon RunNextScript: "tell our state manager that we
                     // changed"), so one in a long loop, an llSleep or a blocking call is saved as it is now. A crash marked
@@ -1496,6 +1498,8 @@ namespace Phlox.ScriptEngine
                     break;
 
                 case RuntimeState.Status.Waiting:
+                    // an event handler returned: one event for the region's ScriptEps statistic
+                    m_Engine?.World?.AddScriptEvents(1);
                     TransitionToWait();
                     break;
 
@@ -1528,6 +1532,7 @@ namespace Phlox.ScriptEngine
                 }
                 PhloxEventInfo info = FindEventHandler(nextEvt, script);
                 CheckAndResetTouchWait(script, nextEvt);
+                if (IsTouchAfterItsEnd(script, nextEvt)) continue;
                 if (info != null)
                 {
                     // The floor applies to a queued start as much as a fresh one. Put
@@ -1597,8 +1602,9 @@ namespace Phlox.ScriptEngine
                         break;
                     case SleepEntry.WakeEvent.MinDelay:
                         // The floor has elapsed; if the script is idle with events it was
-                        // made to hold, start the next one now.
-                        if (script.ScriptState.RunState == RuntimeState.Status.Waiting)
+                        // made to hold, start the next one now. A suspended script keeps them:
+                        // the resume path starts the first, so the next floor counts from then.
+                        if (script.ScriptState.RunState == RuntimeState.Status.Waiting && !m_Suspended.Contains(s.ItemId))
                         {
                             bool queued;
                             lock (script.ScriptState.EventQueueLock)
@@ -1630,19 +1636,52 @@ namespace Phlox.ScriptEngine
         private static bool HandlesTouch(Interpreter script)
             => script.Script.FindEvent(script.ScriptState.LSLState, (int)SupportedEventList.Events.TOUCH) != null;
 
-        /// <summary>Called for every event a script is offered, before its handler is looked at, as Halcyon did.</summary>
+        private static bool IsTouchStartOrEnd(PostedEvent evt)
+            => evt.EventType == SupportedEventList.Events.TOUCH_START || evt.EventType == SupportedEventList.Events.TOUCH_END;
+
+        /// <summary>
+        /// For an event that has just arrived. A touch_start or touch_end still in the script's queue without having
+        /// changed the touch state (queued while the script was held for a crossing, or restored with the queue) is older
+        /// than this one, and this one decides the state now: those are marked done, so taking one later cannot start
+        /// the repeat after this touch_end has ended it, or end it after this touch_start has started it.
+        /// </summary>
+        private void ApplyTouchStateOnArrival(Interpreter script, PostedEvent evt)
+        {
+            if (IsTouchStartOrEnd(evt) && !evt.TouchStateApplied)
+            {
+                lock (script.ScriptState.EventQueueLock)
+                    foreach (PostedEvent queued in script.ScriptState.EventQueue)
+                        if (IsTouchStartOrEnd(queued)) queued.TouchStateApplied = true;
+            }
+            CheckAndResetTouchWait(script, evt);
+        }
+
+        /// <summary>
+        /// Called for every event a script is offered, before its handler is looked at, as Halcyon did, and again for an
+        /// event taken from the script's queue. A touch_start or touch_end changes the touch state once: the second call
+        /// for one that changed it on arrival does nothing, so a touch_start the floor held cannot start the repeat again
+        /// after its touch_end has stopped it, whether that touch_end was queued, dropped at a full queue, had no
+        /// handler, or reached a stopped script. A touch() refreshes its detect data and re-arms the repeat each time.
+        /// </summary>
         private void CheckAndResetTouchWait(Interpreter script, PostedEvent evt)
         {
             RuntimeState st = script.ScriptState;
+            if (IsTouchStartOrEnd(evt))
+            {
+                if (evt.TouchStateApplied) return;
+                evt.TouchStateApplied = true;
+            }
             switch (evt.EventType)
             {
                 case SupportedEventList.Events.TOUCH_START:
+                    st.TouchEnded = false;
                     if (!HandlesTouch(script)) return;
                     st.TouchActive = true;
                     st.CurrentTouchDetectVars = evt.DetectVars;
                     ResetTouchInterval(script);
                     break;
                 case SupportedEventList.Events.TOUCH_END:
+                    st.TouchEnded = true;
                     if (!st.TouchActive) return;
                     st.TouchActive = false;
                     st.CurrentTouchDetectVars = null;
@@ -1662,6 +1701,18 @@ namespace Phlox.ScriptEngine
                     break;
             }
         }
+
+        /// <summary>
+        /// A touch() that comes after its touch has ended (https://wiki.secondlife.com/wiki/Touch: touch() is raised while
+        /// the touch lasts). Two reach the script that way: a repeat that falls due in the scheduler pass that takes the
+        /// touch_end (the sleeping scripts are woken before the pass takes the events posted since the last one, so the
+        /// repeat is posted behind the touch_end), and a grab update the region sends after the touch_end. Either is
+        /// dropped: when it arrives, or, for one queued without that check (a script held for a crossing), when it is
+        /// taken from the queue. A touch() that arrived while the touch was on is not: it came before the touch_end.
+        /// </summary>
+        private static bool IsTouchAfterItsEnd(Interpreter script, PostedEvent evt)
+            => evt.EventType == SupportedEventList.Events.TOUCH && !evt.TouchCheckedOnArrival
+               && !script.ScriptState.TouchActive && script.ScriptState.TouchEnded;
 
         /// <summary>
         /// The next repeat, 100 ms on. One wake per script, and none while a touch() already waits in the script's queue:
@@ -1802,20 +1853,32 @@ namespace Phlox.ScriptEngine
                 // to outside stimuli". That is also what a parcel pause does with an event that arrives.
                 if (!script.ScriptState.Enabled)
                 {
+                    // A touch_end still ends the touch, or the touch() repeat would come back when the script starts
+                    // again (FoldGrabUpdate re-arms it while the touch state is on).
+                    if (pe.Evt.EventType == SupportedEventList.Events.TOUCH_END) ApplyTouchStateOnArrival(script, pe.Evt);
+                    // A touch_start is a new touch: its grab updates are not those of a touch that has ended, so they
+                    // still reach the script as touch() events if it is started again while the touch is held.
+                    else if (pe.Evt.EventType == SupportedEventList.Events.TOUCH_START) script.ScriptState.TouchEnded = false;
                     pe.Evt.SignalCompleted();
                     continue;
                 }
 
                 if (pe.GrabUpdate && FoldGrabUpdate(script, pe.Evt)) { pe.Evt.SignalCompleted(); continue; }
+                if (pe.Evt.EventType == SupportedEventList.Events.TOUCH)
+                {
+                    if (IsTouchAfterItsEnd(script, pe.Evt)) { pe.Evt.SignalCompleted(); continue; }
+                    pe.Evt.TouchCheckedOnArrival = true;
+                }
 
                 PhloxEventInfo info = FindEventHandler(pe.Evt, script);
-                CheckAndResetTouchWait(script, pe.Evt);
+                ApplyTouchStateOnArrival(script, pe.Evt);
                 if (info == null) { pe.Evt.SignalCompleted(); continue; }
 
                 // Flood protection: drop events if the script's queue is full - but never on_rez, state_entry,
                 // state_exit or timer, which RuntimeState.QueueEvent lets past the limit as Halcyon's did. A lost
                 // state event leaves a state change half done, and a lost timer event stops the timer for good: it is
-                // re-armed only when its event runs (CheckAndResetTimer).
+                // re-armed only when its event runs (CheckAndResetTimer). A touch_end dropped here has already ended the
+                // touch above, and a touch_start still queued does not start the repeat again (ApplyTouchStateOnArrival).
                 int queueDepth = script.ScriptState.EventQueue.Count;
                 // Another script's dataserver answer: only while the queue is under half its limit, so the script's own
                 // answers and its other events keep the room (counted, not warned about).
@@ -1849,10 +1912,16 @@ namespace Phlox.ScriptEngine
                     // llMinEventDelay - a floor between handler STARTS. wiki: events
                     // inside the window are queued and processed after it, not dropped (YEngine
                     // drops some; the wiki is the parity rule here). Hold it and arm a wake.
-                    if (MinDelayHolds(script))
+                    // Events the floor already holds go first: the wake that starts them reads the clock apart from
+                    // this check, so the floor can end in between, and the new event then waits its turn behind them.
+                    bool held;
+                    lock (script.ScriptState.EventQueueLock)
+                        held = script.ScriptState.EventQueue.Count > 0;
+                    if (held || MinDelayHolds(script))
                     {
                         script.ScriptState.QueueEvent(pe.Evt);
-                        TrackMinDelayWake(script);
+                        if (MinDelayHolds(script)) TrackMinDelayWake(script);
+                        else DeliverNextQueuedEvent(script);
                     }
                     else
                         StartEvent(pe.Evt, script, info);
@@ -2184,7 +2253,7 @@ namespace Phlox.ScriptEngine
         }
 
         // Kick a Waiting script whose event queue filled while it was suspended. Mirrors
-        // the TransitionToWait drain (dequeue -> find handler -> DoEvent -> re-arm timer)
+        // the TransitionToWait drain (dequeue -> find handler -> llMinEventDelay -> DoEvent -> re-arm timer)
         // but from outside the run queue, so it re-queues on success.
         private void DeliverNextQueuedEvent(Interpreter script)
         {
@@ -2198,9 +2267,19 @@ namespace Phlox.ScriptEngine
                 }
                 PhloxEventInfo info = FindEventHandler(nextEvt, script);
                 CheckAndResetTouchWait(script, nextEvt);
-                if (info == null) continue;
+                if (info == null || IsTouchAfterItsEnd(script, nextEvt)) continue;
+                // llMinEventDelay (https://wiki.secondlife.com/wiki/LlMinEventDelay) is a floor between handler starts,
+                // so it holds here too, and a start made here arms it for the next one.
+                if (MinDelayHolds(script))
+                {
+                    lock (script.ScriptState.EventQueueLock)
+                        script.ScriptState.EventQueue.InsertFirst(nextEvt);
+                    TrackMinDelayWake(script);
+                    return;
+                }
                 try
                 {
+                    ArmMinDelay(script);
                     script.ScriptState.DoEvent(info, nextEvt, nextEvt.Args);
                     CheckAndResetTimer(script, info);
                     AddToRunQueue(script);

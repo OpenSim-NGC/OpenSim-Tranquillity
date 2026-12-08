@@ -1327,3 +1327,15 @@ COMMIT;
 BEGIN;
 ALTER TABLE "public"."prims" ADD COLUMN "SitTargetActive" smallint;
 COMMIT;
+
+:VERSION 62         #----- index the land access lists by parcel and the parcels by region
+# The store reads and replaces each parcel's access list by LandUUID, and loads a region's parcels by RegionUUID.
+BEGIN;
+CREATE INDEX IF NOT EXISTS landaccesslist_landuuid ON landaccesslist ("LandUUID");
+CREATE INDEX IF NOT EXISTS land_regionuuid ON land ("RegionUUID");
+COMMIT;
+
+:VERSION 63         #----- task inventory thumbnails
+BEGIN;
+ALTER TABLE primitems ADD COLUMN "thumbnailID" uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
+COMMIT;
