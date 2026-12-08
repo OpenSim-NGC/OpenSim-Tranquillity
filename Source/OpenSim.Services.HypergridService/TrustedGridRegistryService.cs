@@ -168,12 +168,9 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
         TrustedGridData rec = Find(uri);
         if (rec == null)
             return null;
-        rec.Tier = (int)TrustTier.Trusted;
-        rec.State = (int)TrustState.Approved;
-        rec.ApprovedBy = string.IsNullOrWhiteSpace(approvedBy) ? DefaultApprovedBy : approvedBy;
-        rec.ApprovedAt = DateTime.UtcNow;
-        m_Database.Store(rec);
-        m_log.LogInformation("[TRUSTED HG]: {0} approved as Trusted by {1} (fingerprint {2})", rec.HomeUri, rec.ApprovedBy, rec.KeyFingerprint);
+        string by = string.IsNullOrWhiteSpace(approvedBy) ? DefaultApprovedBy : approvedBy;
+        if (m_Database.SetApproved(rec.Id, by, DateTime.UtcNow))
+            m_log.LogInformation("[TRUSTED HG]: {0} approved as Trusted by {1} (fingerprint {2})", rec.HomeUri, by, rec.KeyFingerprint);
         return m_Database.Get(rec.Id);
     }
 
@@ -183,8 +180,7 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
         TrustedGridData rec = Find(uri);
         if (rec == null)
             return null;
-        rec.Tier = (int)TrustTier.Blocked;
-        m_Database.Store(rec);
+        m_Database.SetTier(rec.Id, TrustTier.Blocked);
         m_log.LogInformation("[TRUSTED HG]: {0} set to Blocked (fingerprint {1})", rec.HomeUri, rec.KeyFingerprint);
         return m_Database.Get(rec.Id);
     }

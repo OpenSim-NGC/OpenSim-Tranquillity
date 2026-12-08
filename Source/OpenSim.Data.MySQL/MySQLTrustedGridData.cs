@@ -108,6 +108,67 @@ public class MySQLTrustedGridData : MySqlFramework, ITrustedGridData
         }
     }
 
+    public bool TouchLastSeen(UUID id, DateTime lastSeenUtc)
+    {
+        return Update($"update `{Realm}` set last_seen=?last_seen where id=?id", id,
+            cmd => cmd.Parameters.AddWithValue("?last_seen", TrustedGridData.ToDbUtc(lastSeenUtc)));
+    }
+
+    public bool AdoptKey(UUID id, byte[] publicKey, string keyFingerprint, DateTime lastSeenUtc)
+    {
+        return Update(
+            $"update `{Realm}` set public_key=?public_key, key_fingerprint=?key_fingerprint, last_seen=?last_seen " +
+            "where id=?id and (public_key is null or length(public_key) = 0)", id,
+            cmd =>
+            {
+                cmd.Parameters.AddWithValue("?public_key", (object)publicKey ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("?key_fingerprint", keyFingerprint ?? string.Empty);
+                cmd.Parameters.AddWithValue("?last_seen", TrustedGridData.ToDbUtc(lastSeenUtc));
+            });
+    }
+
+    public bool FlagKeyChanged(UUID id, DateTime lastSeenUtc)
+    {
+        return Update($"update `{Realm}` set state=?state, last_seen=?last_seen where id=?id", id,
+            cmd =>
+            {
+                cmd.Parameters.AddWithValue("?state", (int)TrustState.KeyChangedPendingReapproval);
+                cmd.Parameters.AddWithValue("?last_seen", TrustedGridData.ToDbUtc(lastSeenUtc));
+            });
+    }
+
+    public bool SetTier(UUID id, TrustTier tier)
+    {
+        return Update($"update `{Realm}` set tier=?tier where id=?id", id,
+            cmd => cmd.Parameters.AddWithValue("?tier", (int)tier));
+    }
+
+    public bool SetApproved(UUID id, string approvedBy, DateTime approvedAtUtc)
+    {
+        return Update(
+            $"update `{Realm}` set tier=?tier, state=?state, approved_by=?approved_by, approved_at=?approved_at " +
+            "where id=?id and state <> ?keychanged", id,
+            cmd =>
+            {
+                cmd.Parameters.AddWithValue("?tier", (int)TrustTier.Trusted);
+                cmd.Parameters.AddWithValue("?state", (int)TrustState.Approved);
+                cmd.Parameters.AddWithValue("?approved_by", approvedBy ?? string.Empty);
+                cmd.Parameters.AddWithValue("?approved_at", TrustedGridData.ToDbUtc(approvedAtUtc));
+                cmd.Parameters.AddWithValue("?keychanged", (int)TrustState.KeyChangedPendingReapproval);
+            });
+    }
+
+    private bool Update(string sql, UUID id, Action<MySqlCommand> bind)
+    {
+        using (MySqlCommand cmd = new MySqlCommand())
+        {
+            cmd.CommandText = sql;
+            cmd.Parameters.AddWithValue("?id", id.ToString());
+            bind(cmd);
+            return ExecuteNonQuery(cmd) > 0;
+        }
+    }
+
     public bool StoreAlias(UUID gridId, string aliasUri)
     {
         string norm = HGUriNormalizer.Normalize(aliasUri);

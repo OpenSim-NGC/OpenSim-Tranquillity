@@ -151,6 +151,30 @@ public interface ITrustedGridData
     /// </summary>
     bool Store(TrustedGridData data);
 
+    // ---- Targeted updates: each writes only the columns named, so concurrent writers do not undo each other.
+
+    /// <summary>Set <c>last_seen</c> on a row. No other column is written.</summary>
+    bool TouchLastSeen(UUID id, DateTime lastSeenUtc);
+
+    /// <summary>
+    /// Adopt the first key presented for a row that has none: writes <c>public_key</c>, <c>key_fingerprint</c>
+    /// and <c>last_seen</c>, and only when the row still has no key. Returns false when nothing was changed.
+    /// </summary>
+    bool AdoptKey(UUID id, byte[] publicKey, string keyFingerprint, DateTime lastSeenUtc);
+
+    /// <summary>Flag a row <see cref="TrustState.KeyChangedPendingReapproval"/>: writes <c>state</c> and <c>last_seen</c>.</summary>
+    bool FlagKeyChanged(UUID id, DateTime lastSeenUtc);
+
+    /// <summary>Set <c>tier</c> on a row. No other column is written.</summary>
+    bool SetTier(UUID id, TrustTier tier);
+
+    /// <summary>
+    /// Operator approval: writes <c>tier</c> = Trusted, <c>state</c> = Approved, <c>approved_by</c> and
+    /// <c>approved_at</c>. Refused (returns false) for a row in state
+    /// <see cref="TrustState.KeyChangedPendingReapproval"/>; the check and the write are one statement.
+    /// </summary>
+    bool SetApproved(UUID id, string approvedBy, DateTime approvedAtUtc);
+
     /// <summary>Record an alias URI (normalised) for an existing grid (<c>hg_grid_aliases</c>).</summary>
     bool StoreAlias(UUID gridId, string aliasUri);
 
@@ -209,27 +233,39 @@ public interface ITrustedGridData
                 ApprovedAt = null,
                 Notes = string.Empty,
             };
-            Store(rec);
-            return GetByHomeUri(norm);
+            try
+            {
+                Store(rec);
+                return GetByHomeUri(norm);
+            }
+            catch
+            {
+                // A concurrent first contact inserted the same home URI (it is unique): carry on with that row.
+                existing = GetByHomeUri(norm);
+                if (existing == null)
+                    throw;
+            }
         }
 
-        existing.LastSeen = whenUtc;
-
+        // Each case below writes only the columns it changes (tier, approval columns and notes belong to the
+        // operator commands, and a full-row write here could put back a value an operator has just set).
         if (existing.PublicKey == null || existing.PublicKey.Length == 0)
         {
             // First key ever seen for this URI: adopt it, leave state as-is.
-            existing.PublicKey = publicKey;
-            existing.KeyFingerprint = keyFingerprint ?? string.Empty;
+            AdoptKey(existing.Id, publicKey, keyFingerprint ?? string.Empty, whenUtc);
         }
         else if (!KeysEqual(existing.PublicKey, publicKey))
         {
             // Different key on an established relationship: flag for re-approval,
             // preserve the stored key and fingerprint (do not overwrite).
-            existing.State = (int)TrustState.KeyChangedPendingReapproval;
+            FlagKeyChanged(existing.Id, whenUtc);
         }
-        // else: same key — nothing to change beyond last_seen.
+        else
+        {
+            // Same key: nothing to change beyond last_seen.
+            TouchLastSeen(existing.Id, whenUtc);
+        }
 
-        Store(existing);
         return Get(existing.Id);
     }
 

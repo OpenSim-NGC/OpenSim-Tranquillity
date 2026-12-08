@@ -123,6 +123,66 @@ public class SQLiteTrustedGridData : SQLiteFramework, ITrustedGridData, IDisposa
         }
     }
 
+    public bool TouchLastSeen(UUID id, DateTime lastSeenUtc)
+    {
+        return Update($"update {Realm} set last_seen=:last_seen where id=:id", id,
+            cmd => cmd.Parameters.Add(new SQLiteParameter(":last_seen", TrustedGridData.ToDbUtc(lastSeenUtc))));
+    }
+
+    public bool AdoptKey(UUID id, byte[] publicKey, string keyFingerprint, DateTime lastSeenUtc)
+    {
+        return Update(
+            $"update {Realm} set public_key=:public_key, key_fingerprint=:key_fingerprint, last_seen=:last_seen " +
+            "where id=:id and (public_key is null or length(public_key) = 0)", id,
+            cmd =>
+            {
+                cmd.Parameters.Add(new SQLiteParameter(":public_key", (object)publicKey ?? DBNull.Value));
+                cmd.Parameters.Add(new SQLiteParameter(":key_fingerprint", keyFingerprint ?? string.Empty));
+                cmd.Parameters.Add(new SQLiteParameter(":last_seen", TrustedGridData.ToDbUtc(lastSeenUtc)));
+            });
+    }
+
+    public bool FlagKeyChanged(UUID id, DateTime lastSeenUtc)
+    {
+        return Update($"update {Realm} set state=:state, last_seen=:last_seen where id=:id", id,
+            cmd =>
+            {
+                cmd.Parameters.Add(new SQLiteParameter(":state", (int)TrustState.KeyChangedPendingReapproval));
+                cmd.Parameters.Add(new SQLiteParameter(":last_seen", TrustedGridData.ToDbUtc(lastSeenUtc)));
+            });
+    }
+
+    public bool SetTier(UUID id, TrustTier tier)
+    {
+        return Update($"update {Realm} set tier=:tier where id=:id", id,
+            cmd => cmd.Parameters.Add(new SQLiteParameter(":tier", (int)tier)));
+    }
+
+    public bool SetApproved(UUID id, string approvedBy, DateTime approvedAtUtc)
+    {
+        return Update(
+            $"update {Realm} set tier=:tier, state=:state, approved_by=:approved_by, approved_at=:approved_at " +
+            "where id=:id and state <> :keychanged", id,
+            cmd =>
+            {
+                cmd.Parameters.Add(new SQLiteParameter(":tier", (int)TrustTier.Trusted));
+                cmd.Parameters.Add(new SQLiteParameter(":state", (int)TrustState.Approved));
+                cmd.Parameters.Add(new SQLiteParameter(":approved_by", approvedBy ?? string.Empty));
+                cmd.Parameters.Add(new SQLiteParameter(":approved_at", TrustedGridData.ToDbUtc(approvedAtUtc)));
+                cmd.Parameters.Add(new SQLiteParameter(":keychanged", (int)TrustState.KeyChangedPendingReapproval));
+            });
+    }
+
+    private bool Update(string sql, UUID id, Action<SQLiteCommand> bind)
+    {
+        using (SQLiteCommand cmd = new SQLiteCommand(sql))
+        {
+            cmd.Parameters.Add(new SQLiteParameter(":id", id.ToString()));
+            bind(cmd);
+            return ExecuteNonQuery(cmd, m_Connection) > 0;
+        }
+    }
+
     public bool StoreAlias(UUID gridId, string aliasUri)
     {
         string norm = HGUriNormalizer.Normalize(aliasUri);
