@@ -25,8 +25,11 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+using System.Data;
 using System.Data.Common;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using OpenSim.Framework;
@@ -187,7 +190,19 @@ public class Migration
         ExecuteScript(_conn, script);
     }
 
+    /// <summary>Brings the store up to the latest version.
+    /// Several servers can share one database and start at the same time. On MySQL/MariaDB and PostgreSQL the
+    /// steps of one store are run by one server at a time: the others wait for it, then read the version again and
+    /// find nothing left to do. Without this, two servers both ran the same steps; each one's step failed because
+    /// of the other's, and was recorded as done with a warning that it must be fixed by hand.
+    /// </summary>
     public void Update()
+    {
+        using (LockStore())
+            UpdateLocked();
+    }
+
+    private void UpdateLocked()
     {
         InitMigrationsTable();
 
@@ -237,6 +252,130 @@ public class Migration
             }
             version = newversion;
         }
+    }
+
+    /// <summary>How long <see cref="Update"/> waits for another server that is migrating the same store in the
+    /// same database; a server still waiting after this does not start. No limit by default: a step on a large
+    /// table can take many minutes, and the lock goes when the server holding it stops, even if it dies.</summary>
+    protected virtual TimeSpan LockTimeout => Timeout.InfiniteTimeSpan;
+
+    private enum LockKind { None, MySql, PostgreSql }
+
+    /// <summary>The connection's engine, by type name, so that this assembly needs no reference to the drivers.
+    /// The stores create the base Migration class, so the lock can't live in MySqlMigration or PGSQLMigration.
+    /// SQLite takes no lock: a SQLite file belongs to one server process, and the SQLite stores run each store's
+    /// migrations once per process. The scripts hold their own BEGIN/COMMIT, so they can't be wrapped in an
+    /// exclusive transaction either.</summary>
+    private static LockKind KindOf(DbConnection conn) => conn?.GetType().FullName switch
+    {
+        "MySqlConnector.MySqlConnection" or "MySql.Data.MySqlClient.MySqlConnection" => LockKind.MySql,
+        "Npgsql.NpgsqlConnection" => LockKind.PostgreSql,
+        _ => LockKind.None,
+    };
+
+    /// <summary>Takes a lock named after the database and the store, held by this connection until disposed.
+    /// MySQL/MariaDB: GET_LOCK. PostgreSQL: a session advisory lock (those are per database already).
+    /// If the engine refuses the lock itself (for example a cluster that doesn't support it), migrations run
+    /// without it, as before, with a warning.</summary>
+    private IDisposable LockStore()
+    {
+        LockKind kind = KindOf(_conn);
+        if (kind == LockKind.None || _conn.State != ConnectionState.Open)
+            return null;
+
+        Func<int, bool> tryLock;
+        Action unlock;
+        try
+        {
+            if (kind == LockKind.MySql)
+            {
+                string name = MySqlLockName(Scalar("SELECT DATABASE()") as string, _type);
+                tryLock = secs => Scalar("SELECT GET_LOCK(@name, @secs)", ("@name", name), ("@secs", secs)) is object r
+                    && r != DBNull.Value && Convert.ToInt64(r) == 1;
+                unlock = () => Scalar("SELECT RELEASE_LOCK(@name)", ("@name", name));
+            }
+            else
+            {
+                long key = BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes("OpenSim.migrations." + _type)), 0);
+                tryLock = secs =>
+                {
+                    DateTime until = DateTime.UtcNow.AddSeconds(secs);
+                    while (true)
+                    {
+                        if (Scalar("SELECT pg_try_advisory_lock(@key)", ("@key", key)) is bool ok && ok)
+                            return true;
+                        if (DateTime.UtcNow >= until)
+                            return false;
+                        Thread.Sleep(500);
+                    }
+                };
+                unlock = () => Scalar("SELECT pg_advisory_unlock(@key)", ("@key", key));
+            }
+
+            if (!tryLock(0))
+            {
+                TimeSpan timeout = LockTimeout;
+                bool limited = timeout != Timeout.InfiniteTimeSpan;
+                DateTime deadline = limited ? DateTime.UtcNow + timeout : DateTime.MaxValue;
+                if (limited)
+                    m_log.LogInformation("[MIGRATIONS]: Another server is migrating {0} in this database. Waiting for it to finish (at most {1} s).", _type, (int)timeout.TotalSeconds);
+                else
+                    m_log.LogInformation("[MIGRATIONS]: Another server is migrating {0} in this database. Waiting for it to finish.", _type);
+                while (true)
+                {
+                    int left = limited ? (int)Math.Ceiling((deadline - DateTime.UtcNow).TotalSeconds) : 30;
+                    if (left <= 0)
+                        throw new TimeoutException(string.Format(
+                            "[MIGRATIONS]: Another server has been migrating {0} in this database for more than {1} s. Start this server again when it has finished.",
+                            _type, (int)timeout.TotalSeconds));
+                    if (tryLock(Math.Min(left, 30)))
+                        break;
+                    m_log.LogInformation("[MIGRATIONS]: Still waiting for another server to finish migrating {0}.", _type);
+                }
+                m_log.LogInformation("[MIGRATIONS]: The other server has finished migrating {0}. Checking its version again.", _type);
+            }
+        }
+        catch (DbException e)
+        {
+            m_log.LogWarning("[MIGRATIONS]: Could not lock {0} for migrating, so another server starting now could migrate it at the same time: {1}", _type, e.Message);
+            return null;
+        }
+        return new Releaser(() =>
+        {
+            try { unlock(); }
+            catch (Exception e) { m_log.LogDebug("[MIGRATIONS]: Releasing the lock on {0}: {1}", _type, e.Message); }
+        });
+    }
+
+    /// <summary>"&lt;database&gt;.migrations.&lt;store&gt;", or a hash of it if longer than the 64 characters MySQL allows.</summary>
+    public static string MySqlLockName(string database, string store)
+    {
+        string name = (database ?? "") + ".migrations." + store;
+        if (name.Length <= 64)
+            return name;
+        return "migrations." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..40];
+    }
+
+    private object Scalar(string sql, params (string Name, object Value)[] args)
+    {
+        using DbCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.CommandTimeout = 0;     // GET_LOCK waits itself; it must not be cut off by the command timeout
+        foreach (var (name, value) in args)
+        {
+            DbParameter p = cmd.CreateParameter();
+            p.ParameterName = name;
+            p.Value = value;
+            cmd.Parameters.Add(p);
+        }
+        return cmd.ExecuteScalar();
+    }
+
+    private sealed class Releaser : IDisposable
+    {
+        private Action m_release;
+        public Releaser(Action release) { m_release = release; }
+        public void Dispose() { Interlocked.Exchange(ref m_release, null)?.Invoke(); }
     }
 
     public int Version
