@@ -1376,6 +1376,12 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llReturnObjectsByOwner(LSL_Key owner, int scope) => m_LSL_Functions.llReturnObjectsByOwner(owner, scope);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llReturnObjectsByID(LSL_List objects) => m_LSL_Functions.llReturnObjectsByID(objects);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_Integer llManageEstateAccess(int action, string avatar)
     {
         return m_LSL_Functions.llManageEstateAccess(action, avatar);

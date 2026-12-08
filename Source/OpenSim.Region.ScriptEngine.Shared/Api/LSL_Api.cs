@@ -17879,6 +17879,14 @@ public void llDetachFromAvatar()
         return 0;
     }
 
+    private ScriptedObjectReturn ObjectReturn() =>
+        new(World, m_host, m_item.ItemID, message => llShout(ScriptBaseClass.DEBUG_CHANNEL, message), m_log);
+
+    public LSL_Integer llReturnObjectsByOwner(LSL_Key owner, int scope) => ObjectReturn().ByOwner(owner, scope);
+
+    public LSL_Integer llReturnObjectsByID(LSL_List objects) =>
+        ObjectReturn().ById(objects.Length, i => objects.GetLSLStringItem(i));
+
     public LSL_Integer llManageEstateAccess(int action, string avatar)
     {
         if (!UUID.TryParse(avatar, out UUID id) || id.IsZero())
