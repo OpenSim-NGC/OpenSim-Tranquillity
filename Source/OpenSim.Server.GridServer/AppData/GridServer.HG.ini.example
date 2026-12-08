@@ -261,8 +261,7 @@
     ; Enabled = false
 
     ;# {PrivateKeyFile} {Enabled} {File holding this grid's Ed25519 private key (hex)} {} TrustedHypergridSecret.ini
-    ;; Stored OUTSIDE version control (see .gitignore) following the DirectDeliverySecret.ini pattern,
-    ;; as [TrustedHypergrid] PrivateKey = <hex>. Auto-generated on first run when Enabled=true and the
+    ;; Stored OUTSIDE version control (see .gitignore) as [TrustedHypergrid] PrivateKey = <hex>. Auto-generated on first run when Enabled=true and the
     ;; file is absent; the fingerprint is logged at INFO on generation and on load. Never in the
     ;; database, never committed. To share the file via config include, add an Include- line, e.g.:
     ;;   Include-TrustedHypergrid = "TrustedHypergridSecret.ini"
@@ -846,7 +845,7 @@
     ;; If you have GatekeeperURI set under [Hypergrid], no need to set it here, leave it commented
     ; ExternalName = "${Const|BaseURL}:${Const|PublicPort}"
 
-    ;; Trusted Hypergrid enforcement (Slice 3b; ADR-005, ADR-011). Leave this commented and
+    ;; Trusted Hypergrid enforcement (ADR-005, ADR-011). Leave this commented and
     ;; nothing on the Hypergrid can be refused by this feature. Set it to
     ;; TrustedGridAuthentication and the gatekeeper's link_region/get_region will refuse ONE thing:
     ;; a caller whose signed, verified identity an operator has set to Blocked with

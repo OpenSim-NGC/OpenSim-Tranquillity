@@ -45,8 +45,8 @@ namespace OpenSim.Services.HypergridService;
 /// (<see cref="IGridTrustRecorder"/>), and exposes the <c>hgtrust</c> console commands.
 /// </summary>
 /// <remarks>
-/// <para>This class NEVER makes an access decision. It reports a tier; nothing in this slice reads
-/// that tier to refuse anything (ADR-005 / Slice 3 NOT). Approval is explicit operator action only;
+/// <para>This class NEVER makes an access decision. It reports a tier; it never reads
+/// that tier to refuse anything (ADR-005). Approval is explicit operator action only;
 /// there is no code path that sets tier Trusted other than <see cref="Approve"/>.</para>
 /// <para>Every URI that reaches the data layer is normalised by the one shared
 /// <see cref="HGUriNormalizer"/> (Recon R6); this class never compares URI strings itself.</para>
@@ -228,7 +228,7 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
         return m_Database.Get(rec.Id);
     }
 
-    /// <summary>Operator block: tier Blocked. Recorded only; nothing enforces it in this slice.</summary>
+    /// <summary>Operator block: tier Blocked. Enforced, when configured, by TrustedGridAuthentication.</summary>
     public TrustedGridData Block(string uri)
     {
         TrustedGridData rec = Find(uri);
@@ -255,8 +255,8 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
 
     /// <summary>
     /// Record an alias URI for an existing grid (§3: several HomeURIs may map to one key). Both
-    /// URIs go through the shared normaliser inside the data layer. Not a console command in this
-    /// slice; aliases are otherwise only ever read.
+    /// URIs go through the shared normaliser inside the data layer. Not a console command;
+    /// aliases are otherwise only ever read.
     /// </summary>
     public bool AddAlias(string uri, string aliasUri)
     {

@@ -43,7 +43,7 @@ public enum VerificationOutcome
 /// The result of classifying an inbound HG request (Design Brief §6). Produced by
 /// <see cref="GridSignatureVerifier"/>, which NEVER rejects — absence of a context, or a context
 /// carrying <see cref="VerificationOutcome.Unverified"/>, means Open tier. Enforcement is a
-/// separate concern (a later slice); this type only carries the classification.
+/// separate concern (<c>TrustedGridAuthentication</c>); this type only carries the classification.
 ///
 /// Tier values follow Design Brief §4: 0 = Blocked, 1 = Open, 2 = Trusted.
 /// </summary>
@@ -81,7 +81,7 @@ public sealed class GridTrustContext
 
     /// <summary>
     /// Publish <paramref name="context"/> as <see cref="Current"/> for the duration of a request and
-    /// restore the previous value when the returned scope is disposed (Slice 3b). Use in a
+    /// restore the previous value when the returned scope is disposed. Use in a
     /// <c>using</c> around the request body so the context can never outlive it:
     /// <list type="bullet">
     /// <item>Sequential requests on one thread — including a long-lived listener thread that is

@@ -19,7 +19,7 @@ using Xunit;
 namespace OpenSim.TrustedHypergrid.Tests;
 
 /// <summary>
-/// Slice 3: the trust registry wired end to end over SQLite — data plugin loaded from config the
+/// The trust registry wired end to end over SQLite — data plugin loaded from config the
 /// way Robust does it, TOFU recording, key-change flagging, operator operations, alias resolution,
 /// the hgtrust output formats, and the guarantee that nothing here refuses a caller.
 /// </summary>
@@ -73,7 +73,7 @@ public class TrustedGridRegistryTests : IDisposable
         th.Set("Enabled", enabled ? "true" : "false");
         th.Set("PrivateKeyFile", keyFile ?? TempFile(".ini"));
         if (!string.IsNullOrEmpty(gatekeeperUri))
-            cfg.AddConfig("Hypergrid").Set("GatekeeperURI", gatekeeperUri);   // where Robust.HG.ini carries it
+            cfg.AddConfig("Hypergrid").Set("GatekeeperURI", gatekeeperUri);   // where GridServer.HG.ini carries it
         if (overrideInTrustSection)
         {
             th.Set("StorageProvider", sqliteDll);
@@ -373,7 +373,7 @@ public class TrustedGridRegistryTests : IDisposable
         Assert.Equal(VerificationOutcome.Verified, blocked.Outcome);
     }
 
-    // ---- tg_uri: the advisory caller URI (LEDGER D-5) ----------------------------------------------
+    // ---- tg_uri: the advisory caller URI ----------------------------------------------
 
     [Fact]
     public void Signer_WithHomeUri_WritesNormalisedTgUri_WithoutIt_WritesNoKey()
@@ -386,7 +386,7 @@ public class TrustedGridRegistryTests : IDisposable
 
         Hashtable without = new() { ["region_name"] = "x" };
         new GridSignatureSigner(k).SignInto(without, "link_region", DateTime.UtcNow);
-        Assert.False(without.ContainsKey(SignatureMaterial.XmlRpcUri));      // byte-identical to Slice 2
+        Assert.False(without.ContainsKey(SignatureMaterial.XmlRpcUri));      // byte-identical to a request without it
         Assert.Null(SignatureMaterial.FromHashtable(without).Uri);
         Assert.Equal(4, without.Count - 1);                                   // exactly the four tg_* keys
     }
@@ -422,54 +422,54 @@ public class TrustedGridRegistryTests : IDisposable
     }
 
     [Fact]
-    public void Digest_WithoutSenderUri_IsByteIdenticalToSlice2Form()
+    public void Digest_WithoutSenderUri_IsByteIdenticalToTheFormWithoutIt()
     {
         Hashtable p = new() { ["region_name"] = "Welcome", ["region_uuid"] = UUID.Random().ToString() };
-        string slice2 = HGSignatureEnvelope.ParametersDigest(p);
-        Assert.Equal(slice2, HGSignatureEnvelope.ParametersDigest(p, null));
-        Assert.Equal(slice2, HGSignatureEnvelope.ParametersDigest(p, string.Empty));
+        string digestWithoutUri = HGSignatureEnvelope.ParametersDigest(p);
+        Assert.Equal(digestWithoutUri, HGSignatureEnvelope.ParametersDigest(p, null));
+        Assert.Equal(digestWithoutUri, HGSignatureEnvelope.ParametersDigest(p, string.Empty));
 
-        // material attached without a URI (Slice 2 signer) still digests identically
+        // material attached without a URI (a signer without a URI) still digests identically
         new GridSignatureSigner(GridKeypair.Generate()).SignInto(p, "link_region", DateTime.UtcNow);
-        Assert.Equal(slice2, HGSignatureEnvelope.ParametersDigest(p, SignatureMaterial.FromHashtable(p).Uri));
+        Assert.Equal(digestWithoutUri, HGSignatureEnvelope.ParametersDigest(p, SignatureMaterial.FromHashtable(p).Uri));
 
         // with a URI the digest differs, and the raw tg_uri entry is never double-counted
         Hashtable q = new() { ["region_name"] = "Welcome", ["region_uuid"] = p["region_uuid"] };
         string withUri = HGSignatureEnvelope.ParametersDigest(q, GridB);
-        Assert.NotEqual(slice2, withUri);
+        Assert.NotEqual(digestWithoutUri, withUri);
         q[SignatureMaterial.XmlRpcUri] = GridB;
         Assert.Equal(withUri, HGSignatureEnvelope.ParametersDigest(q, GridB));
     }
 
     [Fact]
-    public void Slice2Signer_NoTgUri_StillVerifies_UnderSlice3Verifier()
+    public void SignerWithoutTgUri_StillVerifies()
     {
         TrustedGridRegistryService reg = new(RegistryConfig());
         TrustedHypergridRuntime rt = TrustedHypergridRuntime.FromConfig(RegistryConfig(), reg);
         Hashtable p = new() { ["region_name"] = "x" };
-        new GridSignatureSigner(GridKeypair.Generate()).SignInto(p, "link_region", DateTime.UtcNow);   // Slice 2 form
+        new GridSignatureSigner(GridKeypair.Generate()).SignInto(p, "link_region", DateTime.UtcNow);   // signed without a URI
         GridTrustContext ctx = rt.Verifier.Verify(SignatureMaterial.FromHashtable(p), "link_region", p, DateTime.UtcNow);
         Assert.Equal(VerificationOutcome.Verified, ctx.Outcome);
     }
 
     [Fact]
-    public void Slice3Signer_WithTgUri_DoesNotVerify_UnderSlice2DigestRule_DegradesToOpen()
+    public void SignerWithTgUri_DoesNotVerify_UnderADigestThatExcludesTgKeys_DegradesToOpen()
     {
-        // A Slice 2 verifier excludes every tg_* key from its digest, so a Slice 3 signature
-        // (which covers tg_uri) does not match: the caller classifies Open — never refused.
+        // A verifier that excludes every tg_* key from its digest computes a different digest than a signature
+        // that covers tg_uri, so it does not match: the caller classifies Open — never refused.
         GridKeypair k = GridKeypair.Generate();
         Hashtable p = new() { ["region_name"] = "x" };
         new GridSignatureSigner(k, GridB).SignInto(p, "link_region", DateTime.UtcNow);
         SignatureMaterial m = SignatureMaterial.FromHashtable(p);
 
-        string slice2Digest = HGSignatureEnvelope.ParametersDigest(p);            // no URI folded in
-        string slice3Digest = HGSignatureEnvelope.ParametersDigest(p, m.Uri);
-        Assert.NotEqual(slice2Digest, slice3Digest);
+        string digestWithoutUri = HGSignatureEnvelope.ParametersDigest(p);            // no URI folded in
+        string digestWithUri = HGSignatureEnvelope.ParametersDigest(p, m.Uri);
+        Assert.NotEqual(digestWithoutUri, digestWithUri);
 
-        byte[] slice2Payload = HGSignatureEnvelope.BuildCanonicalPayload("link_region", k.Fingerprint, m.Timestamp, m.Nonce, slice2Digest);
+        byte[] digestWithoutUriPayload = HGSignatureEnvelope.BuildCanonicalPayload("link_region", k.Fingerprint, m.Timestamp, m.Nonce, digestWithoutUri);
         var v = new Org.BouncyCastle.Crypto.Signers.Ed25519Signer();
         v.Init(false, new Org.BouncyCastle.Crypto.Parameters.Ed25519PublicKeyParameters(k.PublicKey, 0));
-        v.BlockUpdate(slice2Payload, 0, slice2Payload.Length);
+        v.BlockUpdate(digestWithoutUriPayload, 0, digestWithoutUriPayload.Length);
         Assert.False(v.VerifySignature(Convert.FromBase64String(m.Signature)));
     }
 

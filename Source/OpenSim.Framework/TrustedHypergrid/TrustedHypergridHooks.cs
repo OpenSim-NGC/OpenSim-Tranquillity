@@ -58,7 +58,7 @@ public static class TrustedHypergridHooks
     /// <summary>
     /// Initialise the process runtime once from config. Idempotent: the first caller (the inbound
     /// gatekeeper connector, which owns the config) wins; later calls are no-ops.
-    /// <paramref name="lookup"/> is the trust registry (Slice 3); null keeps Slice 2b behaviour,
+    /// <paramref name="lookup"/> is the trust registry; null leaves the verifier without one,
     /// where a verified caller resolves to no grid and classifies Open.
     /// </summary>
     public static void EnsureInitialized(IConfigSource config, IGridTrustLookup lookup = null)

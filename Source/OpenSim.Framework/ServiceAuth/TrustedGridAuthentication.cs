@@ -44,8 +44,8 @@ namespace OpenSim.Framework.ServiceAuth;
 /// Because <see cref="IServiceAuth.Authenticate(NameValueCollection, AddHeaderDelegate, out HttpStatusCode)"/>
 /// returns bool where false is an HTTP rejection, it MUST NOT be used to express
 /// "unverified → Open": unsigned, malformed, unknown, replayed and expired requests all return
-/// TRUE here. A grid can be Blocked only by an operator running <c>hgtrust block</c> (Slice 3);
-/// the classification is published per request by <c>TrustedHypergridHooks.Classify</c> (Slice 3b)
+/// TRUE here. A grid can be Blocked only by an operator running <c>hgtrust block</c>;
+/// the classification is published per request by <c>TrustedHypergridHooks.Classify</c>
 /// and is null — Open — for every transport that is not classified. ADR-011: Trusted and Open
 /// receive identical access; this class never distinguishes them.
 /// </summary>

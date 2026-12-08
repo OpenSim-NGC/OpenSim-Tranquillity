@@ -27,7 +27,7 @@ using GridRegion = OpenSim.Services.Interfaces.GridRegion;
 namespace OpenSim.TrustedHypergrid.Tests;
 
 /// <summary>
-/// Slice 3b — enforcement, minimum viable (ADR-005, ADR-011): Blocked is the only refusal.
+/// Enforcement, minimum viable (ADR-005, ADR-011): Blocked is the only refusal.
 /// Covers the published per-request context, its non-leak guarantees, the single refusal rule,
 /// every default under which no refusal is possible, and the end-to-end XML-RPC handler path.
 /// </summary>

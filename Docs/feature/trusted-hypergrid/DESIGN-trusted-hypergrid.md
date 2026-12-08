@@ -42,17 +42,26 @@ Three tiers, per remote grid:
 
 **Identity is the public key, not the URI** (ADR-003). The URI a grid sends is only a label. Several URIs can
 map to one key (aliases). `hgtrust show` finds a grid by home URI, alias URI or key fingerprint. A verified
-caller is resolved by its key fingerprint, so a blocked grid stays blocked under any URI it claims. A grid that
-generates a new key is a new, Open grid.
+caller is resolved by its key fingerprint, so a blocked grid stays blocked under any URI it claims. If more than
+one row ever carries the same fingerprint, the most restrictive tier wins (Blocked, then Open, then Trusted). A
+grid that generates a new key is a new, Open grid.
 
 **First contact.** A request may verify and carry `tg_uri`. If so, the registry records that URI with the
 presented key and fingerprint, at tier Open, state pending. A repeat contact with the same key only updates
-`last_seen`.
+`last_seen`. If the fingerprint is already registered under another URI, the new URI is added as an alias of
+that grid and no second row is created, so a block set on one URI covers the others. A grid keeps at most 16
+aliases.
+
+First contact is recorded only after the gatekeeper call itself succeeded; a call it refused leaves no row. The
+registry keeps at most 1000 pending rows. Past that, new callers are not recorded and are served as Open as
+before; approving or forgetting a pending row makes room. Contact recording writes only `last_seen`, the key
+columns and the key-changed state, and the operator commands write only the tier and approval columns, so a
+contact and an operator command that overlap cannot undo each other.
 
 **Key change.** If a known URI presents a different key, the row is flagged state 2 (key changed, pending
 re-approval). The original key and tier are kept. The new key resolves to nothing, so calls signed with it
-classify Open. To accept the new key, run `hgtrust forget <uri>`, let the grid reconnect, then run
-`hgtrust approve <uri>`.
+classify Open. `hgtrust approve <uri>` refuses a key-changed row and prints how to proceed. To accept the new
+key, run `hgtrust forget <uri>`, let the grid reconnect, then run `hgtrust approve <uri>`.
 
 **Where `tg_uri` comes from.** Each grid sends its own `GatekeeperURI`, normalised. It is read at startup from
 `[Startup]`, `[Hypergrid]`, `[GatekeeperService]` or `[UserAgentService]`. A grid with no `GatekeeperURI` sends
@@ -162,7 +171,7 @@ simulator itself go out unsigned.
 
 ## 8. Configuration and console
 
-All keys are in `[TrustedHypergrid]` in `Robust.HG.ini`:
+All keys are in `[TrustedHypergrid]` in `GridServer.HG.ini`:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -186,7 +195,9 @@ whose verified key is Blocked. The response is `result = False` with the message
 operator has blocked your grid."
 
 - An unsigned request is never refused, even from a blocked URI: a block needs a verifying signature.
-- The setting is also read from `[Network] AuthType`.
+- The setting is read only from `[GatekeeperService]`. `[Network] AuthType` is the default for every other
+  service, so a `TrustedGridAuthentication` value there is ignored (it would replace those services' Basic
+  authentication) and one warning at startup names `[GatekeeperService]`.
 - The shipped ini has the line commented out. In that state, nothing on the Hypergrid can be refused by this
   feature.
 
@@ -202,7 +213,9 @@ operator has blocked your grid."
 | `hgtrust key show` | Shows this grid's own fingerprint. |
 
 **Logs.** The tag is `[TRUSTED HG]`. Generating or loading the key logs at INFO, inbound classification logs at
-DEBUG, and refusals log at INFO.
+DEBUG, and refusals log at INFO. The first-contact, alias, key-change, lookup-failure and record-failure lines
+are rate limited to one line a minute, with a count of the lines held back. The replay cache keeps at most
+100000 nonces, evicting the oldest first.
 
 ## 9. Threat model
 
@@ -219,7 +232,9 @@ DEBUG, and refusals log at INFO.
 - a blocked grid that generates a new key.
 
 **Accepted limitation.** A grid holding any valid keypair can sign a request that claims another grid's URI.
-The protocol cannot tell that from a genuine key change, so the claimed URI's row is flagged state 2. Its
+The protocol cannot tell that from a genuine key change, so the claimed URI's row is flagged state 2. A
+grid whose key is already registered and that claims a URI nobody has registered gains only an alias (at most
+16) on its own row. Its
 original key and tier are kept, and the flag shows in `hgtrust show`. An operator resolves it out of band.
 Nothing enforces on `state` today; this must be weighed before anything does.
 

@@ -15,7 +15,7 @@ namespace OpenSim.TrustedHypergrid.Tests;
 /// A <see cref="FactAttribute"/> that runs only when <c>TRUSTED_HG_MYSQL_CONN</c> is set.
 /// Setting <see cref="FactAttribute.Skip"/> from the attribute constructor is evaluated at discovery,
 /// which gives a real skip (reported, never a silent pass)
-/// without a static <c>Skip</c> string that has to be edited to run the MySQL path (LEDGER G-1).
+/// without a static <c>Skip</c> string that has to be edited to run the MySQL path.
 /// </summary>
 public sealed class MySqlFactAttribute : FactAttribute
 {

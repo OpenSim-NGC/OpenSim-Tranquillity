@@ -67,14 +67,14 @@ public class GatekeeperServiceInConnector : ServiceConnector
         m_Proxy = gridConfig.GetBoolean("HasProxy", false);
 
         // Trusted Hypergrid (ADR-010): initialise the process identity from [TrustedHypergrid] in
-        // Robust.HG.ini. Inert when Enabled=false. This inbound connector is the config-bearing
+        // GridServer.HG.ini. Inert when Enabled=false. This inbound connector is the config-bearing
         // owner of the gatekeeper path; the sign/verify call sites themselves have no IConfigSource.
-        // Slice 3: when enabled, also stand up the trust registry (data plugin from [DatabaseService]
+        // When enabled, also stand up the trust registry (data plugin from [DatabaseService]
         // / [TrustedHypergrid], plus the hgtrust console commands) and hand it to the verifier so a
         // verified caller resolves to its registry tier. The tier is reported, never enforced here.
         TrustedHypergridHooks.EnsureInitialized(config, LoadTrustRegistry(config));
 
-        // Slice 3b: arm the ONE hard-refusal component (Design Brief §6, ADR-011) for the HG
+        // Arm the ONE hard-refusal component (Design Brief §6, ADR-011) for the HG
         // XML-RPC pair, and only when the operator selected it for the gatekeeper — never the
         // general ServiceAuth chain, which Hypergrid XML-RPC has never carried. It refuses solely a
         // Blocked-tier caller; with it unconfigured nothing on this path can be refused.
@@ -101,7 +101,7 @@ public class GatekeeperServiceInConnector : ServiceConnector
     public const string TrustRegistryModule = "OpenSim.Services.HypergridService.dll:TrustedGridRegistryService";
 
     /// <summary>
-    /// Construct the Slice 3 trust registry when [TrustedHypergrid] Enabled=true. Returns null —
+    /// Construct the trust registry when [TrustedHypergrid] Enabled=true. Returns null —
     /// leaving the verifier registry-less, i.e. every verified caller Open — when the feature is
     /// off or the registry cannot be built (no StorageProvider, migration failure). A registry
     /// fault must never stop Robust or refuse a caller (ADR-005).

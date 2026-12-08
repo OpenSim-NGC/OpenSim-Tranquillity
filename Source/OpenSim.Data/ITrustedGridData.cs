@@ -121,7 +121,7 @@ public class TrustedGridData
 
 /// <summary>
 /// Persistence for the Trusted Hypergrid trust registry (Design Brief §4).
-/// Slice 1: data only — nothing enforces or verifies against this yet.
+/// This interface is persistence only: it enforces and verifies nothing.
 ///
 /// URI normalisation is the single shared <see cref="HGUriNormalizer"/> applied on both
 /// the write and the lookup side of every URI-keyed operation, per the Design Brief §4

@@ -50,11 +50,11 @@ public sealed class SignatureMaterial
     public const string XmlRpcNonce = "tg_nonce";
     public const string XmlRpcSignature = "tg_sig";
     /// <summary>
-    /// Fifth key (Slice 3, LEDGER D-5): the sender's own gatekeeper URI, so first contact can be
+    /// Fifth key: the sender's own gatekeeper URI, so first contact can be
     /// recorded against a URI (§3). It is a label the sender claims, not an identity (identity is
     /// the key, ADR-003) — but it IS signed: signer and verifier both fold it into the parameter
     /// digest as <c>tg_uri=&lt;uri&gt;</c>, so a value rewritten on the wire fails verification
-    /// (R-2). Absent → nothing is digested and the Slice 2 form is unchanged.
+    /// (R-2). Absent → nothing is digested and the form without it is unchanged.
     /// </summary>
     public const string XmlRpcUri = "tg_uri";
 
@@ -113,7 +113,7 @@ public sealed class SignatureMaterial
         h[XmlRpcNonce] = Nonce;
         h[XmlRpcSignature] = Signature;
         if (!string.IsNullOrEmpty(Uri))
-            h[XmlRpcUri] = Uri;        // absent when unknown, so the request stays byte-identical to Slice 2
+            h[XmlRpcUri] = Uri;        // absent when unknown, so the request stays byte-identical to a request without it
     }
 
     // ---- HTTP transport (headers) ------------------------------------------

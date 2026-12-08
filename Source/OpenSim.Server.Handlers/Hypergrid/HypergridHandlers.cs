@@ -52,7 +52,7 @@ public class HypergridHandlers
     private IGatekeeperService m_GatekeeperService;
 
     /// <summary>
-    /// Slice 3b: the ONLY authenticator these XML-RPC handlers consult, and only when the
+    /// The ONLY authenticator these XML-RPC handlers consult, and only when the
     /// operator configured <c>AuthType = TrustedGridAuthentication</c> for the gatekeeper
     /// (null otherwise, in which case nothing is ever refused here). It refuses solely a caller
     /// whose published <see cref="GridTrustContext"/> is Blocked (ADR-011); the general
@@ -77,7 +77,7 @@ public class HypergridHandlers
     /// <summary>
     /// True when the configured trust authenticator refuses the caller classified for the
     /// current request. With no authenticator configured, or no Blocked classification, this is
-    /// always false and the request proceeds exactly as before Slice 3b.
+    /// always false and the request proceeds exactly as it would without this feature.
     /// </summary>
     private bool Refused(string method, IPEndPoint remoteClient)
     {
@@ -113,7 +113,7 @@ public class HypergridHandlers
         Hashtable requestData = (Hashtable)request.Params[0];
         // Trusted Hypergrid: classify the caller (verify + log tier) and publish the context for
         // this request only; the scope clears it on every exit path. Only a Blocked caller, and
-        // only with TrustedGridAuthentication configured, is refused (Slice 3b, ADR-011).
+        // only with TrustedGridAuthentication configured, is refused (ADR-011).
         using (InboundScope trust = TrustedHypergridHooks.Classify(requestData, "link_region"))
         {
             if (Refused("link_region", remoteClient))

@@ -135,7 +135,7 @@ file, so no platform key store is needed.
 ## ADR-010: The configuration surface
 
 **Decision.**
-- The feature is configured in `[TrustedHypergrid]` in `Robust.HG.ini`: `Enabled` (default `false`),
+- The feature is configured in `[TrustedHypergrid]` in `GridServer.HG.ini`: `Enabled` (default `false`),
   `PrivateKeyFile`, and optional `StorageProvider` / `ConnectionString` overrides.
 - The registry lives in the database, because it changes at runtime and must survive a restart.
 - The private key lives in a file outside the database and outside version control.
