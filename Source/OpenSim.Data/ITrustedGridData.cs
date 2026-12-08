@@ -129,6 +129,12 @@ public class TrustedGridData
 /// </summary>
 public interface ITrustedGridData
 {
+    /// <summary>
+    /// The most alias URIs <see cref="RecordPresentedKey"/> adds to one grid. A caller that holds the key
+    /// chooses the home URI it claims, so without a limit it could add aliases without end.
+    /// </summary>
+    const int MaxAliasesPerGrid = 16;
+
     /// <summary>Lookup by primary key.</summary>
     TrustedGridData Get(UUID id);
 
@@ -212,7 +218,8 @@ public interface ITrustedGridData
             TrustedGridData sameKey = GetByFingerprint(keyFingerprint);
             if (sameKey != null)
             {
-                StoreAlias(sameKey.Id, norm);
+                if (GetAliases(sameKey.Id).Length < MaxAliasesPerGrid)
+                    StoreAlias(sameKey.Id, norm);
                 existing = sameKey;
             }
         }

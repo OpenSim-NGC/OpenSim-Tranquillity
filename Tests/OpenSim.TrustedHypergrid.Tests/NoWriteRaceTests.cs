@@ -48,17 +48,21 @@ public class NoWriteRaceTests : IDisposable
     /// Delegates to the real store. After the next row read it runs <see cref="OnNextRead"/> once, which is how a test
     /// lets the other thread act between this caller's read and its write.
     /// </summary>
-    private sealed class InterleavingStore : ITrustedGridData
+    internal sealed class InterleavingStore : ITrustedGridData
     {
         private readonly ITrustedGridData m_inner;
         public Action OnNextRead;
         /// <summary>Row reads to let pass before <see cref="OnNextRead"/> fires.</summary>
         public int SkipReads;
+        /// <summary>When true every read throws, as a store that has lost its database would.</summary>
+        public bool FailReads;
 
         public InterleavingStore(ITrustedGridData inner) => m_inner = inner;
 
         private T Read<T>(T row)
         {
+            if (FailReads)
+                throw new InvalidOperationException("store unavailable");
             Action a = OnNextRead;
             if (a != null && row != null)
             {
@@ -89,7 +93,7 @@ public class NoWriteRaceTests : IDisposable
         public bool SetApproved(UUID id, string approvedBy, DateTime approvedAtUtc) => m_inner.SetApproved(id, approvedBy, approvedAtUtc);
     }
 
-    private sealed class Registry : TrustedGridRegistryService
+    internal sealed class Registry : TrustedGridRegistryService
     {
         public InterleavingStore Store;
         public ITrustedGridData Inner;

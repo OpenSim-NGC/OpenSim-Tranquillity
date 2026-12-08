@@ -59,6 +59,25 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
 
     public const string DefaultApprovedBy = "console";
 
+    /// <summary>
+    /// The most rows in state Pending the registry keeps. A caller with a new key is recorded on first contact;
+    /// past this many unreviewed rows new callers are no longer recorded (they are served as Open, as always), so
+    /// a flood of new keys cannot grow the table without limit. Approving or forgetting a row makes room again.
+    /// </summary>
+    public const int DefaultMaxPendingRows = 1000;
+
+    /// <summary>The pending-row limit in force; <see cref="DefaultMaxPendingRows"/> unless a test changes it.</summary>
+    public int MaxPendingRows { get; set; } = DefaultMaxPendingRows;
+
+    // A caller chooses how often it presents a new key or breaks the store, so each of these lines is written at
+    // most once a minute with a count of the rest.
+    private static readonly RateLimitedLog s_firstContactLog = new();
+    private static readonly RateLimitedLog s_aliasLog = new();
+    private static readonly RateLimitedLog s_keyChangedLog = new();
+    private static readonly RateLimitedLog s_recordFailedLog = new();
+    private static readonly RateLimitedLog s_pendingFullLog = new();
+    private static readonly RateLimitedLog s_lookupFailedLog = new();
+
     public TrustedGridRegistryService(IConfigSource config)
         : base(config)
     {
@@ -101,7 +120,7 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
         catch (Exception e)
         {
             // ADR-005: a registry fault must not become a request fault. Unresolved → Open.
-            m_log.LogWarning(e, "[TRUSTED HG]: registry lookup failed for fingerprint {0}; treating as unregistered", keyFingerprint);
+            s_lookupFailedLog.Log(m_log, LogLevel.Warning, e, "[TRUSTED HG]: registry lookup failed for fingerprint {0}; treating as unregistered", keyFingerprint);
             return false;
         }
     }
@@ -117,25 +136,51 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
         try
         {
             TrustedGridData before = m_Database.GetByHomeUri(homeUri) ?? m_Database.GetByAlias(homeUri);
+            if (before == null && IsNewRowWithPendingFull(keyFingerprint))
+            {
+                s_pendingFullLog.Log(m_log, LogLevel.Warning,
+                    "[TRUSTED HG]: {0} pending grids are recorded; not recording {1} (fingerprint {2}). It is served as Open. Approve or forget pending grids to make room.",
+                    MaxPendingRows, homeUri, keyFingerprint);
+                return;
+            }
+
             TrustedGridData after = m_Database.RecordPresentedKey(homeUri, publicKey, keyFingerprint, whenUtc);
             if (after == null)
                 return;
 
             if (before == null && !string.Equals(after.HomeUri, HGUriNormalizer.Normalize(homeUri), StringComparison.Ordinal))
-                m_log.LogInformation("[TRUSTED HG]: known key {0} seen under a new URI {1}; recorded as an alias of {2} (tier {3})",
+                s_aliasLog.Log(m_log, LogLevel.Information, "[TRUSTED HG]: known key {0} seen under a new URI {1}; recorded as an alias of {2} (tier {3})",
                     keyFingerprint, homeUri, after.HomeUri, TierName(after.Tier));
             else if (before == null)
-                m_log.LogInformation("[TRUSTED HG]: first contact from {0} fingerprint {1}; recorded tier=Open state=pending id={2}",
+                s_firstContactLog.Log(m_log, LogLevel.Information, "[TRUSTED HG]: first contact from {0} fingerprint {1}; recorded tier=Open state=pending id={2}",
                     after.HomeUri, keyFingerprint, after.Id);
             else if (before.State != (int)TrustState.KeyChangedPendingReapproval
                      && after.State == (int)TrustState.KeyChangedPendingReapproval)
-                m_log.LogWarning("[TRUSTED HG]: {0} presented a DIFFERENT key (fingerprint {1}, registered {2}); flagged for re-approval, original key kept",
+                s_keyChangedLog.Log(m_log, LogLevel.Warning, "[TRUSTED HG]: {0} presented a DIFFERENT key (fingerprint {1}, registered {2}); flagged for re-approval, original key kept",
                     after.HomeUri, keyFingerprint, after.KeyFingerprint);
         }
         catch (Exception e)
         {
-            m_log.LogWarning(e, "[TRUSTED HG]: failed to record presented key for {0}", homeUri);
+            s_recordFailedLog.Log(m_log, LogLevel.Warning, e, "[TRUSTED HG]: failed to record presented key for {0}", homeUri);
         }
+    }
+
+    /// <summary>
+    /// True when recording this caller would add a pending row and the registry already holds the most
+    /// pending rows it keeps. A fingerprint that is already registered adds an alias, not a row.
+    /// </summary>
+    private bool IsNewRowWithPendingFull(string keyFingerprint)
+    {
+        if (!string.IsNullOrEmpty(keyFingerprint) && m_Database.GetByFingerprint(keyFingerprint) != null)
+            return false;
+
+        int pending = 0;
+        foreach (TrustedGridData row in m_Database.GetAll() ?? Array.Empty<TrustedGridData>())
+        {
+            if (row.State == (int)TrustState.Pending)
+                pending++;
+        }
+        return pending >= MaxPendingRows;
     }
 
     #endregion

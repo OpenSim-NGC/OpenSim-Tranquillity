@@ -320,7 +320,9 @@ public class TrustedGridRegistryTests : IDisposable
         TrustedHypergridHooks.Runtime = s.Runtime;
         TrustedHypergridHooks.Lookup = reg;
 
-        GridTrustContext ctx = TrustedHypergridHooks.ClassifyInbound(s.Params, "link_region", GridB);
+        GridTrustContext ctx = TrustedHypergridHooks.ClassifyInbound(s.Params, "link_region");
+        Assert.Empty(reg.List());                                    // classifying records nothing
+        ctx = TrustedHypergridHooks.RecordFirstContact(s.Params, ctx, GridB);
 
         Assert.Equal(VerificationOutcome.Verified, ctx.Outcome);
         Assert.Equal(GridTrustContext.TierOpen, ctx.Tier);
@@ -339,7 +341,8 @@ public class TrustedGridRegistryTests : IDisposable
         TrustedHypergridHooks.Runtime = s.Runtime;
         TrustedHypergridHooks.Lookup = reg;
 
-        GridTrustContext ctx = TrustedHypergridHooks.ClassifyInbound(s.Params, "get_region");   // today's call sites
+        GridTrustContext ctx = TrustedHypergridHooks.ClassifyInbound(s.Params, "get_region");
+        TrustedHypergridHooks.RecordFirstContact(s.Params, ctx);   // the request carried no URI
 
         Assert.Equal(VerificationOutcome.Verified, ctx.Outcome);
         Assert.Equal(UUID.Zero, ctx.GridId);
@@ -357,14 +360,14 @@ public class TrustedGridRegistryTests : IDisposable
 
         reg.RecordPresentedKey(GridB, s.CallerKey.PublicKey, s.CallerKey.Fingerprint, DateTime.UtcNow);
         reg.Approve(GridB, "john");
-        GridTrustContext trusted = TrustedHypergridHooks.ClassifyInbound(s.Params, "link_region", GridB);
+        GridTrustContext trusted = TrustedHypergridHooks.ClassifyInbound(s.Params, "link_region");
         Assert.Equal(GridTrustContext.TierTrusted, trusted.Tier);
         Assert.Equal(VerificationOutcome.Verified, trusted.Outcome);
 
         reg.Block(GridB);
         Hashtable again = new() { ["region_name"] = "Welcome" };
         new GridSignatureSigner(s.CallerKey).SignInto(again, "link_region", DateTime.UtcNow);   // fresh nonce
-        GridTrustContext blocked = TrustedHypergridHooks.ClassifyInbound(again, "link_region", GridB);
+        GridTrustContext blocked = TrustedHypergridHooks.ClassifyInbound(again, "link_region");
         Assert.NotNull(blocked);                                             // returned, not refused
         Assert.Equal(GridTrustContext.TierBlocked, blocked.Tier);
         Assert.Equal(VerificationOutcome.Verified, blocked.Outcome);
@@ -483,7 +486,10 @@ public class TrustedGridRegistryTests : IDisposable
         Hashtable p = new() { ["region_name"] = "Welcome" };
         remote.Signer.SignInto(p, "link_region", DateTime.UtcNow);
 
-        GridTrustContext ctx = TrustedHypergridHooks.ClassifyInbound(p, "link_region");   // exactly what HypergridHandlers calls
+        // what HypergridHandlers does once the gatekeeper call has succeeded
+        GridTrustContext ctx = TrustedHypergridHooks.ClassifyInbound(p, "link_region");
+        Assert.Empty(reg.List());
+        ctx = TrustedHypergridHooks.RecordFirstContact(p, ctx);
 
         Assert.Equal(VerificationOutcome.Verified, ctx.Outcome);
         TrustedGridData rec = reg.Find("http://remote.example:8002/");
@@ -496,7 +502,7 @@ public class TrustedGridRegistryTests : IDisposable
         // second contact: same row, and still not promoted
         Hashtable again = new() { ["region_name"] = "Welcome" };
         remote.Signer.SignInto(again, "get_region", DateTime.UtcNow);
-        TrustedHypergridHooks.ClassifyInbound(again, "get_region");
+        TrustedHypergridHooks.RecordFirstContact(again, TrustedHypergridHooks.ClassifyInbound(again, "get_region"));
         Assert.Single(reg.List());
         Assert.Equal((int)TrustTier.Open, reg.Find("http://remote.example:8002/").Tier);
     }
@@ -519,7 +525,8 @@ public class TrustedGridRegistryTests : IDisposable
         TrustedHypergridHooks.Runtime = TrustedHypergridRuntime.FromConfig(RegistryConfig(), reg);
         TrustedHypergridHooks.Lookup = reg;
 
-        GridTrustContext ctx = TrustedHypergridHooks.ClassifyInbound(new Hashtable { ["region_name"] = "x" }, "link_region", GridB);
+        GridTrustContext ctx = TrustedHypergridHooks.ClassifyInbound(new Hashtable { ["region_name"] = "x" }, "link_region");
+        TrustedHypergridHooks.RecordFirstContact(new Hashtable { ["region_name"] = "x" }, ctx, GridB);
 
         Assert.Equal(VerificationOutcome.Unverified, ctx.Outcome);
         Assert.Equal(GridTrustContext.TierOpen, ctx.Tier);
