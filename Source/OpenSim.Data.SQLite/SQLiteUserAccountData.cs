@@ -25,16 +25,70 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-using OpenMetaverse;
+using System.Data;
 using System.Data.SQLite;
+using Microsoft.Extensions.Logging;
+using OpenMetaverse;
+using OpenSim.Framework;
 
 namespace OpenSim.Data.SQLite;
 
 public class SQLiteUserAccountData : SQLiteGenericTableHandler<UserAccountData>, IUserAccountData
 {
+    private static readonly ILogger m_log = LoggerProvider.CreateLogger(typeof(SQLiteUserAccountData));
+
+    /// <summary>
+    /// The columns UserAccount versions 4 and 5 add, which the account service writes on every account. A version that
+    /// fails is recorded as done (Migration.Update), and SQLite has no ADD COLUMN IF NOT EXISTS: a database where one of
+    /// them was already added by hand (v1.1.2 could not create an account without DisplayName) failed version 4 on the
+    /// duplicate column and never got the other, and every account creation then failed.
+    /// </summary>
+    private static readonly (string Name, string Definition)[] s_addedColumns =
+    {
+        ("DisplayName", "VARCHAR(31) NULL"),
+        ("NameChanged", "INTEGER NULL DEFAULT 0"),
+        ("UserCountry", "VARCHAR(100) NOT NULL DEFAULT ''"),
+    };
+
+    private static readonly object s_columnsLock = new();
+    private static readonly HashSet<string> s_columnsChecked = new(StringComparer.OrdinalIgnoreCase);
+
     public SQLiteUserAccountData(string connectionString, string realm)
             : base(connectionString, realm, "UserAccount")
     {
+        lock (s_columnsLock)
+        {
+            if (s_columnsChecked.Add(m_Realm))
+                AddMissingColumns(m_Connection, m_Realm);
+        }
+    }
+
+    /// <summary>
+    /// Adds to the accounts table <paramref name="realm"/> any of the columns versions 4 and 5 add that it lacks, after
+    /// the migrations ran; returns the columns added. Nothing when the table does not exist.
+    /// </summary>
+    public static IReadOnlyList<string> AddMissingColumns(SQLiteConnection connection, string realm)
+    {
+        var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (SQLiteCommand cmd = new SQLiteCommand($"PRAGMA table_info(`{realm}`)", connection))
+        using (IDataReader r = cmd.ExecuteReader())
+            while (r.Read())
+                present.Add(r["name"].ToString());
+
+        var added = new List<string>();
+        if (present.Count == 0)
+            return added;
+        foreach (var (name, definition) in s_addedColumns)
+        {
+            if (present.Contains(name))
+                continue;
+            using SQLiteCommand add = new SQLiteCommand($"ALTER TABLE `{realm}` ADD `{name}` {definition}", connection);
+            add.ExecuteNonQuery();
+            added.Add(name);
+            m_log.LogWarning("[SQLITE USER ACCOUNTS]: {0} had no {1} column, though its migrations are recorded as done; added it",
+                realm, name);
+        }
+        return added;
     }
 
     public UserAccountData[] GetUsers(UUID scopeID, string query)
