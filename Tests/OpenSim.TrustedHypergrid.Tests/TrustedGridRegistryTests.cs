@@ -614,4 +614,53 @@ public class TrustedGridRegistryTests : IDisposable
                          System.Text.RegularExpressions.Regex.Escape(value) + "$";
         Assert.Matches(new System.Text.RegularExpressions.Regex(pattern, System.Text.RegularExpressions.RegexOptions.Multiline), text);
     }
+
+    // ---- approving a grid whose key changed ----------------------------------------------------------------
+
+    [Fact]
+    public void Approve_OnAKeyChangedRow_RefusesAndKeepsTheFlag()
+    {
+        TrustedGridRegistryService reg = new(RegistryConfig());
+        byte[] original = Key(0xC1), other = Key(0xC2);
+        reg.RecordPresentedKey(GridA, original, Fp(original), DateTime.UtcNow);
+        reg.RecordPresentedKey(GridA, other, Fp(other), DateTime.UtcNow);     // a different key: flagged
+        Assert.Equal((int)TrustState.KeyChangedPendingReapproval, reg.Find(GridA).State);
+
+        TrustedGridData rec = reg.Approve(GridA, "operator");
+
+        Assert.NotNull(rec);
+        Assert.Equal((int)TrustState.KeyChangedPendingReapproval, rec.State);   // flag not cleared
+        Assert.NotEqual((int)TrustTier.Trusted, rec.Tier);
+        Assert.Equal(string.Empty, rec.ApprovedBy);
+        Assert.Equal(Fp(original), rec.KeyFingerprint);                          // original key still the registered one
+    }
+
+    [Fact]
+    public void ApproveOutput_OnAKeyChangedRow_SaysToForgetAndReconnect()
+    {
+        TrustedGridRegistryService reg = new(RegistryConfig());
+        byte[] original = Key(0xC3), other = Key(0xC4);
+        reg.RecordPresentedKey(GridA, original, Fp(original), DateTime.UtcNow);
+        reg.RecordPresentedKey(GridA, other, Fp(other), DateTime.UtcNow);
+
+        string text = reg.FormatApproveResult(GridA, reg.Approve(GridA, "operator"));
+
+        Assert.Contains("Refused", text);
+        Assert.Contains("hgtrust forget " + GridA, text);
+        Assert.Contains("reconnect", text);
+    }
+
+    [Fact]
+    public void ApproveOutput_OnAPendingRow_ShowsTheApprovedEntry()
+    {
+        TrustedGridRegistryService reg = new(RegistryConfig());
+        byte[] key = Key(0xC5);
+        reg.RecordPresentedKey(GridA, key, Fp(key), DateTime.UtcNow);
+
+        string text = reg.FormatApproveResult(GridA, reg.Approve(GridA, "operator"));
+
+        Assert.DoesNotContain("Refused", text);
+        Assert.Contains("Trusted", text);
+        Assert.Equal("No registry entry matches " + GridB, reg.FormatApproveResult(GridB, reg.Approve(GridB, "operator")));
+    }
 }

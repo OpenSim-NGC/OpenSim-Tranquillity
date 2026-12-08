@@ -207,12 +207,21 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
         return rec ?? m_Database.GetByAlias(s);
     }
 
-    /// <summary>Operator approval: tier Trusted, state approved. The ONLY path to Trusted.</summary>
+    /// <summary>
+    /// Operator approval: tier Trusted, state approved. The ONLY path to Trusted. A grid flagged
+    /// <see cref="TrustState.KeyChangedPendingReapproval"/> is not approved (the stored key is not the one it now
+    /// presents); the row is returned unchanged. The operator forgets it, lets it reconnect, and approves then.
+    /// </summary>
     public TrustedGridData Approve(string uri, string approvedBy)
     {
         TrustedGridData rec = Find(uri);
         if (rec == null)
             return null;
+        if (rec.State == (int)TrustState.KeyChangedPendingReapproval)
+        {
+            m_log.LogWarning("[TRUSTED HG]: not approving {0}: it presented a different key (fingerprint {1} registered)", rec.HomeUri, rec.KeyFingerprint);
+            return rec;
+        }
         string by = string.IsNullOrWhiteSpace(approvedBy) ? DefaultApprovedBy : approvedBy;
         if (m_Database.SetApproved(rec.Id, by, DateTime.UtcNow))
             m_log.LogInformation("[TRUSTED HG]: {0} approved as Trusted by {1} (fingerprint {2})", rec.HomeUri, by, rec.KeyFingerprint);
@@ -316,7 +325,22 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
             return;
         }
         TrustedGridData rec = Approve(cmd[2], cmd.Length > 3 ? cmd[3] : DefaultApprovedBy);
-        MainConsole.Instance.Output(rec == null ? $"No registry entry matches {cmd[2]}" : FormatEntry(rec));
+        MainConsole.Instance.Output(FormatApproveResult(cmd[2], rec));
+    }
+
+    /// <summary>
+    /// Output of <c>hgtrust approve</c> for what <see cref="Approve"/> returned: the entry, or a refusal that says
+    /// how to accept a changed key, or that nothing matched.
+    /// </summary>
+    public string FormatApproveResult(string uri, TrustedGridData rec)
+    {
+        if (rec == null)
+            return $"No registry entry matches {uri}";
+        if (rec.State == (int)TrustState.KeyChangedPendingReapproval)
+            return $"Refused: {rec.HomeUri} presented a different key, so it is not approved. To accept the new key, run "
+                   + $"hgtrust forget {uri}, let the grid reconnect, then run hgtrust approve {uri}."
+                   + Environment.NewLine + FormatEntry(rec);
+        return FormatEntry(rec);
     }
 
     private void HandleBlock(string module, string[] cmd)
