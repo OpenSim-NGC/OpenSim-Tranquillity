@@ -5308,6 +5308,44 @@ Label_GroupsDone:
     }
 
     /// <summary>
+    /// Close <paramref name="sp"/> after <see cref="IncomingPreCloseClient"/>, unless the agent came back to it
+    /// meanwhile: a teleport back, or a neighbour's child agent, reuses the presence and NewUserConnection puts it
+    /// back to running. Only this presence is closed, never another one the agent has been given since.
+    /// </summary>
+    /// <returns>true if it was closed.</returns>
+    public bool ClosePreClosedAgent(ScenePresence sp)
+    {
+        lock (m_removeClientLock)
+        {
+            if (sp.IsDeleted || GetScenePresence(sp.UUID) != sp)
+                return false;
+
+            if (sp.LifecycleState != ScenePresenceState.PreRemove)
+            {
+                if (sp.LifecycleState == ScenePresenceState.Running)
+                {
+                    m_log.LogDebug(
+                        "[SCENE]: Not closing {0} agent {1} in {2}: the agent came back to it",
+                        sp.IsChildAgent ? "child" : "root", sp.Name, Name);
+
+                    // a flag the agent's return set for this close is used up
+                    sp.DoNotCloseAfterTeleport = false;
+                }
+                return false;
+            }
+
+            sp.LifecycleState = ScenePresenceState.Removing;
+        }
+
+        sp.ControllingClient.Close(false, false);
+
+        if (sp.IsNPC && UserManagementModule is not null)
+            UserManagementModule.RemoveUser(sp.UUID);
+
+        return true;
+    }
+
+    /// <summary>
     /// Tell a single agent to disconnect from the region.
     /// </summary>
     /// <param name="agentID"></param>
