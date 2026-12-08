@@ -20,6 +20,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using OpenMetaverse;
 using OpenSim.Data;
 using OpenSim.Data.MySQL;
@@ -111,6 +112,18 @@ public class TrustedGridDataTests : IDisposable
 
     [MySqlFact]
     public void MySql_ListDeleteAliases_RoundTrip() => RunListDeleteAliases(NewMySql());
+
+    [Fact]
+    public void SQLite_CountPending_CountsOnlyPendingRows() => RunCountPending(NewSqlite());
+
+    [MySqlFact]
+    public void MySql_CountPending_CountsOnlyPendingRows() => RunCountPending(NewMySql());
+
+    [Fact]
+    public void SQLite_DeletePending_RemovesOnlyPendingRowsAndTheirAliases() => RunDeletePending(NewSqlite());
+
+    [MySqlFact]
+    public void MySql_DeletePending_RemovesOnlyPendingRowsAndTheirAliases() => RunDeletePending(NewMySql());
 
     [Fact]
     public void SQLite_ListDeleteAliases_RoundTrip() => RunListDeleteAliases(NewSqlite());
@@ -235,6 +248,67 @@ public class TrustedGridDataTests : IDisposable
         TrustedGridData viaAlias = store.GetByAlias($"http://{aliasHost.ToUpperInvariant()}/");
         Assert.NotNull(viaAlias);
         Assert.Equal(grid.Id, viaAlias.Id);
+    }
+
+    private sealed class Mixed
+    {
+        public TrustedGridData Pending1, Pending2, Approved, Blocked, KeyChanged, TrustedPending;
+        public UUID PendingAliasOwner;
+    }
+
+    /// <summary>Starts from a store with no pending rows, then adds one row of each kind.</summary>
+    private static Mixed FillMixed(ITrustedGridData store)
+    {
+        store.DeletePending();
+        DateTime now = DateTime.UtcNow;
+        Mixed m = new Mixed();
+        m.Pending1 = store.RecordPresentedKey(NewHomeUri(), NewKey(0x61), "fp-pending-1-" + Guid.NewGuid().ToString("N"), now);
+        m.Pending2 = store.RecordPresentedKey(NewHomeUri(), NewKey(0x62), "fp-pending-2-" + Guid.NewGuid().ToString("N"), now);
+        m.Approved = store.RecordPresentedKey(NewHomeUri(), NewKey(0x63), "fp-approved-" + Guid.NewGuid().ToString("N"), now);
+        Assert.True(store.SetApproved(m.Approved.Id, "operator", now));
+        m.Blocked = store.RecordPresentedKey(NewHomeUri(), NewKey(0x64), "fp-blocked-" + Guid.NewGuid().ToString("N"), now);
+        Assert.True(store.SetTier(m.Blocked.Id, TrustTier.Blocked));
+        m.KeyChanged = store.RecordPresentedKey(NewHomeUri(), NewKey(0x65), "fp-changed-" + Guid.NewGuid().ToString("N"), now);
+        Assert.True(store.FlagKeyChanged(m.KeyChanged.Id, now));
+        m.TrustedPending = store.RecordPresentedKey(NewHomeUri(), NewKey(0x66), "fp-trusted-" + Guid.NewGuid().ToString("N"), now);
+        Assert.True(store.SetTier(m.TrustedPending.Id, TrustTier.Trusted));
+        Assert.True(store.StoreAlias(m.Pending1.Id, "http://alias-p1-" + Guid.NewGuid().ToString("N") + ".example:8002/"));
+        Assert.True(store.StoreAlias(m.Approved.Id, "http://alias-ap-" + Guid.NewGuid().ToString("N") + ".example:8002/"));
+        return m;
+    }
+
+    private static string NewHomeUri() => "http://pending-" + Guid.NewGuid().ToString("N") + ".example:8002/";
+
+    private static void RunCountPending(ITrustedGridData store)
+    {
+        Mixed m = FillMixed(store);
+
+        // Pending state: Pending1, Pending2, Blocked (a block does not change state) and TrustedPending.
+        Assert.Equal(4, store.CountPending());
+        Assert.Equal(store.GetAll().Count(r => r.State == (int)TrustState.Pending), store.CountPending());
+
+        store.RecordPresentedKey(NewHomeUri(), NewKey(0x67), "fp-more-" + Guid.NewGuid().ToString("N"), DateTime.UtcNow);
+        Assert.Equal(5, store.CountPending());
+        Assert.NotNull(m.Pending1);
+    }
+
+    private static void RunDeletePending(ITrustedGridData store)
+    {
+        Mixed m = FillMixed(store);
+        string alias = store.GetAliases(m.Pending1.Id).Single();
+
+        int removed = store.DeletePending();
+
+        Assert.Equal(2, removed);
+        Assert.Null(store.Get(m.Pending1.Id));
+        Assert.Null(store.Get(m.Pending2.Id));
+        Assert.Null(store.GetByAlias(alias));
+        Assert.NotNull(store.Get(m.Approved.Id));
+        Assert.NotNull(store.Get(m.Blocked.Id));
+        Assert.NotNull(store.Get(m.KeyChanged.Id));
+        Assert.NotNull(store.Get(m.TrustedPending.Id));
+        Assert.Single(store.GetAliases(m.Approved.Id));
+        Assert.Equal(0, store.DeletePending());
     }
 
     private static byte[] NewKey(byte fill)

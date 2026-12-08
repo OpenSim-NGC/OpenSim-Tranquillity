@@ -207,6 +207,41 @@ public class SQLiteTrustedGridData : SQLiteFramework, ITrustedGridData, IDisposa
         return ret.ToArray();
     }
 
+    public int CountPending()
+    {
+        using (SQLiteCommand cmd = new SQLiteCommand($"select count(*) from {Realm} where state = :pending"))
+        {
+            cmd.Parameters.Add(new SQLiteParameter(":pending", (object)(int)TrustState.Pending));
+            using (IDataReader reader = ExecuteReader(cmd, m_Connection))
+                return reader.Read() ? Convert.ToInt32(reader.GetValue(0)) : 0;
+        }
+    }
+
+    public int DeletePending()
+    {
+        // The rows to remove are the pending ones that are neither Trusted nor Blocked.
+        string where = $"state = :pending and tier not in (:blocked, :trusted)";
+        using (SQLiteCommand aliases = new SQLiteCommand($"delete from {AliasRealm} where grid_id in (select id from {Realm} where {where})"))
+        {
+            BindPendingFilter(aliases);
+            ExecuteNonQuery(aliases, m_Connection);
+        }
+        using (SQLiteCommand cmd = new SQLiteCommand($"delete from {Realm} where {where}"))
+        {
+            BindPendingFilter(cmd);
+            return ExecuteNonQuery(cmd, m_Connection);
+        }
+    }
+
+    // The (object) casts matter: a constant 0 converts implicitly to DbType, which would pick the
+    // (string, DbType) constructor and bind no value.
+    private static void BindPendingFilter(SQLiteCommand cmd)
+    {
+        cmd.Parameters.Add(new SQLiteParameter(":pending", (object)(int)TrustState.Pending));
+        cmd.Parameters.Add(new SQLiteParameter(":blocked", (object)(int)TrustTier.Blocked));
+        cmd.Parameters.Add(new SQLiteParameter(":trusted", (int)TrustTier.Trusted));
+    }
+
     public string[] GetAliases(UUID gridId)
     {
         List<string> ret = new List<string>();

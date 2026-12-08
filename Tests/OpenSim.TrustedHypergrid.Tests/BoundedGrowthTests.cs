@@ -202,6 +202,70 @@ public class BoundedGrowthTests : IDisposable
         Assert.Equal(ITrustedGridData.MaxAliasesPerGrid, reg.Aliases(row.Id).Length);
     }
 
+    [Fact]
+    public void Registry_PendingCap_IsCheckedWithACountQuery_NotByReadingEveryRow()
+    {
+        NoWriteRaceTests.Registry reg = NewRegistry();
+        reg.MaxPendingRows = 3;
+        for (int i = 0; i < 6; i++)
+            Contact(reg);
+        reg.Store.GetAllCalls = 0;
+
+        Contact(reg);
+
+        Assert.Equal(0, reg.Store.GetAllCalls);
+        Assert.Equal(3, reg.List().Length);
+    }
+
+    [Fact]
+    public void Registry_ForgetPending_RemovesPendingRowsAndAliases_NotTrustedBlockedOrKeyChanged()
+    {
+        NoWriteRaceTests.Registry reg = NewRegistry();
+        reg.MaxPendingRows = 100;
+        string trusted = NewUri(), blocked = NewUri(), changed = NewUri(), pending = NewUri();
+        byte[] changedKey = NewKey();
+        Contact(reg, trusted);
+        Contact(reg, blocked);
+        Contact(reg, changed, changedKey);
+        Contact(reg, pending);
+        Contact(reg);
+        Contact(reg);
+        reg.Approve(trusted, "operator");
+        reg.Block(blocked);
+        reg.RecordPresentedKey(changed, NewKey(), Fp(changedKey) + "x", T0.AddMinutes(1));
+        Assert.Equal((int)TrustState.KeyChangedPendingReapproval, reg.Find(changed).State);
+        Guid dummy = Guid.NewGuid();
+        Assert.True(reg.AddAlias(pending, "http://alias-" + dummy.ToString("N") + ".example:8002/"));
+        string aliasUri = "http://alias-" + dummy.ToString("N") + ".example:8002/";
+
+        int removed = reg.ForgetPending();
+
+        // Pending: pending, two unnamed contacts; the blocked row is Open-tier state Pending but Blocked.
+        Assert.Equal(3, removed);
+        Assert.Null(reg.Find(pending));
+        Assert.Null(reg.Inner.GetByAlias(aliasUri));
+        Assert.NotNull(reg.Find(trusted));
+        Assert.NotNull(reg.Find(blocked));
+        Assert.NotNull(reg.Find(changed));
+        Assert.Equal(3, reg.List().Length);
+        Assert.Equal(0, reg.ForgetPending());
+    }
+
+    [Fact]
+    public void Registry_ForgetPending_MakesRoomUnderTheCap()
+    {
+        NoWriteRaceTests.Registry reg = NewRegistry();
+        reg.MaxPendingRows = 2;
+        Contact(reg);
+        Contact(reg);
+        Contact(reg);
+        Assert.Equal(2, reg.List().Length);
+
+        Assert.Equal(2, reg.ForgetPending());
+        Contact(reg);
+        Assert.Single(reg.List());
+    }
+
     // ---- log lines --------------------------------------------------------------------------------------------
 
     [Fact]

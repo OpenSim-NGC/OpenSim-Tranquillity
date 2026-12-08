@@ -174,13 +174,7 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
         if (!string.IsNullOrEmpty(keyFingerprint) && m_Database.GetByFingerprint(keyFingerprint) != null)
             return false;
 
-        int pending = 0;
-        foreach (TrustedGridData row in m_Database.GetAll() ?? Array.Empty<TrustedGridData>())
-        {
-            if (row.State == (int)TrustState.Pending)
-                pending++;
-        }
-        return pending >= MaxPendingRows;
+        return m_Database.CountPending() >= MaxPendingRows;
     }
 
     #endregion
@@ -251,6 +245,14 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
         return ok;
     }
 
+    /// <summary>Remove every pending row and its aliases. Returns how many rows were removed.</summary>
+    public int ForgetPending()
+    {
+        int removed = m_Database.DeletePending();
+        m_log.LogInformation("[TRUSTED HG]: {0} pending grids forgotten", removed);
+        return removed;
+    }
+
     public string[] Aliases(UUID gridId) => m_Database.GetAliases(gridId) ?? Array.Empty<string>();
 
     /// <summary>
@@ -294,6 +296,11 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
             "hgtrust forget <uri>",
             "Remove a grid and its aliases from the registry; its next contact is treated as first contact.",
             HandleForget);
+
+        MainConsole.Instance.Commands.AddCommand("Hypergrid", false, "hgtrust forget pending",
+            "hgtrust forget pending",
+            "Remove every grid still in state Pending, and its aliases. Trusted, Blocked and key-changed grids are kept.",
+            HandleForgetPending);
 
         MainConsole.Instance.Commands.AddCommand("Hypergrid", false, "hgtrust key show",
             "hgtrust key show",
@@ -362,6 +369,11 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
             return;
         }
         MainConsole.Instance.Output(Forget(cmd[2]) ? $"Forgotten {cmd[2]}" : $"No registry entry matches {cmd[2]}");
+    }
+
+    private void HandleForgetPending(string module, string[] cmd)
+    {
+        MainConsole.Instance.Output($"Forgot {ForgetPending()} pending grids");
     }
 
     private void HandleKeyShow(string module, string[] cmd)

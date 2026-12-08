@@ -187,6 +187,15 @@ public interface ITrustedGridData
     /// <summary>Every registry row, ordered by home URI (operator surface, Design Brief §8).</summary>
     TrustedGridData[] GetAll();
 
+    /// <summary>The number of rows in state <see cref="TrustState.Pending"/>, counted by the database.</summary>
+    int CountPending();
+
+    /// <summary>
+    /// Remove every row in state <see cref="TrustState.Pending"/> together with its aliases, except rows whose tier
+    /// is Trusted or Blocked. Rows in any other state are not touched. Returns the number of rows removed.
+    /// </summary>
+    int DeletePending();
+
     /// <summary>The alias URIs recorded for a grid, ordered.</summary>
     string[] GetAliases(UUID gridId);
 

@@ -200,6 +200,47 @@ public class MySQLTrustedGridData : MySqlFramework, ITrustedGridData
         return ret.ToArray();
     }
 
+    public int CountPending()
+    {
+        using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
+        {
+            dbcon.Open();
+            using (MySqlCommand cmd = new MySqlCommand($"select count(*) from `{Realm}` where state = ?pending", dbcon))
+            {
+                cmd.Parameters.AddWithValue("?pending", (int)TrustState.Pending);
+                return Convert.ToInt32(cmd.ExecuteScalar());
+            }
+        }
+    }
+
+    public int DeletePending()
+    {
+        // The rows to remove are the pending ones that are neither Trusted nor Blocked.
+        string where = "state = ?pending and tier not in (?blocked, ?trusted)";
+        using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
+        {
+            dbcon.Open();
+            using (MySqlCommand aliases = new MySqlCommand(
+                $"delete from `{AliasRealm}` where grid_id in (select id from `{Realm}` where {where})", dbcon))
+            {
+                BindPendingFilter(aliases);
+                aliases.ExecuteNonQuery();
+            }
+            using (MySqlCommand cmd = new MySqlCommand($"delete from `{Realm}` where {where}", dbcon))
+            {
+                BindPendingFilter(cmd);
+                return cmd.ExecuteNonQuery();
+            }
+        }
+    }
+
+    private static void BindPendingFilter(MySqlCommand cmd)
+    {
+        cmd.Parameters.AddWithValue("?pending", (int)TrustState.Pending);
+        cmd.Parameters.AddWithValue("?blocked", (int)TrustTier.Blocked);
+        cmd.Parameters.AddWithValue("?trusted", (int)TrustTier.Trusted);
+    }
+
     public string[] GetAliases(UUID gridId)
     {
         List<string> ret = new List<string>();

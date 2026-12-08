@@ -83,7 +83,11 @@ public class NoWriteRaceTests : IDisposable
         public TrustedGridData GetByAlias(string aliasUri) => Read(m_inner.GetByAlias(aliasUri));
         public bool Store(TrustedGridData data) => m_inner.Store(data);
         public bool StoreAlias(UUID gridId, string aliasUri) => m_inner.StoreAlias(gridId, aliasUri);
-        public TrustedGridData[] GetAll() => m_inner.GetAll();
+        /// <summary>Calls to <see cref="GetAll"/>; the pending cap must not read the whole table.</summary>
+        public int GetAllCalls;
+        public TrustedGridData[] GetAll() { GetAllCalls++; return m_inner.GetAll(); }
+        public int CountPending() => m_inner.CountPending();
+        public int DeletePending() => m_inner.DeletePending();
         public string[] GetAliases(UUID gridId) => m_inner.GetAliases(gridId);
         public bool Delete(UUID id) => m_inner.Delete(id);
         public bool TouchLastSeen(UUID id, DateTime lastSeenUtc) => m_inner.TouchLastSeen(id, lastSeenUtc);
