@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    OpenSimNGC.J2k: JPEG 2000 decoding and encoding for the whole tree, through one interface.
+
+    It uses the native pnj2k library (https://github.com/AlchemyViewer/pnj2k, MIT or Apache-2.0) when that is
+    installed beside the program or named by OPENSIM_PNJ2K_LIBRARY, and CoreJ2K otherwise; an image pnj2k cannot
+    handle is retried with CoreJ2K.
+
+    Like OpenSimNGC.Appearance.Baking it references no OpenSim project, so Robust, regions, the bake library and
+    the web-viewer gateway can all use it.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>OpenSimNGC.J2k</RootNamespace>
+    <AssemblyName>OpenSimNGC.J2k</AssemblyName>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsPackable>true</IsPackable>
+    <PackageId>OpenSimNGC.J2k</PackageId>
+    <Description>JPEG 2000 for OpenSim-Tranquillity: the native pnj2k codec where installed, CoreJ2K otherwise.</Description>
+  </PropertyGroup>
+
+  <!-- Directory.Build.props injects the five OpenMetaverse packages tree-wide; this library needs none of them. -->
+  <ItemGroup>
+    <PackageReference Remove="UtopiaSkye.OpenMetaverse" />
+    <PackageReference Remove="UtopiaSkye.OpenMetaverse.Types" />
+    <PackageReference Remove="UtopiaSkye.OpenMetaverse.StructuredData" />
+    <PackageReference Remove="UtopiaSkye.OpenMetaverse.Rendering.Meshmerizer" />
+    <PackageReference Remove="UtopiaSkye.OpenMetaverse.Rendering.Simple" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" Version="4.157.0" />
+    <PackageReference Include="CoreJ2K.Skia" Version="2.4.2.112" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="OpenSimNGC.J2k.Tests" />
+  </ItemGroup>
+
+</Project>

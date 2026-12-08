@@ -26,7 +26,7 @@
  */
 
 using SkiaSharp;
-using CoreJ2K;
+using OpenSimNGC.J2k;
 using System.Reflection;
 using Nini.Config;
 using OpenMetaverse;
@@ -207,15 +207,14 @@ public class TexturedMapTileRenderer : IMapTileTerrainRenderer
 
         try
         {
-            using var stream = new MemoryStream(asset.Data);
-            var decodedImage = J2kImage.FromStream(stream);
-            return decodedImage.As<SKBitmap>();
+            SKBitmap decoded = Jpeg2000.DecodeBitmap(asset.Data);
+            if (decoded != null)
+                return decoded;
         }
         catch (Exception)
         {
-            m_log.LogError("[MAPTILE]: CoreJ2k was unable to decode this.   Asset Data is empty for {0}", id);
-
         }
+        m_log.LogError("[MAPTILE]: Texture {0} is not a JPEG 2000 image that decodes", id);
 
         return null;
     }

@@ -134,6 +134,19 @@
     ;; 0 leaves the timer alone (default). On other systems the setting is ignored with one log line.
     ; TimerResolutionMs = 0
     
+    ;# {J2kCodec} {} {JPEG 2000 codec} {auto pnj2k corej2k} auto
+    ;; Which codec decodes and encodes JPEG 2000 (textures, map tiles, bakes). "auto" uses the native pnj2k
+    ;; library when it is installed (beside the binaries or on the system library path) and the managed
+    ;; CoreJ2K otherwise; pnj2k decodes several times faster to the same pixels. "corej2k" always uses CoreJ2K.
+    ;; Images pnj2k cannot handle go to CoreJ2K either way. The log says which codec is in use at startup.
+    ;; The environment variable OPENSIM_J2K_CODEC is the default.
+    ; J2kCodec = auto
+
+    ;# {Pnj2kLibrary} {} {Path to the pnj2k library} {} 
+    ;; Where the pnj2k library (libpnj2k_capi.so, pnj2k_capi.dll, libpnj2k_capi.dylib) is, when it is not
+    ;; beside the binaries or on the library path. The environment variable OPENSIM_PNJ2K_LIBRARY is the default.
+    ; Pnj2kLibrary =
+
     ;# {save_crashes} {} {Save crashes to disk?} {true false} false
     ;; Set this to true if you want to log crashes to disk
     ;; this can be useful when submitting bug reports.

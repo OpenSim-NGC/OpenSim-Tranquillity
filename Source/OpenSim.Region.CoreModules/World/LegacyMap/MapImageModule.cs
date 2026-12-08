@@ -27,8 +27,7 @@
 
 using System.Reflection;
 using Nini.Config;
-using CoreJ2K;
-using CoreJ2K.Configuration;
+using OpenSimNGC.J2k;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
@@ -70,7 +69,7 @@ public class MapImageModule : IMapImageGenerator, INonSharedRegionModule
     private bool m_Enabled = false;
 
     /// <summary>
-    /// Build the J2K encoder configuration for a map tile of the given size.
+    /// How a map tile is encoded.
     /// </summary>
     /// <remarks>
     /// The tile size is pinned to the image dimensions so the codestream is always a
@@ -89,15 +88,11 @@ public class MapImageModule : IMapImageGenerator, INonSharedRegionModule
     /// viewer over the texture pipeline; map tiles reach the viewer by a different path and
     /// no equivalent measurement has been taken. Changing it here would be an unverified
     /// change riding along with a verified one.
+    ///
+    /// OpenSimNGC.J2k encodes it as a bare codestream: one tile, 9/7 at quality 0.85 and RPCL with CoreJ2K, Second
+    /// Life's upload profile (also one tile) with pnj2k.
     /// </remarks>
-    private static J2KEncoderConfiguration BuildEncoderConfig(int width, int height)
-    {
-        return new J2KEncoderConfiguration()
-            .WithQuality(0.85)
-            .WithTiles(t => t.SetSize(width, height))
-            .WithWavelet(w => w.UseIrreversible97().WithDecompositionLevels(7))
-            .WithProgression(p => p.WithOrder(ProgressionOrder.RPCL));
-    }
+    private static readonly J2kEncodeOptions MapTileEncoding = J2kEncodeOptions.Texture with { Levels = 7 };
 
     #region IMapImageGenerator Members
 
@@ -151,7 +146,7 @@ public class MapImageModule : IMapImageGenerator, INonSharedRegionModule
             {
                 if (skBitmap != null)
                 {
-                    return J2kImage.ToBytes(skBitmap, BuildEncoderConfig(skBitmap.Width, skBitmap.Height));
+                    return Jpeg2000.EncodeBitmap(skBitmap, MapTileEncoding);
                 }
             }
         }
@@ -265,15 +260,14 @@ public class MapImageModule : IMapImageGenerator, INonSharedRegionModule
 
         try
         {
-            using var stream = new System.IO.MemoryStream(asset.Data);
-            var decodedImage = J2kImage.FromStream(stream);
-            return decodedImage.As<SKBitmap>();
+            SKBitmap decoded = Jpeg2000.DecodeBitmap(asset.Data);
+            if (decoded != null)
+                return decoded;
         }
         catch (Exception)
         {
-            m_log.LogError("[MAPTILE]: CoreJ2k was unable to decode this.   Asset Data is empty for {0}", id);
-
         }
+        m_log.LogError("[MAPTILE]: Static map image texture {0} for {1} is not a JPEG 2000 image that decodes", id, m_scene.Name);
         
         return null;
 

@@ -29,7 +29,7 @@ using System.Net;
 using System.Reflection;
 using System.Collections;
 using SkiaSharp;
-using CoreJ2K;
+using OpenSimNGC.J2k;
 
 using Nini.Config;
 using OpenMetaverse;
@@ -1186,25 +1186,20 @@ public class WorldMapModule : INonSharedRegionModule, IWorldMapModule, IDisposab
                 {
                     try
                     {
-                        var j2k = J2kImage.FromBytes(mapasset.Data);
-                        if (j2k != null)
+                        skBitmap = Jpeg2000.DecodeBitmap(mapasset.Data);
+                        if (skBitmap != null)
                         {
-                            // CoreJ2K.Skia only registers an image creator for SKBitmap, not SKImage.
-                            skBitmap = j2k.As<SKBitmap>();
-                            if (skBitmap != null)
+                            using (SKImage skImage = SKImage.FromBitmap(skBitmap))
+                            using (SKData encoded = skImage.Encode(SKEncodedImageFormat.Jpeg, 95))
                             {
-                                using (SKImage skImage = SKImage.FromBitmap(skBitmap))
-                                using (SKData encoded = skImage.Encode(SKEncodedImageFormat.Jpeg, 95))
-                                {
-                                    jpeg = encoded.ToArray();
-                                    myMapImageJPEG = jpeg;
-                                }
+                                jpeg = encoded.ToArray();
+                                myMapImageJPEG = jpeg;
                             }
                         }
                     }
                     catch (Exception ex)
                     {
-                        m_log.LogWarning("[WORLD MAP]: Failed to decode terrain image with CoreJ2K: {0}", ex.Message);
+                        m_log.LogWarning("[WORLD MAP]: Failed to decode terrain image: {0}", ex.Message);
                     }
                 }
             }
@@ -1351,26 +1346,21 @@ public class WorldMapModule : INonSharedRegionModule, IWorldMapModule, IDisposab
 
                         try
                         {
-                            var j2k = J2kImage.FromBytes(texAsset.Data);
-                            if (j2k != null)
+                            using (SKBitmap sk = Jpeg2000.DecodeBitmap(texAsset.Data))
                             {
-                                // CoreJ2K.Skia only registers an image creator for SKBitmap, not SKImage.
-                                using (SKBitmap sk = j2k.As<SKBitmap>())
+                                if (sk != null)
                                 {
-                                    if (sk != null)
-                                    {
-                                        int x = r.RegionLocX - startX;
-                                        int y = r.RegionLocY - startY;
-                                        int sx = r.RegionSizeX;
-                                        int sy = r.RegionSizeY;
-                                        SKRect dst = new SKRect(x, spanY - y - sy, x + sx, spanY - y);
-                                        canvas.DrawBitmap(sk, dst, SKSamplingOptions.Default);
+                                    int x = r.RegionLocX - startX;
+                                    int y = r.RegionLocY - startY;
+                                    int sx = r.RegionSizeX;
+                                    int sy = r.RegionSizeY;
+                                    SKRect dst = new SKRect(x, spanY - y - sy, x + sx, spanY - y);
+                                    canvas.DrawBitmap(sk, dst, SKSamplingOptions.Default);
 
-                                        if (m_exportPrintRegionName && r.RegionHandle == m_regionHandle)
-                                        {
-                                            float textWidth = textFont.MeasureText(r.RegionName);
-                                            canvas.DrawText(r.RegionName, x + 30, spanY - y - 30 - 32, SKTextAlign.Left, textFont, textPaint);
-                                        }
+                                    if (m_exportPrintRegionName && r.RegionHandle == m_regionHandle)
+                                    {
+                                        float textWidth = textFont.MeasureText(r.RegionName);
+                                        canvas.DrawText(r.RegionName, x + 30, spanY - y - 30 - 32, SKTextAlign.Left, textFont, textPaint);
                                     }
                                 }
                             }
