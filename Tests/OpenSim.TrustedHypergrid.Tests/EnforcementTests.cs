@@ -351,13 +351,13 @@ public class EnforcementTests : IDisposable
     }
 
     [Fact]
-    public void IsConfigured_OnlyForTrustedGridAuthentication_InGatekeeperOrNetworkSection()
+    public void IsConfigured_OnlyForTrustedGridAuthentication_InGatekeeperSection()
     {
         Assert.False(TrustedGridAuthentication.IsConfigured(Config(), "GatekeeperService"));
         Assert.False(TrustedGridAuthentication.IsConfigured(Config(gatekeeperAuthType: "None"), "GatekeeperService"));
         Assert.False(TrustedGridAuthentication.IsConfigured(Config(gatekeeperAuthType: "BasicHttpAuthentication"), "GatekeeperService"));
         Assert.True(TrustedGridAuthentication.IsConfigured(Config(gatekeeperAuthType: "TrustedGridAuthentication"), "GatekeeperService"));
-        Assert.True(TrustedGridAuthentication.IsConfigured(Config(networkAuthType: "TrustedGridAuthentication"), "GatekeeperService"));
+        Assert.False(TrustedGridAuthentication.IsConfigured(Config(networkAuthType: "TrustedGridAuthentication"), "GatekeeperService"));
         Assert.False(TrustedGridAuthentication.IsConfigured(null, "GatekeeperService"));
     }
 

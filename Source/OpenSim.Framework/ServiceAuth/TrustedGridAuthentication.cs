@@ -27,6 +27,9 @@ using System;
 using System.Collections.Specialized;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Reflection;
+using System.Threading;
+using Microsoft.Extensions.Logging;
 using Nini.Config;
 using OpenSim.Framework.TrustedHypergrid;
 
@@ -53,20 +56,47 @@ public class TrustedGridAuthentication : IServiceAuth
 
     public string Name { get { return "TrustedGrid"; } }
 
+    /// <summary>The one section in which <c>AuthType = TrustedGridAuthentication</c> is honoured.</summary>
+    public const string GatekeeperSection = "GatekeeperService";
+
+    private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
+    private static int s_warned;
+
     /// <summary>
-    /// True when <c>AuthType = TrustedGridAuthentication</c> is configured for
-    /// <paramref name="section"/> (with the usual <c>[Network]</c> fallback — the same lookup
-    /// <c>ServiceAuth.Create</c> performs). Used by handlers that cannot take a general
-    /// <see cref="IServiceAuth"/> — the HG XML-RPC gatekeeper path — so that ONLY this
+    /// True when <c>AuthType = TrustedGridAuthentication</c> is set in the <c>[GatekeeperService]</c>
+    /// section itself. The value is deliberately NOT read from <c>[Network]</c>: <c>[Network] AuthType</c>
+    /// is the default for every service, and one value there would replace the Basic HTTP auth those
+    /// services use. Any other <paramref name="section"/> returns false. Used by handlers that cannot
+    /// take a general <see cref="IServiceAuth"/> — the HG XML-RPC gatekeeper path — so that ONLY this
     /// authenticator, and never e.g. Basic HTTP auth, is applied there.
     /// </summary>
     public static bool IsConfigured(IConfigSource config, string section)
     {
-        if (config == null)
+        if (config == null || !string.Equals(section, GatekeeperSection, StringComparison.Ordinal))
             return false;
-        string authType = Util.GetConfigVarFromSections<string>(config, "AuthType", new string[] { "Network", section }, "None");
-        return string.Equals(authType, AuthTypeName, StringComparison.Ordinal);
+        IConfig cnf = config.Configs[section];
+        return cnf != null && string.Equals(cnf.GetString("AuthType", "None"), AuthTypeName, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// Writes one warning per process when <c>[Network] AuthType = TrustedGridAuthentication</c> is
+    /// configured, naming <c>[GatekeeperService]</c> as the section where it takes effect. The
+    /// setting is ignored under <c>[Network]</c>. Returns true when the warning was written.
+    /// </summary>
+    public static bool WarnIfMisplaced(IConfigSource config)
+    {
+        IConfig network = config?.Configs["Network"];
+        if (network == null || !string.Equals(network.GetString("AuthType", "None"), AuthTypeName, StringComparison.Ordinal))
+            return false;
+        if (Interlocked.Exchange(ref s_warned, 1) != 0)
+            return false;
+        m_log.LogWarning("[TRUSTED HG]: AuthType = {0} under [Network] is ignored; it takes effect only under [{1}]. Other services keep their own AuthType.",
+            AuthTypeName, GatekeeperSection);
+        return true;
+    }
+
+    /// <summary>Makes <see cref="WarnIfMisplaced"/> write its warning again. For tests.</summary>
+    public static void ResetWarningForTesting() => Interlocked.Exchange(ref s_warned, 0);
 
     /// <summary>Optional outbound signer. Null until the local keypair is operationalised, in
     /// which case <see cref="AddAuthorization(NameValueCollection)"/> is a no-op and outbound

@@ -78,6 +78,7 @@ public class GatekeeperServiceInConnector : ServiceConnector
         // XML-RPC pair, and only when the operator selected it for the gatekeeper — never the
         // general ServiceAuth chain, which Hypergrid XML-RPC has never carried. It refuses solely a
         // Blocked-tier caller; with it unconfigured nothing on this path can be refused.
+        TrustedGridAuthentication.WarnIfMisplaced(config);
         IServiceAuth trustAuth = null;
         if (TrustedGridAuthentication.IsConfigured(config, "GatekeeperService"))
         {
