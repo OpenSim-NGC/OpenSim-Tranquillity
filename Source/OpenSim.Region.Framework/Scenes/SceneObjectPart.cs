@@ -4979,7 +4979,8 @@ public class SceneObjectPart : EntityBase, IDisposable
             Stop();
             if (pa != null)
             {
-                if (wasUsingPhysics)
+                // with physical_prim = false the flag is not honoured and the part was not counted
+                if (wasUsingPhysics && ParentGroup.Scene.PhysicalPrims)
                     ParentGroup.Scene.RemovePhysicalPrim(1);
                 RemoveFromPhysics();
             }
@@ -5042,6 +5043,14 @@ public class SceneObjectPart : EntityBase, IDisposable
     /// <param name="applyDynamics">applies velocities, force and torque</param>
     private void AddToPhysics(bool isPhysical, bool isPhantom, bool building, bool applyDynamics)
     {
+        // [Startup] physical_prim = false: the physics flag is kept but not honoured, so a part rezzed, loaded or
+        // set physical gets a non-physical actor and is not counted (DoPhysicsPropertyUpdate refuses the same).
+        if (isPhysical && ParentGroup.Scene is { PhysicalPrims: false })
+        {
+            isPhysical = false;
+            applyDynamics = false;
+        }
+
         if (ParentGroup.Scene != null)
             ClampScale(isPhysical);
 

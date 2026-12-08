@@ -552,7 +552,8 @@ public class SceneGraph
 
         if (!resultOfObjectLinked)
         {
-            bool isPh = (grp.RootPart.Flags & PrimFlags.Physics) == PrimFlags.Physics;
+            // with physical_prim = false the physics flag is not honoured and no part was counted
+            bool isPh = m_parentScene.PhysicalPrims && (grp.RootPart.Flags & PrimFlags.Physics) == PrimFlags.Physics;
             int nphysparts = 0;
             
             // Go through all parts (primitives and meshes) of this Scene Object
