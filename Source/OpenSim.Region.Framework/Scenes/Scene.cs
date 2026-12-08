@@ -4084,9 +4084,14 @@ public partial class Scene : SceneBase
                 {
                     AttachmentsModule?.DeRezAttachments(avatar);
 
+                    // The leaving client is still in the client list until the finally block below; it is not sent
+                    // a kill for its own avatar.
                     ForEachClient(
                         delegate(IClientAPI client)
                         {
+                            if (client.AgentId == agentID)
+                                return;
+
                             //We can safely ignore null reference exceptions.  It means the avatar is dead and cleaned up anyway
                             try { client.SendKillObject(new List<uint> { avatar.LocalId }); }
                             catch (NullReferenceException) { }
