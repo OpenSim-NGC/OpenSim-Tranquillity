@@ -18,9 +18,10 @@ using Xunit;
 namespace OpenSim.TrustedHypergrid.Tests;
 
 /// <summary>
-/// <c>AuthType = TrustedGridAuthentication</c> is honoured only from <c>[GatekeeperService]</c>. Set under
-/// <c>[Network]</c> it must not displace the Basic HTTP auth other services are configured with; it is ignored
-/// and one warning names the right section.
+/// <c>[Network] AuthType = TrustedGridAuthentication</c> arms the gatekeeper as it always has. [Network] holds a
+/// single AuthType, so services with no AuthType of their own run without HTTP authentication; one startup warning
+/// names them and points to <c>[GatekeeperService]</c> as the place to set the value. A service with its own
+/// AuthType keeps it.
 /// </summary>
 public class AuthTypeScopeTests : IDisposable
 {
@@ -72,6 +73,7 @@ public class AuthTypeScopeTests : IDisposable
         foreach (string s in BasicSections)
             cfg.AddConfig(s).Set("AuthType", "BasicHttpAuthentication");
         cfg.AddConfig("MapImageService");          // no AuthType of its own
+        cfg.AddConfig("GridInfoService");          // no AuthType of its own
         cfg.AddConfig("GatekeeperService");
         return cfg;
     }
@@ -79,8 +81,31 @@ public class AuthTypeScopeTests : IDisposable
     private static List<IServiceAuth> Authenticators(IServiceAuth auth)
         => auth == null ? new List<IServiceAuth>() : ((CompoundAuthentication)auth).GetAuthentors();
 
+    private List<(LogLevel Level, string Text)> NetworkLines()
+    {
+        lock (m_capture.Lines)
+            return m_capture.Lines.Where(l => l.Text.Contains("[Network]")).ToList();
+    }
+
     [Fact]
-    public void NetworkTrustedGrid_EveryBasicService_StillGetsBasic_AndNoTrustedGridAuthenticator()
+    public void NetworkTrustedGrid_ArmsTheGatekeeper()
+    {
+        Assert.True(TrustedGridAuthentication.IsConfigured(BasicBehindNetworkTrustedGrid(), "GatekeeperService"));
+    }
+
+    [Fact]
+    public void GatekeeperSectionTrustedGrid_ArmsTheGatekeeper_AndOtherSectionsWithoutItAreNot()
+    {
+        IniConfigSource cfg = new IniConfigSource();
+        cfg.AddConfig("GatekeeperService").Set("AuthType", "TrustedGridAuthentication");
+        cfg.AddConfig("AssetService");
+
+        Assert.True(TrustedGridAuthentication.IsConfigured(cfg, "GatekeeperService"));
+        Assert.False(TrustedGridAuthentication.IsConfigured(cfg, "AssetService"));
+    }
+
+    [Fact]
+    public void ServiceWithItsOwnBasic_KeepsBasic_UnderNetworkTrustedGrid()
     {
         IConfigSource cfg = BasicBehindNetworkTrustedGrid();
 
@@ -93,33 +118,16 @@ public class AuthTypeScopeTests : IDisposable
     }
 
     [Fact]
-    public void NetworkTrustedGrid_ServiceWithoutOwnAuthType_GetsNoTrustedGridAuthenticator()
+    public void ServiceWithoutItsOwnAuthType_RunsWithoutHttpAuthentication_UnderNetworkTrustedGrid()
     {
         IConfigSource cfg = BasicBehindNetworkTrustedGrid();
 
-        Assert.DoesNotContain(Authenticators(ServiceAuth.Create(cfg, "MapImageService")), a => a is TrustedGridAuthentication);
+        List<IServiceAuth> chain = Authenticators(ServiceAuth.Create(cfg, "MapImageService"));
+        Assert.DoesNotContain(chain, a => a is BasicHttpAuthentication);
     }
 
     [Fact]
-    public void NetworkTrustedGrid_IsNotConfiguredForTheGatekeeper()
-    {
-        Assert.False(TrustedGridAuthentication.IsConfigured(BasicBehindNetworkTrustedGrid(), "GatekeeperService"));
-    }
-
-    [Fact]
-    public void GatekeeperSectionTrustedGrid_IsHonoured_OtherSectionsAreNot()
-    {
-        IniConfigSource cfg = new IniConfigSource();
-        cfg.AddConfig("GatekeeperService").Set("AuthType", "TrustedGridAuthentication");
-        cfg.AddConfig("AssetService").Set("AuthType", "TrustedGridAuthentication");
-
-        Assert.True(TrustedGridAuthentication.IsConfigured(cfg, "GatekeeperService"));
-        Assert.False(TrustedGridAuthentication.IsConfigured(cfg, "AssetService"));
-        Assert.DoesNotContain(Authenticators(ServiceAuth.Create(cfg, "AssetService")), a => a is TrustedGridAuthentication);
-    }
-
-    [Fact]
-    public void NetworkTrustedGrid_LogsExactlyOneWarning_NamingGatekeeperService()
+    public void NetworkTrustedGrid_LogsExactlyOneWarning_NamingTheServicesWithoutAnAuthType()
     {
         IConfigSource cfg = BasicBehindNetworkTrustedGrid();
 
@@ -127,12 +135,27 @@ public class AuthTypeScopeTests : IDisposable
             ServiceAuth.Create(cfg, section);
         ServiceAuth.Create(cfg, "MapImageService");
 
-        List<(LogLevel Level, string Text)> lines;
-        lock (m_capture.Lines)
-            lines = m_capture.Lines.Where(l => l.Text.Contains("[Network]")).ToList();
+        List<(LogLevel Level, string Text)> lines = NetworkLines();
         Assert.Single(lines);
         Assert.Equal(LogLevel.Warning, lines[0].Level);
+        Assert.Contains("MapImageService", lines[0].Text);
+        Assert.Contains("GridInfoService", lines[0].Text);
         Assert.Contains("[GatekeeperService]", lines[0].Text);
+        foreach (string withOwn in BasicSections)
+            Assert.DoesNotContain(withOwn, lines[0].Text);
+    }
+
+    [Fact]
+    public void NetworkTrustedGrid_NoServiceWithoutAnAuthType_LogsNoWarning()
+    {
+        IniConfigSource cfg = new IniConfigSource();
+        cfg.AddConfig("Network").Set("AuthType", "TrustedGridAuthentication");
+        cfg.AddConfig("AssetService").Set("AuthType", "BasicHttpAuthentication");
+        cfg.AddConfig("GatekeeperService");
+
+        ServiceAuth.Create(cfg, "AssetService");
+
+        Assert.Empty(NetworkLines());
     }
 
     [Fact]
@@ -144,7 +167,6 @@ public class AuthTypeScopeTests : IDisposable
 
         ServiceAuth.Create(cfg, "AssetService");
 
-        lock (m_capture.Lines)
-            Assert.DoesNotContain(m_capture.Lines, l => l.Text.Contains("[Network]"));
+        Assert.Empty(NetworkLines());
     }
 }

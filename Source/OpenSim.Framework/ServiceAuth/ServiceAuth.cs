@@ -46,7 +46,7 @@ public class ServiceAuth
         if (!allowLlHttpRequestIn)
             compoundAuth.AddAuthenticator(new DisallowLlHttpRequest());
 
-        TrustedGridAuthentication.WarnIfMisplaced(config);
+        TrustedGridAuthentication.WarnIfNetworkAuthTypeIsShared(config, section);
 
         string authType = Util.GetConfigVarFromSections<string>(config, "AuthType", new string[] { "Network", section }, "None");
 
@@ -57,10 +57,9 @@ public class ServiceAuth
                 break;
 
             case "TrustedGridAuthentication":
-                // Rejects only Blocked-tier callers. Honoured only for [GatekeeperService]; a
-                // value inherited from [Network] must not replace the Basic auth of other services.
-                if (TrustedGridAuthentication.IsConfigured(config, section))
-                    compoundAuth.AddAuthenticator(new TrustedGridAuthentication());
+                // Rejects only callers whose grid the operator has blocked. Signature verification is
+                // done separately by GridSignatureVerifier and never rejects.
+                compoundAuth.AddAuthenticator(new TrustedGridAuthentication());
                 break;
         }
 

@@ -195,9 +195,11 @@ whose verified key is Blocked. The response is `result = False` with the message
 operator has blocked your grid."
 
 - An unsigned request is never refused, even from a blocked URI: a block needs a verifying signature.
-- The setting is read only from `[GatekeeperService]`. `[Network] AuthType` is the default for every other
-  service, so a `TrustedGridAuthentication` value there is ignored (it would replace those services' Basic
-  authentication) and one warning at startup names `[GatekeeperService]`.
+- `AuthType = "TrustedGridAuthentication"` in `[Network]` arms the gatekeeper as well, because `[Network] AuthType`
+  is the default for every service. `[Network]` holds one AuthType, so every service with no `AuthType` of its own
+  then runs without HTTP authentication. One warning at startup names those services and names
+  `[GatekeeperService]` as the place to set `TrustedGridAuthentication`. A service with its own `AuthType`
+  (for example `BasicHttpAuthentication`) keeps it.
 - The shipped ini has the line commented out. In that state, nothing on the Hypergrid can be refused by this
   feature.
 
