@@ -481,7 +481,22 @@
     ;; Attempt to render meshes and sculpties on the map.
     ; RenderMeshes = false
 
+    ;# {DrawPlantsOnMapTile} {} {Draw Linden trees and grass on map tiles?} {true false} true
+    ;; Warp3DImageModule only: draw Linden trees and grass, in their species' leaf colours.
+    ; DrawPlantsOnMapTile = true
+
+    ;# {MapTileSupersample} {} {Supersampling factor for map tiles} {1 2 3 4} 2
+    ;; Warp3DImageModule only: render the tile this many times larger and reduce it, which smooths edges.
+    ;; 1 turns it off. Rendering time grows with the square of the factor.
+    ; MapTileSupersample = 2
+
+    ;# {MapTileHillShade} {} {Strength of terrain slope shading on map tiles} {} 0.55
+    ;; Warp3DImageModule only: shade the terrain by its slope, lit from the north-west as maps are, so hills
+    ;; show. 0 turns it off; up to 1.5.
+    ; MapTileHillShade = 0.55
+
     ;# {MapColorWater} {} {Water color for textured and shaded maps} {"#1D475F"}
+    ;; Also used by Warp3DImageModule.
     ; MapColorWater = "#3399FF"
 
     ;# {MapColor1} {} {Terrain color 1 for textured maps} {"#A58976"}

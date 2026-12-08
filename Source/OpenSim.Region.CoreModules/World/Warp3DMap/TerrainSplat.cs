@@ -26,7 +26,6 @@
  */
 
 using SkiaSharp;
-using CoreJ2K;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
@@ -84,8 +83,16 @@ public static SKBitmap Splat(ITerrainChannel terrain, UUID[] textureIDs,
             uint regionPositionX, uint regionPositionY,
             IAssetService assetService, IJ2KDecoder decoder,
             bool textureTerrain, bool averagetextureTerrain,
-            int twidth, int theight)
+            int twidth, int theight, int detailSize = 16,
+            SKColor[] layerTints = null, SKColor?[] solidLayers = null)
     {
+        // layerTints: a colour each layer's texture is multiplied by (a GLTF material's base colour factor).
+        // solidLayers: a layer drawn in one colour, with no texture (a material without a base colour texture).
+        // detailSize: pixels of a detail texture's one repeat, which covers 16 m of terrain; a power of two.
+        if (detailSize < 16 || (detailSize & (detailSize - 1)) != 0)
+            detailSize = 16;
+        int detailMask = detailSize - 1;
+
         SKBitmap[] detailTexture = new SKBitmap[4];
 
         byte[] mapColorsRed = new byte[4];
@@ -109,8 +116,15 @@ public static SKBitmap Splat(ITerrainChannel terrain, UUID[] textureIDs,
             {
                 for(int i = 0; i < 4; i++)
                 {
+                    if (solidLayers is not null && i < solidLayers.Length && solidLayers[i] is SKColor solid)
+                    {
+                        detailTexture[i] = new SKBitmap(detailSize, detailSize, SKColorType.Rgb888x, SKAlphaType.Opaque);
+                        detailTexture[i].Erase(solid);
+                        continue;
+                    }
+
                     // asset cache indexes are strings
-                    string cacheName = "MAP" + textureIDs[i].ToString();
+                    string cacheName = (detailSize == 16 ? "MAP" : "MAP" + detailSize.ToString() + "-") + textureIDs[i].ToString();
 
                     // Try to fetch a cached copy of the decoded/resized version of this texture
                     AssetBase asset = assetService.GetCached(cacheName);
@@ -122,9 +136,16 @@ public static SKBitmap Splat(ITerrainChannel terrain, UUID[] textureIDs,
                             using(MemoryStream stream = new MemoryStream(asset.Data))
                                 detailTexture[i] = SKBitmap.Decode(stream);
 
+                            // A PNG decodes as RGBA: convert, or the cached copy is never used.
+                            if(detailTexture[i] is not null && detailTexture[i].ColorType != SKColorType.Rgb888x)
+                            {
+                                using(SKBitmap decoded = detailTexture[i])
+                                    detailTexture[i] = decoded.Copy(SKColorType.Rgb888x);
+                            }
+
                             if(detailTexture[i] == null ||
                                detailTexture[i].ColorType != SKColorType.Rgb888x ||
-                               detailTexture[i].Width != 16 || detailTexture[i].Height != 16)
+                               detailTexture[i].Width != detailSize || detailTexture[i].Height != detailSize)
                             {
                                 detailTexture[i]?.Dispose();
                                 detailTexture[i] = null;
@@ -144,12 +165,8 @@ public static SKBitmap Splat(ITerrainChannel terrain, UUID[] textureIDs,
                         {
                             try
                             {
-                                var j2k = J2kImage.FromBytes(asset.Data);
-                                if (j2k != null)
-                                {
-                                    // CoreJ2K.Skia only registers an image creator for SKBitmap, not SKImage.
-                                    detailTexture[i] = j2k.As<SKBitmap>();
-                                }
+                                // only detailSize pixels are kept: decode no more than that
+                                detailTexture[i] = MapJ2k.Decode(asset.Data, detailSize);
                             }
                             catch(Exception ex)
                             {
@@ -160,10 +177,10 @@ public static SKBitmap Splat(ITerrainChannel terrain, UUID[] textureIDs,
                         if(detailTexture[i] != null)
                         {
                             if (detailTexture[i].ColorType != SKColorType.Rgb888x ||
-                               detailTexture[i].Width != 16 || detailTexture[i].Height != 16)
+                               detailTexture[i].Width != detailSize || detailTexture[i].Height != detailSize)
                             {
                                 using(SKBitmap origBitmap = detailTexture[i])
-                                    detailTexture[i] = SkiaImageUtils.ResizeImageSolid(origBitmap, 16, 16);
+                                    detailTexture[i] = SkiaImageUtils.ResizeImageSolid(origBitmap, detailSize, detailSize);
                             }
 
                             // Save the decoded and resized texture to the cache
@@ -192,6 +209,25 @@ public static SKBitmap Splat(ITerrainChannel terrain, UUID[] textureIDs,
             }
 
             #endregion Texture Fetching
+
+            if (layerTints is not null)
+            {
+                for (int i = 0; i < 4 && i < layerTints.Length; i++)
+                {
+                    SKColor t = layerTints[i];
+                    if (detailTexture[i] is null || (t.Red == 255 && t.Green == 255 && t.Blue == 255) ||
+                        (solidLayers is not null && i < solidLayers.Length && solidLayers[i].HasValue))
+                        continue;
+                    SKBitmap d = detailTexture[i];
+                    for (int y = 0; y < d.Height; y++)
+                        for (int x = 0; x < d.Width; x++)
+                        {
+                            SKColor c = d.GetPixel(x, y);
+                            d.SetPixel(x, y, new SKColor((byte)(c.Red * t.Red / 255), (byte)(c.Green * t.Green / 255),
+                                (byte)(c.Blue * t.Blue / 255)));
+                        }
+                }
+            }
             if(averagetextureTerrain)
             {
                 for(int t = 0; t < 4; t++)
@@ -245,19 +281,19 @@ public static SKBitmap Splat(ITerrainChannel terrain, UUID[] textureIDs,
                         m_log.LogDebug("{0} Missing terrain texture for layer {1}. Filling with solid default color", LogHeader, i);
 
                         // Create a solid color texture for this layer
-                        detailTexture[i] = new SKBitmap(16, 16, SKColorType.Rgb888x, SKAlphaType.Opaque);
+                        detailTexture[i] = new SKBitmap(detailSize, detailSize, SKColorType.Rgb888x, SKAlphaType.Opaque);
                         using(SKCanvas canvas = new SKCanvas(detailTexture[i]))
                         using(SKPaint paint = new SKPaint { Color = DEFAULT_TERRAIN_COLOR[i], Style = SKPaintStyle.Fill })
                         {
-                            canvas.DrawRect(0, 0, 16, 16, paint);
+                            canvas.DrawRect(0, 0, detailSize, detailSize, paint);
                         }
                     }
                     else
                     {
-                        if(detailTexture[i].Width != 16 || detailTexture[i].Height != 16)
+                        if(detailTexture[i].Width != detailSize || detailTexture[i].Height != detailSize)
                         {
                             using(SKBitmap origBitmap = detailTexture[i])
-                                detailTexture[i] = SkiaImageUtils.ResizeImageSolid(origBitmap, 16, 16);
+                                detailTexture[i] = SkiaImageUtils.ResizeImageSolid(origBitmap, detailSize, detailSize);
                         }
                     }
                 }
@@ -276,8 +312,11 @@ public static SKBitmap Splat(ITerrainChannel terrain, UUID[] textureIDs,
         
         #region Layer Map
 
-        float xFactor = terrain.Width / twidth;
-        float yFactor = terrain.Height / theight;
+        // Terrain metres per output pixel. A float division: an output larger than the heightmap has less than one.
+        float xFactor = (float)terrain.Width / twidth;
+        float yFactor = (float)terrain.Height / theight;
+        // Detail texture pixels per terrain metre.
+        float detailPerMetre = detailSize / 16f;
 
         #endregion Layer Map
 
@@ -381,7 +420,7 @@ public static SKBitmap Splat(ITerrainChannel terrain, UUID[] textureIDs,
                 {
                     pcty = y * invtheightMinus1;
                     ty = (int)(y * yFactor);
-                    int ypatch = (ty & 0x0f) * strides[0];
+                    int ypatch = ((int)(y * yFactor * detailPerMetre) & detailMask) * strides[0];
                     yglobalpos = (uint)ty + regionPositionY;
                     ptrO = (byte*)outputAddr + y * outputStride;
 
@@ -398,7 +437,7 @@ public static SKBitmap Splat(ITerrainChannel terrain, UUID[] textureIDs,
                         l0 = (int)layer;
                         layerDiff = layer - l0;
 
-                        int patchOffset = (tx & 0x0f) * 4 + ypatch;
+                        int patchOffset = ((int)(x * xFactor * detailPerMetre) & detailMask) * 4 + ypatch;
 
                         ptr = (byte*)pixelAddrs[l0] + patchOffset;
                         aB = ptr[0];
@@ -431,6 +470,64 @@ public static SKBitmap Splat(ITerrainChannel terrain, UUID[] textureIDs,
         #endregion Texture Compositing
 
         return output;
+    }
+
+    /// <summary>
+    /// Shades a terrain texture by the slope under each pixel, as a map's hillshade does: ground facing a sun in the
+    /// north-west, 45 degrees up, is lighter and ground facing away is darker; flat ground keeps its colour.
+    /// </summary>
+    /// <param name="texture">The terrain texture, covering the whole heightmap; row 0 is the south edge.</param>
+    /// <param name="strength">0 leaves the texture alone; 1 shades by the full ratio of a slope's light to flat
+    /// ground's.</param>
+    public static unsafe void ApplyHillShade(SKBitmap texture, ITerrainChannel terrain, float strength)
+    {
+        if (texture is null || terrain is null || strength <= 0f)
+            return;
+
+        int width = texture.Width;
+        int height = texture.Height;
+        int tw = terrain.Width;
+        int th = terrain.Height;
+        if (width == 0 || height == 0 || tw < 2 || th < 2 || texture.BytesPerPixel != 4)
+            return;
+
+        // The direction towards the sun: azimuth 315 degrees (north-west), 45 degrees above the horizon.
+        const float lx = -0.5f;
+        const float ly = 0.5f;
+        const float lz = 0.70710678f;
+        const float invFlat = 1f / lz;
+
+        float xFactor = (float)tw / width;
+        float yFactor = (float)th / height;
+        byte* pixels = (byte*)texture.GetPixels();
+        int stride = texture.RowBytes;
+
+        for (int y = 0; y < height; y++)
+        {
+            int ty = Math.Min((int)(y * yFactor), th - 1);
+            int y0 = Math.Max(ty - 1, 0);
+            int y1 = Math.Min(ty + 1, th - 1);
+            float invdy = 1f / (y1 - y0);
+            byte* row = pixels + y * stride;
+            for (int x = 0; x < width; x++, row += 4)
+            {
+                int tx = Math.Min((int)(x * xFactor), tw - 1);
+                int x0 = Math.Max(tx - 1, 0);
+                int x1 = Math.Min(tx + 1, tw - 1);
+
+                float nx = -((float)terrain[x1, ty] - (float)terrain[x0, ty]) / (x1 - x0);
+                float ny = -((float)terrain[tx, y1] - (float)terrain[tx, y0]) * invdy;
+                float light = (nx * lx + ny * ly + lz) / MathF.Sqrt(nx * nx + ny * ny + 1f);
+                if (light < 0f)
+                    light = 0f;
+
+                float f = 1f + strength * (light * invFlat - 1f);
+                f = Math.Clamp(f, 0.55f, 1.15f);
+                row[0] = (byte)Math.Min(row[0] * f, 255f);
+                row[1] = (byte)Math.Min(row[1] * f, 255f);
+                row[2] = (byte)Math.Min(row[2] * f, 255f);
+            }
+        }
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]

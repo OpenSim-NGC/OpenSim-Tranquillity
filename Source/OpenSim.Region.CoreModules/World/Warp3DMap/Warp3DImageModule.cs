@@ -26,9 +26,9 @@
  */
 
 using System.Reflection;
-using System.Runtime;
 
 using CoreJ2K;
+using CoreJ2K.Configuration;
 using SkiaSharp;
 using Nini.Config;
 using Warp3D;
@@ -48,6 +48,7 @@ namespace OpenSim.Region.CoreModules.World.Warp3DMap;
 
 public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
 {
+    // MapColorWater's default (#1D475F), drawn 85% opaque over the terrain under it.
     private static readonly Color4 WATER_COLOR = new Color4(29, 72, 96, 216);
 //        private static readonly Color4 WATER_COLOR = new Color4(29, 72, 96, 128);
 
@@ -64,6 +65,9 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
     // caches per rendering 
     private Dictionary<UUID, warp_Texture> m_warpTextures;
     private Dictionary<UUID, int> m_colors;
+    private Dictionary<UUID, MapMaterials.BaseColor?> m_materials;
+    // what each terrain slot's PBR id turned out to be (a texture or a material), kept across renders
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<UUID, MapMaterials.BaseColor?> m_terrainLayers = new();
 
     private bool m_drawPrimVolume = true;   // true if should render the prims on the tile
     private bool m_textureTerrain = true;   // true if to create terrain splatting texture
@@ -71,6 +75,11 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
     private bool m_texturePrims = true;     // true if should texture the rendered prims
     private float m_texturePrimSize = 48f;  // size of prim before we consider texturing it
     private bool m_renderMeshes = false;    // true if to render meshes rather than just bounding boxes
+    private bool m_drawPlants = true;       // true if to draw trees and grass
+    private int m_supersample = 2;          // a map tile is rendered this many times larger, then reduced
+    private float m_hillShade = 0.55f;      // strength of the terrain's slope shading, 0 for none
+    private Color4 m_waterColor = WATER_COLOR;
+    private readonly object m_renderLock = new();
 
     private const float m_cameraHeight = 4096f;
     private float m_renderMinHeight = 0f;
@@ -104,6 +113,15 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
             Util.GetConfigVarFromSections<float>(source, "TexturePrimSize", configSections, m_texturePrimSize);
         m_renderMeshes =
             Util.GetConfigVarFromSections<bool>(source, "RenderMeshes", configSections, m_renderMeshes);
+        m_drawPlants =
+            Util.GetConfigVarFromSections<bool>(source, "DrawPlantsOnMapTile", configSections, m_drawPlants);
+        m_supersample = Math.Clamp(
+            Util.GetConfigVarFromSections<int>(source, "MapTileSupersample", configSections, m_supersample), 1, 4);
+        m_hillShade = Math.Clamp(
+            Util.GetConfigVarFromSections<float>(source, "MapTileHillShade", configSections, m_hillShade), 0f, 1.5f);
+        string water = Util.GetConfigVarFromSections<string>(source, "MapColorWater", configSections, string.Empty);
+        if (!string.IsNullOrWhiteSpace(water) && SKColor.TryParse(water, out SKColor wc))
+            m_waterColor = new Color4(wc.Red / 255f, wc.Green / 255f, wc.Blue / 255f, WATER_COLOR.A);
 
         m_renderMaxHeight = Util.GetConfigVarFromSections<float>(source, "RenderMaxHeight", configSections, m_renderMaxHeight);
         m_renderMinHeight = Util.GetConfigVarFromSections<float>(source, "RenderMinHeight", configSections, m_renderMinHeight);
@@ -136,7 +154,10 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         List<string> renderers = RenderingLoader.ListRenderers(Util.ExecutingDirectory());
         string preferredRenderer = SelectPrimMesherFile(renderers);
         if (preferredRenderer != null)
+        {
+            m_primMesher = RenderingLoader.LoadRenderer(preferredRenderer);
             m_log.LogInformation("[MAPTILE]: Loaded prim mesher " + preferredRenderer);
+        }
         else
             m_log.LogInformation("[MAPTILE]: No prim mesher loaded, prim rendering will be disabled");
 
@@ -196,66 +217,114 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
     private int viewHeight = 256;
     private float fov;
     private bool orto;
+    private float orthoWidth = 256;
+    private float orthoHeight = 256;
+    private int terrainScale = 1;
 
-public SKBitmap CreateMapTile()
+    public SKBitmap CreateMapTile()
     {
-        List<string> renderers = RenderingLoader.ListRenderers(Util.ExecutingDirectory());
-        string rendererFile = SelectPrimMesherFile(renderers);
-        if (rendererFile != null)
+        // One render at a time: the camera, the size and the texture caches below belong to the render in progress.
+        lock (m_renderLock)
         {
-            m_primMesher = RenderingLoader.LoadRenderer(rendererFile);
+            int regionX = (int)m_scene.RegionInfo.RegionSizeX;
+            int regionY = (int)m_scene.RegionInfo.RegionSizeY;
+            int ss = m_supersample;
+            // keep the render under 4096 pixels a side
+            while (ss > 1 && (regionX * ss > 4096 || regionY * ss > 4096))
+                ss--;
+
+            viewWidth = regionX * ss;
+            viewHeight = regionY * ss;
+            orthoWidth = regionX;
+            orthoHeight = regionY;
+            terrainScale = ss;
+
+            cameraPos = new Vector3(regionX * 0.5f, regionY * 0.5f, m_cameraHeight);
+            cameraDir = -Vector3.UnitZ;
+            orto = true;
+
+            SKBitmap tile = GenImage();
+            if (ss > 1)
+            {
+                using SKBitmap large = tile;
+                tile = Downsample(large, ss);
+            }
+
+            // WorldMapModule's export-map reads this copy back
+            string filename = "MAP-" + m_scene.RegionInfo.RegionID.ToString() + ".png";
+            try
+            {
+                using (SKImage img = SKImage.FromBitmap(tile))
+                using (SKData data = img.Encode(SKEncodedImageFormat.Png, 100))
+                    File.WriteAllBytes(filename, data.ToArray());
+            }
+            catch { }
+            return tile;
         }
-
-        viewWidth = (int)m_scene.RegionInfo.RegionSizeX;
-        viewHeight = (int)m_scene.RegionInfo.RegionSizeY;
-
-        cameraPos = new Vector3(
-                        viewWidth * 0.5f,
-                        viewHeight * 0.5f,
-                        m_cameraHeight);
-
-        cameraDir = -Vector3.UnitZ;
-        orto = true;
-
-        SKBitmap tile = GenImage();
-        // image may be reloaded elsewhere, so save a PNG copy for debugging
-        string filename = "MAP-" + m_scene.RegionInfo.RegionID.ToString() + ".png";
-        try
-        {
-            using (SKImage img = SKImage.FromBitmap(tile))
-            using (SKData data = img.Encode(SKEncodedImageFormat.Png, 100))
-                File.WriteAllBytes(filename, data.ToArray());
-        }
-        catch { }
-        m_primMesher = null;
-        return tile;
     }
 
-public SKBitmap CreateViewImage(Vector3 camPos, Vector3 camDir, float pfov, int width, int height, bool useTextures)
+    public SKBitmap CreateViewImage(Vector3 camPos, Vector3 camDir, float pfov, int width, int height, bool useTextures)
     {
-        List<string> renderers = RenderingLoader.ListRenderers(Util.ExecutingDirectory());
-        string rendererFile = SelectPrimMesherFile(renderers);
-        if (rendererFile != null)
+        lock (m_renderLock)
         {
-            m_primMesher = RenderingLoader.LoadRenderer(rendererFile);
+            cameraPos = camPos;
+            cameraDir = camDir;
+            viewWidth = width;
+            viewHeight = height;
+            terrainScale = 1;
+            fov = pfov;
+            orto = false;
+
+            return GenImage();
         }
-
-        cameraPos = camPos;
-        cameraDir = camDir;
-        viewWidth = width;
-        viewHeight = height;
-        fov = pfov;
-        orto = false;
-
-        SKBitmap tile = GenImage();
-        m_primMesher = null;
-        return tile;
     }
 
-private SKBitmap GenImage()
+    /// <summary>
+    /// Reduces a render <paramref name="factor"/> times in each direction, each pixel the mean of the factor x factor
+    /// block it covers: the supersampled render's antialiasing.
+    /// </summary>
+    internal static unsafe SKBitmap Downsample(SKBitmap large, int factor)
+    {
+        int w = large.Width / factor;
+        int h = large.Height / factor;
+        SKBitmap small = new(w, h, SKColorType.Rgb888x, SKAlphaType.Opaque);
+        using SKBitmap src = large.ColorType == SKColorType.Rgb888x ? null : large.Copy(SKColorType.Rgb888x);
+        SKBitmap from = src ?? large;
+        byte* sp = (byte*)from.GetPixels();
+        byte* dp = (byte*)small.GetPixels();
+        int sstride = from.RowBytes;
+        int dstride = small.RowBytes;
+        int n = factor * factor;
+        for (int y = 0; y < h; y++)
+        {
+            byte* drow = dp + y * dstride;
+            for (int x = 0; x < w; x++, drow += 4)
+            {
+                int c0 = 0, c1 = 0, c2 = 0;
+                for (int j = 0; j < factor; j++)
+                {
+                    byte* srow = sp + (y * factor + j) * sstride + x * factor * 4;
+                    for (int i = 0; i < factor; i++, srow += 4)
+                    {
+                        c0 += srow[0];
+                        c1 += srow[1];
+                        c2 += srow[2];
+                    }
+                }
+                drow[0] = (byte)(c0 / n);
+                drow[1] = (byte)(c1 / n);
+                drow[2] = (byte)(c2 / n);
+                drow[3] = 255;
+            }
+        }
+        return small;
+    }
+
+    private SKBitmap GenImage()
     {
         m_colors= new Dictionary<UUID, int>();
         m_warpTextures= new Dictionary<UUID, warp_Texture>();
+        m_materials = new Dictionary<UUID, MapMaterials.BaseColor?>();
 
         WarpRenderer renderer = new WarpRenderer();
 
@@ -268,7 +337,7 @@ private SKBitmap GenImage()
         warp_Vector lookat = ConvertVector(cameraPos + cameraDir);
 
         if (orto)
-            renderer.Scene.defaultCamera.setOrthographic(true, viewWidth, viewHeight);
+            renderer.Scene.defaultCamera.setOrthographic(true, orthoWidth, orthoHeight);
         else
             renderer.Scene.defaultCamera.setFov(fov);
 
@@ -286,58 +355,28 @@ private SKBitmap GenImage()
 
         renderer.Render();
 
-        // The Warp3D renderer may return SKBitmap (when using the source-built Warp3D)
-        // or System.Drawing.Bitmap (when using the prebuilt binary). Handle both.
-        object rendererBitmap = renderer.Scene.getImage();
-        SKBitmap skbitmap = null;
-        if (rendererBitmap is SKBitmap skb)
-        {
-            skbitmap = skb;
-        }
-        // else: rendererBitmap is System.Drawing.Bitmap (from legacy Warp3D library)
-        // The new SkiaSharp-based Warp3D should return SKBitmap natively.
-        // For legacy compatibility, we would need to convert here, but System.Drawing is no longer available.
+        SKBitmap skbitmap = renderer.Scene.getImage() as SKBitmap;
 
         renderer.Scene.destroy();
         renderer.Reset();
-        renderer = null;
 
         m_colors = null;
         m_warpTextures = null;
+        m_materials = null;
 
-        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.Default;
         return skbitmap ?? new SKBitmap(viewWidth, viewHeight, SKColorType.Rgb888x, SKAlphaType.Opaque);
     }
 
-    /// <summary>
-    /// Helper method to encode an SKBitmap to JPEG format.
-    /// Note: This currently encodes to JPEG instead of JPEG2000 as a temporary solution.
-    /// </summary>
-    private byte[] EncodeSkBitmapToJpeg(SKBitmap bitmap, bool lossless = false)
-    {
-        if (bitmap == null) return null;
+    // A map tile draws a texture at no more than 256 pixels (warp_Texture reduces it to that), a colour average
+    // needs a few dozen: decode no more than that.
+    private const int TEXTURE_DECODE_SIZE = 256;
+    private const int AVERAGE_DECODE_SIZE = 32;
 
-        try
-        {
-            using (SKImage skImage = SKImage.FromBitmap(bitmap))
-            using (SKData encoded = skImage.Encode(SKEncodedImageFormat.Jpeg, lossless ? 100 : 95))
-            {
-                return encoded.ToArray();
-            }
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    // Helper: convert J2K bytes to SKBitmap via CoreJ2K
-    private SKBitmap J2kBytesToSKBitmap(byte[] j2kData)
+    // Helper: convert J2K bytes to SKBitmap via CoreJ2K, at a resolution whose larger side is at least minSize
+    private SKBitmap J2kBytesToSKBitmap(byte[] j2kData, int minSize = int.MaxValue)
     {
+        if (minSize != int.MaxValue)
+            return MapJ2k.Decode(j2kData, minSize);
         try
         {
             var j2k = J2kImage.FromBytes(j2kData);
@@ -352,12 +391,16 @@ private SKBitmap GenImage()
     {
         try
         {
-            SKBitmap sk = CreateMapTile();
+            using SKBitmap sk = CreateMapTile();
             if (sk == null)
                 return null;
 
-            // Encode SKBitmap to JPEG format
-            return EncodeSkBitmapToJpeg(sk);
+            // JPEG 2000, encoded as the legacy MapImageModule encodes its tiles
+            return J2kImage.ToBytes(sk, new J2KEncoderConfiguration()
+                .WithQuality(0.85)
+                .WithTiles(t => t.SetSize(sk.Width, sk.Height))
+                .WithWavelet(w => w.UseIrreversible97().WithDecompositionLevels(7))
+                .WithProgression(p => p.WithOrder(ProgressionOrder.RPCL)));
         }
         catch (Exception e)
         {
@@ -382,7 +425,7 @@ private SKBitmap GenImage()
                                                    waterHeight,
                                                    m_scene.RegionInfo.RegionSizeY * 0.5f);
 
-        warp_Material waterMaterial = new warp_Material(ConvertColor(WATER_COLOR));
+        warp_Material waterMaterial = new warp_Material(ConvertColor(m_waterColor));
         renderer.Scene.addMaterial("WaterMat", waterMaterial);
         renderer.SetObjectMaterial("Water", "WaterMat");
     }
@@ -458,13 +501,31 @@ private SKBitmap GenImage()
 
         // PBR-capable viewers only update TerrainPBRn, leaving the legacy TerrainTextureN fields
         // stale, so PBR must take precedence when set. Fall back to the legacy fields otherwise.
-        UUID[] textureIDs = new UUID[4]
+        // Each slot holds a texture or a GLTF material; a material is drawn by its base colour texture and factor.
+        MapMaterials.BaseColor[] layers =
         {
-            regionInfo.TerrainPBR1.IsNotZero() ? regionInfo.TerrainPBR1 : regionInfo.TerrainTexture1,
-            regionInfo.TerrainPBR2.IsNotZero() ? regionInfo.TerrainPBR2 : regionInfo.TerrainTexture2,
-            regionInfo.TerrainPBR3.IsNotZero() ? regionInfo.TerrainPBR3 : regionInfo.TerrainTexture3,
-            regionInfo.TerrainPBR4.IsNotZero() ? regionInfo.TerrainPBR4 : regionInfo.TerrainTexture4,
+            MapMaterials.ResolveTerrainLayer(m_scene.AssetService, regionInfo.TerrainPBR1, regionInfo.TerrainTexture1,
+                m_terrainLayers),
+            MapMaterials.ResolveTerrainLayer(m_scene.AssetService, regionInfo.TerrainPBR2, regionInfo.TerrainTexture2,
+                m_terrainLayers),
+            MapMaterials.ResolveTerrainLayer(m_scene.AssetService, regionInfo.TerrainPBR3, regionInfo.TerrainTexture3,
+                m_terrainLayers),
+            MapMaterials.ResolveTerrainLayer(m_scene.AssetService, regionInfo.TerrainPBR4, regionInfo.TerrainTexture4,
+                m_terrainLayers),
         };
+        UUID[] textureIDs = new UUID[4];
+        SKColor[] tints = new SKColor[4];
+        SKColor?[] solids = new SKColor?[4];
+        for (int i = 0; i < 4; i++)
+        {
+            Color4 f = layers[i].Factor;
+            SKColor factor = new((byte)(Math.Clamp(f.R, 0f, 1f) * 255f), (byte)(Math.Clamp(f.G, 0f, 1f) * 255f),
+                (byte)(Math.Clamp(f.B, 0f, 1f) * 255f));
+            textureIDs[i] = layers[i].Texture;
+            tints[i] = factor;
+            if (layers[i].FromMaterial && layers[i].Texture.IsZero())
+                solids[i] = factor;
+        }
 
         float[] startHeights = new float[4]
         {
@@ -482,13 +543,17 @@ private SKBitmap GenImage()
             (float)regionInfo.Elevation2NE
         };
 
+        // The texture follows the render's resolution: a supersampled tile gets a larger one, with detail textures
+        // to match.
+        int texSize = Math.Min(twidth * terrainScale, 1024);
+        int detailSize = 16 * Math.Clamp(terrainScale, 1, 4);
         warp_Texture texture;
         using (SKBitmap skImage = TerrainSplat.Splat(terrain, textureIDs, startHeights, heightRanges,
                     m_scene.RegionInfo.WorldLocX, m_scene.RegionInfo.WorldLocY,
                     m_scene.AssetService, m_imgDecoder, m_textureTerrain, m_textureAverageTerrain,
-                    twidth, twidth))
+                    texSize, texSize, detailSize, tints, solids))
         {
-            // Create warp_Texture directly from SKBitmap (new Warp3D API)
+            TerrainSplat.ApplyHillShade(skImage, terrain, m_hillShade);
             texture = new warp_Texture(skImage);
         }
 
@@ -499,17 +564,21 @@ private SKBitmap GenImage()
 
     private void CreateAllPrims(WarpRenderer renderer)
     {
-        if (m_primMesher == null)
-            return;
-
         m_scene.ForEachSOG(
             delegate (SceneObjectGroup group)
             {
                 foreach (SceneObjectPart child in group.Parts)
                 {
-                    try 
-                    { 
-                        CreatePrim(renderer, child); 
+                    try
+                    {
+                        // plants need no prim mesher
+                        if (MapPlants.IsPlant((PCode)child.Shape.PCode))
+                        {
+                            if (m_drawPlants)
+                                CreatePlant(renderer, child);
+                        }
+                        else if (m_primMesher is not null)
+                            CreatePrim(renderer, child);
                     }
                     catch (Exception e)
                     {
@@ -627,6 +696,8 @@ private SKBitmap GenImage()
             return;
 
         string primID = prim.UUID.ToString();
+        // TexturePrimSize: a prim whose diagonal is smaller is drawn in its textures' average colours
+        bool texturePrim = primScale.LengthSquared() > m_texturePrimSize * m_texturePrimSize;
 
         float rc = 0;
         float rs = 0;
@@ -636,6 +707,13 @@ private SKBitmap GenImage()
             Primitive.TextureEntryFace teFace = te.GetFace((uint)i);
 
             Color4 faceColor = teFace.RGBA;
+            UUID faceTexture = teFace.TextureID;
+            // A face with a render material (PBR) shows the material's base colour, not its legacy texture
+            if (MapMaterials.FaceBaseColor(m_scene.AssetService, prim, i, m_materials) is MapMaterials.BaseColor pbrColor)
+            {
+                faceColor = pbrColor.Factor;
+                faceTexture = pbrColor.Texture;
+            }
             if (faceColor.A == 0)
                 continue;
 
@@ -645,7 +723,7 @@ private SKBitmap GenImage()
             warp_Material faceMaterial;
             if (m_texturePrims)
             {
-                faceMaterial = GetOrCreateMaterial(renderer, faceColor, teFace.TextureID, false, prim);
+                faceMaterial = GetOrCreateMaterial(renderer, faceColor, faceTexture, !texturePrim, prim);
                 if (faceMaterial is null)
                     continue;
                 if ((faceMaterial.getColor() & warp_Color.MASKALPHA) == 0)
@@ -726,20 +804,20 @@ private SKBitmap GenImage()
         }
     }
 
-    private int GetFaceColor(Primitive.TextureEntryFace face)
+    private int GetFaceColor(UUID textureID)
     {
         int color;
         Color4 ctmp = Color4.White;
 
-        if (face.TextureID.IsZero())
+        if (textureID.IsZero())
             return warp_Color.White;
 
-        if (!m_colors.TryGetValue(face.TextureID, out color))
+        if (!m_colors.TryGetValue(textureID, out color))
         {
             bool fetched = false;
 
             // Attempt to fetch the texture metadata
-            string cacheName = "MAPCLR" + face.TextureID.ToString();
+            string cacheName = "MAPCLR" + textureID.ToString();
             AssetBase metadata = m_scene.AssetService.GetCached(cacheName);
             if (metadata != null)
             {
@@ -757,7 +835,7 @@ private SKBitmap GenImage()
             {
                 // Fetch the texture, decode and get the average color,
                 // then save it to a temporary metadata asset
-                AssetBase textureAsset = m_scene.AssetService.Get(face.TextureID.ToString());
+                AssetBase textureAsset = m_scene.AssetService.Get(textureID.ToString());
                 if (textureAsset != null)
                 {
                     int width, height;
@@ -767,7 +845,7 @@ private SKBitmap GenImage()
                     metadata = new AssetBase
                     {
                         Data = System.Text.Encoding.UTF8.GetBytes(OSDParser.SerializeJsonString(data)),
-                        Description = "Metadata for texture color" + face.TextureID.ToString(),
+                        Description = "Metadata for texture color" + textureID.ToString(),
                         Flags = AssetFlags.Collectable,
                         FullID = UUID.Zero,
                         ID = cacheName,
@@ -784,7 +862,7 @@ private SKBitmap GenImage()
                 }
             }
             color = ConvertColor(ctmp);
-            m_colors[face.TextureID] = color;
+            m_colors[textureID] = color;
         }
 
         return color;
@@ -807,8 +885,7 @@ private SKBitmap GenImage()
     public warp_Material GetOrCreateMaterial(WarpRenderer renderer, Color4 faceColor, UUID textureID, bool useAverageTextureColor, SceneObjectPart sop)
     {
         int color = ConvertColor(faceColor);
-        string idstr = textureID.ToString() + color.ToString();
-        string materialName = "MAPMAT" + idstr;
+        string materialName = "MAPMAT" + textureID.ToString() + color.ToString() + (useAverageTextureColor ? "A" : "T");
 
         // warp_Scene.addMaterial() throws if the key already exists, so reuse a previously added material.
         warp_Material mat = renderer.Scene.material(materialName);
@@ -816,21 +893,108 @@ private SKBitmap GenImage()
             return mat;
 
         mat = new warp_Material();
-        warp_Texture texture = GetTexture(textureID, sop);
-        if (texture is not null)
+        if (textureID.IsZero())
         {
-            if (useAverageTextureColor)
-                color = warp_Color.multiply(color, texture.averageColor);
-            else
-                mat.setTexture(texture);
+            // no texture: the face is its colour
+        }
+        else if (useAverageTextureColor)
+        {
+            // GetFaceColor keeps the average in the asset cache, so the texture is decoded at most once
+            color = warp_Color.multiply(color, GetFaceColor(textureID));
         }
         else
-            color = warp_Color.multiply(color, warp_Color.Grey);
+        {
+            warp_Texture texture = GetTexture(textureID, sop);
+            if (texture is not null)
+                mat.setTexture(texture);
+            else
+                color = warp_Color.multiply(color, warp_Color.Grey);
+        }
 
         mat.setColor(color);
         renderer.Scene.addMaterial(materialName, mat);
 
         return mat;
+    }
+
+    // Leaf colours by texture, shared by all regions: the Linden species have only a few textures.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<UUID, int> s_plantColors = new();
+
+    /// <summary>
+    /// A Linden tree or grass, drawn as a rounded crown in its species' leaf colour: the mean of the leaf texture's
+    /// visible pixels, or the species' fallback colour when that texture is missing.
+    /// </summary>
+    private void CreatePlant(WarpRenderer renderer, SceneObjectPart prim)
+    {
+        Vector3 ppos = prim.GetWorldPosition();
+        if (ppos.Z < m_renderMinHeight || ppos.Z > m_renderMaxHeight)
+            return;
+
+        PCode pcode = (PCode)prim.Shape.PCode;
+        (UUID leaves, SKColor fallback) = MapPlants.Get(pcode, prim.Shape.State);
+        if (!s_plantColors.TryGetValue(leaves, out int color))
+        {
+            SKColor? mean = null;
+            AssetBase asset = m_scene.AssetService.Get(leaves.ToString());
+            if (asset?.Data is not null)
+            {
+                using SKBitmap bmp = J2kBytesToSKBitmap(asset.Data, 64);
+                if (bmp is not null)
+                    mean = MapPlants.VisibleMean(bmp);
+            }
+            if (mean is SKColor found)
+            {
+                color = warp_Color.getColor(found.Red, found.Green, found.Blue);
+                s_plantColors[leaves] = color;
+            }
+            else
+            {
+                // not cached: the texture may be there next time
+                color = warp_Color.getColor(fallback.Red, fallback.Green, fallback.Blue);
+            }
+        }
+
+        Vector3 scale = prim.Scale;
+        float width = MathF.Max(MathF.Max(scale.X, scale.Y), 0.5f);
+        float height = MathF.Max(scale.Z, 0.2f);
+        string name = "plant" + prim.UUID.ToString();
+
+        if (pcode == PCode.Grass)
+        {
+            // a low patch in the leaf colour
+            Vector3 at = ppos;
+            AddPlantPart(renderer, name, color, 1f, at, width, MathF.Min(height, 1f) * 0.5f);
+            return;
+        }
+
+        // A crown on the upper part of the tree: a darker body, and a lighter top towards the north-west light,
+        // so a tree reads as a lit crown rather than a flat disc of the ground's own green.
+        Vector3 centre = ppos;
+        centre.Z += height * 0.6f;
+        AddPlantPart(renderer, name, color, 0.7f, centre, width, height * 0.7f);
+        Vector3 top = centre + new Vector3(-0.12f * width, 0.12f * width, 0.15f * height);
+        AddPlantPart(renderer, name + "t", color, 1.15f, top, width * 0.6f, height * 0.5f);
+    }
+
+    private static void AddPlantPart(WarpRenderer renderer, string name, int color, float brightness, Vector3 at,
+        float width, float height)
+    {
+        int c = warp_Color.getColor(
+            (int)Math.Min(warp_Color.getRed(color) * brightness, 255f),
+            (int)Math.Min(warp_Color.getGreen(color) * brightness, 255f),
+            (int)Math.Min(warp_Color.getBlue(color) * brightness, 255f));
+        string materialName = "MAPPLANT" + c.ToString();
+        warp_Material mat = renderer.Scene.material(materialName);
+        if (mat is null)
+        {
+            mat = new warp_Material(c);
+            renderer.Scene.addMaterial(materialName, mat);
+        }
+        warp_Object part = warp_ObjectFactory.SPHERE(0.5f, 10);
+        part.scaleSelf(width, height, width);
+        part.setMaterial(mat);
+        part.setPos(ConvertVector(ref at));
+        renderer.Scene.addObject(name, part);
     }
 
     private warp_Texture GetTexture(UUID id, SceneObjectPart sop)
@@ -845,7 +1009,7 @@ private SKBitmap GenImage()
         {
             try
             {
-                SKBitmap skImg = J2kBytesToSKBitmap(asset.Data);
+                using SKBitmap skImg = J2kBytesToSKBitmap(asset.Data, TEXTURE_DECODE_SIZE);
                 if (skImg != null)
                 {
                     // Create warp_Texture directly from SKBitmap with reduction level 8 (reduce textures size to 256 * 256)
@@ -908,6 +1072,7 @@ private SKBitmap GenImage()
         return normal;
     }
 
+    // width and height are those of the decoded image, a reduced resolution of the texture
     public Color4 GetAverageColor(UUID textureID, byte[] j2kData, out int width, out int height)
     {
         ulong r = 0;
@@ -918,7 +1083,7 @@ private SKBitmap GenImage()
 
         try
         {
-            SKBitmap sk = J2kBytesToSKBitmap(j2kData);
+            SKBitmap sk = J2kBytesToSKBitmap(j2kData, AVERAGE_DECODE_SIZE);
             if (sk == null)
             {
                 width = 0;
@@ -926,6 +1091,12 @@ private SKBitmap GenImage()
                 return new Color4(0.5f, 0.5f, 0.5f, 1.0f);
             }
 
+            if (sk.ColorType != SKColorType.Bgra8888)
+            {
+                using SKBitmap decoded = sk;
+                sk = decoded.Copy(SKColorType.Bgra8888);
+            }
+            using SKBitmap bgra = sk;
             width = sk.Width;
             height = sk.Height;
 
