@@ -392,6 +392,57 @@ public class LoginBakeFromCofTests
         lock (rig.Client.Sent) Assert.Empty(rig.Client.Sent);
     }
 
+    /// <summary>
+    /// A resident who logs out while the queued login bake reads their Current Outfit (seen on a grid ~70 ms after
+    /// login): closing the presence sets its Appearance to null (ScenePresence.Dispose), and applying the read to it
+    /// threw a NullReferenceException that the login bake logged as an error. The read is now dropped and the bake ends
+    /// quietly: nothing logged above Debug, nothing recorded or sent.
+    /// </summary>
+    [Fact]
+    public async Task AQueuedLoginBakeForAnAgentWhoLogsOutDuringTheOutfitReadEndsQuietly()
+    {
+        // the folder no longer links the alpha the record wears, so the read has something to apply
+        var rig = Setup(recordTypes: new[] { Shape, Skin, Alpha }, cofTypes: new[] { Shape, Skin });
+        var region = rig.Module.RegionOf(rig.Scene);
+        var name = rig.Presence.Name;
+        var gated = new GatedInventory(rig.Scene.InventoryService);
+        UseInventory(rig.Scene, gated);
+        gated.Open.Reset();
+
+        var threw = $"login bake for {name} threw";
+        var quiet = "the presence left or closed during the Current Outfit read";
+        bool ended;
+        LogLevel? threwLevel, quietLevel;
+        List<string> errors;
+        try
+        {
+            using var log = new LogCapture();
+
+            _ = Task.Run(() => rig.Scene.EventManager.TriggerOnMakeRootAgent(rig.Presence), TestContext.Current.CancellationToken);
+            Assert.True(gated.Entered.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken), "no login bake was queued");
+
+            // the resident logs out while the read is held
+            rig.Scene.CloseAgent(Agent, false);
+            Assert.Null(rig.Presence.Appearance);
+            gated.Open.Set();
+
+            ended = await Eventually(() => log.Contains(threw) || log.Contains("reason=Login not run"), TimeSpan.FromSeconds(30));
+            threwLevel = log.LevelOf(threw);
+            quietLevel = log.LevelOf(quiet);
+            errors = log.Messages.Where(m => m.Contains("NullReferenceException", StringComparison.Ordinal)).ToList();
+        }
+        finally
+        {
+            gated.Open.Set();
+        }
+
+        Assert.True(ended, "the queued login bake never finished");
+        Assert.Null(threwLevel);
+        Assert.Empty(errors);
+        Assert.Equal(LogLevel.Debug, quietLevel);
+        Assert.Equal(-1, region.BakedCofVersion(Agent));
+    }
+
     /// <summary>The control: queued the same way, the login bake for an agent that stays bakes it and sends the appearance.</summary>
     [Fact]
     public async Task AQueuedLoginBakeForAnAgentThatStaysBakesIt()
