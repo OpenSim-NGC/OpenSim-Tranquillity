@@ -106,6 +106,48 @@ public class SimulationServiceConnectorAnswerTests
         Assert.False(new SimulationServiceConnector().CloseAgent(Destination(closed), UUID.Random(), "code"));
     }
 
+    /// <summary>A local URL with nothing listening on it.</summary>
+    private static string ClosedUrl()
+    {
+        using var server = new Answering(HttpStatusCode.OK, "unused");
+        return server.Url;
+    }
+
+    [Fact]
+    public void QueryAccess_DestinationUnreachable_ReasonHasNoAddress()
+    {
+        string closed = ClosedUrl();
+        string port = new Uri(closed).Port.ToString();
+
+        Assert.False(new SimulationServiceConnector().QueryAccess(
+            Destination(closed), UUID.Random(), null!, true, new Vector3(128, 128, 30), new List<UUID>(),
+            new EntityTransferContext(), out string reason));
+
+        Assert.Equal("Service request failed: connection failed", reason);
+        Assert.DoesNotContain(port, reason);
+    }
+
+    [Fact]
+    public void CreateAgent_DestinationUnreachable_ReasonHasNoAddress()
+    {
+        string closed = ClosedUrl();
+        AgentCircuitData circuit = new()
+        {
+            AgentID = UUID.Random(),
+            SessionID = UUID.Random(),
+            SecureSessionID = UUID.Random(),
+            firstname = "Test",
+            lastname = "User",
+            startpos = new Vector3(128, 128, 30),
+            Appearance = new AvatarAppearance(),
+        };
+
+        Assert.False(new SimulationServiceConnector().CreateAgent(
+            Destination(closed), Destination(closed), circuit, 0, new EntityTransferContext(), out string reason));
+
+        Assert.Equal("Service request failed: connection failed", reason);
+    }
+
     [Fact]
     public void QueryAccess_JsonAnswer_ReturnsTheDestinationsFeatures()
     {
