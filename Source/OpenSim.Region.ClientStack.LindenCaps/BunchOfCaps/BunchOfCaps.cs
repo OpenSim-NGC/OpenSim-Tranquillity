@@ -622,11 +622,8 @@ public partial class BunchOfCaps
                 "NewAgentInventoryRequest",
                 m_HostCapsObj.AgentID.ToString()));
 
-        string protocol = "http://";
-        if (m_HostCapsObj.SSLCaps)
-            protocol = "https://";
-
-        string uploaderURL = protocol + m_HostCapsObj.HostName + ":" + m_HostCapsObj.Port.ToString() + uploaderPath;
+        // The same authority as the advertised caps: with SSL, BaseURL names the SSL common name.
+        string uploaderURL = m_HostCapsObj.CapsHandlers.BaseURL + uploaderPath;
 
         LLSDAssetUploadResponse uploadResponse = new LLSDAssetUploadResponse();
         uploadResponse.uploader = uploaderURL;
@@ -1833,8 +1830,7 @@ public partial class BunchOfCaps
         osUTF8 lsl = LLSDxmlEncode2.Start();
         LLSDxmlEncode2.AddMap(lsl);
 
-        string baseurl = m_HostCapsObj.SSLCaps ? "https://" : "http://";
-        baseurl += m_HostCapsObj.HostName + ":" + m_HostCapsObj.Port.ToString();
+        string baseurl = m_HostCapsObj.CapsHandlers.BaseURL;
 
         string SRSPath = GetNewCapPath();
         ScriptResourceSummary srs =
