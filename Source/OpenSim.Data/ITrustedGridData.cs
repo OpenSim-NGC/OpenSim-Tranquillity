@@ -135,7 +135,11 @@ public interface ITrustedGridData
     /// <summary>Lookup by home URI. The argument is normalised before comparison.</summary>
     TrustedGridData GetByHomeUri(string homeUri);
 
-    /// <summary>Lookup by the SHA-256 key fingerprint (the operator-facing identifier).</summary>
+    /// <summary>
+    /// Lookup by the SHA-256 key fingerprint (the operator-facing identifier). When more than one row
+    /// carries the fingerprint, the row with the most restrictive tier is returned (Blocked, then Open,
+    /// then Trusted), so a block set on any URI of a key applies to the key.
+    /// </summary>
     TrustedGridData GetByFingerprint(string keyFingerprint);
 
     /// <summary>Lookup a grid via one of its alias URIs (<c>hg_grid_aliases</c>).</summary>
@@ -162,7 +166,9 @@ public interface ITrustedGridData
     /// <summary>
     /// Record a public key presented by a grid at contact, implementing the Design Brief §3
     /// establishment flow:
-    ///   * unknown URI  -> insert (tier Open, state Pending), key adopted;
+    ///   * unknown URI whose key fingerprint is already registered -> the URI is recorded as an
+    ///     alias of that grid (the key is the identity; no second row, so a block follows the key);
+    ///   * unknown URI, unknown key -> insert (tier Open, state Pending), key adopted;
     ///   * same key     -> touch <c>last_seen</c>;
     ///   * a URI that had no key yet -> adopt the key, state unchanged;
     ///   * a *different* key on an established relationship -> state
@@ -174,7 +180,18 @@ public interface ITrustedGridData
     TrustedGridData RecordPresentedKey(string homeUri, byte[] publicKey, string keyFingerprint, DateTime whenUtc)
     {
         string norm = HGUriNormalizer.Normalize(homeUri);
-        TrustedGridData existing = GetByHomeUri(norm);
+        TrustedGridData existing = GetByHomeUri(norm) ?? GetByAlias(norm);
+
+        if (existing == null && !string.IsNullOrEmpty(keyFingerprint))
+        {
+            // The same key under a new URI is the same grid: record the URI as an alias.
+            TrustedGridData sameKey = GetByFingerprint(keyFingerprint);
+            if (sameKey != null)
+            {
+                StoreAlias(sameKey.Id, norm);
+                existing = sameKey;
+            }
+        }
 
         if (existing == null)
         {
@@ -213,7 +230,7 @@ public interface ITrustedGridData
         // else: same key — nothing to change beyond last_seen.
 
         Store(existing);
-        return GetByHomeUri(norm);
+        return Get(existing.Id);
     }
 
     private static bool KeysEqual(byte[] a, byte[] b)

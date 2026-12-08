@@ -77,7 +77,7 @@ public class MySQLTrustedGridData : MySqlFramework, ITrustedGridData
     public TrustedGridData GetByFingerprint(string keyFingerprint)
     {
         return QuerySingle(
-            $"select * from `{Realm}` where key_fingerprint = ?fp",
+            $"select * from `{Realm}` where key_fingerprint = ?fp order by tier asc, first_seen asc, id asc limit 1",
             cmd => cmd.Parameters.AddWithValue("?fp", keyFingerprint ?? string.Empty));
     }
 

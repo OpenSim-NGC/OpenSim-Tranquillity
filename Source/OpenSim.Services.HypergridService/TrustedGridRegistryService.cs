@@ -107,20 +107,24 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
     }
 
     /// <summary>
-    /// TOFU on first contact (§3), delegating the establishment rule to Slice 1's
-    /// <see cref="ITrustedGridData.RecordPresentedKey"/>: unknown → Open/pending; same key →
-    /// last_seen; different key → state 2 with the original key preserved. Never promotes.
+    /// TOFU on first contact (§3), delegating the establishment rule to
+    /// <see cref="ITrustedGridData.RecordPresentedKey"/>: unknown → Open/pending; a known key under
+    /// a new URI → that URI becomes an alias of the existing grid; same key → last_seen; different
+    /// key → state 2 with the original key preserved. Never promotes.
     /// </summary>
     public void RecordPresentedKey(string homeUri, byte[] publicKey, string keyFingerprint, DateTime whenUtc)
     {
         try
         {
-            TrustedGridData before = m_Database.GetByHomeUri(homeUri);
+            TrustedGridData before = m_Database.GetByHomeUri(homeUri) ?? m_Database.GetByAlias(homeUri);
             TrustedGridData after = m_Database.RecordPresentedKey(homeUri, publicKey, keyFingerprint, whenUtc);
             if (after == null)
                 return;
 
-            if (before == null)
+            if (before == null && !string.Equals(after.HomeUri, HGUriNormalizer.Normalize(homeUri), StringComparison.Ordinal))
+                m_log.LogInformation("[TRUSTED HG]: known key {0} seen under a new URI {1}; recorded as an alias of {2} (tier {3})",
+                    keyFingerprint, homeUri, after.HomeUri, TierName(after.Tier));
+            else if (before == null)
                 m_log.LogInformation("[TRUSTED HG]: first contact from {0} fingerprint {1}; recorded tier=Open state=pending id={2}",
                     after.HomeUri, keyFingerprint, after.Id);
             else if (before.State != (int)TrustState.KeyChangedPendingReapproval
