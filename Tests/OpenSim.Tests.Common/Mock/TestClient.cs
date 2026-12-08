@@ -979,6 +979,14 @@ public class TestClient : IClientAPI, IClientCore
         OnUploadTerrain?.Invoke(this, clientFileName);
     }
 
+    /// <summary>
+    /// Test seam: raise <see cref="OnAgentCameraUpdate"/> as if the viewer had sent an agent update that moved its camera.
+    /// </summary>
+    public void TriggerAgentCameraUpdate(AgentUpdateArgs args)
+    {
+        OnAgentCameraUpdate?.Invoke(this, args);
+    }
+
     public void SendInitiateDownload(string simFileName, string clientFileName)
     {
     }

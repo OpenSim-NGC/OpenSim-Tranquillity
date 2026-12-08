@@ -3049,12 +3049,17 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         // from this location from time to time.
         CameraPosition = agentData.CameraCenter;
 
-        CameraAtAxis = agentData.CameraAtAxis;
-        CameraAtAxis.Normalize();
-        CameraLeftAxis = agentData.CameraLeftAxis;
-        CameraLeftAxis.Normalize();
-        CameraUpAxis = agentData.CameraUpAxis;
-        CameraUpAxis.Normalize();
+        // Normalise a local copy of each axis and store it: Normalize() called on a property only changes the
+        // copy its getter returns.
+        Vector3 atAxis = agentData.CameraAtAxis;
+        atAxis.Normalize();
+        CameraAtAxis = atAxis;
+        Vector3 leftAxis = agentData.CameraLeftAxis;
+        leftAxis.Normalize();
+        CameraLeftAxis = leftAxis;
+        Vector3 upAxis = agentData.CameraUpAxis;
+        upAxis.Normalize();
+        CameraUpAxis = upAxis;
 
         CameraRotation = Util.Axes2Rot(CameraAtAxis, CameraLeftAxis, CameraUpAxis);
 
