@@ -79,6 +79,22 @@ public class FSAssetExistsTests : IDisposable
         Assert.Equal(new[] { true, false, false, false, true, true, false }, exist);
     }
 
+    [Fact]
+    public void AssetsExist_IdIsNotAUuid_AnswersFalseForThatIdOnly()
+    {
+        FSAssetConnector service = Service();
+
+        byte[] intact = Content(4096);
+        UUID intactId = Row(intact);
+        WriteStored(service, intact);
+
+        UUID noRowId = UUID.Random();
+
+        bool[] exist = service.AssetsExist(new[] { intactId.ToString(), "not-a-uuid", noRowId.ToString() });
+
+        Assert.Equal(new[] { true, false, false }, exist);
+    }
+
     private static byte[] Content(int length)
     {
         byte[] data = new byte[length];
