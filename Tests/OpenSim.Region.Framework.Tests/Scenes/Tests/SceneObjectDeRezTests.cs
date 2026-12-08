@@ -157,6 +157,92 @@ namespace OpenSim.Region.Framework.Scenes.Tests
             Assert.Empty(other.ReceivedKills);
         }
 
+        private static SceneObjectGroup AddAttachment(TestScene scene, UUID ownerId)
+        {
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(scene, "att1", ownerId);
+            so.IsAttachment = true;
+            so.AttachedAvatar = ownerId;
+            so.AttachmentPoint = (uint)AttachmentPoint.Chest;
+            return so;
+        }
+
+        [Theory]
+        [InlineData(DeRezAction.Delete)]
+        [InlineData(DeRezAction.Return)]
+        public void DeRezObjects_GodOnAnotherAvatarsAttachmentWithoutPermissionsModule_LeavesItAttached(DeRezAction action)
+        {
+            UUID godId = UUID.Parse("10000000-0000-0000-0000-000000000001");
+            UUID ownerId = UUID.Parse("20000000-0000-0000-0000-000000000001");
+
+            // No permissions module: every permission check answers yes.
+            TestScene scene = new SceneHelpers().SetupScene();
+            ScenePresence god = SceneHelpers.AddScenePresence(scene, godId);
+            god.IsGod = true;
+            SceneHelpers.AddScenePresence(scene, ownerId);
+            scene.SceneObjectGroupDeleter.Enabled = false;
+            SceneObjectGroup so = AddAttachment(scene, ownerId);
+
+            scene.DeRezObjects(god.ControllingClient, new List<uint> { so.LocalId }, UUID.Zero, action, UUID.Zero);
+
+            Assert.False(so.IsDeleted, $"a god's {action} removed an attachment from its wearer");
+        }
+
+        [Theory]
+        [InlineData(DeRezAction.Delete)]
+        [InlineData(DeRezAction.Return)]
+        public void DeRezObjects_GodOnAnotherAvatarsAttachmentWithDefaultPermissions_LeavesItAttached(DeRezAction action)
+        {
+            UUID godId = UUID.Parse("10000000-0000-0000-0000-000000000001");
+            UUID ownerId = UUID.Parse("20000000-0000-0000-0000-000000000001");
+
+            TestScene scene = new SceneHelpers().SetupScene();
+            IConfigSource configSource = new IniConfigSource();
+            IConfig config = configSource.AddConfig("Startup");
+            config.Set("serverside_object_permissions", true);
+            SceneHelpers.SetupSceneModules(scene, configSource, new object[] { new DefaultPermissionsModule() });
+            ScenePresence god = SceneHelpers.AddScenePresence(scene, godId);
+            god.IsGod = true;
+            SceneHelpers.AddScenePresence(scene, ownerId);
+            scene.SceneObjectGroupDeleter.Enabled = false;
+            SceneObjectGroup so = AddAttachment(scene, ownerId);
+
+            scene.DeRezObjects(god.ControllingClient, new List<uint> { so.LocalId }, UUID.Zero, action, UUID.Zero);
+
+            Assert.False(so.IsDeleted);
+        }
+
+        [Fact]
+        public void DeRezObjects_NonGodOnAnotherAvatarsAttachment_LeavesItAttached()
+        {
+            UUID userId = UUID.Parse("10000000-0000-0000-0000-000000000001");
+            UUID ownerId = UUID.Parse("20000000-0000-0000-0000-000000000001");
+
+            TestScene scene = new SceneHelpers().SetupScene();
+            ScenePresence user = SceneHelpers.AddScenePresence(scene, userId);
+            SceneHelpers.AddScenePresence(scene, ownerId);
+            scene.SceneObjectGroupDeleter.Enabled = false;
+            SceneObjectGroup so = AddAttachment(scene, ownerId);
+
+            scene.DeRezObjects(user.ControllingClient, new List<uint> { so.LocalId }, UUID.Zero, DeRezAction.Delete, UUID.Zero);
+
+            Assert.False(so.IsDeleted);
+        }
+
+        [Fact]
+        public void DeRezObjects_ReturnOfAnAttachmentWithoutAClient_LeavesItAttached()
+        {
+            UUID ownerId = UUID.Parse("20000000-0000-0000-0000-000000000001");
+
+            TestScene scene = new SceneHelpers().SetupScene();
+            SceneHelpers.AddScenePresence(scene, ownerId);
+            scene.SceneObjectGroupDeleter.Enabled = false;
+            SceneObjectGroup so = AddAttachment(scene, ownerId);
+
+            scene.DeRezObjects(null!, new List<uint> { so.LocalId }, UUID.Zero, DeRezAction.Return, UUID.Zero, false);
+
+            Assert.False(so.IsDeleted);
+        }
+
         /// <summary>
         /// Test that child and root agents correctly receive KillObject notifications.
         /// </summary>
