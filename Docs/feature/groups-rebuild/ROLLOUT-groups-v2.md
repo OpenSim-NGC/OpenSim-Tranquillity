@@ -51,12 +51,24 @@ On Robust:
 3. On Robust's console: `groups import flotsam dry-run`. It says how many groups, roles, memberships, invitations,
    notices and active groups it would copy, and which it would not (a group V2 already has is left as it is; a
    group whose name a V2 group has is not copied).
-4. `groups import flotsam`. Safe to run again: it copies only what is new.
+4. `groups import flotsam`. It lists what it did not copy, and why. A group the groups store refuses is one of them
+   (on MySQL, typically a name or charter with a character its tables cannot hold): none of its roles, members,
+   invitations or notices are copied, and a later run tries it again.
+   Running it again copies the groups that are new since. Groups it copied before are left as they are, so what
+   members did on XmlRpcGroups meanwhile is not copied. For an exact copy, stop changes on XmlRpcGroups (take the
+   Flotsam service or the regions down) and import once, then switch the regions (step 6).
+   If that is not possible, run `groups import flotsam update` just before switching. It also copies into the groups
+   V2 has the roles, memberships, role memberships, invitations and notices they lack, and leaves what V2 has as it
+   is. It only adds: a member ejected, an officer demoted or a role's powers cut on XmlRpcGroups after the first
+   import keep, in V2, what they had then; check those groups by hand. Don't use `update` once the regions use V2: it
+   would put back anyone who has left a group since. `dry-run` and `update` can be combined.
 5. Check with `reports/groups-scale.sql` Part A that the counts match Part B, less what the dry run said it would
    leave out.
 
 What the import repairs on the way: a group without an Everyone role gets one, a member missing from Everyone is put
-in it, rows of groups that do not exist are left out, and every member gets a new access token. Notices keep their
+in it, rows of groups that do not exist are left out, and every member gets a new access token. An avatar's active
+group is copied when V2 has none for them (including an avatar who already logged in to a region running V2) and
+they are a member of that group; an active group V2 has is kept. Notices keep their
 attachment reference (the item still has to be in the sender's inventory when a member opens it).
 
 ## 6. Switch the regions to V2
