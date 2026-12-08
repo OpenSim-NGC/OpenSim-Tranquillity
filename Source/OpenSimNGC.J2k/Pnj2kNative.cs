@@ -27,64 +27,85 @@ internal static unsafe class Pnj2kNative
     public const uint PresetSecondLife = 1;
     public const uint SamplesI32 = 0, SamplesI64 = 1, SamplesF32 = 2, SamplesF64 = 3;
 
+    private static readonly object s_loadLock = new();
     private static IntPtr s_handle;
+    private static string? s_bound;
 
     /// <summary>
     /// Loads the library: from <paramref name="path"/> when given, else as pnj2k_capi (cargo build) or pnj2k (cargo
-    /// cinstall) beside this assembly or wherever the system finds libraries. Then checks its ABI.
+    /// cinstall) beside this assembly or wherever the system finds libraries. Then checks its ABI through the
+    /// library's own export, before anything binds to it. The P/Invoke calls bind to the first library that passes,
+    /// for the life of the process: asking for another one afterwards keeps the first and says so.
     /// </summary>
     public static bool TryLoad(string? path, out string description)
     {
-        IntPtr handle = IntPtr.Zero;
-        string tried;
-        if (!string.IsNullOrWhiteSpace(path))
+        lock (s_loadLock)
         {
-            tried = path;
-            NativeLibrary.TryLoad(path, out handle);
-        }
-        else
-        {
-            tried = "pnj2k_capi, pnj2k";
-            Assembly asm = typeof(Pnj2kNative).Assembly;
-            foreach (string name in new[] { "pnj2k_capi", "pnj2k" })
-                if (NativeLibrary.TryLoad(name, asm, DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories, out handle) ||
-                    NativeLibrary.TryLoad(name, out handle))
-                    break;
-        }
-        if (handle == IntPtr.Zero)
-        {
-            description = $"no pnj2k library found ({tried})";
-            return false;
-        }
+            if (s_handle != IntPtr.Zero)
+            {
+                description = s_bound!;
+                if (!string.IsNullOrWhiteSpace(path) && NativeLibrary.TryLoad(path, out IntPtr other))
+                {
+                    if (other != s_handle)
+                        description += $" (already in use; {path} needs a restart)";
+                    NativeLibrary.Free(other);
+                }
+                return true;
+            }
 
-        s_handle = handle;
-        try
-        {
-            NativeLibrary.SetDllImportResolver(typeof(Pnj2kNative).Assembly,
-                (name, _, _) => name == Lib ? s_handle : IntPtr.Zero);
-        }
-        catch (InvalidOperationException)
-        {
-            // a resolver is already set: an earlier load, whose handle s_handle now replaces
-        }
+            IntPtr handle = IntPtr.Zero;
+            string tried;
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                tried = path;
+                NativeLibrary.TryLoad(path, out handle);
+            }
+            else
+            {
+                tried = "pnj2k_capi, pnj2k";
+                Assembly asm = typeof(Pnj2kNative).Assembly;
+                foreach (string name in new[] { "pnj2k_capi", "pnj2k" })
+                    if (NativeLibrary.TryLoad(name, asm, DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories, out handle) ||
+                        NativeLibrary.TryLoad(name, out handle))
+                        break;
+            }
+            if (handle == IntPtr.Zero)
+            {
+                description = $"no pnj2k library found ({tried})";
+                return false;
+            }
 
-        uint abi;
-        try
-        {
-            abi = pnj2k_abi_version();
+            if (!NativeLibrary.TryGetExport(handle, "pnj2k_abi_version", out IntPtr abiFn) ||
+                !NativeLibrary.TryGetExport(handle, "pnj2k_version", out IntPtr versionFn))
+            {
+                NativeLibrary.Free(handle);
+                description = $"{tried} is not a pnj2k library";
+                return false;
+            }
+            uint abi = ((delegate* unmanaged<uint>)abiFn)();
+            if (abi != AbiVersion)
+            {
+                NativeLibrary.Free(handle);
+                description = $"{tried} is pnj2k ABI {abi}, this build needs {AbiVersion}";
+                return false;
+            }
+
+            try
+            {
+                NativeLibrary.SetDllImportResolver(typeof(Pnj2kNative).Assembly,
+                    (name, _, _) => name == Lib ? s_handle : IntPtr.Zero);
+            }
+            catch (InvalidOperationException)
+            {
+                NativeLibrary.Free(handle);
+                description = "another resolver already serves this assembly's native calls";
+                return false;
+            }
+            s_handle = handle;
+            s_bound = "pnj2k " + (Marshal.PtrToStringUTF8(((delegate* unmanaged<IntPtr>)versionFn)()) ?? "?");
+            description = s_bound;
+            return true;
         }
-        catch (Exception e) when (e is EntryPointNotFoundException or DllNotFoundException)
-        {
-            description = $"{tried} is not a pnj2k library: {e.Message}";
-            return false;
-        }
-        if (abi != AbiVersion)
-        {
-            description = $"pnj2k ABI {abi}, this build needs {AbiVersion}";
-            return false;
-        }
-        description = "pnj2k " + (Marshal.PtrToStringUTF8(pnj2k_version()) ?? "?");
-        return true;
     }
 
     [StructLayout(LayoutKind.Sequential)]

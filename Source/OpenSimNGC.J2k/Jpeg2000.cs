@@ -25,8 +25,8 @@ public enum J2kBackend
 /// JPEG 2000 for the whole tree. It uses the native pnj2k library when it finds it (beside this assembly, on the
 /// system's library path, or at OPENSIM_PNJ2K_LIBRARY) and CoreJ2K otherwise; OPENSIM_J2K_CODEC=corej2k or pnj2k,
 /// or <see cref="Configure"/>, chooses explicitly. Both decode to the same pixels. With pnj2k, an image it refuses is
-/// retried with CoreJ2K and counted in <see cref="Fallbacks"/>; data with no JPEG 2000 header at all (a JPEG, say) goes
-/// straight to CoreJ2K, uncounted, and decodes to nothing.
+/// retried with CoreJ2K and counted in <see cref="Fallbacks"/>; JP2 files, whose colour specification only CoreJ2K applies, and
+/// data with no JPEG 2000 header at all (a JPEG, say) go straight to CoreJ2K, uncounted.
 /// </summary>
 public static class Jpeg2000
 {
@@ -127,7 +127,7 @@ public static class Jpeg2000
         if (data is null || data.Length == 0)
             return null;
         reduce = Math.Max(0, reduce);
-        if (Backend == J2kBackend.Pnj2k && J2kHeader.TryRead(data, out _))
+        if (Backend == J2kBackend.Pnj2k && ForPnj2k(data))
         {
             try
             {
@@ -157,7 +157,7 @@ public static class Jpeg2000
         if (data is null || data.Length == 0)
             throw new J2kException("no JPEG 2000 data");
         reduce = Math.Max(0, reduce);
-        if (Backend == J2kBackend.Pnj2k && J2kHeader.TryRead(data, out _))
+        if (Backend == J2kBackend.Pnj2k && ForPnj2k(data))
         {
             try
             {
@@ -220,6 +220,13 @@ public static class Jpeg2000
     /// <exception cref="J2kException">The image cannot be encoded.</exception>
     public static byte[] EncodeBitmap(SKBitmap bitmap, J2kEncodeOptions? options = null) =>
         Encode(J2kPlanes.FromBitmap(bitmap), options);
+
+    /// <summary>
+    /// Whether pnj2k should decode it: a bare codestream (what viewers upload) whose header reads. A JP2 file's colour
+    /// specification (sYCC, say) is applied by CoreJ2K and not by pnj2k, so JP2 files go to CoreJ2K; so does what is
+    /// not JPEG 2000 at all, without counting as a fallback.
+    /// </summary>
+    private static bool ForPnj2k(byte[] data) => J2kHeader.CodestreamStart(data) == 0 && J2kHeader.TryRead(data, out _);
 
     private static void Fallback(string what, Exception e)
     {

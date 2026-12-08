@@ -111,7 +111,7 @@ internal static class J2kHeader
             }
             if (type == 0x6A703263) // "jp2c"
                 return pos + header < data.Length ? (int)(pos + header) : -1;
-            if (length < header)
+            if (length < header || length > data.Length - pos)
                 return -1; // a box running to the end that is not the codestream, or a broken length
             pos += length;
         }

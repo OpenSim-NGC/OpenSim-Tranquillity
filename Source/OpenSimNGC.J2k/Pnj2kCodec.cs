@@ -44,8 +44,8 @@ internal static unsafe class Pnj2kCodec
     /// </summary>
     public static SKBitmap DecodeBitmap(byte[] data, int reduce)
     {
-        if (!J2kHeader.TryRead(data, out J2kInfo info))
-            throw new J2kException("not a JPEG 2000 image pnj2k reads by itself");
+        if (J2kHeader.CodestreamStart(data) != 0 || !J2kHeader.TryRead(data, out J2kInfo info))
+            throw new J2kException("pnj2k decodes bare codestreams here; JP2 files' colour is CoreJ2K's");
         int c = info.Components;
         if (c == 2)
             return DecodeGreyAlpha(data, reduce);
@@ -160,6 +160,8 @@ internal static unsafe class Pnj2kCodec
     /// <summary>Decodes every component to a plane of 8-bit samples at the image's size.</summary>
     public static J2kPlanes DecodePlanes(byte[] data, int reduce)
     {
+        if (J2kHeader.CodestreamStart(data) != 0)
+            throw new J2kException("pnj2k decodes bare codestreams here; JP2 files' colour is CoreJ2K's");
         var p = new DecodeParams { struct_size = (nuint)sizeof(DecodeParams), reduce = (uint)reduce, flags = DecodeUpsample };
         IntPtr planes = IntPtr.Zero;
         IntPtr dec = RentDecoder();

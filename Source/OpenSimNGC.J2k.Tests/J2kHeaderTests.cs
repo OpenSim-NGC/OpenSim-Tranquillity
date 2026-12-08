@@ -45,6 +45,35 @@ public class J2kHeaderTests
         Assert.False(Jpeg2000.TryReadInfo(data, out _));
     }
 
+    [Fact]
+    public void TryReadInfo_RefusesAJp2BoxLengthPastTheEnd()
+    {
+        // the signature box, then a box with an extended length near 2^63: no overflow, no exception
+        byte[] data =
+        {
+            0, 0, 0, 12, 0x6A, 0x50, 0x20, 0x20, 0x0D, 0x0A, 0x87, 0x0A,
+            0, 0, 0, 1, 0x66, 0x74, 0x79, 0x70, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xF0,
+        };
+        Assert.False(Jpeg2000.TryReadInfo(data, out _));
+        Assert.Equal(-1, J2kHeader.CodestreamStart(data));
+    }
+
+    [Fact]
+    public void TryReadInfo_NeverThrowsOnATruncatedOrCorruptedHeader()
+    {
+        byte[] jp2 = CoreJ2KCodec.Encode(J2kTestImages.Synthetic(64, 64, 3), J2kEncodeOptions.Texture with { Jp2File = true });
+        byte[] bare = J2kTestImages.Texture("blank");
+        var random = new Random(7);
+        foreach (byte[] source in new[] { jp2, bare })
+            for (int n = 0; n < 2000; n++)
+            {
+                byte[] data = source[..random.Next(source.Length + 1)];
+                if (data.Length > 0 && n % 2 == 1)
+                    data[random.Next(Math.Min(data.Length, 120))] = (byte)random.Next(256);
+                Jpeg2000.TryReadInfo(data, out _);
+            }
+    }
+
     [Theory]
     [InlineData(1024, 5, 256, 2)]
     [InlineData(512, 5, 256, 1)]

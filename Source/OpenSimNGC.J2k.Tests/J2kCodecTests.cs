@@ -172,6 +172,50 @@ public class J2kCodecTests
     }
 
     [Fact]
+    public void J2k_LeavesJp2FilesToCoreJ2K()
+    {
+        // a JP2 file may carry a colour specification only CoreJ2K applies: pnj2k refuses it, and the facade
+        // gives it straight to CoreJ2K without counting a fallback
+        J2kTestImages.RequirePnj2k();
+        byte[] jp2 = CoreJ2KCodec.Encode(J2kTestImages.Synthetic(64, 64, 3), J2kEncodeOptions.Texture with { Jp2File = true });
+        Assert.Throws<J2kException>(() => Pnj2kCodec.DecodeBitmap(jp2, 0));
+        Assert.Throws<J2kException>(() => Pnj2kCodec.DecodePlanes(jp2, 0));
+
+        Jpeg2000.Configure("pnj2k", Environment.GetEnvironmentVariable("OPENSIM_PNJ2K_LIBRARY"));
+        try
+        {
+            long before = Jpeg2000.Fallbacks;
+            using SKBitmap? bmp = Jpeg2000.DecodeBitmap(jp2);
+            Assert.NotNull(bmp);
+            Assert.Equal(64, Jpeg2000.DecodePlanes(jp2).Width);
+            Assert.Equal(before, Jpeg2000.Fallbacks);
+        }
+        finally
+        {
+            Jpeg2000.Configure(null);
+        }
+    }
+
+    [Fact]
+    public void J2k_KeepsTheFirstLibraryItBoundAndSaysAnotherNeedsARestart()
+    {
+        J2kTestImages.RequirePnj2k();
+        string libc = OperatingSystem.IsWindows() ? "kernel32.dll" : OperatingSystem.IsMacOS() ? "libSystem.dylib" : "libc.so.6";
+        try
+        {
+            Jpeg2000.Configure("pnj2k", Environment.GetEnvironmentVariable("OPENSIM_PNJ2K_LIBRARY"));
+            Assert.Equal(J2kBackend.Pnj2k, Jpeg2000.Backend);
+            Jpeg2000.Configure("pnj2k", libc);
+            Assert.Equal(J2kBackend.Pnj2k, Jpeg2000.Backend);
+            Assert.Contains("needs a restart", Jpeg2000.Status);
+        }
+        finally
+        {
+            Jpeg2000.Configure(null);
+        }
+    }
+
+    [Fact]
     public void J2k_UsesPnj2kWhenItLoadsAndCoreJ2KWhenAskedTo()
     {
         J2kTestImages.RequirePnj2k();
