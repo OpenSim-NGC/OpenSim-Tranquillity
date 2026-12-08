@@ -53,8 +53,8 @@ that grid and no second row is created, so a block set on one URI covers the oth
 aliases.
 
 First contact is recorded only after the gatekeeper call itself succeeded; a call it refused leaves no row. The
-registry keeps at most 1000 pending rows. Past that, new callers are not recorded and are served as Open as
-before; approving or forgetting a pending row, or `hgtrust forget pending`, makes room. The count is a database count query. Contact recording writes only `last_seen`, the key
+registry keeps at most 1000 pending rows; a Blocked row does not count. Past that, new callers are not recorded and are served as Open as
+before; approving, blocking or forgetting a pending row, or `hgtrust forget pending`, makes room. The count is a database count query. Contact recording writes only `last_seen`, the key
 columns and the key-changed state, and the operator commands write only the tier and approval columns, so a
 contact and an operator command that overlap cannot undo each other.
 
@@ -212,7 +212,7 @@ operator has blocked your grid."
 | `hgtrust approve <uri> [approved-by]` | Sets the grid Trusted and approved. The only way to make a grid Trusted. |
 | `hgtrust block <uri>` | Sets the grid Blocked. |
 | `hgtrust forget <uri>` | Removes the row and its aliases. The grid's next contact is a first contact. |
-| `hgtrust forget pending` | Removes every row still in state Pending, with its aliases, and prints how many. Rows that are Trusted or Blocked, approved rows and key-changed rows are kept. Makes room when the pending cap (§3) is reached. |
+| `hgtrust forget pending` | Removes every row still in state Pending, with its aliases, and prints how many. Only the whole word `pending` does this; a shortened word prints the usage and removes nothing. Rows that are Trusted or Blocked, approved rows and key-changed rows are kept. Makes room when the pending cap (§3) is reached. |
 | `hgtrust key show` | Shows this grid's own fingerprint. |
 
 **Logs.** The tag is `[TRUSTED HG]`. Generating or loading the key logs at INFO, inbound classification logs at

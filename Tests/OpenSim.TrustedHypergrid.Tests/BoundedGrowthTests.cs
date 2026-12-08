@@ -189,6 +189,33 @@ public class BoundedGrowthTests : IDisposable
     }
 
     [Fact]
+    public void Registry_BlockedRows_NeverUseUpAPlaceUnderTheCap()
+    {
+        NoWriteRaceTests.Registry reg = NewRegistry();
+        reg.MaxPendingRows = 3;
+        string[] uris = { NewUri(), NewUri(), NewUri() };
+        foreach (string u in uris)
+            Contact(reg, u);
+        Assert.Equal(3, reg.List().Length);
+
+        // At the cap a new grid is not recorded.
+        Contact(reg);
+        Assert.Equal(3, reg.List().Length);
+
+        // Blocking every row (a block leaves the state Pending) frees every place.
+        foreach (string u in uris)
+            Assert.NotNull(reg.Block(u));
+        Contact(reg);
+        Contact(reg);
+        Contact(reg);
+        Assert.Equal(6, reg.List().Length);
+
+        // The new rows fill the cap again.
+        Contact(reg);
+        Assert.Equal(6, reg.List().Length);
+    }
+
+    [Fact]
     public void Registry_AKnownKeyUnderManyUris_AddsAtMostTheAliasCap()
     {
         NoWriteRaceTests.Registry reg = NewRegistry();

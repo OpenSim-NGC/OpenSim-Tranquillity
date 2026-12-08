@@ -108,6 +108,13 @@ public class NoWriteRaceTests : IDisposable
             Store = new InterleavingStore(m_Database);
             m_Database = Store;
         }
+
+        /// <summary>Console output lines, when the commands are registered with <see cref="RegisterCommands"/>.</summary>
+        public readonly List<string> ConsoleOutput = new();
+
+        public void RegisterCommands(ICommands commands) => RegisterConsoleCommands(commands);
+
+        protected override void Output(string text) { lock (ConsoleOutput) ConsoleOutput.Add(text); }
     }
 
     private Registry NewRegistry()

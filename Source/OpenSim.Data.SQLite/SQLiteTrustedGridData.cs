@@ -209,9 +209,11 @@ public class SQLiteTrustedGridData : SQLiteFramework, ITrustedGridData, IDisposa
 
     public int CountPending()
     {
-        using (SQLiteCommand cmd = new SQLiteCommand($"select count(*) from {Realm} where state = :pending"))
+        // A Blocked row keeps state Pending but is no longer waiting for a decision, so it takes no place under the cap.
+        using (SQLiteCommand cmd = new SQLiteCommand($"select count(*) from {Realm} where state = :pending and tier <> :blocked"))
         {
             cmd.Parameters.Add(new SQLiteParameter(":pending", (object)(int)TrustState.Pending));
+            cmd.Parameters.Add(new SQLiteParameter(":blocked", (object)(int)TrustTier.Blocked));
             using (IDataReader reader = ExecuteReader(cmd, m_Connection))
                 return reader.Read() ? Convert.ToInt32(reader.GetValue(0)) : 0;
         }

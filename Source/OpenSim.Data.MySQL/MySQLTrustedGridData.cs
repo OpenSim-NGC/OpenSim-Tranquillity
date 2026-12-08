@@ -205,9 +205,11 @@ public class MySQLTrustedGridData : MySqlFramework, ITrustedGridData
         using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
         {
             dbcon.Open();
-            using (MySqlCommand cmd = new MySqlCommand($"select count(*) from `{Realm}` where state = ?pending", dbcon))
+            // A Blocked row keeps state Pending but is no longer waiting for a decision, so it takes no place under the cap.
+            using (MySqlCommand cmd = new MySqlCommand($"select count(*) from `{Realm}` where state = ?pending and tier <> ?blocked", dbcon))
             {
                 cmd.Parameters.AddWithValue("?pending", (int)TrustState.Pending);
+                cmd.Parameters.AddWithValue("?blocked", (int)TrustTier.Blocked);
                 return Convert.ToInt32(cmd.ExecuteScalar());
             }
         }

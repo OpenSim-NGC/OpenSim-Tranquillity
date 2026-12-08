@@ -187,7 +187,10 @@ public interface ITrustedGridData
     /// <summary>Every registry row, ordered by home URI (operator surface, Design Brief §8).</summary>
     TrustedGridData[] GetAll();
 
-    /// <summary>The number of rows in state <see cref="TrustState.Pending"/>, counted by the database.</summary>
+    /// <summary>
+    /// The number of rows in state <see cref="TrustState.Pending"/> whose tier is not <see cref="TrustTier.Blocked"/>,
+    /// counted by the database. A blocked row keeps state Pending but is not waiting for a decision.
+    /// </summary>
     int CountPending();
 
     /// <summary>

@@ -60,7 +60,7 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
     public const string DefaultApprovedBy = "console";
 
     /// <summary>
-    /// The most rows in state Pending the registry keeps. A caller with a new key is recorded on first contact;
+    /// The most rows in state Pending the registry keeps, not counting Blocked rows. A caller with a new key is recorded on first contact;
     /// past this many unreviewed rows new callers are no longer recorded (they are served as Open, as always), so
     /// a flood of new keys cannot grow the table without limit. Approving or forgetting a row makes room again.
     /// </summary>
@@ -90,7 +90,7 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
             m_RootInstance = this;
 
             if (MainConsole.Instance != null)
-                RegisterConsoleCommands();
+                RegisterConsoleCommands(MainConsole.Instance.Commands);
         }
     }
 
@@ -270,69 +270,72 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
 
     #region Console
 
-    private void RegisterConsoleCommands()
+    /// <summary>Registers the <c>hgtrust</c> commands on the given command set. Protected so a test can register them on its own.</summary>
+    protected void RegisterConsoleCommands(ICommands commands)
     {
-        MainConsole.Instance.Commands.AddCommand("Hypergrid", false, "hgtrust list",
+        commands.AddCommand("Hypergrid", false, "hgtrust list",
             "hgtrust list",
             "List every remote grid in the trust registry with its tier and state.",
             HandleList);
 
-        MainConsole.Instance.Commands.AddCommand("Hypergrid", false, "hgtrust show",
+        commands.AddCommand("Hypergrid", false, "hgtrust show",
             "hgtrust show <uri|fingerprint>",
             "Show a registry entry by home URI, alias URI, or key fingerprint.",
             HandleShow);
 
-        MainConsole.Instance.Commands.AddCommand("Hypergrid", false, "hgtrust approve",
+        commands.AddCommand("Hypergrid", false, "hgtrust approve",
             "hgtrust approve <uri> [approved-by]",
             "Promote a grid to Trusted. The only way a grid becomes Trusted.",
             HandleApprove);
 
-        MainConsole.Instance.Commands.AddCommand("Hypergrid", false, "hgtrust block",
+        commands.AddCommand("Hypergrid", false, "hgtrust block",
             "hgtrust block <uri>",
             "Set a grid's tier to Blocked.",
             HandleBlock);
 
-        MainConsole.Instance.Commands.AddCommand("Hypergrid", false, "hgtrust forget",
-            "hgtrust forget <uri>",
-            "Remove a grid and its aliases from the registry; its next contact is treated as first contact.",
+        // "forget pending" is not a command of its own: the console completes a typed prefix ("p") to the next
+        // word of a longer command before the handler runs, so a registry URI that starts with "p" would be taken
+        // for it. The handler sees the word as typed and acts on the exact word "pending" only.
+        commands.AddCommand("Hypergrid", false, "hgtrust forget",
+            "hgtrust forget <uri|pending>",
+            "Remove a grid and its aliases from the registry; its next contact is treated as first contact. "
+            + "\"hgtrust forget pending\" removes every grid still in state Pending, and its aliases; Trusted, Blocked and key-changed grids are kept.",
             HandleForget);
 
-        MainConsole.Instance.Commands.AddCommand("Hypergrid", false, "hgtrust forget pending",
-            "hgtrust forget pending",
-            "Remove every grid still in state Pending, and its aliases. Trusted, Blocked and key-changed grids are kept.",
-            HandleForgetPending);
-
-        MainConsole.Instance.Commands.AddCommand("Hypergrid", false, "hgtrust key show",
+        commands.AddCommand("Hypergrid", false, "hgtrust key show",
             "hgtrust key show",
             "Show this grid's Trusted Hypergrid identity (public key fingerprint).",
             HandleKeyShow);
     }
 
+    /// <summary>Where console command output goes; the main console unless a test replaces it.</summary>
+    protected virtual void Output(string text) => MainConsole.Instance.Output(text);
+
     private void HandleList(string module, string[] cmd)
     {
-        MainConsole.Instance.Output(FormatList());
+        Output(FormatList());
     }
 
     private void HandleShow(string module, string[] cmd)
     {
         if (cmd.Length < 3)
         {
-            MainConsole.Instance.Output("Usage: hgtrust show <uri|fingerprint>");
+            Output("Usage: hgtrust show <uri|fingerprint>");
             return;
         }
         TrustedGridData rec = Find(cmd[2]);
-        MainConsole.Instance.Output(rec == null ? $"No registry entry matches {cmd[2]}" : FormatEntry(rec));
+        Output(rec == null ? $"No registry entry matches {cmd[2]}" : FormatEntry(rec));
     }
 
     private void HandleApprove(string module, string[] cmd)
     {
         if (cmd.Length < 3)
         {
-            MainConsole.Instance.Output("Usage: hgtrust approve <uri> [approved-by]");
+            Output("Usage: hgtrust approve <uri> [approved-by]");
             return;
         }
         TrustedGridData rec = Approve(cmd[2], cmd.Length > 3 ? cmd[3] : DefaultApprovedBy);
-        MainConsole.Instance.Output(FormatApproveResult(cmd[2], rec));
+        Output(FormatApproveResult(cmd[2], rec));
     }
 
     /// <summary>
@@ -354,31 +357,37 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
     {
         if (cmd.Length < 3)
         {
-            MainConsole.Instance.Output("Usage: hgtrust block <uri>");
+            Output("Usage: hgtrust block <uri>");
             return;
         }
         TrustedGridData rec = Block(cmd[2]);
-        MainConsole.Instance.Output(rec == null ? $"No registry entry matches {cmd[2]}" : FormatEntry(rec));
+        Output(rec == null ? $"No registry entry matches {cmd[2]}" : FormatEntry(rec));
     }
 
     private void HandleForget(string module, string[] cmd)
     {
         if (cmd.Length < 3)
         {
-            MainConsole.Instance.Output("Usage: hgtrust forget <uri>");
+            Output("Usage: hgtrust forget <uri|pending>");
             return;
         }
-        MainConsole.Instance.Output(Forget(cmd[2]) ? $"Forgotten {cmd[2]}" : $"No registry entry matches {cmd[2]}");
-    }
-
-    private void HandleForgetPending(string module, string[] cmd)
-    {
-        MainConsole.Instance.Output($"Forgot {ForgetPending()} pending grids");
+        if (cmd[2] == "pending")
+        {
+            Output($"Forgot {ForgetPending()} pending grids");
+            return;
+        }
+        // A shorter word that "pending" starts with is a mistyped "pending", never a URI to look up.
+        if (cmd[2].Length > 0 && "pending".StartsWith(cmd[2], StringComparison.Ordinal))
+        {
+            Output("Usage: hgtrust forget <uri|pending>   (type the whole word \"pending\" to remove every pending grid)");
+            return;
+        }
+        Output(Forget(cmd[2]) ? $"Forgotten {cmd[2]}" : $"No registry entry matches {cmd[2]}");
     }
 
     private void HandleKeyShow(string module, string[] cmd)
     {
-        MainConsole.Instance.Output(FormatKeyShow(TrustedHypergridHooks.Runtime));
+        Output(FormatKeyShow(TrustedHypergridHooks.Runtime));
     }
 
     /// <summary>Output of <c>hgtrust list</c>. Public so the format is testable without a console.</summary>

@@ -283,12 +283,14 @@ public class TrustedGridDataTests : IDisposable
     {
         Mixed m = FillMixed(store);
 
-        // Pending state: Pending1, Pending2, Blocked (a block does not change state) and TrustedPending.
-        Assert.Equal(4, store.CountPending());
-        Assert.Equal(store.GetAll().Count(r => r.State == (int)TrustState.Pending), store.CountPending());
+        // State Pending: Pending1, Pending2, Blocked (a block does not change state) and TrustedPending.
+        // The Blocked row is not counted: it is not waiting for a decision.
+        Assert.Equal(3, store.CountPending());
+        Assert.Equal(store.GetAll().Count(r => r.State == (int)TrustState.Pending && r.Tier != (int)TrustTier.Blocked),
+            store.CountPending());
 
         store.RecordPresentedKey(NewHomeUri(), NewKey(0x67), "fp-more-" + Guid.NewGuid().ToString("N"), DateTime.UtcNow);
-        Assert.Equal(5, store.CountPending());
+        Assert.Equal(4, store.CountPending());
         Assert.NotNull(m.Pending1);
     }
 
