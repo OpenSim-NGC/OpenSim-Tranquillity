@@ -32,19 +32,27 @@ Install the [.NET 10 Runtime](https://dotnet.microsoft.com/en-us/download/dotnet
 For source builds, install the .NET 10 SDK version selected by `global.json`.
 
 Tranquillity now publishes separate server executables. From the directory containing
-the published server files, start a region server with:
+the published server files, copy `RegionServer.ini.example` to `RegionServer.ini`, then
+start a region server with:
 
 ```sh
-dotnet OpenSim.Server.RegionServer.dll
+dotnet OpenSim.Server.RegionServer.dll --inifile RegionServer.ini
 ```
 
-For a grid deployment, start the grid services with:
+Give `--inifile` every time: without it the region server reads `OpenSim.ini`, which is
+not shipped, and ignores your `RegionServer.ini`.
+
+For a grid deployment, copy `GridServer.ini.example` (or `GridServer.HG.ini.example` for
+Hypergrid) to `GridServer.ini`, then start the grid services with:
 
 ```sh
-dotnet OpenSim.Server.GridServer.dll
+dotnet OpenSim.Server.GridServer.dll --inifile GridServer.ini
 ```
 
-If using the optional money server, start it with:
+Without `--inifile` the grid server looks for `OpenSim.Server.GridServer.ini`, which is not shipped.
+
+If using the optional money server, copy `MoneyServer.ini.example` to `MoneyServer.ini`
+(the file it reads by default) and start it with:
 
 ```sh
 dotnet OpenSim.Server.MoneyServer.dll
@@ -81,6 +89,21 @@ You have successfully started Tranquillity.
 
 If you want to create another user account to login rather than the estate
 account, then type "create user" on the Tranquillity console and follow the prompts.
+
+## Starting without a terminal
+
+The questions above need a terminal. When the region server has none (started with
+`--background`, as a service, or with its input redirected), a question with a default
+takes the default, and one without (such as the estate owner's password and email)
+stops the start with an error that names it. Give the answers in the configuration
+before the first start:
+
+- In `RegionServer.ini`, under `[Estates]`, set `DefaultEstateName` and
+  `DefaultEstateOwnerName` (first and last name). On a standalone also set
+  `DefaultEstateOwnerUUID`, `DefaultEstateOwnerEMail` and `DefaultEstateOwnerPassword`,
+  which are used to create the owner's account.
+- Copy `Regions/Regions.ini.example` to `Regions/Regions.ini` and set the region's name,
+  location and ports. Without a region file the server asks for a region name.
 
 Helpful resources:
  * http://opensimulator.org/wiki/Configuration
