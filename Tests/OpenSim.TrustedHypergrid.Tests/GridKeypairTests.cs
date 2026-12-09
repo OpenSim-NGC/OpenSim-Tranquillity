@@ -19,6 +19,7 @@
 
 using System;
 using System.IO;
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using OpenSim.Framework.TrustedHypergrid;
 using Xunit;
@@ -96,6 +97,7 @@ public class GridKeypairTests
     }
 
     [Fact]
+    [UnsupportedOSPlatform("windows")]
     public void Save_OnUnix_RestrictsTheKeyFileToTheOwner()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix file modes do not exist on Windows");
@@ -115,6 +117,7 @@ public class GridKeypairTests
     }
 
     [Fact]
+    [UnsupportedOSPlatform("windows")]
     public void Save_OnUnix_NarrowsAnExistingWorldReadableFile()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix file modes do not exist on Windows");
