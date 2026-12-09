@@ -49,6 +49,7 @@ public sealed class GridSignatureVerifier
     private static readonly RateLimitedLog s_keyLengthLog = new();
     private static readonly RateLimitedLog s_timestampLog = new();
     private static readonly RateLimitedLog s_skewLog = new();
+    private static readonly RateLimitedLog s_skewRegisteredLog = new();
     private static readonly RateLimitedLog s_signatureLog = new();
     private static readonly RateLimitedLog s_replayLog = new();
     private static readonly RateLimitedLog s_faultLog = new();
@@ -105,8 +106,20 @@ public sealed class GridSignatureVerifier
             TimeSpan skew = nowUtc.ToUniversalTime() - ts;
             if (skew < -HGSignatureEnvelope.TimestampTolerance || skew > HGSignatureEnvelope.TimestampTolerance)
             {
-                s_skewLog.Log(m_log, LogLevel.Information, "[TRUSTED HG]: timestamp skew {0}s outside ±{1}s; classifying Open.",
-                    (int)skew.TotalSeconds, (int)HGSignatureEnvelope.TimestampTolerance.TotalSeconds);
+                // The signature has not been checked yet, so the key is only a claim. A key that is in the registry is worth a
+                // Warning: its grid is being served as Open because of a clock, and the operator can fix that.
+                string skewFingerprint = HGSignatureEnvelope.Sha256Hex(publicKey);
+                if (m_lookup != null && m_lookup.TryResolveByFingerprint(skewFingerprint, out _, out _))
+                {
+                    s_skewRegisteredLog.Log(m_log, LogLevel.Warning,
+                        "[TRUSTED HG]: timestamp skew {0}s outside ±{1}s from registered key {2}; classifying Open. Check the clocks of both grids.",
+                        (int)skew.TotalSeconds, (int)HGSignatureEnvelope.TimestampTolerance.TotalSeconds, skewFingerprint);
+                }
+                else
+                {
+                    s_skewLog.Log(m_log, LogLevel.Information, "[TRUSTED HG]: timestamp skew {0}s outside ±{1}s; classifying Open.",
+                        (int)skew.TotalSeconds, (int)HGSignatureEnvelope.TimestampTolerance.TotalSeconds);
+                }
                 return GridTrustContext.Open;
             }
 

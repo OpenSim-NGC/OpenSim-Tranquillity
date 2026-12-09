@@ -216,7 +216,10 @@ operator has blocked your grid."
 | `hgtrust key show` | Shows this grid's own fingerprint. |
 
 **Logs.** The tag is `[TRUSTED HG]`. Generating or loading the key logs at INFO, inbound classification logs at
-DEBUG, and refusals log at INFO. The first-contact, alias, key-change, lookup-failure and record-failure lines
+DEBUG, and refusals log at INFO. A signed call whose timestamp is outside the tolerance is classified Open; it
+logs at WARNING, with the key fingerprint, when that key is registered, and at INFO otherwise. Loading or
+generating the key logs the absolute path of the key file, and generating a key while the registry holds grids logs
+a WARNING that existing trust relationships will see a new key. The first-contact, alias, key-change, lookup-failure and record-failure lines
 are rate limited to one line a minute, with a count of the lines held back. The replay cache keeps at most
 100000 nonces, evicting the oldest first.
 
