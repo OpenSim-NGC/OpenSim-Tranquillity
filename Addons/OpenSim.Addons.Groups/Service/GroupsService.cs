@@ -112,7 +112,7 @@ public class GroupsService : GroupsServiceBase
     private static int s_importCommand;
 
     /// <summary>
-    /// "groups import flotsam [dry-run]": copy a Flotsam XmlRpcGroups server's groups into this store (see
+    /// "groups import flotsam [dry-run] [update]": copy a Flotsam XmlRpcGroups server's groups into this store (see
     /// <see cref="FlotsamGroupsImport"/>), from the MySQL database [Groups] FlotsamImportConnectionString names (kept in
     /// the config, so no password goes through the console). Once per process.
     /// </summary>
@@ -121,9 +121,12 @@ public class GroupsService : GroupsServiceBase
         if (MainConsole.Instance == null || Interlocked.Exchange(ref s_importCommand, 1) == 1)
             return;
         MainConsole.Instance.Commands.AddCommand("Groups", false, "groups import flotsam",
-            "groups import flotsam [dry-run]",
+            "groups import flotsam [dry-run] [update]",
             "Copy the groups of a Flotsam XmlRpcGroups server's tables into Groups V2, from the database [Groups] " +
-            "FlotsamImportConnectionString names; groups V2 already has are left as they are. dry-run only counts.",
+            "FlotsamImportConnectionString names; groups V2 already has are left as they are. update also copies into " +
+            "them the roles, members, invitations and notices they lack (it only adds: ejections and demotions made on " +
+            "XmlRpcGroups since are not carried over); use it only before the regions use V2, as it puts back anyone " +
+            "who has left a group in V2. dry-run only counts.",
             (module, args) =>
             {
                 string conn = config.Configs["Groups"]?.GetString("FlotsamImportConnectionString", string.Empty) ?? string.Empty;
@@ -132,13 +135,27 @@ public class GroupsService : GroupsServiceBase
                     MainConsole.Instance.Output("Set [Groups] FlotsamImportConnectionString to the database with the Flotsam tables (osgroup, ...).");
                     return;
                 }
-                bool dry = args.Length > 3 && args[3].Equals("dry-run", StringComparison.OrdinalIgnoreCase);
+                string[] options = args.Skip(3).ToArray();
+                bool dry = options.Contains("dry-run", StringComparer.OrdinalIgnoreCase);
+                bool update = options.Contains("update", StringComparer.OrdinalIgnoreCase);
+                string unknown = options.FirstOrDefault(o => !o.Equals("dry-run", StringComparison.OrdinalIgnoreCase)
+                    && !o.Equals("update", StringComparison.OrdinalIgnoreCase));
+                if (unknown != null)
+                {
+                    MainConsole.Instance.Output($"Unknown option \"{unknown}\": groups import flotsam [dry-run] [update]");
+                    return;
+                }
                 try
                 {
-                    var report = new FlotsamGroupsImport(() => new MySqlConnector.MySqlConnection(conn), m_Database).Run(dry);
+                    var report = new FlotsamGroupsImport(() => new MySqlConnector.MySqlConnection(conn), m_Database).Run(dry, update);
                     MainConsole.Instance.Output((dry ? "Would copy: " : "Copied: ") + report);
                     foreach (string skipped in report.Skipped.Take(20))
                         MainConsole.Instance.Output("  " + skipped);
+                    if (report.Skipped.Count > 20)
+                        MainConsole.Instance.Output($"  ... and {report.Skipped.Count - 20} more, in the log");
+                    if (report.GroupsAlreadyThere > 0 && !update)
+                        MainConsole.Instance.Output("Groups already in V2 were left as they are. \"groups import flotsam update\" " +
+                            "also copies what they lack; use it only before the regions use V2.");
                 }
                 catch (Exception e)
                 {
