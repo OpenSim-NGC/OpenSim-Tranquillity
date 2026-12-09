@@ -144,3 +144,24 @@ CREATE TABLE `os_groups_bans` (
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1;
 
 COMMIT;
+
+:VERSION 6         # --------------------------
+
+BEGIN;
+
+-- every groups table in utf8mb4. They were latin1, with some columns utf8 (three bytes): an emoji anywhere, or a
+-- non-Latin sender, attachment or avatar name, could not be stored. utf8mb4_general_ci compares every name that could
+-- be stored before exactly as utf8_general_ci did, so rebuilding the unique Name key cannot find two names equal that
+-- were not (a collation such as utf8mb4_unicode_520_ci would make "Strasse" and "Straße" one name). Names that differ
+-- only by an emoji count as one name. ROW_FORMAT=DYNAMIC lets an older table hold the longer utf8mb4 keys
+-- (PrincipalID is varchar(255)). If this step fails, MySQLGroupsData says so at every start.
+ALTER TABLE `os_groups_groups` ROW_FORMAT=DYNAMIC, CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+ALTER TABLE `os_groups_membership` ROW_FORMAT=DYNAMIC, CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+ALTER TABLE `os_groups_roles` ROW_FORMAT=DYNAMIC, CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+ALTER TABLE `os_groups_rolemembership` ROW_FORMAT=DYNAMIC, CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+ALTER TABLE `os_groups_invites` ROW_FORMAT=DYNAMIC, CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+ALTER TABLE `os_groups_notices` ROW_FORMAT=DYNAMIC, CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+ALTER TABLE `os_groups_principals` ROW_FORMAT=DYNAMIC, CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+ALTER TABLE `os_groups_bans` ROW_FORMAT=DYNAMIC, CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+
+COMMIT;
