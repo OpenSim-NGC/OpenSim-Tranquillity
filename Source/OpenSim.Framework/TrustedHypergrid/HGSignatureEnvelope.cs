@@ -120,6 +120,169 @@ public static class HGSignatureEnvelope
         return Sha256Hex(Encoding.UTF8.GetBytes(canonical));
     }
 
+    /// <summary>Wire version carried in <c>tg_ver</c> by a signer that uses the v2 encoding.</summary>
+    public const string VersionV2 = "2";
+
+    /// <summary>Fixed first field of every v2 signed payload.</summary>
+    public const string DomainTagV2 = "OpenSim-TrustedHG-Envelope";
+
+    /// <summary>Deepest nesting of Hashtable / list values the v2 encoding accepts (also stops a self-referencing table).</summary>
+    public const int MaxDepthV2 = 16;
+
+    private const byte MarkerString = (byte)'S';
+    private const byte MarkerNumber = (byte)'N';
+    private const byte MarkerBool = (byte)'B';
+    private const byte MarkerMap = (byte)'H';
+    private const byte MarkerList = (byte)'L';
+
+    /// <summary>
+    /// Build the bytes a v2 signature covers. Every field is length-prefixed, so no value can run into the next one:
+    /// <list type="number">
+    /// <item>a string is its UTF-8 byte length (4 bytes, big-endian) then those bytes;</item>
+    /// <item>the payload is the strings <see cref="DomainTagV2"/>, <see cref="VersionV2"/>, the method, the timestamp and the nonce,
+    /// then the parameters as one map;</item>
+    /// <item>a map is <c>'H'</c>, the entry count (4 bytes, big-endian), then each entry as its key (a string) and its value, entries
+    /// sorted by key in ordinal order of the UTF-16 code units (<see cref="StringComparer.Ordinal"/>);</item>
+    /// <item>a value is <c>'S'</c> + string, <c>'N'</c> + the number's invariant-culture text as a string, <c>'B'</c> + <c>True</c> or
+    /// <c>False</c> as a string, a map, or <c>'L'</c> + the item count (4 bytes, big-endian) + the items in order (an ArrayList or an array).</item>
+    /// </list>
+    /// The transport signature fields (<c>tg_*</c>, <c>X-TG-*</c>) are left out. The sender's URI, when given, is added to the map as the
+    /// string entry <c>tg_uri</c>, so it is signed once however it travelled. Returns false, with <paramref name="payload"/> null, when a
+    /// value is of a type the encoding does not define (including null), a key is not a string, or nesting is deeper than
+    /// <see cref="MaxDepthV2"/>: such a call is not signed.
+    /// </summary>
+    public static bool TryBuildCanonicalPayloadV2(
+        string method, string isoTimestamp, string nonceBase64, IDictionary parameters, string senderUri, out byte[] payload)
+    {
+        payload = null;
+        try
+        {
+            var entries = new SortedDictionary<string, object>(StringComparer.Ordinal);
+            if (parameters != null)
+            {
+                foreach (DictionaryEntry e in parameters)
+                {
+                    if (e.Key is not string key)
+                        return false;
+                    if (IsSignatureField(key))
+                        continue;
+                    entries[key] = e.Value;
+                }
+            }
+            if (!string.IsNullOrEmpty(senderUri))
+                entries[SignatureMaterial.XmlRpcUri] = senderUri;
+
+            using var ms = new System.IO.MemoryStream(256);
+            WriteString(ms, DomainTagV2);
+            WriteString(ms, VersionV2);
+            WriteString(ms, method ?? string.Empty);
+            WriteString(ms, isoTimestamp ?? string.Empty);
+            WriteString(ms, nonceBase64 ?? string.Empty);
+            if (!WriteMapEntries(ms, entries, 1))
+                return false;
+
+            payload = ms.ToArray();
+            return true;
+        }
+        catch (Exception)
+        {
+            payload = null;
+            return false;
+        }
+    }
+
+    /// <summary>True when every parameter value (signature fields aside) is a plain string, the only shape the v1 format can sign.</summary>
+    public static bool AllValuesAreStrings(IDictionary parameters)
+    {
+        if (parameters == null)
+            return true;
+        foreach (DictionaryEntry e in parameters)
+        {
+            if (IsSignatureField(e.Key?.ToString()))
+                continue;
+            if (e.Key is not string || e.Value is not string)
+                return false;
+        }
+        return true;
+    }
+
+    private static void WriteUInt32(System.IO.Stream s, int value)
+    {
+        s.WriteByte((byte)(value >> 24));
+        s.WriteByte((byte)(value >> 16));
+        s.WriteByte((byte)(value >> 8));
+        s.WriteByte((byte)value);
+    }
+
+    private static void WriteString(System.IO.Stream s, string value)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(value);
+        WriteUInt32(s, bytes.Length);
+        s.Write(bytes, 0, bytes.Length);
+    }
+
+    private static bool WriteMapEntries(System.IO.Stream s, SortedDictionary<string, object> entries, int depth)
+    {
+        s.WriteByte(MarkerMap);
+        WriteUInt32(s, entries.Count);
+        foreach (KeyValuePair<string, object> kv in entries)
+        {
+            WriteString(s, kv.Key);
+            if (!WriteValue(s, kv.Value, depth))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool WriteValue(System.IO.Stream s, object value, int depth)
+    {
+        if (depth > MaxDepthV2)
+            return false;
+
+        switch (value)
+        {
+            case string str:
+                s.WriteByte(MarkerString);
+                WriteString(s, str);
+                return true;
+            case bool b:
+                s.WriteByte(MarkerBool);
+                WriteString(s, b ? "True" : "False");
+                return true;
+            case sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal:
+                s.WriteByte(MarkerNumber);
+                WriteString(s, Convert.ToString(value, CultureInfo.InvariantCulture));
+                return true;
+            case Hashtable table:
+                {
+                    var entries = new SortedDictionary<string, object>(StringComparer.Ordinal);
+                    foreach (DictionaryEntry e in table)
+                    {
+                        if (e.Key is not string key)
+                            return false;
+                        entries[key] = e.Value;
+                    }
+                    return WriteMapEntries(s, entries, depth + 1);
+                }
+            case byte[]:
+                return false;
+            case ArrayList or Array:
+                {
+                    var items = (ICollection)value;
+                    s.WriteByte(MarkerList);
+                    WriteUInt32(s, items.Count);
+                    foreach (object item in items)
+                    {
+                        if (!WriteValue(s, item, depth + 1))
+                            return false;
+                    }
+                    return true;
+                }
+            default:
+                return false;
+        }
+    }
+
     /// <summary>Lowercase SHA-256 hex of raw bytes (used for the public-key fingerprint too).</summary>
     public static string Sha256Hex(byte[] data)
     {
