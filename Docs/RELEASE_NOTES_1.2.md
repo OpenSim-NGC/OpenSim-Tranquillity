@@ -133,6 +133,13 @@ have some of the fixes below.
     New in 1.2 is the per-script engine choice, `[Startup]
     ScriptEngineChoice`, which is on by default (see
     [Changed defaults](#changed-defaults)).
+15. **Replace the placeholder passwords and keys.** Some shipped settings
+    carry placeholder values that are the same in every copy, among them
+    `[RemoteAdmin] access_password = unknown`, the REST console login
+    (`ConsoleUser`/`ConsolePass`) and the certificate passwords
+    (`mycertpass`). Most are used only when their feature is on. Before a
+    server can be reached from other machines, set your own values: the list
+    is in [Settings to set before going live](security/Hardening.md#settings-to-set-before-going-live).
 
 ### Database migrations
 
