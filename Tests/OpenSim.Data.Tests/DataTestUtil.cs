@@ -30,7 +30,6 @@ using System.Collections.Generic;
 using System.Text;
 using OpenMetaverse;
 using Xunit;
-
 namespace OpenSim.Data.Tests
 {
     /// <summary>
@@ -74,14 +73,23 @@ namespace OpenSim.Data.Tests
 
         public static void AssertFloatEqualsWithTolerance(float expectedValue, float actualValue)
         {
-            Assert.GreaterOrEqual(actualValue, expectedValue - Math.Abs(expectedValue) * FLOAT_PRECISSION);
-            Assert.LessOrEqual(actualValue, expectedValue + Math.Abs(expectedValue) * FLOAT_PRECISSION);
+            Assert.True((actualValue) >= (expectedValue - Math.Abs(expectedValue) * FLOAT_PRECISSION));
+            Assert.True((actualValue) <= (expectedValue + Math.Abs(expectedValue) * FLOAT_PRECISSION));
         }
 
         public static void AssertDoubleEqualsWithTolerance(double expectedValue, double actualValue)
         {
-            Assert.GreaterOrEqual(actualValue, expectedValue - Math.Abs(expectedValue) * DOUBLE_PRECISSION);
-            Assert.LessOrEqual(actualValue, expectedValue + Math.Abs(expectedValue) * DOUBLE_PRECISSION);
+            Assert.True((actualValue) >= (expectedValue - Math.Abs(expectedValue) * DOUBLE_PRECISSION));
+            Assert.True((actualValue) <= (expectedValue + Math.Abs(expectedValue) * DOUBLE_PRECISSION));
+        }
+
+        /// <summary>Each component within <paramref name="tolerance"/> (was NUnit's QuaternionToleranceConstraint).</summary>
+        public static void AssertQuaternionNear(Quaternion expected, Quaternion actual, double tolerance)
+        {
+            Assert.Equal(expected.X, actual.X, tolerance);
+            Assert.Equal(expected.Y, actual.Y, tolerance);
+            Assert.Equal(expected.Z, actual.Z, tolerance);
+            Assert.Equal(expected.W, actual.W, tolerance);
         }
     }
 }

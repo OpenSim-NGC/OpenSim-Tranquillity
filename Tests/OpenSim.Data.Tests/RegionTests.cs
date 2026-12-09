@@ -49,14 +49,14 @@ using Microsoft.Extensions.Logging;
 
 namespace OpenSim.Data.Tests
 {
-    [TestFixture(Description = "Region store tests (SQLite)")]
-    public class SQLiteRegionTests : RegionTests<SQLiteConnection, SQLiteSimulationData>
+    public sealed class SQLiteRegionTests : DataSuiteTests<RegionTests<SQLiteConnection, SQLiteSimulationData>>
     {
+        public SQLiteRegionTests(DataSuite<RegionTests<SQLiteConnection, SQLiteSimulationData>> suite) : base(suite) { }
     }
 
-    [TestFixture(Description = "Region store tests (MySQL)")]
-    public class MySqlRegionTests : RegionTests<MySqlConnection, MySQLSimulationData>
+    public sealed class MySqlRegionTests : DataSuiteTests<RegionTests<MySqlConnection, MySQLSimulationData>>
     {
+        public MySqlRegionTests(DataSuite<RegionTests<MySqlConnection, MySQLSimulationData>> suite) : base(suite) { }
     }
 
     public class RegionTests<TConn, TRegStore> : BasicDataServiceTest<TConn, TRegStore>
@@ -140,7 +140,7 @@ namespace OpenSim.Data.Tests
         //  - checks if all parameters are persistent - 025
         //  - adds many items and see if it is handled correctly - 026
 
-        [Fact]
+        [DataStep]
         public void T001_LoadEmpty()
         {
             TestHelpers.InMethod();
@@ -149,16 +149,16 @@ namespace OpenSim.Data.Tests
             List<SceneObjectGroup> objs3 = db.LoadObjects(region3);
             List<LandData> land = db.LoadLandObjects(region1);
 
-            Assert.That(objs.Count, Is.EqualTo(0), "Assert.Equal(,)");
-            Assert.That(objs3.Count, Is.EqualTo(0), "Assert.Equal(,)");
-            Assert.That(land.Count, Is.EqualTo(0), "Assert.Equal(,)");
+            Assert.Empty(objs); // "Assert.That(objs.Count, Is.EqualTo(0))"
+            Assert.Empty(objs3); // "Assert.That(objs3.Count, Is.EqualTo(0))"
+            Assert.Empty(land); // "Assert.That(land.Count, Is.EqualTo(0))"
         }
 
         // SOG round trips
         //  * store objects, make sure they save
         //  * update
 
-        [Fact]
+        [DataStep]
         public void T010_StoreSimpleObject()
         {
             TestHelpers.InMethod();
@@ -173,8 +173,8 @@ namespace OpenSim.Data.Tests
             }
             catch (Exception e)
             {
-                m_log.LogError(e.ToString());
-                Assert.Fail();
+                m_logger.LogError(e.ToString());
+                Assert.Fail("");
             }
 
             try
@@ -183,17 +183,17 @@ namespace OpenSim.Data.Tests
             }
             catch (Exception e)
             {
-                m_log.LogError(e.ToString());
-                Assert.Fail();
+                m_logger.LogError(e.ToString());
+                Assert.Fail("");
             }
 
             // This tests the ADO.NET driver
             List<SceneObjectGroup> objs = db.LoadObjects(region1);
 
-            Assert.That(objs.Count, Is.EqualTo(2), "Assert.Equal(,)");
+            Assert.Equal(2, objs.Count); // "Assert.That(objs.Count, Is.EqualTo(2))"
         }
 
-        [Fact]
+        [DataStep]
         public void T011_ObjectNames()
         {
             TestHelpers.InMethod();
@@ -202,12 +202,12 @@ namespace OpenSim.Data.Tests
             foreach (SceneObjectGroup sog in objs)
             {
                 SceneObjectPart p = sog.RootPart;
-                Assert.True(""), "Assert.True(""))");
-                Assert.That(p.Name, Is.EqualTo(p.Description), "Assert.Equal(,)");
+                Assert.NotEqual("", p.Name); // "Assert.That(\"\", Is.Not.EqualTo(p.Name))"
+                Assert.Equal(p.Description, p.Name); // "Assert.That(p.Name, Is.EqualTo(p.Description))"
             }
         }
 
-        [Fact]
+        [DataStep]
         public void T012_SceneParts()
         {
             TestHelpers.InMethod();
@@ -226,23 +226,23 @@ namespace OpenSim.Data.Tests
             sog.AddPart(p3);
 
             SceneObjectPart[] parts = sog.Parts;
-            Assert.That(parts.Length,Is.EqualTo(4), "Assert.Equal(,)");
+            Assert.Equal(4, parts.Length); // "Assert.That(parts.Length,Is.EqualTo(4))"
 
             db.StoreObject(sog, newregion);
             List<SceneObjectGroup> sogs = db.LoadObjects(newregion);
-            Assert.That(sogs.Count,Is.EqualTo(1), "Assert.Equal(,)");
+            Assert.Single(sogs); // "Assert.That(sogs.Count,Is.EqualTo(1))"
             SceneObjectGroup newsog = sogs[0];
 
             SceneObjectPart[] newparts = newsog.Parts;
-            Assert.That(newparts.Length,Is.EqualTo(4), "Assert.Equal(,)");
+            Assert.Equal(4, newparts.Length); // "Assert.That(newparts.Length,Is.EqualTo(4))"
 
-            Assert.That(newsog.ContainsPart(tmp0), "Assert.That(newsog.ContainsPart(tmp0))");
-            Assert.That(newsog.ContainsPart(tmp1), "Assert.That(newsog.ContainsPart(tmp1))");
-            Assert.That(newsog.ContainsPart(tmp2), "Assert.That(newsog.ContainsPart(tmp2))");
-            Assert.That(newsog.ContainsPart(tmp3), "Assert.That(newsog.ContainsPart(tmp3))");
+            Assert.True(newsog.ContainsPart(tmp0), "Assert.That(newsog.ContainsPart(tmp0))");
+            Assert.True(newsog.ContainsPart(tmp1), "Assert.That(newsog.ContainsPart(tmp1))");
+            Assert.True(newsog.ContainsPart(tmp2), "Assert.That(newsog.ContainsPart(tmp2))");
+            Assert.True(newsog.ContainsPart(tmp3), "Assert.That(newsog.ContainsPart(tmp3))");
         }
 
-        [Fact]
+        [DataStep]
         public void T013_DatabasePersistency()
         {
             TestHelpers.InMethod();
@@ -276,7 +276,7 @@ namespace OpenSim.Data.Tests
             Vector3 angvelo = new Vector3(random.Next(100000),random.Next(100000),random.Next(100000));
             Vector3 accel = new Vector3(random.Next(100000),random.Next(100000),random.Next(100000));
             string description = name;
-            Color color = Color.FromArgb(255, 165, 50, 100);
+            uint color = (uint)Color.FromArgb(255, 165, 50, 100).ToArgb();   // SceneObjectPart.Color is packed ARGB now
             string text = "All Your Base Are Belong to Us";
             string sitname = "SitName";
             string touchname = "TouchName";
@@ -332,36 +332,36 @@ namespace OpenSim.Data.Tests
             sop.Scale = scale;
 
             //Tests if local part accepted the parameters:
-            Assert.That(regionh,Is.EqualTo(sop.RegionHandle), "Assert.Equal(,)");
-            Assert.That(localid,Is.EqualTo(sop.LocalId), "Assert.Equal(,)");
-            Assert.That(groupos,Is.EqualTo(sop.GroupPosition), "Assert.Equal(,)");
-            Assert.That(name,Is.EqualTo(sop.Name), "Assert.Equal(,)");
-            Assert.That(rotoff, new QuaternionToleranceConstraint(sop.RotationOffset, 0.001), "Assert.Equal(,)");
-            Assert.That(uuid,Is.EqualTo(sop.UUID), "Assert.Equal(,)");
-            Assert.That(creator,Is.EqualTo(sop.CreatorID), "Assert.Equal(,)");
+            Assert.Equal(sop.RegionHandle, regionh); // "Assert.That(regionh,Is.EqualTo(sop.RegionHandle))"
+            Assert.Equal(sop.LocalId, localid); // "Assert.That(localid,Is.EqualTo(sop.LocalId))"
+            Assert.Equal(sop.GroupPosition, groupos); // "Assert.That(groupos,Is.EqualTo(sop.GroupPosition))"
+            Assert.Equal(sop.Name, name); // "Assert.That(name,Is.EqualTo(sop.Name))"
+            DataTestUtil.AssertQuaternionNear(sop.RotationOffset, rotoff, 0.001);
+            Assert.Equal(sop.UUID, uuid); // "Assert.That(uuid,Is.EqualTo(sop.UUID))"
+            Assert.Equal(sop.CreatorID, creator); // "Assert.That(creator,Is.EqualTo(sop.CreatorID))"
             // Modified in-class
-            // Assert.That(iserial,Is.EqualTo(sop.InventorySerial), "Assert.Equal(,)");
-            Assert.That(dic,Is.EqualTo(sop.TaskInventory), "Assert.Equal(,)");
-            Assert.That(objf, Is.EqualTo((uint)sop.Flags), "Assert.Equal(,)");
-            Assert.That(name,Is.EqualTo(sop.Name), "Assert.Equal(,)");
-            Assert.That(material,Is.EqualTo(sop.Material), "Assert.Equal(,)");
-            Assert.That(pin,Is.EqualTo(sop.ScriptAccessPin), "Assert.Equal(,)");
-            Assert.That(textani,Is.EqualTo(sop.TextureAnimation), "Assert.Equal(,)");
-            Assert.That(partsys,Is.EqualTo(sop.ParticleSystem), "Assert.Equal(,)");
-            Assert.That(expires,Is.EqualTo(sop.Expires), "Assert.Equal(,)");
-            Assert.That(rezzed,Is.EqualTo(sop.Rezzed), "Assert.Equal(,)");
-            Assert.That(offset,Is.EqualTo(sop.OffsetPosition), "Assert.Equal(,)");
-            Assert.That(velocity,Is.EqualTo(sop.Velocity), "Assert.Equal(,)");
-            Assert.That(angvelo,Is.EqualTo(sop.AngularVelocity), "Assert.Equal(,)");
-            Assert.That(accel,Is.EqualTo(sop.Acceleration), "Assert.Equal(,)");
-            Assert.That(description,Is.EqualTo(sop.Description), "Assert.Equal(,)");
-            Assert.That(color,Is.EqualTo(sop.Color), "Assert.Equal(,)");
-            Assert.That(text,Is.EqualTo(sop.Text), "Assert.Equal(,)");
-            Assert.That(sitname,Is.EqualTo(sop.SitName), "Assert.Equal(,)");
-            Assert.That(touchname,Is.EqualTo(sop.TouchName), "Assert.Equal(,)");
-            Assert.That(linknum,Is.EqualTo(sop.LinkNum), "Assert.Equal(,)");
-            Assert.That(clickaction,Is.EqualTo(sop.ClickAction), "Assert.Equal(,)");
-            Assert.That(scale,Is.EqualTo(sop.Scale), "Assert.Equal(,)");
+            // Assert.That(iserial,Is.EqualTo(sop.InventorySerial), "Assert.That(iserial,Is.EqualTo(sop.InventorySerial))");
+            Assert.Equal(sop.TaskInventory, dic); // "Assert.That(dic,Is.EqualTo(sop.TaskInventory))"
+            Assert.Equal((uint)sop.Flags, objf); // "Assert.That(objf,Is.EqualTo(sop.Flags))"
+            Assert.Equal(sop.Name, name); // "Assert.That(name,Is.EqualTo(sop.Name))"
+            Assert.Equal(sop.Material, material); // "Assert.That(material,Is.EqualTo(sop.Material))"
+            Assert.Equal(sop.ScriptAccessPin, pin); // "Assert.That(pin,Is.EqualTo(sop.ScriptAccessPin))"
+            Assert.Equal(sop.TextureAnimation, textani); // "Assert.That(textani,Is.EqualTo(sop.TextureAnimation))"
+            Assert.Equal(sop.ParticleSystem, partsys); // "Assert.That(partsys,Is.EqualTo(sop.ParticleSystem))"
+            Assert.Equal(sop.Expires, expires); // "Assert.That(expires,Is.EqualTo(sop.Expires))"
+            Assert.Equal(sop.Rezzed, rezzed); // "Assert.That(rezzed,Is.EqualTo(sop.Rezzed))"
+            Assert.Equal(sop.OffsetPosition, offset); // "Assert.That(offset,Is.EqualTo(sop.OffsetPosition))"
+            Assert.Equal(sop.Velocity, velocity); // "Assert.That(velocity,Is.EqualTo(sop.Velocity))"
+            Assert.Equal(sop.AngularVelocity, angvelo); // "Assert.That(angvelo,Is.EqualTo(sop.AngularVelocity))"
+            Assert.Equal(sop.Acceleration, accel); // "Assert.That(accel,Is.EqualTo(sop.Acceleration))"
+            Assert.Equal(sop.Description, description); // "Assert.That(description,Is.EqualTo(sop.Description))"
+            Assert.Equal(sop.Color, color); // "Assert.That(color,Is.EqualTo(sop.Color))"
+            Assert.Equal(sop.Text, text); // "Assert.That(text,Is.EqualTo(sop.Text))"
+            Assert.Equal(sop.SitName, sitname); // "Assert.That(sitname,Is.EqualTo(sop.SitName))"
+            Assert.Equal(sop.TouchName, touchname); // "Assert.That(touchname,Is.EqualTo(sop.TouchName))"
+            Assert.Equal(sop.LinkNum, linknum); // "Assert.That(linknum,Is.EqualTo(sop.LinkNum))"
+            Assert.Equal(sop.ClickAction, clickaction); // "Assert.That(clickaction,Is.EqualTo(sop.ClickAction))"
+            Assert.Equal(sop.Scale, scale); // "Assert.That(scale,Is.EqualTo(sop.Scale))"
 
             // This is necessary or object will not be inserted in DB
             sop.Flags = PrimFlags.None;
@@ -369,55 +369,55 @@ namespace OpenSim.Data.Tests
             // Inserts group in DB
             db.StoreObject(sog,region3);
             List<SceneObjectGroup> sogs = db.LoadObjects(region3);
-            Assert.That(sogs.Count, Is.EqualTo(1), "Assert.Equal(,)");
+            Assert.Single(sogs); // "Assert.That(sogs.Count, Is.EqualTo(1))"
             // Makes sure there are no double insertions:
             db.StoreObject(sog,region3);
             sogs = db.LoadObjects(region3);
-            Assert.That(sogs.Count, Is.EqualTo(1), "Assert.Equal(,)");
+            Assert.Single(sogs); // "Assert.That(sogs.Count, Is.EqualTo(1))"
 
 
             // Tests if the parameters were inserted correctly
             SceneObjectPart p = sogs[0].RootPart;
-            Assert.That(regionh,Is.EqualTo(p.RegionHandle), "Assert.Equal(,)");
-            //Assert.That(localid,Is.EqualTo(p.LocalId), "Assert.Equal(,)");
-            Assert.That(groupos, Is.EqualTo(p.GroupPosition), "Assert.Equal(,)");
-            Assert.That(name,Is.EqualTo(p.Name), "Assert.Equal(,)");
-            Assert.That(rotoff, Is.EqualTo(p.RotationOffset), "Assert.Equal(,)");
-            Assert.That(uuid,Is.EqualTo(p.UUID), "Assert.Equal(,)");
-            Assert.That(creator,Is.EqualTo(p.CreatorID), "Assert.Equal(,)");
-            //Assert.That(iserial,Is.EqualTo(p.InventorySerial), "Assert.Equal(,)");
-            Assert.That(dic,Is.EqualTo(p.TaskInventory), "Assert.Equal(,)");
-            //Assert.That(objf, Is.EqualTo((uint)p.Flags), "Assert.Equal(,)");
-            Assert.That(name,Is.EqualTo(p.Name), "Assert.Equal(,)");
-            Assert.That(material,Is.EqualTo(p.Material), "Assert.Equal(,)");
-            Assert.That(pin,Is.EqualTo(p.ScriptAccessPin), "Assert.Equal(,)");
-            Assert.That(textani,Is.EqualTo(p.TextureAnimation), "Assert.Equal(,)");
-            Assert.That(partsys,Is.EqualTo(p.ParticleSystem), "Assert.Equal(,)");
-            //Assert.That(expires,Is.EqualTo(p.Expires), "Assert.Equal(,)");
-            //Assert.That(rezzed,Is.EqualTo(p.Rezzed), "Assert.Equal(,)");
-            Assert.That(offset,Is.EqualTo(p.OffsetPosition), "Assert.Equal(,)");
-            Assert.That(velocity,Is.EqualTo(p.Velocity), "Assert.Equal(,)");
-            Assert.That(angvelo,Is.EqualTo(p.AngularVelocity), "Assert.Equal(,)");
-            Assert.That(accel,Is.EqualTo(p.Acceleration), "Assert.Equal(,)");
-            Assert.That(description,Is.EqualTo(p.Description), "Assert.Equal(,)");
-            Assert.That(color,Is.EqualTo(p.Color), "Assert.Equal(,)");
-            Assert.That(text,Is.EqualTo(p.Text), "Assert.Equal(,)");
-            Assert.That(sitname,Is.EqualTo(p.SitName), "Assert.Equal(,)");
-            Assert.That(touchname,Is.EqualTo(p.TouchName), "Assert.Equal(,)");
-            //Assert.That(linknum,Is.EqualTo(p.LinkNum), "Assert.Equal(,)");
-            Assert.That(clickaction,Is.EqualTo(p.ClickAction), "Assert.Equal(,)");
-            Assert.That(scale,Is.EqualTo(p.Scale), "Assert.Equal(,)");
+            Assert.Equal(p.RegionHandle, regionh); // "Assert.That(regionh,Is.EqualTo(p.RegionHandle))"
+            //Assert.That(localid,Is.EqualTo(p.LocalId), "Assert.That(localid,Is.EqualTo(p.LocalId))");
+            Assert.Equal(p.GroupPosition, groupos); // "Assert.That(groupos,Is.EqualTo(p.GroupPosition))"
+            Assert.Equal(p.Name, name); // "Assert.That(name,Is.EqualTo(p.Name))"
+            Assert.Equal(p.RotationOffset, rotoff); // "Assert.That(rotoff,Is.EqualTo(p.RotationOffset))"
+            Assert.Equal(p.UUID, uuid); // "Assert.That(uuid,Is.EqualTo(p.UUID))"
+            Assert.Equal(p.CreatorID, creator); // "Assert.That(creator,Is.EqualTo(p.CreatorID))"
+            //Assert.That(iserial,Is.EqualTo(p.InventorySerial), "Assert.That(iserial,Is.EqualTo(p.InventorySerial))");
+            Assert.Equal(p.TaskInventory, dic); // "Assert.That(dic,Is.EqualTo(p.TaskInventory))"
+            //Assert.That(objf, Is.EqualTo((uint)p.Flags), "Assert.That(objf,Is.EqualTo(p.Flags))");
+            Assert.Equal(p.Name, name); // "Assert.That(name,Is.EqualTo(p.Name))"
+            Assert.Equal(p.Material, material); // "Assert.That(material,Is.EqualTo(p.Material))"
+            Assert.Equal(p.ScriptAccessPin, pin); // "Assert.That(pin,Is.EqualTo(p.ScriptAccessPin))"
+            Assert.Equal(p.TextureAnimation, textani); // "Assert.That(textani,Is.EqualTo(p.TextureAnimation))"
+            Assert.Equal(p.ParticleSystem, partsys); // "Assert.That(partsys,Is.EqualTo(p.ParticleSystem))"
+            //Assert.That(expires,Is.EqualTo(p.Expires), "Assert.That(expires,Is.EqualTo(p.Expires))");
+            //Assert.That(rezzed,Is.EqualTo(p.Rezzed), "Assert.That(rezzed,Is.EqualTo(p.Rezzed))");
+            Assert.Equal(p.OffsetPosition, offset); // "Assert.That(offset,Is.EqualTo(p.OffsetPosition))"
+            Assert.Equal(p.Velocity, velocity); // "Assert.That(velocity,Is.EqualTo(p.Velocity))"
+            Assert.Equal(p.AngularVelocity, angvelo); // "Assert.That(angvelo,Is.EqualTo(p.AngularVelocity))"
+            Assert.Equal(p.Acceleration, accel); // "Assert.That(accel,Is.EqualTo(p.Acceleration))"
+            Assert.Equal(p.Description, description); // "Assert.That(description,Is.EqualTo(p.Description))"
+            Assert.Equal(p.Color, color); // "Assert.That(color,Is.EqualTo(p.Color))"
+            Assert.Equal(p.Text, text); // "Assert.That(text,Is.EqualTo(p.Text))"
+            Assert.Equal(p.SitName, sitname); // "Assert.That(sitname,Is.EqualTo(p.SitName))"
+            Assert.Equal(p.TouchName, touchname); // "Assert.That(touchname,Is.EqualTo(p.TouchName))"
+            //Assert.That(linknum,Is.EqualTo(p.LinkNum), "Assert.That(linknum,Is.EqualTo(p.LinkNum))");
+            Assert.Equal(p.ClickAction, clickaction); // "Assert.That(clickaction,Is.EqualTo(p.ClickAction))"
+            Assert.Equal(p.Scale, scale); // "Assert.That(scale,Is.EqualTo(p.Scale))"
 
-            //Assert.That(updatef,Is.EqualTo(p.UpdateFlag), "Assert.Equal(,)");
+            //Assert.That(updatef,Is.EqualTo(p.UpdateFlag), "Assert.That(updatef,Is.EqualTo(p.UpdateFlag))");
 
-            Assert.That(pbshap.PathBegin, Is.EqualTo(p.Shape.PathBegin), "Assert.Equal(,)");
-            Assert.That(pbshap.PathEnd, Is.EqualTo(p.Shape.PathEnd), "Assert.Equal(,)");
-            Assert.That(pbshap.ProfileBegin, Is.EqualTo(p.Shape.ProfileBegin), "Assert.Equal(,)");
-            Assert.That(pbshap.ProfileEnd, Is.EqualTo(p.Shape.ProfileEnd), "Assert.Equal(,)");
-            Assert.That(pbshap.ProfileHollow, Is.EqualTo(p.Shape.ProfileHollow), "Assert.Equal(,)");
+            Assert.Equal(p.Shape.PathBegin, pbshap.PathBegin); // "Assert.That(pbshap.PathBegin, Is.EqualTo(p.Shape.PathBegin))"
+            Assert.Equal(p.Shape.PathEnd, pbshap.PathEnd); // "Assert.That(pbshap.PathEnd, Is.EqualTo(p.Shape.PathEnd))"
+            Assert.Equal(p.Shape.ProfileBegin, pbshap.ProfileBegin); // "Assert.That(pbshap.ProfileBegin, Is.EqualTo(p.Shape.ProfileBegin))"
+            Assert.Equal(p.Shape.ProfileEnd, pbshap.ProfileEnd); // "Assert.That(pbshap.ProfileEnd, Is.EqualTo(p.Shape.ProfileEnd))"
+            Assert.Equal(p.Shape.ProfileHollow, pbshap.ProfileHollow); // "Assert.That(pbshap.ProfileHollow, Is.EqualTo(p.Shape.ProfileHollow))"
         }
 
-        [Fact]
+        [DataStep]
         public void T014_UpdateObject()
         {
             TestHelpers.InMethod();
@@ -428,7 +428,7 @@ namespace OpenSim.Data.Tests
             db.StoreObject(sog, region1);
 
             sog = FindSOG("object1", region1);
-            Assert.That(text1, Is.EqualTo(sog.RootPart.Text), "Assert.Equal(,)");
+            Assert.Equal(sog.RootPart.Text, text1); // "Assert.That(text1, Is.EqualTo(sog.RootPart.Text))"
 
             // Creates random values
             UUID creator = new UUID();
@@ -453,7 +453,7 @@ namespace OpenSim.Data.Tests
             Vector3 angvelo = new Vector3(random.Next(100000),random.Next(100000),random.Next(100000));
             Vector3 accel = new Vector3(random.Next(100000),random.Next(100000),random.Next(100000));
             string description = name;
-            Color color = Color.FromArgb(255, 255, 255, 0);
+            uint color = (uint)Color.FromArgb(255, 255, 255, 0).ToArgb();   // SceneObjectPart.Color is packed ARGB now
             string text = "What You Say?{]\vz~";
             string sitname = RandomName();
             string touchname = RandomName();
@@ -465,7 +465,7 @@ namespace OpenSim.Data.Tests
 
             // Updates the region with new values
             SceneObjectGroup sog2 = FindSOG("Adam  West", region3);
-            // TODO: Fix this assertion
+            Assert.NotNull(sog2);
             sog2.RootPart.RegionHandle = regionh;
             sog2.RootPart.Shape = pbshap;
             sog2.RootPart.GroupPosition = groupos;
@@ -494,39 +494,39 @@ namespace OpenSim.Data.Tests
 
             db.StoreObject(sog2, region3);
             List<SceneObjectGroup> sogs = db.LoadObjects(region3);
-            Assert.That(sogs.Count, Is.EqualTo(1), "Assert.Equal(,)");
+            Assert.Single(sogs); // "Assert.That(sogs.Count, Is.EqualTo(1))"
 
             SceneObjectGroup retsog = FindSOG("West  Adam", region3);
-            // TODO: Fix this assertion
+            Assert.NotNull(retsog);
             SceneObjectPart p = retsog.RootPart;
-            Assert.That(regionh,Is.EqualTo(p.RegionHandle), "Assert.Equal(,)");
-            Assert.That(groupos,Is.EqualTo(p.GroupPosition), "Assert.Equal(,)");
-            Assert.That(name,Is.EqualTo(p.Name), "Assert.Equal(,)");
-            Assert.That(rotoff, new QuaternionToleranceConstraint(p.RotationOffset, 0.001), "Assert.Equal(,)");
-            Assert.That(creator,Is.EqualTo(p.CreatorID), "Assert.Equal(,)");
-            Assert.That(dic,Is.EqualTo(p.TaskInventory), "Assert.Equal(,)");
-            Assert.That(name,Is.EqualTo(p.Name), "Assert.Equal(,)");
-            Assert.That(material,Is.EqualTo(p.Material), "Assert.Equal(,)");
-            Assert.That(pin,Is.EqualTo(p.ScriptAccessPin), "Assert.Equal(,)");
-            Assert.That(textani,Is.EqualTo(p.TextureAnimation), "Assert.Equal(,)");
-            Assert.That(partsys,Is.EqualTo(p.ParticleSystem), "Assert.Equal(,)");
-            Assert.That(offset,Is.EqualTo(p.OffsetPosition), "Assert.Equal(,)");
-            Assert.That(velocity,Is.EqualTo(p.Velocity), "Assert.Equal(,)");
-            Assert.That(angvelo,Is.EqualTo(p.AngularVelocity), "Assert.Equal(,)");
-            Assert.That(accel,Is.EqualTo(p.Acceleration), "Assert.Equal(,)");
-            Assert.That(description,Is.EqualTo(p.Description), "Assert.Equal(,)");
-            Assert.That(color,Is.EqualTo(p.Color), "Assert.Equal(,)");
-            Assert.That(text,Is.EqualTo(p.Text), "Assert.Equal(,)");
-            Assert.That(sitname,Is.EqualTo(p.SitName), "Assert.Equal(,)");
-            Assert.That(touchname,Is.EqualTo(p.TouchName), "Assert.Equal(,)");
-            Assert.That(clickaction,Is.EqualTo(p.ClickAction), "Assert.Equal(,)");
-            Assert.That(scale,Is.EqualTo(p.Scale), "Assert.Equal(,)");
+            Assert.Equal(p.RegionHandle, regionh); // "Assert.That(regionh,Is.EqualTo(p.RegionHandle))"
+            Assert.Equal(p.GroupPosition, groupos); // "Assert.That(groupos,Is.EqualTo(p.GroupPosition))"
+            Assert.Equal(p.Name, name); // "Assert.That(name,Is.EqualTo(p.Name))"
+            DataTestUtil.AssertQuaternionNear(p.RotationOffset, rotoff, 0.001);
+            Assert.Equal(p.CreatorID, creator); // "Assert.That(creator,Is.EqualTo(p.CreatorID))"
+            Assert.Equal(p.TaskInventory, dic); // "Assert.That(dic,Is.EqualTo(p.TaskInventory))"
+            Assert.Equal(p.Name, name); // "Assert.That(name,Is.EqualTo(p.Name))"
+            Assert.Equal(p.Material, material); // "Assert.That(material,Is.EqualTo(p.Material))"
+            Assert.Equal(p.ScriptAccessPin, pin); // "Assert.That(pin,Is.EqualTo(p.ScriptAccessPin))"
+            Assert.Equal(p.TextureAnimation, textani); // "Assert.That(textani,Is.EqualTo(p.TextureAnimation))"
+            Assert.Equal(p.ParticleSystem, partsys); // "Assert.That(partsys,Is.EqualTo(p.ParticleSystem))"
+            Assert.Equal(p.OffsetPosition, offset); // "Assert.That(offset,Is.EqualTo(p.OffsetPosition))"
+            Assert.Equal(p.Velocity, velocity); // "Assert.That(velocity,Is.EqualTo(p.Velocity))"
+            Assert.Equal(p.AngularVelocity, angvelo); // "Assert.That(angvelo,Is.EqualTo(p.AngularVelocity))"
+            Assert.Equal(p.Acceleration, accel); // "Assert.That(accel,Is.EqualTo(p.Acceleration))"
+            Assert.Equal(p.Description, description); // "Assert.That(description,Is.EqualTo(p.Description))"
+            Assert.Equal(p.Color, color); // "Assert.That(color,Is.EqualTo(p.Color))"
+            Assert.Equal(p.Text, text); // "Assert.That(text,Is.EqualTo(p.Text))"
+            Assert.Equal(p.SitName, sitname); // "Assert.That(sitname,Is.EqualTo(p.SitName))"
+            Assert.Equal(p.TouchName, touchname); // "Assert.That(touchname,Is.EqualTo(p.TouchName))"
+            Assert.Equal(p.ClickAction, clickaction); // "Assert.That(clickaction,Is.EqualTo(p.ClickAction))"
+            Assert.Equal(p.Scale, scale); // "Assert.That(scale,Is.EqualTo(p.Scale))"
         }
 
         /// <summary>
         /// Test storage and retrieval of a scene object with a large number of parts.
         /// </summary>
-        [Fact]
+        [DataStep]
         public void T015_LargeSceneObjects()
         {
             TestHelpers.InMethod();
@@ -564,12 +564,12 @@ namespace OpenSim.Data.Tests
             for (int i = 0; i < 30; i++)
             {
                 SceneObjectPart cursop = mydic[parts[i].UUID];
-                Assert.That(cursop.GroupPosition,Is.EqualTo(parts[i].GroupPosition), "Assert.Equal(,)");
-                Assert.That(cursop.RotationOffset, new QuaternionToleranceConstraint(parts[i].RotationOffset, 0.001), "Assert.Equal(,)");
-                Assert.That(cursop.OffsetPosition,Is.EqualTo(parts[i].OffsetPosition), "Assert.Equal(,)");
-                Assert.That(cursop.Velocity,Is.EqualTo(parts[i].Velocity), "Assert.Equal(,)");
-                Assert.That(cursop.AngularVelocity,Is.EqualTo(parts[i].AngularVelocity), "Assert.Equal(,)");
-                Assert.That(cursop.Acceleration,Is.EqualTo(parts[i].Acceleration), "Assert.Equal(,)");
+                Assert.Equal(parts[i].GroupPosition, cursop.GroupPosition); // "Assert.That(cursop.GroupPosition,Is.EqualTo(parts[i].GroupPosition))"
+                DataTestUtil.AssertQuaternionNear(parts[i].RotationOffset, cursop.RotationOffset, 0.001);
+                Assert.Equal(parts[i].OffsetPosition, cursop.OffsetPosition); // "Assert.That(cursop.OffsetPosition,Is.EqualTo(parts[i].OffsetPosition))"
+                Assert.Equal(parts[i].Velocity, cursop.Velocity); // "Assert.That(cursop.Velocity,Is.EqualTo(parts[i].Velocity))"
+                Assert.Equal(parts[i].AngularVelocity, cursop.AngularVelocity); // "Assert.That(cursop.AngularVelocity,Is.EqualTo(parts[i].AngularVelocity))"
+                Assert.Equal(parts[i].Acceleration, cursop.Acceleration); // "Assert.That(cursop.Acceleration,Is.EqualTo(parts[i].Acceleration))"
             }
         }
 
@@ -610,17 +610,17 @@ namespace OpenSim.Data.Tests
             sog.AddPart(p3);
 
             SceneObjectPart[] parts = sog.Parts;
-            Assert.That(parts.Length, Is.EqualTo(4), "Assert.Equal(,)");
+            Assert.Equal(4, parts.Length); // "Assert.That(parts.Length,Is.EqualTo(4))"
 
             db.StoreObject(sog, newregion);
             List<SceneObjectGroup> sogs = db.LoadObjects(newregion);
-            Assert.That(sogs.Count, Is.EqualTo(1), "Assert.Equal(,)");
+            Assert.Single(sogs); // "Assert.That(sogs.Count,Is.EqualTo(1))"
             SceneObjectGroup newsog = sogs[0];
 
             SceneObjectPart[] newparts = newsog.Parts;
-            Assert.That(newparts.Length, Is.EqualTo(4), "Assert.Equal(,)");
+            Assert.Equal(4, newparts.Length); // "Assert.That(newparts.Length,Is.EqualTo(4))"
 
-            Assert.That(newsog, Constraints.PropertyCompareConstraint(sog)
+            PropertyCompareConstraint.AssertMatches(newsog, Constraints.PropertyCompareConstraint(sog)
                 .IgnoreProperty(x=>x.LocalId)
                 .IgnoreProperty(x=>x.HasGroupChanged)
                 .IgnoreProperty(x=>x.IsSelected)
@@ -648,7 +648,7 @@ namespace OpenSim.Data.Tests
         // Even when all tests are run, NUnit 2.5+ no longer guarantee a specific test order.
         // We shouldn't expect to find anything in the DB if we haven't put it there *in the same test*!
 
-        [Fact]
+        [DataStep]
         public void T020_PrimInventoryEmpty()
         {
 /*
@@ -656,7 +656,7 @@ namespace OpenSim.Data.Tests
 
             SceneObjectGroup sog = GetMySOG("object1");
             TaskInventoryItem t = sog.GetInventoryItem(sog.RootPart.LocalId, item1);
-            // TODO: Fix this assertion
+            Assert.Null(t);
 */
         }
 
@@ -674,7 +674,7 @@ namespace OpenSim.Data.Tests
             db.StorePrimInventory(sog.RootPart.UUID, list);
         }
 
-        [Fact]
+        [DataStep]
         public void T021_PrimInventoryBasic()
         {
 /*
@@ -683,18 +683,18 @@ namespace OpenSim.Data.Tests
             SceneObjectGroup sog = GetMySOG("object1");
             InventoryItemBase i = NewItem(item1, zero, zero, itemname1, zero);
 
-            Assert.That(sog.AddInventoryItem(zero, sog.RootPart.LocalId, i, zero));
+            Assert.True(sog.AddInventoryItem(zero, sog.RootPart.LocalId, i, zero));
             TaskInventoryItem t = sog.GetInventoryItem(sog.RootPart.LocalId, item1);
-            Assert.That(t.Name, Is.EqualTo(itemname1), "Assert.Equal(,)");
+            Assert.Equal(itemname1, t.Name); // "Assert.That(t.Name, Is.EqualTo(itemname1))"
 
             StoreInventory(sog);
 
             SceneObjectGroup sog1 = FindSOG("object1", region1);
-            // TODO: Fix this assertion
+            Assert.NotNull(sog1);
 
             TaskInventoryItem t1 = sog1.GetInventoryItem(sog1.RootPart.LocalId, item1);
-            // TODO: Fix this assertion
-            Assert.That(t1.Name, Is.EqualTo(itemname1), "Assert.Equal(,)");
+            Assert.NotNull(t1);
+            Assert.Equal(itemname1, t1.Name); // "Assert.That(t.Name, Is.EqualTo(itemname1))"
 
             // Updating inventory
             t1.Name = "My New Name";
@@ -704,7 +704,7 @@ namespace OpenSim.Data.Tests
 
             SceneObjectGroup sog2 = FindSOG("object1", region1);
             TaskInventoryItem t2 = sog2.GetInventoryItem(sog2.RootPart.LocalId, item1);
-            Assert.That(t2.Name, Is.EqualTo("My New Name"), "Assert.Equal(,)");
+            Assert.Equal("My New Name", t2.Name); // "Assert.That(t.Name, Is.EqualTo(\"My New Name\"))"
 
             // Removing inventory
             List<TaskInventoryItem> list = new List<TaskInventoryItem>();
@@ -712,11 +712,11 @@ namespace OpenSim.Data.Tests
 
             sog = FindSOG("object1", region1);
             t = sog.GetInventoryItem(sog.RootPart.LocalId, item1);
-            // TODO: Fix this assertion
+            Assert.Null(t);
 */
         }
 
-        [Fact]
+        [DataStep]
         public void T025_PrimInventoryPersistency()
         {
 /*
@@ -762,35 +762,34 @@ namespace OpenSim.Data.Tests
             i.CreationDate = creationd;
 
             SceneObjectGroup sog = GetMySOG("object1");
-            Assert.That(sog.AddInventoryItem(zero, sog.RootPart.LocalId, i, zero));
+            Assert.True(sog.AddInventoryItem(zero, sog.RootPart.LocalId, i, zero));
             TaskInventoryItem t = sog.GetInventoryItem(sog.RootPart.LocalId, id);
 
-            Assert.That(t.Name, Is.EqualTo(name), "Assert.Equal(,)");
-            Assert.That(t.AssetID,Is.EqualTo(assetid), "Assert.Equal(,)");
-            Assert.That(t.BasePermissions,Is.EqualTo(baseperm), "Assert.Equal(,)");
-            Assert.That(t.CreationDate,Is.EqualTo(creationd), "Assert.Equal(,)");
-            Assert.That(t.CreatorID,Is.EqualTo(creator), "Assert.Equal(,)");
-            Assert.That(t.Description,Is.EqualTo(name), "Assert.Equal(,)");
-            Assert.That(t.EveryonePermissions,Is.EqualTo(eoperm), "Assert.Equal(,)");
-            Assert.That(t.Flags,Is.EqualTo(flags), "Assert.Equal(,)");
-            Assert.That(t.GroupID,Is.EqualTo(sog.RootPart.GroupID), "Assert.Equal(,)");
+            Assert.Equal(name, t.Name); // "Assert.That(t.Name, Is.EqualTo(name))"
+            Assert.Equal(assetid, t.AssetID); // "Assert.That(t.AssetID,Is.EqualTo(assetid))"
+            Assert.Equal(baseperm, t.BasePermissions); // "Assert.That(t.BasePermissions,Is.EqualTo(baseperm))"
+            Assert.Equal(creationd, t.CreationDate); // "Assert.That(t.CreationDate,Is.EqualTo(creationd))"
+            Assert.Equal(creator, t.CreatorID); // "Assert.That(t.CreatorID,Is.EqualTo(creator))"
+            Assert.Equal(name, t.Description); // "Assert.That(t.Description,Is.EqualTo(name))"
+            Assert.Equal(eoperm, t.EveryonePermissions); // "Assert.That(t.EveryonePermissions,Is.EqualTo(eoperm))"
+            Assert.Equal(flags, t.Flags); // "Assert.That(t.Flags,Is.EqualTo(flags))"
+            Assert.Equal(sog.RootPart.GroupID, t.GroupID); // "Assert.That(t.GroupID,Is.EqualTo(sog.RootPart.GroupID))"
             // Where is this group permissions??
-            // Assert.True(t.GroupPermissions), "Assert.True(t.GroupPermissions))");
-            Assert.That(t.Type,Is.EqualTo(assettype), "Assert.Equal(,)");
-            Assert.That(t.InvType, Is.EqualTo(invtype), "Assert.Equal(,)");
-            Assert.That(t.ItemID, Is.EqualTo(id), "Assert.Equal(,)");
-            Assert.That(t.LastOwnerID, Is.EqualTo(sog.RootPart.LastOwnerID), "Assert.Equal(,)");
-            Assert.That(t.NextPermissions, Is.EqualTo(nextperm), "Assert.Equal(,)");
+            // Assert.That(t.GroupPermissions,Is.EqualTo(), "Assert.That(t.GroupPermissions,Is.EqualTo())");
+            Assert.Equal(assettype, t.Type); // "Assert.That(t.Type,Is.EqualTo(assettype))"
+            Assert.Equal(invtype, t.InvType); // "Assert.That(t.InvType, Is.EqualTo(invtype))"
+            Assert.Equal(id, t.ItemID); // "Assert.That(t.ItemID, Is.EqualTo(id))"
+            Assert.Equal(sog.RootPart.LastOwnerID, t.LastOwnerID); // "Assert.That(t.LastOwnerID, Is.EqualTo(sog.RootPart.LastOwnerID))"
+            Assert.Equal(nextperm, t.NextPermissions); // "Assert.That(t.NextPermissions, Is.EqualTo(nextperm))"
             // Ownership changes when you drop an object into an object
             // owned by someone else
-            Assert.That(t.OwnerID,Is.EqualTo(sog.RootPart.OwnerID), "Assert.Equal(,)");
-//            Assert.That(t.CurrentPermissions, Is.EqualTo(curperm | 16), "Assert.Equal(,)");
-            Assert.That(t.ParentID,Is.EqualTo(sog.RootPart.FolderID), "Assert.Equal(,)");
-            Assert.That(t.ParentPartID,Is.EqualTo(sog.RootPart.UUID), "Assert.Equal(,)");
+            Assert.Equal(sog.RootPart.OwnerID, t.OwnerID); // "Assert.That(t.OwnerID,Is.EqualTo(sog.RootPart.OwnerID))"
+//            Assert.That(t.CurrentPermissions, Is.EqualTo(curperm | 16), "Assert.That(t.CurrentPermissions, Is.EqualTo(curperm | 8))");
+            Assert.Equal(sog.RootPart.FolderID, t.ParentID); // "Assert.That(t.ParentID,Is.EqualTo(sog.RootPart.FolderID))"
+            Assert.Equal(sog.RootPart.UUID, t.ParentPartID); // "Assert.That(t.ParentPartID,Is.EqualTo(sog.RootPart.UUID))"
 */
         }
 /*
-        [Fact]
         [ExpectedException(typeof(ArgumentException))]
         public void T026_PrimInventoryMany()
         {
@@ -809,45 +808,45 @@ namespace OpenSim.Data.Tests
 
             SceneObjectGroup sog = FindSOG("object1", region1);
 
-            Assert.That(sog.AddInventoryItem(zero, sog.RootPart.LocalId, ib1, zero));
-            Assert.That(sog.AddInventoryItem(zero, sog.RootPart.LocalId, ib2, zero));
-            Assert.That(sog.AddInventoryItem(zero, sog.RootPart.LocalId, ib3, zero));
-            Assert.That(sog.AddInventoryItem(zero, sog.RootPart.LocalId, ib4, zero));
+            Assert.True(sog.AddInventoryItem(zero, sog.RootPart.LocalId, ib1, zero));
+            Assert.True(sog.AddInventoryItem(zero, sog.RootPart.LocalId, ib2, zero));
+            Assert.True(sog.AddInventoryItem(zero, sog.RootPart.LocalId, ib3, zero));
+            Assert.True(sog.AddInventoryItem(zero, sog.RootPart.LocalId, ib4, zero));
 
             TaskInventoryItem t1 = sog.GetInventoryItem(sog.RootPart.LocalId, i1);
-            Assert.That(t1.Name, Is.EqualTo(ib1.Name), "Assert.Equal(,)");
+            Assert.Equal(ib1.Name, t1.Name); // "Assert.That(t1.Name, Is.EqualTo(ib1.Name))"
             TaskInventoryItem t2 = sog.GetInventoryItem(sog.RootPart.LocalId, i2);
-            Assert.That(t2.Name, Is.EqualTo(ib2.Name), "Assert.Equal(,)");
+            Assert.Equal(ib2.Name, t2.Name); // "Assert.That(t2.Name, Is.EqualTo(ib2.Name))"
             TaskInventoryItem t3 = sog.GetInventoryItem(sog.RootPart.LocalId, i3);
-            Assert.That(t3.Name, Is.EqualTo(ib3.Name), "Assert.Equal(,)");
+            Assert.Equal(ib3.Name, t3.Name); // "Assert.That(t3.Name, Is.EqualTo(ib3.Name))"
             TaskInventoryItem t4 = sog.GetInventoryItem(sog.RootPart.LocalId, i4);
-            // TODO: Fix this assertion
+            Assert.Null(t4);
 
         }
 */
-        [Fact]
+        [DataStep]
         public void T052_RemoveObject()
         {
             TestHelpers.InMethod();
 
             db.RemoveObject(prim1, region1);
             SceneObjectGroup sog = FindSOG("object1", region1);
-            // TODO: Fix this assertion
+            Assert.Null(sog);
         }
 
-        [Fact]
+        [DataStep]
         public void T100_DefaultRegionInfo()
         {
             TestHelpers.InMethod();
 
             RegionSettings r1 = db.LoadRegionSettings(region1);
-            Assert.That(r1.RegionUUID, Is.EqualTo(region1), "Assert.Equal(,)");
+            Assert.Equal(region1, r1.RegionUUID); // "Assert.That(r1.RegionUUID, Is.EqualTo(region1))"
 
             RegionSettings r2 = db.LoadRegionSettings(region2);
-            Assert.That(r2.RegionUUID, Is.EqualTo(region2), "Assert.Equal(,)");
+            Assert.Equal(region2, r2.RegionUUID); // "Assert.That(r2.RegionUUID, Is.EqualTo(region2))"
         }
 
-        [Fact]
+        [DataStep]
         public void T101_UpdateRegionInfo()
         {
             TestHelpers.InMethod();
@@ -912,52 +911,52 @@ namespace OpenSim.Data.Tests
             db.StoreRegionSettings(r1);
 
             RegionSettings r1a = db.LoadRegionSettings(region1);
-            Assert.That(r1a.RegionUUID, Is.EqualTo(region1), "Assert.Equal(,)");
+            Assert.Equal(region1, r1a.RegionUUID); // "Assert.That(r1a.RegionUUID, Is.EqualTo(region1))"
             Assert.True(r1a.BlockTerraform);
             Assert.True(r1a.BlockFly);
             Assert.True(r1a.AllowDamage);
             Assert.True(r1a.RestrictPushing);
-            Assert.True(r1a.AllowLandResell);
-            Assert.True(r1a.AllowLandJoinDivide);
+            Assert.False(r1a.AllowLandResell);
+            Assert.False(r1a.AllowLandJoinDivide);
             Assert.True(r1a.BlockShowInSearch);
-            Assert.That(r1a.AgentLimit,Is.EqualTo(agentlimit), "Assert.Equal(,)");
-            Assert.That(r1a.ObjectBonus,Is.EqualTo(objectbonus), "Assert.Equal(,)");
-            Assert.That(r1a.Maturity,Is.EqualTo(maturity), "Assert.Equal(,)");
+            Assert.Equal(agentlimit, r1a.AgentLimit); // "Assert.That(r1a.AgentLimit,Is.EqualTo(agentlimit))"
+            Assert.Equal(objectbonus, r1a.ObjectBonus); // "Assert.That(r1a.ObjectBonus,Is.EqualTo(objectbonus))"
+            Assert.Equal(maturity, r1a.Maturity); // "Assert.That(r1a.Maturity,Is.EqualTo(maturity))"
             Assert.True(r1a.DisableScripts);
             Assert.True(r1a.DisableCollisions);
             Assert.True(r1a.DisablePhysics);
-            Assert.That(r1a.TerrainTexture1,Is.EqualTo(tertex1), "Assert.Equal(,)");
-            Assert.That(r1a.TerrainTexture2,Is.EqualTo(tertex2), "Assert.Equal(,)");
-            Assert.That(r1a.TerrainTexture3,Is.EqualTo(tertex3), "Assert.Equal(,)");
-            Assert.That(r1a.TerrainTexture4,Is.EqualTo(tertex4), "Assert.Equal(,)");
-            Assert.That(r1a.Elevation1NW,Is.EqualTo(elev1nw), "Assert.Equal(,)");
-            Assert.That(r1a.Elevation2NW,Is.EqualTo(elev2nw), "Assert.Equal(,)");
-            Assert.That(r1a.Elevation1NE,Is.EqualTo(elev1ne), "Assert.Equal(,)");
-            Assert.That(r1a.Elevation2NE,Is.EqualTo(elev2ne), "Assert.Equal(,)");
-            Assert.That(r1a.Elevation1SE,Is.EqualTo(elev1se), "Assert.Equal(,)");
-            Assert.That(r1a.Elevation2SE,Is.EqualTo(elev2se), "Assert.Equal(,)");
-            Assert.That(r1a.Elevation1SW,Is.EqualTo(elev1sw), "Assert.Equal(,)");
-            Assert.That(r1a.Elevation2SW,Is.EqualTo(elev2sw), "Assert.Equal(,)");
-            Assert.That(r1a.WaterHeight,Is.EqualTo(waterh), "Assert.Equal(,)");
-            Assert.That(r1a.TerrainRaiseLimit,Is.EqualTo(terrainraise), "Assert.Equal(,)");
-            Assert.That(r1a.TerrainLowerLimit,Is.EqualTo(terrainlower), "Assert.Equal(,)");
+            Assert.Equal(tertex1, r1a.TerrainTexture1); // "Assert.That(r1a.TerrainTexture1,Is.EqualTo(tertex1))"
+            Assert.Equal(tertex2, r1a.TerrainTexture2); // "Assert.That(r1a.TerrainTexture2,Is.EqualTo(tertex2))"
+            Assert.Equal(tertex3, r1a.TerrainTexture3); // "Assert.That(r1a.TerrainTexture3,Is.EqualTo(tertex3))"
+            Assert.Equal(tertex4, r1a.TerrainTexture4); // "Assert.That(r1a.TerrainTexture4,Is.EqualTo(tertex4))"
+            Assert.Equal(elev1nw, r1a.Elevation1NW); // "Assert.That(r1a.Elevation1NW,Is.EqualTo(elev1nw))"
+            Assert.Equal(elev2nw, r1a.Elevation2NW); // "Assert.That(r1a.Elevation2NW,Is.EqualTo(elev2nw))"
+            Assert.Equal(elev1ne, r1a.Elevation1NE); // "Assert.That(r1a.Elevation1NE,Is.EqualTo(elev1ne))"
+            Assert.Equal(elev2ne, r1a.Elevation2NE); // "Assert.That(r1a.Elevation2NE,Is.EqualTo(elev2ne))"
+            Assert.Equal(elev1se, r1a.Elevation1SE); // "Assert.That(r1a.Elevation1SE,Is.EqualTo(elev1se))"
+            Assert.Equal(elev2se, r1a.Elevation2SE); // "Assert.That(r1a.Elevation2SE,Is.EqualTo(elev2se))"
+            Assert.Equal(elev1sw, r1a.Elevation1SW); // "Assert.That(r1a.Elevation1SW,Is.EqualTo(elev1sw))"
+            Assert.Equal(elev2sw, r1a.Elevation2SW); // "Assert.That(r1a.Elevation2SW,Is.EqualTo(elev2sw))"
+            Assert.Equal(waterh, r1a.WaterHeight); // "Assert.That(r1a.WaterHeight,Is.EqualTo(waterh))"
+            Assert.Equal(terrainraise, r1a.TerrainRaiseLimit); // "Assert.That(r1a.TerrainRaiseLimit,Is.EqualTo(terrainraise))"
+            Assert.Equal(terrainlower, r1a.TerrainLowerLimit); // "Assert.That(r1a.TerrainLowerLimit,Is.EqualTo(terrainlower))"
             Assert.True(r1a.Sandbox);
-            //Assert.That(r1a.TerrainImageID,Is.EqualTo(terimgid), "Assert.Equal(,)");
-            Assert.That(r1a.Covenant, Is.EqualTo(cov), "Assert.Equal(,)");
+            //Assert.That(r1a.TerrainImageID,Is.EqualTo(terimgid), "Assert.That(r1a.TerrainImageID,Is.EqualTo(terimgid))");
+            Assert.Equal(cov, r1a.Covenant); // "Assert.That(r1a.Covenant, Is.EqualTo(cov))"
         }
 
-        [Fact]
+        [DataStep]
         public void T300_NoTerrain()
         {
             TestHelpers.InMethod();
 
-            Assert.True(db.LoadTerrain(zero));
-            Assert.True(db.LoadTerrain(region1));
-            Assert.True(db.LoadTerrain(region2));
-            Assert.True(db.LoadTerrain(UUID.Random()));
+            Assert.Null(db.LoadTerrain(zero));
+            Assert.Null(db.LoadTerrain(region1));
+            Assert.Null(db.LoadTerrain(region2));
+            Assert.Null(db.LoadTerrain(UUID.Random()));
         }
 
-        [Fact]
+        [DataStep]
         public void T301_CreateTerrain()
         {
             TestHelpers.InMethod();
@@ -968,13 +967,13 @@ namespace OpenSim.Data.Tests
             // store terrain is async
             Thread.Sleep(500);
 
-            Assert.True(db.LoadTerrain(zero));
-            Assert.True(db.LoadTerrain(region1));
-            Assert.True(db.LoadTerrain(region2));
-            Assert.True(db.LoadTerrain(UUID.Random()));
+            Assert.Null(db.LoadTerrain(zero));
+            Assert.NotNull(db.LoadTerrain(region1));
+            Assert.Null(db.LoadTerrain(region2));
+            Assert.Null(db.LoadTerrain(UUID.Random()));
         }
 
-        [Fact]
+        [DataStep]
         public void T302_FetchTerrain()
         {
             TestHelpers.InMethod();
@@ -982,11 +981,11 @@ namespace OpenSim.Data.Tests
             double[,] baseterrain1 = GenTerrain(height1);
             double[,] baseterrain2 = GenTerrain(height2);
             double[,] t1 = db.LoadTerrain(region1);
-            Assert.That(CompareTerrain(t1, baseterrain1));
-            Assert.That(CompareTerrain(t1, baseterrain2));
+            Assert.True(CompareTerrain(t1, baseterrain1));
+            Assert.False(CompareTerrain(t1, baseterrain2));
         }
 
-        [Fact]
+        [DataStep]
         public void T303_UpdateTerrain()
         {
             TestHelpers.InMethod();
@@ -999,19 +998,19 @@ namespace OpenSim.Data.Tests
             Thread.Sleep(500);
 
             double[,] t1 = db.LoadTerrain(region1);
-            Assert.That(CompareTerrain(t1, baseterrain1));
-            Assert.That(CompareTerrain(t1, baseterrain2));
+            Assert.False(CompareTerrain(t1, baseterrain1));
+            Assert.True(CompareTerrain(t1, baseterrain2));
         }
 
-        [Fact]
+        [DataStep]
         public void T400_EmptyLand()
         {
             TestHelpers.InMethod();
 
-            Assert.True(db.LoadLandObjects(zero).Count), "Assert.True(db.LoadLandObjects(zero).Count))");
-            Assert.True(db.LoadLandObjects(region1).Count), "Assert.True(db.LoadLandObjects(region1).Count))");
-            Assert.True(db.LoadLandObjects(region2).Count), "Assert.True(db.LoadLandObjects(region2).Count))");
-            Assert.True(db.LoadLandObjects(UUID.Random()).Count), "Assert.True(db.LoadLandObjects(UUID.Random()).Count))");
+            Assert.Empty(db.LoadLandObjects(zero)); // "Assert.That(db.LoadLandObjects(zero).Count, Is.EqualTo(0))"
+            Assert.Empty(db.LoadLandObjects(region1)); // "Assert.That(db.LoadLandObjects(region1).Count, Is.EqualTo(0))"
+            Assert.Empty(db.LoadLandObjects(region2)); // "Assert.That(db.LoadLandObjects(region2).Count, Is.EqualTo(0))"
+            Assert.Empty(db.LoadLandObjects(UUID.Random())); // "Assert.That(db.LoadLandObjects(UUID.Random()).Count, Is.EqualTo(0))"
         }
 
         // TODO: we should have real land tests, but Land is so
