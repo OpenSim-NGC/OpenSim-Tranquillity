@@ -179,6 +179,20 @@ public class TargetedUpdateTests : IDisposable
         AssertOnly(before, store.Get(seeded.Id));
     }
 
+    private static void RunNotes(ITrustedGridData store)
+    {
+        TrustedGridData before = Seed(store);
+        Assert.Equal("operator note", before.Notes);
+
+        Assert.True(store.SetNotes(before.Id, "reviewed by the operator"));
+        TrustedGridData after = store.Get(before.Id);
+        Assert.Equal("reviewed by the operator", after.Notes);
+        AssertOnly(before, after, "notes");
+
+        Assert.False(store.SetNotes(UUID.Random(), "no such row"));
+    }
+
+    [Fact] public void SQLite_SetNotes_WritesOnlyNotes() => RunNotes(NewSqlite());
     [Fact] public void SQLite_TouchLastSeen_WritesOnlyLastSeen() => RunTouch(NewSqlite());
     [Fact] public void SQLite_AdoptKey_WritesOnlyKeyColumns_AndOnlyOnce() => RunAdopt(NewSqlite());
     [Fact] public void SQLite_FlagKeyChanged_WritesOnlyState() => RunFlag(NewSqlite());
@@ -186,6 +200,7 @@ public class TargetedUpdateTests : IDisposable
     [Fact] public void SQLite_SetApproved_WritesOnlyTheApprovalColumns() => RunApprove(NewSqlite());
     [Fact] public void SQLite_SetApproved_RefusesAKeyChangedRow() => RunApproveRefusedWhenKeyChanged(NewSqlite());
 
+    [MySqlFact] public void MySql_SetNotes_WritesOnlyNotes() => RunNotes(NewMySql());
     [MySqlFact] public void MySql_TouchLastSeen_WritesOnlyLastSeen() => RunTouch(NewMySql());
     [MySqlFact] public void MySql_AdoptKey_WritesOnlyKeyColumns_AndOnlyOnce() => RunAdopt(NewMySql());
     [MySqlFact] public void MySql_FlagKeyChanged_WritesOnlyState() => RunFlag(NewMySql());
