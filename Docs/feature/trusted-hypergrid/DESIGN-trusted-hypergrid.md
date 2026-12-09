@@ -211,6 +211,7 @@ operator has blocked your grid."
 | `hgtrust show <uri\|fingerprint>` | One row, found by home URI, alias URI or fingerprint, with its aliases and any key-change warning. |
 | `hgtrust approve <uri> [approved-by]` | Sets the grid Trusted and approved. The only way to make a grid Trusted. |
 | `hgtrust block <uri>` | Sets the grid Blocked. |
+| `hgtrust open <uri> [reason]` | Sets the grid's tier to Open without deleting the row, for a grid that was Blocked or Trusted. The key, aliases and state are kept, so a key-changed row keeps its flag. The optional reason is written to the row's notes. The argument is looked up as typed; a word that is not a registered URI changes nothing. |
 | `hgtrust forget <uri>` | Removes the row and its aliases. The grid's next contact is a first contact. |
 | `hgtrust forget pending` | Removes every row still in state Pending, with its aliases, and prints how many. Only the whole word `pending` does this; a shortened word prints the usage and removes nothing. Rows that are Trusted or Blocked, approved rows and key-changed rows are kept. Makes room when the pending cap (§3) is reached. |
 | `hgtrust key show` | Shows this grid's own fingerprint. |

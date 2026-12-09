@@ -236,6 +236,22 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
         return m_Database.Get(rec.Id);
     }
 
+    /// <summary>
+    /// Operator: tier Open, for a grid that was Blocked or Trusted. Only the tier (and, when <paramref name="reason"/> is
+    /// given, the notes) is written; the row, its key, its aliases and its state, including a key-change flag, are kept.
+    /// </summary>
+    public TrustedGridData Open(string uri, string reason)
+    {
+        TrustedGridData rec = Find(uri);
+        if (rec == null)
+            return null;
+        m_Database.SetTier(rec.Id, TrustTier.Open);
+        if (!string.IsNullOrWhiteSpace(reason))
+            m_Database.SetNotes(rec.Id, reason.Trim());
+        m_log.LogInformation("[TRUSTED HG]: {0} set to Open (fingerprint {1})", rec.HomeUri, rec.KeyFingerprint);
+        return m_Database.Get(rec.Id);
+    }
+
     /// <summary>Remove the grid and its aliases. Next contact starts over as Open/pending.</summary>
     public bool Forget(string uri)
     {
@@ -295,6 +311,12 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
             "hgtrust block <uri>",
             "Set a grid's tier to Blocked.",
             HandleBlock);
+
+        commands.AddCommand("Hypergrid", false, "hgtrust open",
+            "hgtrust open <uri> [reason]",
+            "Set a grid's tier to Open without removing it: for a grid that was Blocked or Trusted. Its row, key and aliases are kept, "
+            + "and a key-change flag stays until the grid is forgotten. The optional reason is stored in the row's notes.",
+            HandleOpen);
 
         // "forget pending" is not a command of its own: the console completes a typed prefix ("p") to the next
         // word of a longer command before the handler runs, so a registry URI that starts with "p" would be taken
@@ -364,6 +386,19 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
             return;
         }
         TrustedGridData rec = Block(cmd[2]);
+        Output(rec == null ? $"No registry entry matches {cmd[2]}" : FormatEntry(rec));
+    }
+
+    private void HandleOpen(string module, string[] cmd)
+    {
+        if (cmd.Length < 3)
+        {
+            Output("Usage: hgtrust open <uri> [reason]");
+            return;
+        }
+        // The argument is looked up exactly as typed; a word that is not a registered URI changes nothing.
+        string reason = cmd.Length > 3 ? string.Join(" ", cmd.Skip(3)) : null;
+        TrustedGridData rec = Open(cmd[2], reason);
         Output(rec == null ? $"No registry entry matches {cmd[2]}" : FormatEntry(rec));
     }
 
