@@ -76,12 +76,12 @@ export GRID_SERVICE_NAME=mygrid
 export REGION_NAME=myregion
 ```
 
-GridServer reads `/app/config/GridServer.mygrid.ini`. RegionServer reads
+Under Compose, GridServer reads `/app/config/GridServer.Grid.ini`. RegionServer reads
 `/app/config/RegionServer.ini`, its packaged `RegionServerDefaults.ini`, and
-the `.ini` files in `/app/config/regions/myregion`. MoneyServer reads
-`/app/config/MoneyServer.ini`. GridServer and MoneyServer do not scan other
-files in `/app/config`; use includes as needed. The scripts accept one name
-argument for GridServer and RegionServer, and none for MoneyServer.
+the `.ini` files in `/app/config/regions/Welcome`. MoneyServer reads
+`/app/config/MoneyServer.ini`. GridServer and MoneyServer are started with
+`--inidirectory ""`, as the start scripts do, so they do not read the other `.ini` files
+in `/app/config` (such as `RegionServer.ini`); use includes as needed.
 
 The scripts default `CONFIGDIR` to `/app/config` and these environment variables 
 and `CONFIGFILE` can be overridden. RegionServer also accepts `DEFAULTCONFIG` and 
