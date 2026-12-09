@@ -53,6 +53,9 @@ public sealed class GridSignatureVerifier
     private static readonly RateLimitedLog s_signatureLog = new();
     private static readonly RateLimitedLog s_replayLog = new();
     private static readonly RateLimitedLog s_faultLog = new();
+    private static readonly RateLimitedLog s_versionLog = new();
+    private static readonly RateLimitedLog s_v1ShapeLog = new();
+    private static readonly RateLimitedLog s_v2EncodeLog = new();
 
     private readonly IGridTrustLookup m_lookup;
     private readonly NonceCache m_nonces;
@@ -123,14 +126,45 @@ public sealed class GridSignatureVerifier
                 return GridTrustContext.Open;
             }
 
-            // Crypto: verify the Ed25519 signature over the canonical payload.
+            // Crypto: verify the Ed25519 signature over the canonical payload. The format is named by tg_ver:
+            // "2" is the typed, length-prefixed encoding; no tg_ver is the v1 digest from older signers; anything
+            // else is a format this code cannot read. A format problem is never a refusal: the caller is Open.
             string fingerprint = HGSignatureEnvelope.Sha256Hex(publicKey);
-            // The sender's advisory URI is inside the digest (R-2): a tg_uri rewritten
-            // on the wire changes the digest and the signature no longer verifies → Open. Absent
-            // URI → the digest without it, unchanged.
-            string paramsDigest = HGSignatureEnvelope.ParametersDigest(parameters, material.Uri);
-            byte[] payload = HGSignatureEnvelope.BuildCanonicalPayload(
-                method, fingerprint, material.Timestamp, material.Nonce, paramsDigest);
+            byte[] payload;
+            if (material.Version == null)
+            {
+                // v1 can only sign plain strings (it wrote any other value as its type name), so a call that
+                // carries another kind of value cannot have been signed meaningfully in that format.
+                if (!HGSignatureEnvelope.AllValuesAreStrings(parameters))
+                {
+                    s_v1ShapeLog.Log(m_log, LogLevel.Information,
+                        "[TRUSTED HG]: unversioned signature on a call with non-string parameter values; classifying Open.");
+                    return GridTrustContext.Open;
+                }
+
+                // The sender's advisory URI is inside the digest (R-2): a tg_uri rewritten
+                // on the wire changes the digest and the signature no longer verifies → Open. Absent
+                // URI → the digest without it, unchanged.
+                string paramsDigest = HGSignatureEnvelope.ParametersDigest(parameters, material.Uri);
+                payload = HGSignatureEnvelope.BuildCanonicalPayload(
+                    method, fingerprint, material.Timestamp, material.Nonce, paramsDigest);
+            }
+            else if (material.Version == HGSignatureEnvelope.VersionV2)
+            {
+                if (!HGSignatureEnvelope.TryBuildCanonicalPayloadV2(
+                        method, material.Timestamp, material.Nonce, parameters, material.Uri, out payload))
+                {
+                    s_v2EncodeLog.Log(m_log, LogLevel.Information,
+                        "[TRUSTED HG]: v2 signature on a call whose parameters the v2 encoding cannot represent; classifying Open.");
+                    return GridTrustContext.Open;
+                }
+            }
+            else
+            {
+                s_versionLog.Log(m_log, LogLevel.Information,
+                    "[TRUSTED HG]: signature format version '{0}' is not known to this grid; classifying Open.", material.Version);
+                return GridTrustContext.Open;
+            }
 
             var verifier = new Ed25519Signer();
             verifier.Init(false, new Ed25519PublicKeyParameters(publicKey, 0));
