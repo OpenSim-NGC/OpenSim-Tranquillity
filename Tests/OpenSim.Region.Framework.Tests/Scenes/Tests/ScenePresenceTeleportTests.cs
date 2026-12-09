@@ -150,6 +150,41 @@ namespace OpenSim.Region.Framework.Scenes.Tests
 //            Assert.Equal(teleportLookAt, sp.Lookat);
         }
 
+        /// <summary>
+        /// Under load a bot saw its avatar snap back for one update after a teleport within the region: TeleportLocal
+        /// went out before the avatar was moved, and an update of the avatar built in between (it was still falling
+        /// or walking at the old place) reached the viewer after it. The viewer must be told only once the avatar is
+        /// there, and be told where that is.
+        /// </summary>
+        [Fact]
+        public void TestSameRegionTellsTheViewerOnceTheAvatarIsThere()
+        {
+            EntityTransferModule etm = new EntityTransferModule();
+            IConfigSource config = new IniConfigSource();
+            config.AddConfig("Modules");
+            config.Configs["Modules"].Set("EntityTransferModule", etm.Name);
+
+            TestScene scene = new SceneHelpers().SetupScene("sceneA", TestHelpers.ParseTail(0x100), 1000, 1000);
+            SceneHelpers.SetupSceneModules(scene, config, etm);
+
+            ScenePresence sp = SceneHelpers.AddScenePresence(scene, TestHelpers.ParseTail(0x1));
+            Vector3 start = new Vector3(30, 31, 32);
+            sp.AbsolutePosition = start;
+
+            List<(Vector3 told, Vector3 avatar)> sent = new();
+            ((TestClient)sp.ControllingClient).OnTestClientSendLocalTeleport += told => sent.Add((told, sp.AbsolutePosition));
+
+            Vector3 target = new Vector3(10, 11, 12);
+            scene.RequestTeleportLocation(
+                sp.ControllingClient, scene.RegionInfo.RegionHandle, target, new Vector3(20, 21, 22),
+                (uint)TeleportFlags.ViaLocation);
+
+            Assert.Single(sent);
+            Assert.Equal(target, sp.AbsolutePosition);
+            Assert.Equal(target, sent[0].avatar);   // already moved when the viewer was told
+            Assert.Equal(sp.AbsolutePosition, sent[0].told);
+        }
+
 /*
         [Fact]
         public void TestSameSimulatorIsolatedRegionsV1()
