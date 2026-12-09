@@ -179,6 +179,9 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
 
     #endregion
 
+    /// <summary>True when the registry holds at least one row.</summary>
+    public bool HasRegisteredGrids() => List().Length > 0;
+
     #region Operator operations (used by the console commands and by tests)
 
     public TrustedGridData[] List() => m_Database.GetAll() ?? Array.Empty<TrustedGridData>();

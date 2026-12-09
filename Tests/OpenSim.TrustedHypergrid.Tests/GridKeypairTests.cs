@@ -94,4 +94,45 @@ public class GridKeypairTests
                 File.Delete(path);
         }
     }
+
+    [Fact]
+    public void Save_OnUnix_RestrictsTheKeyFileToTheOwner()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix file modes do not exist on Windows");
+        string path = Path.Combine(AppContext.BaseDirectory, "tg-keypair-" + Guid.NewGuid().ToString("N") + ".ini");
+
+        try
+        {
+            GridKeypair.Generate().Save(path);
+
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+        }
+        finally
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Save_OnUnix_NarrowsAnExistingWorldReadableFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix file modes do not exist on Windows");
+        string path = Path.Combine(AppContext.BaseDirectory, "tg-keypair-" + Guid.NewGuid().ToString("N") + ".ini");
+
+        try
+        {
+            File.WriteAllText(path, "");
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+
+            GridKeypair.Generate().Save(path);
+
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+        }
+        finally
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+    }
 }

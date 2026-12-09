@@ -107,10 +107,31 @@ public sealed class GridKeypair
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
+        // The file holds the private key, so on Unix it is created readable by its owner only, before the key is
+        // written, and an existing file is narrowed to the same mode. Windows has no Unix modes; it relies on the
+        // permissions of the folder.
+        const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        if (!OperatingSystem.IsWindows())
+        {
+            if (!File.Exists(path))
+            {
+                using var created = new FileStream(path, new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    UnixCreateMode = OwnerOnly,
+                });
+            }
+            File.SetUnixFileMode(path, OwnerOnly);
+        }
+
         var source = new IniConfigSource();
         IConfig cfg = source.AddConfig(SectionName);
         cfg.Set(PrivateKeyEntry, Convert.ToHexString(PrivateKey).ToLowerInvariant());
         source.Save(path);
+
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, OwnerOnly);
     }
 
     /// <summary>Load a keypair from an INI include previously written by <see cref="Save"/>.</summary>
