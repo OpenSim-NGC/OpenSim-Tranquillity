@@ -1,5 +1,6 @@
 using Nini.Config;
 using System.Reflection;
+using OpenSim.Data;
 using OpenSim.Server.Base;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
@@ -57,6 +58,16 @@ public class LocalExperienceServicesConnector : ISharedRegionModule, IExperience
         if (serviceDll == String.Empty)
         {
             m_log.LogError("[EXPERIENCE LOCALCONNECTOR]: No ExperienceModule named in section ExperienceService");
+            return;
+        }
+
+        // Only MySQL has an Experience store. On another database this is how the region was set up, not a failure:
+        // say so once and run without experiences, rather than let the service fail to load.
+        string store = ServerUtils.GetStorageProvider(source, "ExperienceService");
+        if (ServerUtils.HasPlugin<IExperienceData>(store) == false)
+        {
+            m_log.LogWarning("[EXPERIENCE LOCALCONNECTOR]: Experiences are not available: {Store} has no Experience store (only MySQL has one); experience features are off",
+                store);
             return;
         }
 
