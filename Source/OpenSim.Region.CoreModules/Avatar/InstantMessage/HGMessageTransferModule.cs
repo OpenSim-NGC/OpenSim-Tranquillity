@@ -136,6 +136,7 @@ public class HGMessageTransferModule : ISharedRegionModule, IMessageTransferModu
         }
 
         ScenePresence achildsp = null;
+        bool rootLeaving = false;
         // Try root avatar first
         foreach (Scene scene in m_Scenes)
         {
@@ -145,7 +146,10 @@ public class HGMessageTransferModule : ISharedRegionModule, IMessageTransferModu
             ScenePresence sp = scene.GetScenePresence(toAgentID);
             if (sp != null && !sp.IsDeleted)
             {
-                if(sp.IsChildAgent)
+                // a client that is closing (logout, connection timed out) would lose the message
+                if (!MessageTransferModule.CanReceiveMessages(sp))
+                    rootLeaving |= !sp.IsChildAgent;
+                else if(sp.IsChildAgent)
                     achildsp = sp;
                 else
                 {
@@ -156,7 +160,7 @@ public class HGMessageTransferModule : ISharedRegionModule, IMessageTransferModu
                 }
             }
         }
-        if (!ToRootOnly && achildsp != null)
+        if (!ToRootOnly && achildsp != null && !rootLeaving)
         {
             // m_log.LogDebug("[HG INSTANT MESSAGE]: Delivering IM to child agent {0} {1}", user.Name, toAgentID);
             achildsp.ControllingClient.SendInstantMessage(im);
@@ -206,12 +210,15 @@ public class HGMessageTransferModule : ISharedRegionModule, IMessageTransferModu
     protected bool SendIMToScene(GridInstantMessage gim, UUID toAgentID)
     {
         Scene childScene = null;
+        bool rootLeaving = false;
         foreach (Scene scene in m_Scenes)
         {
             ScenePresence sp = scene.GetScenePresence(toAgentID);
             if(sp != null && !sp.IsDeleted)
             {
-                if(sp.IsChildAgent)
+                if (!MessageTransferModule.CanReceiveMessages(sp))
+                    rootLeaving |= !sp.IsChildAgent;
+                else if(sp.IsChildAgent)
                     childScene = scene;
                 else
                 {
@@ -221,7 +228,7 @@ public class HGMessageTransferModule : ISharedRegionModule, IMessageTransferModu
             }
         }
 
-        if(childScene != null)
+        if(childScene != null && !rootLeaving)
         {
             childScene.EventManager.TriggerIncomingInstantMessage(gim);
             return true;
