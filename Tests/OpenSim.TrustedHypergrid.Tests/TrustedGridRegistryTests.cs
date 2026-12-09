@@ -388,7 +388,7 @@ public class TrustedGridRegistryTests : IDisposable
         new GridSignatureSigner(k).SignInto(without, "link_region", DateTime.UtcNow);
         Assert.False(without.ContainsKey(SignatureMaterial.XmlRpcUri));      // byte-identical to a request without it
         Assert.Null(SignatureMaterial.FromHashtable(without).Uri);
-        Assert.Equal(4, without.Count - 1);                                   // exactly the four tg_* keys
+        Assert.Equal(5, without.Count - 1);                                   // exactly the five tg_* keys: key, ts, nonce, sig, ver
     }
 
     [Fact]
