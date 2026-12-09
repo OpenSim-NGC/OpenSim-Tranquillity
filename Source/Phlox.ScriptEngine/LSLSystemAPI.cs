@@ -10666,16 +10666,18 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
 
         /// <summary>
-        /// The region's weather state as [state, intensity, since, serial]: the name, the intensity now (part way up a
-        /// ramp, if one is running), when it was set (seconds since 1970, UTC; 0 before any set) and the number of changes
-        /// since the region started. Any script may read it. Empty when [Weather] is not enabled.
+        /// The region's weather state as [state, intensity, since, serial, target, remaining]: the name, the intensity now
+        /// (part way up a ramp, if one is running), when it was set (seconds since 1970, UTC; 0 before any set), the number
+        /// of changes since the region started, the intensity the weather is going to, and the seconds left in the ramp
+        /// (0 once the target is reached). Any script may read it. Empty when [Weather] is not enabled.
         /// </summary>
         public LSLList iwGetWeather()
         {
             IWeatherState weather = WeatherFor();
             if (weather == null) return new LSLList(new List<object>());
             WeatherSnapshot now = weather.Current;
-            return new LSLList(new List<object> { now.State, now.IntensityAt(weather.NowMs), (int)now.SinceUnix, now.Serial });
+            return new LSLList(new List<object> { now.State, now.IntensityAt(weather.NowMs), (int)now.SinceUnix, now.Serial,
+                now.TargetIntensity, now.RemainingSecondsAt(weather.NowMs) });
         }
 
         // The region's weather state when weather is switched on; otherwise null.

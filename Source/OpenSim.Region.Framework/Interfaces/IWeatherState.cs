@@ -134,6 +134,18 @@ public sealed class WeatherSnapshot
         float t = (float)(nowMs - RampStartMs) / RampMs;
         return FromIntensity + (TargetIntensity - FromIntensity) * t;
     }
+
+    /// <summary>
+    /// The seconds left in the ramp at a time of the weather state's clock: 0 once the target is reached (or when
+    /// there was no ramp), and the whole transition before the ramp starts.
+    /// </summary>
+    public float RemainingSecondsAt(long nowMs)
+    {
+        if (RampMs <= 0) return 0f;
+        long left = RampStartMs + RampMs - nowMs;
+        if (left <= 0) return 0f;
+        return Math.Min(left, RampMs) / 1000f;
+    }
 }
 
 /// <summary>

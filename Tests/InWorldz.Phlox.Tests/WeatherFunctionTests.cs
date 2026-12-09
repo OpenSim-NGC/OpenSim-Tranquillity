@@ -206,11 +206,30 @@ public class WeatherFunctionTests
 
         object[] got = Api(h).iwGetWeather().Data;
 
-        Assert.Equal(4, got.Length);
+        Assert.Equal(6, got.Length);
         Assert.Equal("tornado-warning", got[0]);
         Assert.Equal(0.4f, (float)got[1], 4);
         Assert.Equal((int)weather.Current.SinceUnix, got[2]);
         Assert.Equal(1, got[3]);
+        Assert.Equal(0.4f, (float)got[4], 4);   // target: the set had no transition, so it is the intensity now
+        Assert.Equal(0f, (float)got[5]);        // remaining: nothing left to ramp
+    }
+
+    [Fact]
+    public void AReadRightAfterASetWithATransitionGivesTheTargetAndTheSecondsLeft()
+    {
+        using var h = new SchedulerHarness();
+        Estate(h, manager: true);
+        IWeatherState weather = Weather(h);
+        Assert.Equal(WeatherResult.Changed, Api(h).iwSetWeather("storm", 0.8f, 600f));
+
+        object[] got = Api(h).iwGetWeather().Data;
+
+        Assert.Equal(6, got.Length);
+        Assert.True((float)got[1] < 0.1f, "the intensity is still near where the ramp started");
+        Assert.Equal(0.8f, (float)got[4], 4);
+        float remaining = (float)got[5];
+        Assert.InRange(remaining, 590f, 600f);
     }
 
     [Fact]
@@ -218,7 +237,7 @@ public class WeatherFunctionTests
     {
         using var h = new SchedulerHarness();
         Weather(h);
-        Assert.Equal(new object[] { string.Empty, 0f, 0, 0 }, Api(h).iwGetWeather().Data);
+        Assert.Equal(new object[] { string.Empty, 0f, 0, 0, 0f, 0f }, Api(h).iwGetWeather().Data);
     }
 
     // ---- what scripts compile against ----

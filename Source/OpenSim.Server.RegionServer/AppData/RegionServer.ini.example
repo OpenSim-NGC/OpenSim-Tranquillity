@@ -1194,7 +1194,10 @@
     ;; god sets, and every script can read, so objects can react to the weather. Phlox scripts use
     ;; iwSetWeather and iwGetWeather; YEngine scripts use osSetWeather (threat level High; the
     ;; shipped osslDefaultEnable.ini allows it for estate owners, estate managers and gods) and
-    ;; osGetWeather. Each change raises changed(CHANGED_WEATHER) once in every script that handles
+    ;; osGetWeather. The read returns [state, intensity, since, serial, target, remaining]: the
+    ;; intensity now (part way up a ramp, if one is running), when the state was set (seconds since
+    ;; 1970, UTC), the number of changes since the region started, the intensity the weather is going
+    ;; to, and the seconds left in the ramp (0 once the target is reached). Each change raises changed(CHANGED_WEATHER) once in every script that handles
     ;; changed(); setting the weather already in force (the same name and an intensity less than
     ;; 0.05 from its target) raises nothing. Values out of range are refused, not clamped. The
     ;; state is kept in memory only: a region starts, and restarts, with an empty state and

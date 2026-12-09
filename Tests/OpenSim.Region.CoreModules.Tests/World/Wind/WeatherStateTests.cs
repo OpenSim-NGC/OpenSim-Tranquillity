@@ -5,6 +5,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+#nullable disable
+
 using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Region.CoreModules.World.Wind;
@@ -226,6 +228,25 @@ public class WeatherStateTests
 
         // One event for the set, none for the ramp.
         Assert.Equal(2, events.Count);
+    }
+
+    [Fact]
+    public void TheSecondsLeftInTheRampCountDownToZeroAndStayThere()
+    {
+        var (state, clock, _) = New();
+        state.Set("storm", 0.2f, 0f, Obj, Owner);
+        Assert.Equal(0f, state.Current.RemainingSecondsAt(state.NowMs));   // no ramp: nothing left
+
+        clock.Advance(10);
+        state.Set("storm", 1.0f, 100f, Obj, Owner);
+        WeatherSnapshot now = state.Current;
+        Assert.Equal(100f, now.RemainingSecondsAt(state.NowMs), 3);
+        clock.Advance(25);
+        Assert.Equal(75f, now.RemainingSecondsAt(state.NowMs), 3);
+        clock.Advance(75);
+        Assert.Equal(0f, now.RemainingSecondsAt(state.NowMs));
+        clock.Advance(500);
+        Assert.Equal(0f, now.RemainingSecondsAt(state.NowMs));
     }
 
     [Fact]

@@ -5,6 +5,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+#nullable disable
+
 using System.Reflection;
 using Nini.Config;
 using OpenMetaverse;
@@ -262,11 +264,28 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
 
             LSL_Types.list got = m_api.osGetWeather();
 
-            Assert.Equal(4, got.Length);
+            Assert.Equal(6, got.Length);
             Assert.Equal("tornado-warning", got.GetStringItem(0));
             Assert.Equal(0.4, got.GetLSLFloatItem(1).value, 4);
             Assert.Equal((int)m_weather.Current.SinceUnix, got.GetLSLIntegerItem(2).value);
             Assert.Equal(1, got.GetLSLIntegerItem(3).value);
+            Assert.Equal(0.4, got.GetLSLFloatItem(4).value, 4);   // target: the set had no transition
+            Assert.Equal(0.0, got.GetLSLFloatItem(5).value);      // remaining: nothing left to ramp
+        }
+
+        [Fact]
+        public void AReadRightAfterASetWithATransitionGivesTheTargetAndTheSecondsLeft()
+        {
+            TestHelpers.InMethod();
+            Setup(weatherOn: true, manager: false, threatLevel: "None");
+            m_weather.Set("storm", 0.8f, 600f, UUID.Random(), UUID.Random());
+
+            LSL_Types.list got = m_api.osGetWeather();
+
+            Assert.Equal(6, got.Length);
+            Assert.True(got.GetLSLFloatItem(1).value < 0.1, "the intensity is still near where the ramp started");
+            Assert.Equal(0.8, got.GetLSLFloatItem(4).value, 4);
+            Assert.InRange(got.GetLSLFloatItem(5).value, 590.0, 600.0);
         }
 
         // ---- what scripts compile against ----

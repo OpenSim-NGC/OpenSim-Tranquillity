@@ -159,7 +159,10 @@ public class WeatherChangedScriptTests
         Assert.True(rig.PumpUntil(() => rig.CountStart("L heard ") == 1 && rig.CountStart("E heard ") == 1), "not heard: " + rig.Said);
         string heard = rig.H.Said.Single(s => s.StartsWith("L heard ", StringComparison.Ordinal));
         Assert.StartsWith("L heard 65536 storm, 0.75", heard);
-        Assert.EndsWith(", 1", heard);                          // serial 1
+        string[] fields = heard.Split(", ");                    // state, intensity, since, serial, target, remaining
+        Assert.Equal("1", fields[3]);                           // serial 1
+        Assert.StartsWith("0.75", fields[4]);                   // target
+        Assert.Equal(0.0, double.Parse(fields[5], System.Globalization.CultureInfo.InvariantCulture));   // remaining
         Assert.Equal(1, rig.Weather.Current.Serial);
 
         // The same weather again: WEATHER_UNCHANGED, and nobody hears anything.
@@ -184,7 +187,7 @@ public class WeatherChangedScriptTests
         Assert.Same(WeatherSnapshot.Initial, rig.Weather.Current);
 
         // Anyone may read; the weather is still the region's starting weather.
-        Assert.Equal("L got , 0.000000, 0, 0", rig.Ask("get L", "L got "));
+        Assert.Equal("L got , 0.000000, 0, 0, 0.000000, 0.000000", rig.Ask("get L", "L got "));
     }
 
     [Theory]

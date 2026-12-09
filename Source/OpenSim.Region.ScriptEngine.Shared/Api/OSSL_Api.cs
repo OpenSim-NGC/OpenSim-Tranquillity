@@ -1774,9 +1774,10 @@ public class OSSL_Api : IOSSL_Api, IScriptApi
     }
 
     /// <summary>
-    /// The region's weather state as [state, intensity, since, serial]: the name, the intensity now (part way up a ramp,
-    /// if one is running), when it was set (seconds since 1970, UTC; 0 before any set) and the number of changes since the
-    /// region started. Threat level None: any script may read it. Empty when [Weather] is not enabled.
+    /// The region's weather state as [state, intensity, since, serial, target, remaining]: the name, the intensity now
+    /// (part way up a ramp, if one is running), when it was set (seconds since 1970, UTC; 0 before any set), the number of
+    /// changes since the region started, the intensity the weather is going to, and the seconds left in the ramp (0 once
+    /// the target is reached). Threat level None: any script may read it. Empty when [Weather] is not enabled.
     /// </summary>
     public LSL_List osGetWeather()
     {
@@ -1789,7 +1790,9 @@ public class OSSL_Api : IOSSL_Api, IScriptApi
             new LSL_String(now.State),
             new LSL_Float(now.IntensityAt(weather.NowMs)),
             new LSL_Integer((int)now.SinceUnix),
-            new LSL_Integer(now.Serial));
+            new LSL_Integer(now.Serial),
+            new LSL_Float(now.TargetIntensity),
+            new LSL_Float(now.RemainingSecondsAt(weather.NowMs)));
     }
 
     // The script list as plain objects (int, float, Vector3) for WindVolumeRules.
