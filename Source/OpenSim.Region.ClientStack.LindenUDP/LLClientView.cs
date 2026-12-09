@@ -6069,8 +6069,9 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
                 ProcessEntityPropertyRequests(maxUpdateBytes);
         }
 
+        // null once the client is closed: a refill queued before the close can run after it
         if ((categories & ThrottleOutPacketTypeFlags.Texture) != 0)
-            ImageManager.ProcessImageQueue(m_udpServer.TextureSendLimit);
+            ImageManager?.ProcessImageQueue(m_udpServer.TextureSendLimit);
 }
 
     internal bool HandleHasUpdates(ThrottleOutPacketTypeFlags categories)
@@ -6085,7 +6086,8 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
 
         if ((categories & ThrottleOutPacketTypeFlags.Texture) != 0)
         {
-            if (ImageManager.HasUpdates())
+            // null once the client is closed (see HandleQueueEmpty)
+            if (ImageManager?.HasUpdates() == true)
                 return true;
         }
 

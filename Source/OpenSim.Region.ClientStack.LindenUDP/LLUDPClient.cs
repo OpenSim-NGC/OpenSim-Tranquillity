@@ -705,7 +705,11 @@ public sealed class LLUDPClient
     /// <param name="categories">Throttle categories to fire the callback for</param>
     private void BeginFireQueueEmpty(ThrottleOutPacketTypeFlags categories)
     {
-        if (!QueueEmptyRunning && HasUpdates(categories) && OnQueueEmpty is not null)
+        // The outgoing thread can be here for a client its close is taking apart: the close unhooks HasUpdates and
+        // OnQueueEmpty (LLClientView.Close) after the thread checked IsConnected. Read the handler once; a client
+        // that is closed or has none has nothing to refill.
+        Func<ThrottleOutPacketTypeFlags, bool> hasUpdates = HasUpdates;
+        if (!QueueEmptyRunning && IsConnected && hasUpdates is not null && hasUpdates(categories) && OnQueueEmpty is not null)
         {
             double start = Util.GetTimeStampMS();
             if (start < m_nextOnQueueEmpty)
