@@ -189,7 +189,26 @@ public static class ServerUtils
         //if (dllName.Length == 0)
         //    Util.PrintCallStack();
 
-        string className = string.Empty;
+        string[] extraArgs = SplitPluginName(ref dllName, out string className);
+
+        // Handle extra string arguments in a more generic way
+        if (extraArgs.Length > 0)
+        {
+            List<Object> argList = new List<Object>(args);
+            argList.AddRange(extraArgs);
+            args = argList.ToArray();
+        }
+
+        return LoadPlugin<T>(dllName, className, args);
+    }
+
+    /// <summary>
+    /// Splits a plugin name as LoadPlugin takes it, "[arg@...]file.dll[:ClassName]", into the dll path and the class
+    /// name, and returns the extra string arguments.
+    /// </summary>
+    private static string[] SplitPluginName(ref string dllName, out string className)
+    {
+        className = string.Empty;
 
         // The path for a dynamic plugin will contain ":" on Windows
         string[] parts = dllName.Split(':');
@@ -209,19 +228,58 @@ public static class ServerUtils
                 className = parts[2];
         }
 
-        // Handle extra string arguments in a more generic way
-        if (dllName.Contains('@'))
+        if (!dllName.Contains('@'))
+            return [];
+
+        string[] dllNameParts = dllName.Split('@');
+        dllName = dllNameParts[dllNameParts.Length - 1];
+        return dllNameParts[..^1];
+    }
+
+    /// <summary>
+    /// Whether the plugin named as <see cref="LoadPlugin{T}(string, object[])"/> takes it has a public class that
+    /// implements T, without making one. Null when that can't be told (no name, or the dll can't be read): load it
+    /// as usual then, and the reason is logged there.
+    /// </summary>
+    /// <remarks>
+    /// For a service that can run without its store: a storage dll that has none is a configuration the operator
+    /// chose (the store exists for one database only), not a failure.
+    /// </remarks>
+    public static bool? HasPlugin<T>(string dllName) where T : class
+    {
+        if (string.IsNullOrWhiteSpace(dllName))
+            return null;
+
+        SplitPluginName(ref dllName, out string className);
+        string interfaceName = typeof(T).ToString();
+
+        try
         {
-            string[] dllNameParts = dllName.Split('@');
-            dllName = dllNameParts[dllNameParts.Length - 1];
-            List<Object> argList = new List<Object>(args);
-            for (int i = 0 ; i < dllNameParts.Length - 1 ; ++i)
-                argList.Add(dllNameParts[i]);
-
-            args = argList.ToArray();
+            foreach (Type pluginType in Assembly.LoadFrom(dllName).GetTypes())
+            {
+                if (!pluginType.IsPublic)
+                    continue;
+                if (className != String.Empty && pluginType.ToString() != pluginType.Namespace + "." + className)
+                    continue;
+                if (pluginType.GetInterface(interfaceName) != null)
+                    return true;
+            }
+            return false;
         }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
 
-        return LoadPlugin<T>(dllName, className, args);
+    /// <summary>
+    /// The storage dll a service uses: StorageProvider in [DatabaseService], overridden by StorageProvider in the
+    /// service's own section, as the services read it. Empty when neither names one.
+    /// </summary>
+    public static string GetStorageProvider(IConfigSource config, string serviceSection)
+    {
+        string dllName = config.Configs["DatabaseService"]?.GetString("StorageProvider", string.Empty) ?? string.Empty;
+        return config.Configs[serviceSection]?.GetString("StorageProvider", dllName) ?? dllName;
     }
 
     /// <summary>
