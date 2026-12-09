@@ -19,6 +19,8 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
+    <!-- the texture tests decode bitmaps with SkiaSharp, which needs its native library -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.157.0" />
     <PackageReference Include="coverlet.collector" Version="10.1.1">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
@@ -27,12 +29,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Source\Warp3D\Warp3D.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Compile Remove="ColorTests.cs" />
-    <Compile Remove="MatrixTests.cs" />
-    <Compile Remove="TextureTests.cs" />
   </ItemGroup>
 
 </Project>
