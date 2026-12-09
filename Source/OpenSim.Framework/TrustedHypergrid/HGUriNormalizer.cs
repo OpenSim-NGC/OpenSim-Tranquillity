@@ -27,6 +27,7 @@
  */
 
 using System;
+using System.Text.RegularExpressions;
 
 namespace OpenSim.Framework.TrustedHypergrid;
 
@@ -40,10 +41,15 @@ namespace OpenSim.Framework.TrustedHypergrid;
 /// made explicit when none was given), and a single trailing slash. Thus
 /// <c>http://Grid.Example:80/</c> and <c>http://grid.example/</c> both collapse to
 /// <c>http://grid.example:80/</c>, while <c>https://grid.example/</c> normalises to
-/// <c>https://grid.example:443/</c> and stays distinct.
+/// <c>https://grid.example:443/</c> and stays distinct. A bare <c>host:port</c> with no scheme is taken as <c>http://</c>.
 /// </summary>
 public static class HGUriNormalizer
 {
+    // host:port with no scheme and nothing after the port; the host is a name, an IPv4 address or a bracketed IPv6 address.
+    private static readonly Regex s_hostPort = new(
+        @"^(?:[A-Za-z0-9]([A-Za-z0-9.\-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\]):(?<port>[0-9]{1,5})$",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
     /// <summary>
     /// Normalise a home/alias URI to its canonical registry form.
     /// </summary>
@@ -55,7 +61,20 @@ public static class HGUriNormalizer
         if (string.IsNullOrWhiteSpace(uri))
             throw new ArgumentException("home URI must not be null or empty", nameof(uri));
 
-        if (!Uri.TryCreate(uri.Trim(), UriKind.Absolute, out Uri parsed))
+        string text = uri.Trim();
+
+        // Operators and remote grids often write a home URI as host:port with no scheme (hg.example.org:80). Uri
+        // reads that as scheme "hg.example.org" with a path, so it is recognised here and taken as http://, the
+        // scheme a Hypergrid home URI has by default. Input without "://" that is not host:port is invalid.
+        if (!text.Contains("://", StringComparison.Ordinal))
+        {
+            Match hostPort = s_hostPort.Match(text);
+            if (!hostPort.Success || !int.TryParse(hostPort.Groups["port"].Value, out int p) || p < 1 || p > 65535)
+                throw new ArgumentException($"'{uri}' is not an absolute URI", nameof(uri));
+            text = "http://" + text;
+        }
+
+        if (!Uri.TryCreate(text, UriKind.Absolute, out Uri parsed))
             throw new ArgumentException($"'{uri}' is not an absolute URI", nameof(uri));
 
         string scheme = parsed.Scheme.ToLowerInvariant();

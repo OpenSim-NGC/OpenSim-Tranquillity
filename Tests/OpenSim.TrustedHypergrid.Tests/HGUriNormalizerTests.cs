@@ -63,6 +63,29 @@ public class HGUriNormalizerTests
         Assert.Equal("http://grid.example:8002/", HGUriNormalizer.Normalize("HTTP://Grid.Example:8002"));
     }
 
+    [Theory]
+    [InlineData("hg.example.org:80", "http://hg.example.org:80/")]
+    [InlineData("Hg.Example.org:8002", "http://hg.example.org:8002/")]
+    [InlineData("  grid.example.org:443  ", "http://grid.example.org:443/")]
+    [InlineData("localhost:9000", "http://localhost:9000/")]
+    public void HostAndPortWithNoScheme_IsTakenAsHttp(string input, string expected)
+    {
+        Assert.Equal(expected, HGUriNormalizer.Normalize(input));
+    }
+
+    [Theory]
+    [InlineData("hg.example.org:")]
+    [InlineData("hg.example.org:abc")]
+    [InlineData("hg.example.org:99999")]
+    [InlineData("hg.example.org:80/path")]
+    [InlineData(":80")]
+    [InlineData("a b.example.org:80")]
+    [InlineData("mailto:user@example.org")]
+    public void OtherSchemelessInput_StaysRejected(string input)
+    {
+        Assert.Throws<ArgumentException>(() => HGUriNormalizer.Normalize(input));
+    }
+
     [Fact]
     public void RejectsBlankAndRelative()
     {
