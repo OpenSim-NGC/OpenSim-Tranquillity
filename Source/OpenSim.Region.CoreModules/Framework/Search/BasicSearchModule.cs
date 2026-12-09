@@ -131,7 +131,10 @@ public class BasicSearchModule : ISharedRegionModule
 
     void EventManager_OnMakeRootAgent(ScenePresence sp)
     {
-        sp.ControllingClient.OnDirFindQuery += OnDirFindQuery;
+        // null once the presence is closed (a close while it arrives)
+        IClientAPI client = sp.ControllingClient;
+        if (client is not null)
+            client.OnDirFindQuery += OnDirFindQuery;
     }
 
     void EventManager_OnMakeChildAgent(ScenePresence sp)
