@@ -128,6 +128,86 @@ public class SqliteOfflineIMStoreTests
 
         Assert.Equal(["new", "recent"], store.Get("PrincipalID", to.ToString()).Select(r => r.Data["Message"]).Order());
     }
+
+    /// <summary>A message transfer module that only raises its undelivered event, as one shared by every region.</summary>
+    private sealed class UndeliveredOnly : OpenSim.Region.Framework.Interfaces.IMessageTransferModule
+    {
+        public event OpenSim.Region.Framework.Interfaces.UndeliveredMessage? OnUndeliveredMessage;
+
+        public void SendInstantMessage(GridInstantMessage im,
+            OpenSim.Region.Framework.Interfaces.MessageResultNotification result, bool ToRootOnly = false) => result(false);
+
+        public void HandleUndeliverableMessage(GridInstantMessage im,
+            OpenSim.Region.Framework.Interfaces.MessageResultNotification result)
+        {
+            var handlers = OnUndeliveredMessage;
+            handlers?.Invoke(im);
+            result(handlers != null);
+        }
+
+        public int Handlers => OnUndeliveredMessage?.GetInvocationList().Length ?? 0;
+    }
+
+    /// <summary>
+    /// A region restart removes the region from the module and adds it again. The module used to let go of the
+    /// transfer module's undelivered event on any region's removal and only take it again when it had no transfer
+    /// module at all, so after one restart no undelivered message was stored, in any region, until the server
+    /// restarted. The handler now stays attached while a region is loaded, and is attached again after the last one.
+    /// </summary>
+    [Fact]
+    public void AnUndeliveredMessageIsStoredAfterARegionRestarts()
+    {
+        var config = new IniConfigSource();
+        IConfig db = config.AddConfig("DatabaseService");
+        db.Set("StorageProvider", "OpenSim.Data.SQLite.dll");
+        db.Set("ConnectionString", s_connection);
+        IConfig messaging = config.AddConfig("Messaging");
+        messaging.Set("OfflineMessageModule", "Offline Message Module V2");
+        messaging.Set("MaxOfflineIMs", MaxOfflineIMs.ToString());
+
+        var transfer = new UndeliveredOnly();
+        var sh = new SceneHelpers();
+        var alpha = sh.SetupScene("Alpha", UUID.Random(), 1000, 1000);
+        var beta = sh.SetupScene("Beta", UUID.Random(), 1001, 1000);
+        alpha.RegisterModuleInterface<OpenSim.Region.Framework.Interfaces.IMessageTransferModule>(transfer);
+        beta.RegisterModuleInterface<OpenSim.Region.Framework.Interfaces.IMessageTransferModule>(transfer);
+
+        var module = new OfflineIMRegionModule();
+        module.Initialise(config);
+        module.AddRegion(alpha);
+        module.AddRegion(beta);
+        module.RegionLoaded(alpha);
+        module.RegionLoaded(beta);
+        Assert.Equal(1, transfer.Handlers);
+
+        bool Undelivered(string text, out UUID to)
+        {
+            to = UUID.Random();
+            bool delivered = false;
+            transfer.HandleUndeliverableMessage(Message(UUID.Random(), to, text), ok => delivered = ok);
+            return delivered;
+        }
+
+        // Beta restarts, Alpha stays up
+        module.RemoveRegion(beta);
+        module.AddRegion(beta);
+        module.RegionLoaded(beta);
+        Assert.Equal(1, transfer.Handlers);
+        Assert.True(Undelivered("after Beta restarted", out UUID first));
+        Assert.Equal(["after Beta restarted"], module.GetMessages(first).Select(m => m.message));
+
+        // every region restarts, one after the other, then both at once
+        module.RemoveRegion(alpha);
+        module.RemoveRegion(beta);
+        Assert.Equal(0, transfer.Handlers);
+        module.AddRegion(alpha);
+        module.RegionLoaded(alpha);
+        module.AddRegion(beta);
+        module.RegionLoaded(beta);
+        Assert.Equal(1, transfer.Handlers);
+        Assert.True(Undelivered("after both restarted", out UUID second));
+        Assert.Equal(["after both restarted"], module.GetMessages(second).Select(m => m.message));
+    }
 }
 
 /// <summary>A region whose offline IM store cannot be loaded runs without offline messages instead of stopping.</summary>
