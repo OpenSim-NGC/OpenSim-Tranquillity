@@ -719,6 +719,11 @@ public class SceneGraph
     {
         ScenePresence presence = new(client, m_parentScene, appearance, type);
 
+        // The client is told its presence before anything can find the presence in the scene. A crossing's child
+        // agent update waits for the presence and takes it as soon as it is here (WaitGetScenePresence), on another
+        // thread: it got one whose client still had no SceneAgent, and the modules it runs failed on it.
+        client.SceneAgent = presence;
+
         bool entered = false;
         try
         {

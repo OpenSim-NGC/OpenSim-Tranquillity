@@ -22,6 +22,7 @@ public sealed class LogCapture : IDisposable, ILoggerFactory
 {
     private readonly ILoggerFactory m_previous;
     private readonly List<(LogLevel Level, string Message)> m_entries = new();
+    private readonly List<Exception> m_exceptions = new();
 
     public LogCapture()
     {
@@ -36,6 +37,16 @@ public sealed class LogCapture : IDisposable, ILoggerFactory
         {
             lock (m_entries)
                 return m_entries.Select(e => e.Message).ToList();
+        }
+    }
+
+    /// <summary>The exceptions passed with the messages, in order (the console and file sinks print their stacks).</summary>
+    public IReadOnlyList<Exception> Exceptions
+    {
+        get
+        {
+            lock (m_entries)
+                return m_exceptions.ToList();
         }
     }
 
@@ -73,7 +84,11 @@ public sealed class LogCapture : IDisposable, ILoggerFactory
             Func<TState, Exception, string> formatter)
         {
             lock (m_owner.m_entries)
+            {
                 m_owner.m_entries.Add((logLevel, formatter(state, exception)));
+                if (exception is not null)
+                    m_owner.m_exceptions.Add(exception);
+            }
         }
     }
 

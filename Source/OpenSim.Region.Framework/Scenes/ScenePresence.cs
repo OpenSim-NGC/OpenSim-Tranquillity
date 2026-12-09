@@ -2516,7 +2516,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             {
                 foreach (ScenePresence p in allpresences)
                 {
-                    if (p == this)
+                    // closed since the list was taken: a logout while this avatar arrives
+                    if (p == this || p.IsDeleted)
                         continue;
 
                     if (ParcelHideThisAvatar && currentParcelUUID.NotEqual(p.currentParcelUUID) && !p.IsViewerUIGod)
@@ -4575,6 +4576,14 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void SendAppearanceToAgentNF(ScenePresence avatar)
     {
+        // Either avatar can be closed on another thread while this runs (a logout during an arrival): Dispose
+        // clears the recipient's ControllingClient and this one's Appearance. Read each once, and send nothing
+        // when either is gone.
+        IClientAPI recipient = avatar.ControllingClient;
+        AvatarAppearance appearance = Appearance;
+        if (recipient is null || appearance is null)
+            return;
+
         // -1 unless this simulator baked this avatar in this region, in which case the appearance carries the
         // AppearanceData block the LL viewer needs to accept its own appearance (V4/V5). On a region with no
         // baking module, or with the flag off, this is -1 for everyone and the packet is unchanged.
@@ -4588,8 +4597,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         bool recipientClientBakes = ssb is { ServerSideBakingEnabled: true } && !ssb.BakesFor(avatar.UUID);
         if (recipientClientBakes)
         {
-            avatar.ControllingClient.SendAppearance(UUID, AvatarAppearance.WithAppearanceVersion(Appearance.VisualParams, 0),
-                Appearance.Texture.GetBakesBytes(), Appearance.AvatarPreferencesHoverZ, -1);
+            recipient.SendAppearance(UUID, AvatarAppearance.WithAppearanceVersion(appearance.VisualParams, 0),
+                appearance.Texture.GetBakesBytes(), appearance.AvatarPreferencesHoverZ, -1);
             return;
         }
 
@@ -4601,7 +4610,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         // with one exception, below.
         byte[] visualParams;
         if (cofVersion >= 0)
-            visualParams = AvatarAppearance.WithAppearanceVersion(Appearance.VisualParams, 1);
+            visualParams = AvatarAppearance.WithAppearanceVersion(appearance.VisualParams, 1);
         else if (IsNPC || (ssb is { ServerSideBakingEnabled: true } && !ssb.BakesFor(UUID)))
             // An NPC's appearance is a clone of its owner's, parameter 11000 included, and an owner on a
             // server-bake region sends that parameter as 1. Nothing ever bakes an NPC, so its message has no
@@ -4613,11 +4622,11 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             // the parameter is a property of the message, not of the appearance.
             // A Hypergrid visitor is the same case: not baked here, and arriving with its home grid's parameter,
             // which says 1 where that grid bakes; this grid's appearance service has no index under its UUID.
-            visualParams = AvatarAppearance.WithAppearanceVersion(Appearance.VisualParams, 0);
+            visualParams = AvatarAppearance.WithAppearanceVersion(appearance.VisualParams, 0);
         else
-            visualParams = Appearance.VisualParams;
+            visualParams = appearance.VisualParams;
 
-        avatar.ControllingClient.SendAppearance(UUID, visualParams, Appearance.Texture.GetBakesBytes(), Appearance.AvatarPreferencesHoverZ, cofVersion);
+        recipient.SendAppearance(UUID, visualParams, appearance.Texture.GetBakesBytes(), appearance.AvatarPreferencesHoverZ, cofVersion);
     }
 
     public void SendAnimPackToAgent(ScenePresence p)
@@ -4651,7 +4660,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void SendAnimPackToAgentNF(ScenePresence p, UUID[] animations, int[] seqs, UUID[] objectIDs)
     {
-        p.ControllingClient.SendAnimations(animations, seqs, ControllingClient.AgentId, objectIDs);
+        // the recipient may have been closed since the caller found it (see SendAppearanceToAgentNF)
+        p.ControllingClient?.SendAnimations(animations, seqs, UUID, objectIDs);
     }
 
     public void SendAnimPack(UUID[] animations, int[] seqs, UUID[] objectIDs)

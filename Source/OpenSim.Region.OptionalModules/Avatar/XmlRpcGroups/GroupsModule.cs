@@ -1586,7 +1586,9 @@ public class GroupsModule : ISharedRegionModule, IGroupsModule
 
         // NPCs currently don't have a CAPs structure or event queues.  There is a strong argument for conveying this information
         // to them anyway since it makes writing server-side bots a lot easier, but for now we don't do anything.
-        if (remoteClient.SceneAgent.PresenceType == PresenceType.Npc)
+        // A client that is closing (or closed) has no agent any more: there is no one to tell.
+        ISceneAgent agent = remoteClient.SceneAgent;
+        if (agent is null || agent.PresenceType == PresenceType.Npc)
             return;
 
         // TODO: All the client update functions need to be reexamined because most do too much and send too much stuff

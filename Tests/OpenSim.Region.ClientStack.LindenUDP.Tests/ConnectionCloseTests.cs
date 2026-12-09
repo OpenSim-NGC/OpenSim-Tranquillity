@@ -25,6 +25,7 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+using System.Reflection;
 using OpenMetaverse;
 using OpenMetaverse.Packets;
 using OpenSim.Framework;
@@ -99,5 +100,43 @@ public class ConnectionCloseTests : OpenSimTestCase
             Enumerable.Range(0, udp.PacketsSent.Count), i => udp.PacketsSent[i].Type == PacketType.LogoutReply);
         Assert.Equal(ThrottleOutPacketType.Unknown, udp.CategoriesSent[i]);
         Assert.Equal(client.AgentId, ((LogoutReplyPacket)udp.PacketsSent[i]).AgentData.AgentID);
+    }
+
+    // The outgoing thread checks a client is connected, then counts its unacked packets and refills its queues. A
+    // logout's close in between dropped the unacked queues and unhooked the refill handlers: the thread failed on
+    // either (seen under load, 22 ms after a logout).
+    [Fact]
+    public void TheOutgoingThreadReachingAClientClosedUnderItDoesNotFail()
+    {
+        TestHelpers.InMethod();
+        (Scene scene, _, LLClientView client) = Connect(0x3);
+        LLUDPClient udp = client.UDPClient;
+
+        scene.CloseAgent(client.AgentId, false);
+        Assert.False(udp.IsConnected);
+
+        Assert.Null(Record.Exception(() => udp.DequeueOutgoing()));
+        // an ack from the viewer that comes in after the close
+        Assert.Null(Record.Exception(() => udp.NeedAcks.Acknowledge(1, Environment.TickCount & int.MaxValue, false)));
+    }
+
+    // A refill queued before the close runs after it, when the close has dropped the image manager.
+    [Fact]
+    public void ARefillQueuedBeforeTheCloseDoesNotFailAfterIt()
+    {
+        TestHelpers.InMethod();
+        (Scene scene, _, LLClientView client) = Connect(0x4);
+        scene.CloseAgent(client.AgentId, false);
+        Assert.Null(client.ImageManager);
+
+        const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        object[] texture = { ThrottleOutPacketTypeFlags.Texture };
+        MethodInfo hasUpdates = typeof(LLClientView).GetMethod("HandleHasUpdates", Any)
+            ?? throw new MissingMethodException(nameof(LLClientView), "HandleHasUpdates");
+        MethodInfo queueEmpty = typeof(LLClientView).GetMethod("HandleQueueEmpty", Any)
+            ?? throw new MissingMethodException(nameof(LLClientView), "HandleQueueEmpty");
+
+        Assert.Equal(false, hasUpdates.Invoke(client, texture));
+        Assert.Null(Record.Exception(() => queueEmpty.Invoke(client, texture)));
     }
 }
