@@ -51,4 +51,35 @@ public sealed class ProcessSetupService : IProcessSetupService
                 _logger.LogWarning("Unable to set thread pool max threads to worker={WorkerThreads}, iocp={IocpThreads}", boundedWorkerThreads, boundedIocpThreads);
         }
     }
+
+    /// <summary>
+    /// Raises the .NET thread pool's minimum of worker threads to <paramref name="wanted"/>, never lowers it.
+    /// </summary>
+    /// <remarks>
+    /// Below its minimum the pool gives queued work a new thread at once; above it the runtime adds threads slowly,
+    /// a few a second. A region server blocks pool threads for seconds at a time (a teleport waits on the
+    /// destination, each client's packet queue is worked on the pool), so with a few dozen avatars the default
+    /// minimum (the number of cores) is reached and every queued job, timer and packet then waits seconds for a
+    /// thread. Returns the minimum now in force; 0 or less leaves it as it is.
+    /// </remarks>
+    public static int RaiseMinWorkerThreads(int wanted, ILogger logger = null)
+    {
+        ThreadPool.GetMinThreads(out int workerMin, out int iocpMin);
+        if (wanted <= workerMin)
+            return workerMin;
+
+        ThreadPool.GetMaxThreads(out int workerMax, out _);
+        int target = Math.Min(wanted, workerMax);
+        if (target <= workerMin)
+            return workerMin;
+
+        if (!ThreadPool.SetMinThreads(target, iocpMin))
+        {
+            logger?.LogWarning("Unable to raise the thread pool's minimum of worker threads from {Current} to {Wanted}", workerMin, target);
+            return workerMin;
+        }
+
+        logger?.LogInformation("Thread pool minimum of worker threads raised from {Previous} to {Now}", workerMin, target);
+        return target;
+    }
 }
