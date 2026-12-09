@@ -116,6 +116,10 @@
 [ServiceList]
     AssetServiceConnector = "${Const|PrivatePort}/OpenSim.Server.Handlers.dll:AssetServiceConnector"
     InventoryInConnector = "${Const|PrivatePort}/OpenSim.Server.Handlers.dll:XInventoryInConnector"
+    ;; Region signing (see [TrustedHypergrid] RegionSigning and [RegionSigningService] below). Uncomment to let
+    ;; the region servers of this grid have their get_region calls signed with this grid's key. It must be
+    ;; on the private port.
+    ; RegionSigningServiceConnector = "${Const|PrivatePort}/OpenSim.Server.Handlers.dll:RegionSigningServiceConnector"
     ;; Uncomment if you have set up Freeswitch (see [FreeswitchService] below)
     ;VoiceConnector = "8004/OpenSim.Server.Handlers.dll:FreeswitchServerConnector"
     GridServiceConnector = "${Const|PrivatePort}/OpenSim.Server.Handlers.dll:GridServiceConnector"
@@ -279,6 +283,23 @@
     ;; (e.g. to keep the registry in a separate database).
     ; StorageProvider = "OpenSim.Data.MySQL.dll"
     ; ConnectionString = "Data Source=localhost;Database=trusted_hg;User ID=opensim;Password=***;Old Guids=true;"
+
+    ;# {RegionSigning} {Enabled} {Sign get_region calls made by this grid's region servers?} {true false} false
+    ;; A region server holds no grid key, so the get_region calls it makes for a Hypergrid teleport go out
+    ;; unsigned. With RegionSigning = true and RegionSigningServiceConnector listed in [ServiceList] above,
+    ;; this grid signs them for the region: the region sends the call's parameters over the private port and
+    ;; gets back the tg_* fields. The key never leaves this process. Off (the default): the service is not
+    ;; registered. It also needs the [RegionSigningService] section below, and it registers only on the
+    ;; private port; otherwise it logs one warning naming the missing setting and registers nothing.
+    ; RegionSigning = false
+
+[RegionSigningService]
+    ;; The service refuses to register without HTTP basic authentication in this section (a [Network]
+    ;; AuthType is not enough). Give the region servers this user name and password as
+    ;; HttpAuthUsername and HttpAuthPassword in their own [TrustedHypergrid] section.
+    ; AuthType = "BasicHttpAuthentication"
+    ; HttpAuthUsername = "some_username"
+    ; HttpAuthPassword = "some_password"
 
 [AccessControl]
     ;# {AllowedClients} {} {Bar (|) separated list of allowed clients} {}

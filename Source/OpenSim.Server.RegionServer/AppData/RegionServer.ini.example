@@ -1051,6 +1051,17 @@
     ; ForwardOfflineGroupMessages = true
 
 
+[TrustedHypergrid]
+    ;; Ask this grid to sign this region server's outbound Hypergrid get_region calls (the teleport
+    ;; destination lookup), so the grid you are going to can tell which grid they come from. The grid
+    ;; needs RegionSigning = true and its signing service listed; see GridServer.HG.ini. Empty (the
+    ;; default) = off: calls go out as they do without it. If the service is unreachable, answers
+    ;; slowly (2 seconds at most) or refuses, the call goes out unsigned and the teleport is not held up.
+    ; RegionSigningServiceURI = "http://robust.example.org:8003/"
+    ;; The same user name and password as [RegionSigningService] in the grid's GridServer.HG.ini.
+    ; HttpAuthUsername = "some_username"
+    ; HttpAuthPassword = "some_password"
+
 [BulletSim]
     ;# {AvatarToAvatarCollisionsByDefault} {[Startup]physics:BulletSim} {Should avatars collide with each other?} {true false} true
     AvatarToAvatarCollisionsByDefault = true
