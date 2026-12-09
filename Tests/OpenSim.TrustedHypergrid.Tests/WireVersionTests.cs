@@ -99,7 +99,7 @@ public class WireVersionTests
         DateTime now = DateTime.UtcNow;
         Hashtable p = new()
         {
-            ["region_id"] = UUID.Random().ToString(), ["x"] = 256000, ["y"] = 512000L, ["flag"] = true,
+            ["region_id"] = UUID.Random().ToString(), ["x"] = 256000, ["y"] = 512000, ["flag"] = true,
             ["info"] = new Hashtable { ["k"] = "v" }, ["list"] = new ArrayList { "a", 1 },
         };
 

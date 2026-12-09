@@ -134,6 +134,7 @@ public static class HGSignatureEnvelope
     private const byte MarkerBool = (byte)'B';
     private const byte MarkerMap = (byte)'H';
     private const byte MarkerList = (byte)'L';
+    private const byte MarkerEmpty = (byte)'Z';
 
     /// <summary>
     /// Build the bytes a v2 signature covers. Every field is length-prefixed, so no value can run into the next one:
@@ -143,12 +144,13 @@ public static class HGSignatureEnvelope
     /// then the parameters as one map;</item>
     /// <item>a map is <c>'H'</c>, the entry count (4 bytes, big-endian), then each entry as its key (a string) and its value, entries
     /// sorted by key in ordinal order of the UTF-16 code units (<see cref="StringComparer.Ordinal"/>);</item>
-    /// <item>a value is <c>'S'</c> + string, <c>'N'</c> + the number's invariant-culture text as a string, <c>'B'</c> + <c>True</c> or
+    /// <item>a value is <c>'S'</c> + string, <c>'N'</c> + the invariant-culture text of an <c>int</c> or a <c>double</c> as a string, <c>'Z'</c> for a null or an empty
+    /// string (the XML-RPC reader gives both back as null), <c>'B'</c> + <c>True</c> or
     /// <c>False</c> as a string, a map, or <c>'L'</c> + the item count (4 bytes, big-endian) + the items in order (an ArrayList or an array).</item>
     /// </list>
     /// The transport signature fields (<c>tg_*</c>, <c>X-TG-*</c>) are left out. The sender's URI, when given, is added to the map as the
     /// string entry <c>tg_uri</c>, so it is signed once however it travelled. Returns false, with <paramref name="payload"/> null, when a
-    /// value is of a type the encoding does not define (including null), a key is not a string, or nesting is deeper than
+    /// value is of a type the encoding does not define (including an empty Hashtable and any number but int and double), a key is not a string, or nesting is deeper than
     /// <see cref="MaxDepthV2"/>: such a call is not signed.
     /// </summary>
     public static bool TryBuildCanonicalPayloadV2(
@@ -241,6 +243,13 @@ public static class HGSignatureEnvelope
 
         switch (value)
         {
+            case null:
+            case string { Length: 0 }:
+                // The XML-RPC writer sends neither of these with a value (null is an empty value element, "" an empty string element)
+                // and the parser reads both back as null, so both are one thing to the signer and the verifier. An empty table is
+                // not accepted below: the parser loses the other members of a struct that holds an empty struct element.
+                s.WriteByte(MarkerEmpty);
+                return true;
             case string str:
                 s.WriteByte(MarkerString);
                 WriteString(s, str);
@@ -249,10 +258,14 @@ public static class HGSignatureEnvelope
                 s.WriteByte(MarkerBool);
                 WriteString(s, b ? "True" : "False");
                 return true;
-            case sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal:
+            case int or double:
+                // Only the two number types the XML-RPC writer carries (i4 and double). It writes any other number as an empty
+                // value, so a call holding one cannot be verified after the wire and is not signed.
                 s.WriteByte(MarkerNumber);
                 WriteString(s, Convert.ToString(value, CultureInfo.InvariantCulture));
                 return true;
+            case Hashtable { Count: 0 }:
+                return false;
             case Hashtable table:
                 {
                     var entries = new SortedDictionary<string, object>(StringComparer.Ordinal);

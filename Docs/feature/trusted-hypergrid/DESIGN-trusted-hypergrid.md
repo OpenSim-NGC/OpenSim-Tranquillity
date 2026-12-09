@@ -128,12 +128,13 @@ A **value** is one of:
 | Value | Encoding |
 |---|---|
 | string | `S` + string |
-| number (`sbyte` to `ulong`, `float`, `double`, `decimal`) | `N` + the invariant-culture text of the number, as a string |
+| `int` or `double` | `N` + the invariant-culture text of the number, as a string |
+| null, an empty string | `Z` (no content). The XML-RPC writer sends both as a value with nothing in it and the reader returns null for each, so both sides must see them as one thing |
 | bool | `B` + `True` or `False`, as a string |
 | `Hashtable` | a map; its keys must be strings |
 | `ArrayList` or array | `L`, the item count (4 bytes, big-endian), then the items in order |
 
-Nesting is encoded the same way, up to 16 levels. Any other value (a date, raw bytes, null, any other object), a
+Nesting is encoded the same way, up to 16 levels. Any other value (a date, raw bytes, an empty `Hashtable` (the XML-RPC reader loses the other members of a struct that holds an empty struct), any other number type such as `long` or `float`, which the XML-RPC writer cannot carry, any other object), a
 key that is not a string, or deeper nesting is not encoded: the signer then sends the call unsigned, which the far
 side classifies Open. A type name is never signed.
 

@@ -79,7 +79,7 @@ public class EnvelopeV2EncodingTests
         Assert.NotEqual(Build(new Hashtable { ["v"] = "1" }), Build(new Hashtable { ["v"] = 1 }));
         Assert.NotEqual(Build(new Hashtable { ["v"] = "True" }), Build(new Hashtable { ["v"] = true }));
         Assert.NotEqual(Build(new Hashtable { ["v"] = "x" }), Build(new Hashtable { ["v"] = new ArrayList { "x" } }));
-        Assert.Equal(Build(new Hashtable { ["v"] = 7 }), Build(new Hashtable { ["v"] = 7L }));   // numbers are their invariant string
+        Assert.Equal(Build(new Hashtable { ["v"] = 7 }), Build(new Hashtable { ["v"] = 7.0d }));   // numbers are their invariant string
     }
 
     [Fact]
@@ -116,7 +116,7 @@ public class EnvelopeV2EncodingTests
     [Fact]
     public void AnUnsupportedType_IsRefused_NeverSignedByItsTypeName()
     {
-        object[] unsupported = { new object(), DateTime.UtcNow, new byte[] { 1, 2 }, Guid.NewGuid(), null, new Uri("http://example.org/") };
+        object[] unsupported = { new object(), DateTime.UtcNow, new byte[] { 1, 2 }, Guid.NewGuid(), 1L, 1.5f, (short)1, 1.5m, new Hashtable(), new Uri("http://example.org/") };
         foreach (object value in unsupported)
         {
             Assert.False(HGSignatureEnvelope.TryBuildCanonicalPayloadV2(Method, Timestamp, Nonce, new Hashtable { ["v"] = value }, null, out byte[] p1));
@@ -128,6 +128,17 @@ public class EnvelopeV2EncodingTests
 
         // a key that is not a string cannot be sorted or encoded unambiguously
         Assert.False(HGSignatureEnvelope.TryBuildCanonicalPayloadV2(Method, Timestamp, Nonce, new Hashtable { [1] = "x" }, null, out _));
+    }
+
+    [Fact]
+    public void NullAndEmptyString_AreOneThing_AndDifferFromAnyValue()
+    {
+        byte[] none = Build(new Hashtable { ["v"] = null });
+
+        Assert.Equal(none, Build(new Hashtable { ["v"] = "" }));
+        Assert.NotEqual(none, Build(new Hashtable { ["v"] = "0" }));
+        Assert.NotEqual(none, Build(new Hashtable { ["v"] = new ArrayList() }));
+        Assert.NotEqual(none, Build(new Hashtable()));      // a present key with no value is not an absent key
     }
 
     [Fact]
