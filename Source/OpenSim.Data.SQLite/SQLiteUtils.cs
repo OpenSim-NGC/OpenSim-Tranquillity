@@ -35,6 +35,35 @@ namespace OpenSim.Data.SQLite;
 /// </summary>
 public class SQLiteUtil
 {
+    /// <summary>How long a statement waits for another connection's lock on the same file, in ms.</summary>
+    public const int BusyTimeoutMs = 30000;
+
+    /// <summary>
+    /// The connection string with a busy timeout (BusyTimeout, applied as PRAGMA busy_timeout when the connection
+    /// opens), unless it names one.
+    /// </summary>
+    /// <remarks>
+    /// Several stores open their own connection to one file (inventory.db: the item and the folder handlers). Without
+    /// a busy timeout SQLite answers a statement that meets another connection's lock with SQLITE_BUSY at once, and
+    /// System.Data.SQLite retries preparing it only 3 times, up to 150 ms apart (PrepareRetries): under login load a
+    /// read failed while another connection wrote ("database is locked"), and the login with it. With it, SQLite
+    /// itself waits for the lock.
+    /// </remarks>
+    public static string WithBusyTimeout(string connectionString)
+    {
+        if (string.IsNullOrEmpty(connectionString))
+            return connectionString;
+
+        foreach (string part in connectionString.Split(';'))
+        {
+            int eq = part.IndexOf('=');
+            if (eq > 0 && part.Substring(0, eq).Trim().Equals("BusyTimeout", StringComparison.OrdinalIgnoreCase))
+                return connectionString;
+        }
+
+        return connectionString.TrimEnd().TrimEnd(';') + ";BusyTimeout=" + BusyTimeoutMs.ToString();
+    }
+
     /***********************************************************************
      *
      *  Database Definition Helper Functions
