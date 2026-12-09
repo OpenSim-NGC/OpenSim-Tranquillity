@@ -116,16 +116,12 @@ public class TrustedGridAuthentication : IServiceAuth
     /// <summary>Makes <see cref="WarnIfNetworkAuthTypeIsShared"/> write its warning again. For tests.</summary>
     public static void ResetWarningForTesting() => Interlocked.Exchange(ref s_warned, 0);
 
-    /// <summary>Optional outbound signer. Null until the local keypair is operationalised, in
-    /// which case <see cref="AddAuthorization(NameValueCollection)"/> is a no-op and outbound
-    /// behaviour is unchanged.</summary>
-    private readonly GridSignatureSigner m_signer;
-
     public TrustedGridAuthentication() : this((GridSignatureSigner)null) { }
 
+    /// <param name="signer">Accepted so existing callers keep compiling. It is not used: this class adds no
+    /// signature headers to outbound HTTP requests (see <see cref="AddAuthorization(NameValueCollection)"/>).</param>
     public TrustedGridAuthentication(GridSignatureSigner signer)
     {
-        m_signer = signer;
     }
 
     public bool Authenticate(string data)
@@ -149,25 +145,18 @@ public class TrustedGridAuthentication : IServiceAuth
         return true;
     }
 
+    /// <summary>
+    /// Adds nothing. Outbound HTTP requests carry no signature headers until HTTP signature verification exists:
+    /// the inbound side verifies signatures only on XML-RPC calls, so a header here would publish a key, a timestamp
+    /// and a nonce that nothing checks. Outbound XML-RPC calls are still signed, by
+    /// <see cref="TrustedHypergridHooks.SignOutbound"/>.
+    /// </summary>
     public void AddAuthorization(NameValueCollection headers)
     {
-        if (m_signer == null || headers == null)
-            return;
-
-        // No request body/params are visible at this layer, so bind a freshness envelope
-        // (key possession + timestamp + nonce). Full param binding rides the XML-RPC transport.
-        m_signer.Sign(string.Empty, null, DateTime.UtcNow).WriteTo(headers);
     }
 
+    /// <summary>Adds nothing, for the same reason as <see cref="AddAuthorization(NameValueCollection)"/>.</summary>
     public void AddAuthorization(HttpRequestHeaders headers)
     {
-        if (m_signer == null || headers == null)
-            return;
-
-        SignatureMaterial m = m_signer.Sign(string.Empty, null, DateTime.UtcNow);
-        headers.TryAddWithoutValidation(SignatureMaterial.HeaderKey, m.Key);
-        headers.TryAddWithoutValidation(SignatureMaterial.HeaderTimestamp, m.Timestamp);
-        headers.TryAddWithoutValidation(SignatureMaterial.HeaderNonce, m.Nonce);
-        headers.TryAddWithoutValidation(SignatureMaterial.HeaderSignature, m.Signature);
     }
 }

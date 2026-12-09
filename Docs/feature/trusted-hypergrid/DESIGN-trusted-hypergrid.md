@@ -130,8 +130,8 @@ Unverified always means Open (§2).
 Stock grids ignore keys they don't recognise.
 
 **HTTP carriage.** `SignatureMaterial` defines the headers `X-TG-Key`, `X-TG-Timestamp`, `X-TG-Nonce`,
-`X-TG-Signature` and `X-TG-Uri`, and `TrustedGridAuthentication.AddAuthorization` can write them. No HTTP call
-site is wired yet (§7).
+`X-TG-Signature` and `X-TG-Uri`. `TrustedGridAuthentication.AddAuthorization` writes none of them: no HTTP
+signature is verified yet, so outbound HTTP requests carry no signature headers (§7).
 
 ### 5.1 Version compatibility
 
