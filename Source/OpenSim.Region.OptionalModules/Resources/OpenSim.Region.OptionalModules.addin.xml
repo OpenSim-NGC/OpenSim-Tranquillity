@@ -48,6 +48,7 @@
         <RegionModule id="AutoBackupModule" class="OpenSim.Region.OptionalModules.World.AutoBackup.AutoBackupModule" />
         <RegionModule id="DTLNSLMoneyModule" class="OpenSim.Region.OptionalModules.World.Currency.DTLNSLMoneyModule" />
         <RegionModule id="SampleMoneyModule" class="OpenSim.Region.OptionalModules.World.MoneyModule.SampleMoneyModule" />
+        <RegionModule id="NullMoneyModule" class="OpenSim.Region.OptionalModules.World.MoneyModule.NullMoneyModule" />
         <RegionModule id="NPCModule" class="OpenSim.Region.OptionalModules.World.NPC.NPCModule" />
         <RegionModule id="SceneCommandsModule" class="OpenSim.Region.OptionalModules.Avatar.Attachments.SceneCommandsModule" />
         <RegionModule id="ServerSideBakingModule" class="OpenSim.Region.OptionalModules.Avatar.ServerSideBaking.ServerSideBakingModule" />
