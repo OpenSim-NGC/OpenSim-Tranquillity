@@ -83,6 +83,7 @@ namespace Phlox.ScriptEngine
         public const int ENV_NO_ENVIRONMENT = -3;
         public const int ENV_INVALID_AGENT = -4;
         public const int ENV_INVALID_RULE = -5;
+        public const int ENV_NO_PERMISSIONS = -9;
 
         // ── ERR_* ─────────────────────────────────────────────────────────
         public const int ERR_GENERIC = -1;
