@@ -68,6 +68,9 @@ public class HGUriNormalizerTests
     [InlineData("Hg.Example.org:8002", "http://hg.example.org:8002/")]
     [InlineData("  grid.example.org:443  ", "http://grid.example.org:443/")]
     [InlineData("localhost:9000", "http://localhost:9000/")]
+    [InlineData("hg.example.org:8002/", "http://hg.example.org:8002/")]
+    [InlineData("Hg.Example.org:80/", "http://hg.example.org:80/")]
+    [InlineData("[::1]:9000/", "http://[::1]:9000/")]
     public void HostAndPortWithNoScheme_IsTakenAsHttp(string input, string expected)
     {
         Assert.Equal(expected, HGUriNormalizer.Normalize(input));
@@ -78,6 +81,8 @@ public class HGUriNormalizerTests
     [InlineData("hg.example.org:abc")]
     [InlineData("hg.example.org:99999")]
     [InlineData("hg.example.org:80/path")]
+    [InlineData("hg.example.org:80//")]
+    [InlineData("hg.example.org:80/path/")]
     [InlineData(":80")]
     [InlineData("a b.example.org:80")]
     [InlineData("mailto:user@example.org")]

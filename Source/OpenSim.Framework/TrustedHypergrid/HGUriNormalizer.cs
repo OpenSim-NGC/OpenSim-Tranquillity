@@ -45,9 +45,10 @@ namespace OpenSim.Framework.TrustedHypergrid;
 /// </summary>
 public static class HGUriNormalizer
 {
-    // host:port with no scheme and nothing after the port; the host is a name, an IPv4 address or a bracketed IPv6 address.
+    // host:port with no scheme and nothing after the port except one optional "/"; the host is a name, an IPv4
+    // address or a bracketed IPv6 address. A path after the port is not accepted.
     private static readonly Regex s_hostPort = new(
-        @"^(?:[A-Za-z0-9]([A-Za-z0-9.\-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\]):(?<port>[0-9]{1,5})$",
+        @"^(?:[A-Za-z0-9]([A-Za-z0-9.\-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\]):(?<port>[0-9]{1,5})/?$",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     /// <summary>
