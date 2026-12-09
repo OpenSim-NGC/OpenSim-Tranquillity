@@ -983,7 +983,7 @@ public class RemoteAdminPlugin : IApplicationPlugin
 
             responseData["success"] = true;
             responseData["region_name"] = scene.RegionInfo.RegionName;
-            responseData["region_id"] = scene.RegionInfo.RegionID;
+            responseData["region_id"] = scene.RegionInfo.RegionID.ToString();
 
             m_log.LogInformation("[RADMIN]: DeleteRegion: request complete");
         }
@@ -1035,7 +1035,7 @@ public class RemoteAdminPlugin : IApplicationPlugin
 
             responseData["success"] = true;
             responseData["region_name"] = scene.RegionInfo.RegionName;
-            responseData["region_id"] = scene.RegionInfo.RegionID;
+            responseData["region_id"] = scene.RegionInfo.RegionID.ToString();
 
             response.Value = responseData;
 
@@ -1118,7 +1118,7 @@ public class RemoteAdminPlugin : IApplicationPlugin
 
             responseData["success"] = true;
             responseData["region_name"] = scene.RegionInfo.RegionName;
-            responseData["region_id"] = scene.RegionInfo.RegionID;
+            responseData["region_id"] = scene.RegionInfo.RegionID.ToString();
 
             m_log.LogInformation("[RADMIN]: ModifyRegion: request complete");
         }
