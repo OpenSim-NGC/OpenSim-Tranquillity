@@ -100,20 +100,80 @@ in `.gitignore`.
 
 ## 5. Signature envelope
 
-The signed payload (`HGSignatureEnvelope.BuildCanonicalPayload`) is these five fields joined by newlines:
+A signed call names its format in `tg_ver`. Signers send format **2**; format 1 is what earlier code sent and is
+still accepted under the rule in §5.1. Signer and verifier build the signed bytes through the one canonicaliser,
+`HGSignatureEnvelope`. The signature is Ed25519 over those bytes, base64-encoded.
 
-1. the method name;
-2. the sender's key fingerprint;
-3. the UTC timestamp (`yyyy-MM-ddTHH:mm:ssZ`);
-4. a nonce (16 random bytes, base64);
-5. a parameter digest.
+### Format 2 (`HGSignatureEnvelope.TryBuildCanonicalPayloadV2`)
 
-The signature is Ed25519 over that payload, base64-encoded. Signer and verifier share the one canonicaliser.
+Every string is written as its length in UTF-8 bytes (4 bytes, big-endian) followed by those bytes, so no
+value can run into the next field. The signed bytes are, in order:
 
-**Parameter digest** (`HGSignatureEnvelope.ParametersDigest`): the call's own parameters are written as
-`key=value` lines in sorted order, leaving out every `tg_*` / `X-TG-*` entry. The digest is the lowercase
-SHA-256 hex of those lines. The sender's URI is then added once, as `tg_uri=<uri>`. When there is no sender
-URI, nothing is added. So rewriting `tg_uri` in transit breaks the signature.
+| # | Field | Encoding |
+|---|---|---|
+| 1 | domain tag | string `OpenSim-TrustedHG-Envelope` |
+| 2 | version | string `2` |
+| 3 | method | string, e.g. `link_region` |
+| 4 | timestamp | string, `yyyy-MM-ddTHH:mm:ssZ` (UTC) |
+| 5 | nonce | string, base64 of 16 random bytes |
+| 6 | parameters | one map (below) |
+
+A **map** is the byte `H`, the entry count (4 bytes, big-endian), then each entry as its key (a string) followed
+by its value. Entries are sorted by key in ordinal order (`StringComparer.Ordinal`). The top level is a map of the call's own
+parameters, leaving out every `tg_*` / `X-TG-*` entry; when the sender has a URI it is added as the string entry
+`tg_uri`, so it is signed once however it travelled and rewriting it in transit breaks the signature.
+
+A **value** is one of:
+
+| Value | Encoding |
+|---|---|
+| string | `S` + string |
+| number (`sbyte` to `ulong`, `float`, `double`, `decimal`) | `N` + the invariant-culture text of the number, as a string |
+| bool | `B` + `True` or `False`, as a string |
+| `Hashtable` | a map; its keys must be strings |
+| `ArrayList` or array | `L`, the item count (4 bytes, big-endian), then the items in order |
+
+Nesting is encoded the same way, up to 16 levels. Any other value (a date, raw bytes, null, any other object), a
+key that is not a string, or deeper nesting is not encoded: the signer then sends the call unsigned, which the far
+side classifies Open. A type name is never signed.
+
+**Test vector.** These inputs and results are asserted exactly in `EnvelopeV2EncodingTests.FixedVector_PayloadBytesAndSignature_AreExact`
+and were computed once by an independent script:
+
+- private key (32 bytes): `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`
+- public key: `03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8`
+- method `link_region`, timestamp `2026-01-02T03:04:05Z`, nonce `oKGio6SlpqeoqaqrrK2urw==`
+- sender URI `https://gatekeeper.example.org:8002/`
+- parameters: `region_name` = `Test Region`; `xloc` = the integer 256; `flags` = the list `"a"`, the bool true;
+  `extra` = the map `k` = `v`; `tg_sig` = `left out` (left out of the bytes)
+
+Signed bytes (hex, split at field boundaries):
+
+```
+0000001a 4f70656e53696d2d5472757374656448472d456e76656c6f7065   domain tag
+00000001 32                                                     version "2"
+0000000b 6c696e6b5f726567696f6e                                 method
+00000014 323032362d30312d30325430333a30343a30355a               timestamp
+00000018 6f4b47696f36536c7071656f71617172724b327572773d3d       nonce
+48 00000005                                                     map, 5 entries
+00000005 6578747261   48 00000001 00000001 6b   53 00000001 76  extra = map { k = "v" }
+00000005 666c616773   4c 00000002 53 00000001 61  42 00000004 54727565
+                                                                flags = list [ "a", true ]
+0000000b 726567696f6e5f6e616d65   53 0000000b 5465737420526567696f6e   region_name = "Test Region"
+00000006 74675f757269  53 00000024 68747470733a2f2f676174656b65657065722e6578616d706c652e6f72673a383030322f
+                                                                tg_uri = the sender URI
+00000004 786c6f63     4e 00000003 323536                        xloc = number "256"
+```
+
+Signature (hex): `079ab25caa3707af8a77ce9d55fd6feae6f946f55892b3c8cd2838300e1743b29e563d96563c025f620eb7b703eba2c9b6a7a456686066e5534fa8e5c0c8bb02`
+
+### Format 1 (earlier code)
+
+The signed payload is five fields joined by newlines: the method name, the sender's key fingerprint, the
+timestamp, the nonce and a parameter digest. The digest is the lowercase SHA-256 hex of the parameters written as
+`key=value` lines in sorted order, leaving out every `tg_*` / `X-TG-*` entry, with `tg_uri=<uri>` added when the sender has a URI.
+Format 1 cannot tell one parameter containing a newline and `=` from two parameters, and it writes a table or list
+value as its type name; that is why format 2 exists. This code no longer signs in format 1; it still reads it.
 
 **Replay defence.**
 - A timestamp more than 300 s from the receiver's clock is unverified (`TimestampTolerance`).
@@ -122,26 +182,39 @@ URI, nothing is added. So rewriting `tg_uri` in transit breaks the signature.
 
 Unverified always means Open (§2).
 
-**XML-RPC carriage.** Five keys go in the existing parameter table:
+**XML-RPC carriage.** Six keys go in the existing parameter table:
 - `tg_key` (base64 public key), `tg_ts`, `tg_nonce`, `tg_sig`: all four must be present for a signature to be
   checked.
+- `tg_ver`: the format, `2` from this code; absent from older signers (format 1).
 - `tg_uri`: omitted when the sender has no `GatekeeperURI`.
 
 Stock grids ignore keys they don't recognise.
 
 **HTTP carriage.** `SignatureMaterial` defines the headers `X-TG-Key`, `X-TG-Timestamp`, `X-TG-Nonce`,
-`X-TG-Signature` and `X-TG-Uri`. `TrustedGridAuthentication.AddAuthorization` writes none of them: no HTTP
+`X-TG-Signature`, `X-TG-Uri` and `X-TG-Version`. `TrustedGridAuthentication.AddAuthorization` writes none of them: no HTTP
 signature is verified yet, so outbound HTTP requests carry no signature headers (§7).
 
 ### 5.1 Version compatibility
 
-There is no wire version field.
+How the verifier reads `tg_ver`:
+
+- `2`: verified in format 2.
+- absent: verified in format 1, but only when every parameter value (signature fields aside) is a plain string,
+  the one shape format 1 signs meaningfully. Otherwise the caller is classified Open, with a rate-limited
+  Information line.
+- anything else: classified Open, with a rate-limited Information line.
+
+A format problem is never a refusal. A call that verifies has every existing outcome, Blocked included.
+`tg_ver` itself is not in the signed bytes, but changing or removing it makes the verifier read a different format,
+and the signature no longer matches.
 
 | Signer | Verifier | Result |
 |---|---|---|
-| sends no `tg_uri` | current | Verified (an absent URI adds nothing to the digest) |
-| current (sends `tg_uri`) | older verifier that excludes every `tg_*` key from the digest | Open, never refused; nothing recorded |
-| current | current | Verified; first contact recorded |
+| current (format 2) | current | Verified; first contact recorded |
+| current (format 2) | older code, no `tg_ver` | Open, never refused; nothing recorded. The older verifier cannot verify format 2, so the caller stays Open until that grid upgrades |
+| older code (format 1), string parameters | current | Verified |
+| older code (format 1), a table or list value | current | Open |
+| a call with a value format 2 cannot encode | any | sent unsigned; Open |
 | stock grid (no signature) | any | Open |
 
 When upgrading a pair of grids, upgrade the verifying side first.
