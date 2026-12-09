@@ -504,7 +504,7 @@ public class WindModule : IWindModule
     /// A key that is absent, not a number or below 0 takes its default. The section absent, or enabled left false or not
     /// true or false (one warning), gives a state that accepts nothing.
     /// </summary>
-    public static IWeatherState CreateWeather(IConfig weather, Func<long> clockMs = null, Func<long> unixNow = null)
+    public static IWeatherState CreateWeather(IConfig? weather, Func<long>? clockMs = null, Func<long>? unixNow = null)
     {
         if (weather == null) return new WeatherState(false, null, clockMs, unixNow);
 
@@ -628,7 +628,7 @@ public class WindModule : IWindModule
     /// (EventManager.OnScriptChangedEvent); SceneObjectPart.TriggerScriptChangedEvent skips a prim whose scripts, in
     /// their current state, have no changed() handler. Worn objects are scene objects too, so their scripts hear it.
     /// </summary>
-    public static int TellScriptsWeatherChanged(Scene scene)
+    public static int TellScriptsWeatherChanged(Scene? scene)
     {
         if (scene == null)
             return 0;

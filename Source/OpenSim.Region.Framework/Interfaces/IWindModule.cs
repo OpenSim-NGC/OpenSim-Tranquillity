@@ -104,5 +104,5 @@ public interface IWindModule : INonSharedRegionModule
     /// The region's weather state (the [Weather] section): a name and an intensity that estate scripts set and every
     /// script reads. Null for a module that has none. When <see cref="IWeatherState.Enabled"/> is false it accepts nothing.
     /// </summary>
-    IWeatherState Weather => null;
+    IWeatherState? Weather => null;
 }

@@ -5,8 +5,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-#nullable disable
-
 using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Region.CoreModules.World.Wind;
@@ -38,7 +36,7 @@ public class WeatherStateTests
         }
     }
 
-    private static (WeatherState State, Clock Clock, List<WeatherSnapshot> Events) New(bool enabled = true, WeatherLimits limits = null)
+    private static (WeatherState State, Clock Clock, List<WeatherSnapshot> Events) New(bool enabled = true, WeatherLimits? limits = null)
     {
         var clock = new Clock();
         var state = new WeatherState(enabled, limits, () => clock.Ms, () => clock.Unix);
@@ -138,20 +136,20 @@ public class WeatherStateTests
 
     // ---- limits: refused, never clamped ----
 
-    public static IEnumerable<object[]> BadValues() => new[]
+    public static IEnumerable<object?[]> BadValues() => new[]
     {
-        new object[] { new string('a', 33), 0.5f, 0f },               // 33 bytes
-        new object[] { new string('é', 17), 0.5f, 0f },          // 17 two-byte characters = 34 bytes
-        new object[] { "storm\nwarning", 0.5f, 0f },                   // a control character
-        new object[] { null, 0.5f, 0f },
-        new object[] { "storm", -0.01f, 0f },
-        new object[] { "storm", 1.01f, 0f },
-        new object[] { "storm", float.NaN, 0f },
-        new object[] { "storm", float.PositiveInfinity, 0f },
-        new object[] { "storm", 0.5f, -1f },
-        new object[] { "storm", 0.5f, float.NaN },
-        new object[] { "storm", 0.5f, float.PositiveInfinity },
-        new object[] { "storm", 0.5f, 3600.5f },                       // above max_transition
+        new object?[] { new string('a', 33), 0.5f, 0f },               // 33 bytes
+        new object?[] { new string('é', 17), 0.5f, 0f },          // 17 two-byte characters = 34 bytes
+        new object?[] { "storm\nwarning", 0.5f, 0f },                   // a control character
+        new object?[] { null, 0.5f, 0f },
+        new object?[] { "storm", -0.01f, 0f },
+        new object?[] { "storm", 1.01f, 0f },
+        new object?[] { "storm", float.NaN, 0f },
+        new object?[] { "storm", float.PositiveInfinity, 0f },
+        new object?[] { "storm", 0.5f, -1f },
+        new object?[] { "storm", 0.5f, float.NaN },
+        new object?[] { "storm", 0.5f, float.PositiveInfinity },
+        new object?[] { "storm", 0.5f, 3600.5f },                       // above max_transition
     };
 
     [Theory]
@@ -343,10 +341,11 @@ public class WeatherStateTests
         w.Set("enabled", text);
 
         using var log = new LogCapture();
-        IWeatherState state = null;
-        Exception thrown = Record.Exception(() => state = WindModule.CreateWeather(w));
+        IWeatherState? state = null;
+        Exception? thrown = Record.Exception(() => state = WindModule.CreateWeather(w));
 
         Assert.Null(thrown);
+        Assert.NotNull(state);
         Assert.False(state.Enabled);
         Assert.Single(log.Messages, m => m.Contains("is not true or false"));
     }

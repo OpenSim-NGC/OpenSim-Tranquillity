@@ -5,8 +5,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-#nullable disable
-
 using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Region.CoreModules.World.Wind;

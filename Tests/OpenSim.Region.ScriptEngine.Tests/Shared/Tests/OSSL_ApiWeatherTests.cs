@@ -5,8 +5,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-#nullable disable
-
 using System.Reflection;
 using Nini.Config;
 using OpenMetaverse;
@@ -34,35 +32,37 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
     {
         private class WeatherWind : DispatchProxy
         {
-            public IWeatherState Weather;
+            public IWeatherState? Weather;
 
-            protected override object Invoke(MethodInfo targetMethod, object[] args)
+            protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
             {
+                if (targetMethod == null) return null;
                 if (targetMethod.Name == "get_Weather") return Weather;
                 var rt = targetMethod.ReturnType;
                 return rt == typeof(void) || !rt.IsValueType ? null : Activator.CreateInstance(rt);
             }
         }
 
-        private Scene m_scene;
-        private MockScriptEngine m_engine;
+        private Scene m_scene = null!;
+        private MockScriptEngine m_engine = null!;
         private UUID m_owner;
-        private SceneObjectGroup m_group;
-        private OSSL_Api m_api;
-        private IWeatherState m_weather;
+        private SceneObjectGroup m_group = null!;
+        private OSSL_Api m_api = null!;
+        private IWeatherState? m_weather;
+        private IWeatherState W => m_weather ?? throw new InvalidOperationException("Setup was called with withState: false");
         private int m_raised;
 
         private static void ResetOsslSharedState()
         {
             Type api = typeof(OSSL_Api);
-            void Set(string name, object value)
+            void Set(string name, object? value)
                 => api.GetField(name, BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!.SetValue(null, value);
             Set("m_doneSharedInit", false);
             Set("m_OSFunctionsEnabled", false);
             Set("m_PermissionErrortoOwner", false);
             Set("m_MaxThreatLevel", ThreatLevel.VeryLow);
             Set("m_osslconfig", null);
-            ((System.Collections.IDictionary)api.GetField("m_FunctionPerms", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)).Clear();
+            ((System.Collections.IDictionary)api.GetField("m_FunctionPerms", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!).Clear();
         }
 
         public override void Dispose()
@@ -72,7 +72,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
         }
 
         private void Setup(bool weatherOn, bool manager, bool god = false, bool withState = true,
-            string threatLevel = "Severe", string allowSetWeather = null)
+            string threatLevel = "Severe", string? allowSetWeather = null)
         {
             ResetOsslSharedState();
             IConfigSource config = new IniConfigSource();
@@ -119,10 +119,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
 
             Assert.Equal(WeatherResult.Changed, (int)m_api.osSetWeather("storm", 0.75, 0.0));
 
-            Assert.Equal("storm", m_weather.Current.State);
-            Assert.Equal(0.75f, m_weather.Current.TargetIntensity);
-            Assert.Equal(m_group.UUID, m_weather.Current.SetByObject);
-            Assert.Equal(m_owner, m_weather.Current.SetByOwner);
+            Assert.Equal("storm", W.Current.State);
+            Assert.Equal(0.75f, W.Current.TargetIntensity);
+            Assert.Equal(m_group.UUID, W.Current.SetByObject);
+            Assert.Equal(m_owner, W.Current.SetByOwner);
             Assert.Equal(1, m_raised);
         }
 
@@ -142,7 +142,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
 
             Assert.Equal(WeatherResult.NotAllowed, (int)m_api.osSetWeather("storm", 0.5, 0.0));
             Assert.Equal(WeatherResult.NotAllowed, (int)m_api.osSetWeather(new string('a', 99), 7.0, -1.0));
-            Assert.Same(WeatherSnapshot.Initial, m_weather.Current);
+            Assert.Same(WeatherSnapshot.Initial, W.Current);
             Assert.Equal(0, m_raised);
         }
 
@@ -153,7 +153,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             Setup(weatherOn: true, manager: true, threatLevel: "Moderate");
 
             Assert.ThrowsAny<Exception>(() => m_api.osSetWeather("storm", 0.5, 0.0));
-            Assert.Same(WeatherSnapshot.Initial, m_weather.Current);
+            Assert.Same(WeatherSnapshot.Initial, W.Current);
             Assert.Equal(0, m_raised);
         }
 
@@ -169,7 +169,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
         // The Allow_osSetWeather line of the shipped osslDefaultEnable.ini, read from the source tree.
         private static string ShippedAllowSetWeather()
         {
-            string dir = AppContext.BaseDirectory;
+            string? dir = AppContext.BaseDirectory;
             while (dir != null && !File.Exists(Path.Combine(dir, "Tranquillity.sln")))
                 dir = Path.GetDirectoryName(dir);
             Assert.NotNull(dir);
@@ -184,7 +184,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             TestHelpers.InMethod();
             Setup(weatherOn: true, manager: false, threatLevel: "VeryLow", allowSetWeather: ShippedAllowSetWeather());
             Assert.ThrowsAny<Exception>(() => m_api.osSetWeather("storm", 0.5, 0.0));
-            Assert.Same(WeatherSnapshot.Initial, m_weather.Current);
+            Assert.Same(WeatherSnapshot.Initial, W.Current);
         }
 
         [Fact]
@@ -211,7 +211,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             TestHelpers.InMethod();
             Setup(weatherOn: true, manager: true);
             Assert.Equal(WeatherResult.Invalid, (int)m_api.osSetWeather(name, intensity, transition));
-            Assert.Same(WeatherSnapshot.Initial, m_weather.Current);
+            Assert.Same(WeatherSnapshot.Initial, W.Current);
         }
 
         [Fact]
@@ -260,14 +260,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
         {
             TestHelpers.InMethod();
             Setup(weatherOn: true, manager: false, threatLevel: "None");
-            m_weather.Set("tornado-warning", 0.4f, 0f, UUID.Random(), UUID.Random());
+            W.Set("tornado-warning", 0.4f, 0f, UUID.Random(), UUID.Random());
 
             LSL_Types.list got = m_api.osGetWeather();
 
             Assert.Equal(6, got.Length);
             Assert.Equal("tornado-warning", got.GetStringItem(0));
             Assert.Equal(0.4, got.GetLSLFloatItem(1).value, 4);
-            Assert.Equal((int)m_weather.Current.SinceUnix, got.GetLSLIntegerItem(2).value);
+            Assert.Equal((int)W.Current.SinceUnix, got.GetLSLIntegerItem(2).value);
             Assert.Equal(1, got.GetLSLIntegerItem(3).value);
             Assert.Equal(0.4, got.GetLSLFloatItem(4).value, 4);   // target: the set had no transition
             Assert.Equal(0.0, got.GetLSLFloatItem(5).value);      // remaining: nothing left to ramp
@@ -278,7 +278,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
         {
             TestHelpers.InMethod();
             Setup(weatherOn: true, manager: false, threatLevel: "None");
-            m_weather.Set("storm", 0.8f, 600f, UUID.Random(), UUID.Random());
+            W.Set("storm", 0.8f, 600f, UUID.Random(), UUID.Random());
 
             LSL_Types.list got = m_api.osGetWeather();
 

@@ -34,7 +34,7 @@ public sealed class WeatherState : IWeatherState
     /// <param name="limits">The bounds; defaults when null.</param>
     /// <param name="clockMs">Milliseconds from a steady clock, for the throttle and the ramp; the tick count when null.</param>
     /// <param name="unixNow">Seconds since 1970 (UTC), for "since"; the system clock when null.</param>
-    public WeatherState(bool enabled, WeatherLimits limits = null, Func<long> clockMs = null, Func<long> unixNow = null)
+    public WeatherState(bool enabled, WeatherLimits? limits = null, Func<long>? clockMs = null, Func<long>? unixNow = null)
     {
         Enabled = enabled;
         Limits = limits ?? new WeatherLimits();
