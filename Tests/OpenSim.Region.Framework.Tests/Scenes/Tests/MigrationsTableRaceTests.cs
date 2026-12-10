@@ -14,6 +14,8 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using MySqlConnector;
 using Npgsql;
 using OpenSim.Data;
@@ -39,6 +41,8 @@ public class MigrationsTableRaceTests : IDisposable
 {
     private const string Store = "TB40RaceStore";
     private const string Steps = ":VERSION 1\nBEGIN;\nCREATE TABLE tb40_items (id INT NOT NULL);\nCOMMIT;\n";
+    private const string OtherStore = "TB40OtherStore";
+    private const string OtherSteps = ":VERSION 1\nBEGIN;\nCREATE TABLE tb40_others (id INT NOT NULL);\nCOMMIT;\n";
 
     private Action m_cleanup;
 
@@ -130,6 +134,39 @@ public class MigrationsTableRaceTests : IDisposable
         });
 
         Check(conn, migration, () => migration.Raced);
+    }
+
+    /// <summary>
+    /// Two servers migrate different stores on a new database at the same moment. Each store has its own lock, so
+    /// both used to create the [migrations] table, both find no record, and both add ('migrations', 1). Each
+    /// migration here waits (up to 3 s) after its CREATE for the other one to reach the same point.
+    /// </summary>
+    [MySQLServerFact]
+    public void MySQL_TwoStoresCreatingTheMigrationsTableTogether_RecordItOnce()
+    {
+        string db = NewMySQLDatabase();
+        using MySqlConnection c1 = new MySqlConnection(db);
+        c1.Open();
+        using MySqlConnection c2 = new MySqlConnection(db);
+        c2.Open();
+
+        using CountdownEvent created = new CountdownEvent(2);
+        Action meet = () =>
+        {
+            created.Signal();
+            created.Wait(TimeSpan.FromSeconds(3));
+        };
+        TogetherMySQLMigration m1 = new TogetherMySQLMigration(c1, new StepsAssembly(Store, Steps), Store, meet);
+        TogetherMySQLMigration m2 = new TogetherMySQLMigration(c2, new StepsAssembly(OtherStore, OtherSteps), OtherStore, meet);
+
+        using Barrier start = new Barrier(2);
+        Task t1 = Task.Factory.StartNew(() => { start.SignalAndWait(); m1.Update(); }, TaskCreationOptions.LongRunning);
+        Task t2 = Task.Factory.StartNew(() => { start.SignalAndWait(); m2.Update(); }, TaskCreationOptions.LongRunning);
+        Assert.True(Task.WaitAll(new[] { t1, t2 }, TimeSpan.FromMinutes(2)));
+
+        Assert.Equal(1, Scalar(c1, "SELECT COUNT(*) FROM migrations WHERE name = 'migrations'"));
+        Assert.Equal(1, m1.Version);
+        Assert.Equal(1, m2.Version);
     }
 
     private static void Check(DbConnection conn, Migration migration, Func<bool> raced)
@@ -231,6 +268,25 @@ public class MigrationsTableRaceTests : IDisposable
 
         protected override int FindVersion(DbConnection conn, string type)
             => AfterCheck(base.FindVersion(conn, type), type, ref m_otherServer);
+    }
+
+    /// <summary>Runs <c>afterCreate</c> once, right after this migration has created the [migrations] table.</summary>
+    private sealed class TogetherMySQLMigration : MySqlMigration
+    {
+        private Action m_afterCreate;
+
+        public TogetherMySQLMigration(DbConnection conn, Assembly assem, string type, Action afterCreate)
+            : base(conn, assem, type)
+        {
+            m_afterCreate = afterCreate;
+        }
+
+        protected override void ExecuteScript(DbConnection conn, string[] script)
+        {
+            base.ExecuteScript(conn, script);
+            if (script[0].StartsWith("create table if not exists migrations(", StringComparison.OrdinalIgnoreCase))
+                Interlocked.Exchange(ref m_afterCreate, null)?.Invoke();
+        }
     }
 
     /// <summary>An assembly whose only manifest resource is the given store's migration file.</summary>
