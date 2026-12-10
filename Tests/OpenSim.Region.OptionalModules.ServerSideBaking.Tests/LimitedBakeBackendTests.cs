@@ -192,6 +192,61 @@ public class LimitedBakeBackendTests
         Assert.Equal(1, inner.Calls);
     }
 
+    [Fact]
+    public void WhenTheBakeOthersWaitOnIsCancelledOneWaiterBakesAndTheRestShareIt()
+    {
+        // the avatar whose bake the others waited on logs out: one of them makes the bake, not each of them
+        var inner = new CountingBackend();
+        inner.Gate.Reset();
+        var b = new LimitedBakeBackend(inner, Compositor, 1);
+        var blocker = OnAThread(b, Outfit(UUID.Random()));
+        WaitFor(() => b.Running == 1);
+
+        var shape = UUID.Random();
+        using var cts = new CancellationTokenSource();
+        var owner = Task.Factory.StartNew(() => b.BakeAsync(Outfit(shape), cts.Token).GetAwaiter().GetResult(),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        WaitFor(() => b.Waiting == 1);
+        var waiters = Enumerable.Range(0, 3).Select(_ => OnAThread(b, Outfit(shape))).ToList();
+        WaitFor(() => b.Shared == 3);
+
+        cts.Cancel();
+        var e = Assert.Throws<AggregateException>(() => owner.Wait(TimeSpan.FromSeconds(10)));
+        Assert.IsAssignableFrom<OperationCanceledException>(e.InnerException);
+        WaitFor(() => b.Waiting >= 1);
+        inner.Gate.Set();
+
+        Assert.True(Task.WaitAll(waiters.ToArray(), TimeSpan.FromSeconds(10)));
+        Assert.Single(blocker.Result);
+        Assert.Equal(2, inner.Calls);
+        Assert.All(waiters, t => Assert.Same(waiters[0].Result, t.Result));
+        Assert.Equal(2, b.Shared);
+    }
+
+    [Fact]
+    public void AWaiterWhoseOwnTokenIsCancelledIsNotCountedAsShared()
+    {
+        var inner = new CountingBackend();
+        inner.Gate.Reset();
+        var b = new LimitedBakeBackend(inner, Compositor, 4);
+        var shape = UUID.Random();
+        var first = OnAThread(b, Outfit(shape));
+        WaitFor(() => inner.Calls == 1);
+
+        using var cts = new CancellationTokenSource();
+        var waiter = Task.Factory.StartNew(() => b.BakeAsync(Outfit(shape), cts.Token).GetAwaiter().GetResult(),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        WaitFor(() => b.Shared == 1);
+        cts.Cancel();
+
+        var e = Assert.Throws<AggregateException>(() => waiter.Wait(TimeSpan.FromSeconds(10)));
+        Assert.IsAssignableFrom<OperationCanceledException>(e.InnerException);
+        Assert.Equal(0, b.Shared);
+        inner.Gate.Set();
+        Assert.Single(first.Result);
+        Assert.Equal(1, inner.Calls);
+    }
+
     [Theory]
     [InlineData(1, 1)]
     [InlineData(4, 1)]
