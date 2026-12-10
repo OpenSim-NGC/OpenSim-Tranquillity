@@ -64,6 +64,9 @@ public class HGInstantMessageServiceTests
     [Fact]
     public void ASecondMessageToAnUnlocatedUserReusesTheMiss()
     {
+        // Create the service first: its constructor assigns the static user agent service,
+        // which would otherwise overwrite the stand-in installed below.
+        _ = Service;
         var field = typeof(HGInstantMessageService).GetField("m_UserAgentService",
             System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
         var previous = field.GetValue(null);

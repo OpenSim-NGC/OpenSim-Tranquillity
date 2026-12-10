@@ -137,7 +137,7 @@ public class HGInstantMessageService : IInstantMessage
             }
             catch
             {
-                m_log.LogWarning("[HG IM SERVICE]: Unable to load PresenceService");
+                m_log.LogWarning("[HG IM SERVICE]: Unable to load UserAgentService");
             }
 
             m_InGatekeeper = serverConfig.GetBoolean("InGatekeeper", false);
@@ -272,15 +272,13 @@ public class HGInstantMessageService : IInstantMessage
             }
             else if (!m_LocateGate.Wait(0))
             {
-                // Refused, not queued, and logged at Error because this one means the
-                // grid is now shedding messages: there are already m_MaxConcurrentLocates
-                // lookups in flight, and waiting behind them would hold this thread for
-                // exactly the reason the ceiling exists. Not entered in the negative
-                // cache - the destination was never asked, so nothing was learned
-                // about it.
-                m_log.LogError(
-                    "[HG IM SERVICE]: Refusing to locate {0}: {1} lookups already in flight. This message is not delivered.",
-                    toAgentID, m_MaxConcurrentLocates);
+                // Refused, not queued: there are already m_MaxConcurrentLocates lookups in
+                // flight, and waiting behind them would hold this thread for exactly the
+                // reason the ceiling exists. The message is returned as undeliverable, the
+                // same as an unlocated user, so the caller stores it offline where it can.
+                // Not entered in the negative cache - the destination was never asked, so
+                // nothing was learned about it.
+                LogRefusedLocate(toAgentID);
             }
             else
             {
@@ -326,6 +324,29 @@ public class HGInstantMessageService : IInstantMessage
         // even though the IM may still fail. Just don't keep the caller waiting for
         // the entire time we're trying to deliver the IM
         return ForwardIMToGrid(url, im, toAgentID);
+    }
+
+    // A large group notice can be refused hundreds of times in a second, so the warning is
+    // rate limited: the first refusal in a window is logged with the recipient, and the
+    // next line after the window closes reports how many more were refused meanwhile.
+    private const long REFUSAL_LOG_INTERVAL_MS = 30000;
+    private static long m_NextRefusalLog;
+    private static int m_RefusedSinceLog;
+
+    private static void LogRefusedLocate(UUID toAgentID)
+    {
+        long now = Environment.TickCount64;
+        long due = Interlocked.Read(ref m_NextRefusalLog);
+        if (now < due || Interlocked.CompareExchange(ref m_NextRefusalLog, now + REFUSAL_LOG_INTERVAL_MS, due) != due)
+        {
+            Interlocked.Increment(ref m_RefusedSinceLog);
+            return;
+        }
+
+        int earlier = Interlocked.Exchange(ref m_RefusedSinceLog, 0);
+        m_log.LogWarning(
+            "[HG IM SERVICE]: Refusing to locate {0}: {1} lookups already in flight; returned as undeliverable ({2} more refused in the last {3}s)",
+            toAgentID, m_MaxConcurrentLocates, earlier, REFUSAL_LOG_INTERVAL_MS / 1000);
     }
 
     bool ForwardIMToGrid(string url, GridInstantMessage im, UUID toAgentID)
