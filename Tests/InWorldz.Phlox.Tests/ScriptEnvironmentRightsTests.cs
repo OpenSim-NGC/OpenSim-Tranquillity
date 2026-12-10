@@ -109,6 +109,7 @@ public class ScriptEnvironmentRightsTests
     public void AParcelOwnerChangesTheirOwnParcelOnly(string function)
     {
         using var r = NewRig();
+        r.OwnLand.LandData.Environment = new ViewerEnvironment { DayLength = 14400, DayOffset = 57600 };
         var before = r.RegionDay;
 
         int result = Run(r, function, Own);
@@ -119,6 +120,21 @@ public class ScriptEnvironmentRightsTests
         Assert.Equal(NewLength, r.OwnLand.LandData.Environment.DayLength);
         Assert.Equal(NewOffset, r.OwnLand.LandData.Environment.DayOffset);
         Assert.Null(r.OtherLand.LandData.Environment);
+    }
+
+    [Theory]
+    [InlineData("llSetEnvironment")]
+    [InlineData("llReplaceEnvironment")]
+    public void AParcelWithoutItsOwnEnvironmentIsNotChanged(string function)
+    {
+        using var r = NewRig();
+        var before = r.RegionDay;
+
+        int result = Run(r, function, Own);
+
+        Assert.Equal(before, r.RegionDay);
+        Assert.Equal(-3, result); // ENV_NO_ENVIRONMENT
+        Assert.Null(r.OwnLand.LandData.Environment);
     }
 
     [Theory]
