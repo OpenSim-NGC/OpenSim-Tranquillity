@@ -206,14 +206,18 @@ public static class ServerUtils
     /// Splits a plugin name as LoadPlugin takes it, "[arg@...]file.dll[:ClassName]", into the dll path and the class
     /// name, and returns the extra string arguments.
     /// </summary>
-    private static string[] SplitPluginName(ref string dllName, out string className)
+    public static string[] SplitPluginName(ref string dllName, out string className)
     {
         className = string.Empty;
 
         // The path for a dynamic plugin will contain ":" on Windows
         string[] parts = dllName.Split(':');
 
-        if (parts.Length < 3)
+        // "C:\path\file.dll" with no class name, perhaps behind "arg@": the only ':' is the drive's
+        bool onlyDriveColon = parts.Length == 2 && parts[1].Length > 0 && parts[1][0] is '\\' or '/'
+            && parts[0].Length > 0 && char.IsAsciiLetter(parts[0][^1]) && (parts[0].Length == 1 || parts[0][^2] == '@');
+
+        if (parts.Length < 3 && !onlyDriveColon)
         {
             // Linux. There will be ':' but the one we're looking for
             dllName = parts [0];
