@@ -198,13 +198,20 @@ public class Migration
     /// </summary>
     public void Update()
     {
-        using (LockStore())
+        using (LockStore(_type))
             UpdateLocked();
     }
 
     private void UpdateLocked()
     {
-        InitMigrationsTable();
+        // The [migrations] table and its own record are shared by all stores, and each store has its own lock. Two
+        // servers migrating different stores on a new database could both find no record and both add one. Every
+        // server takes this lock inside a store's lock, never the other way round.
+        if (FindVersion(_conn, "migrations") <= 0)
+        {
+            using (LockStore("migrations"))
+                InitMigrationsTable();
+        }
 
         int version = FindVersion(_conn, _type);
 
@@ -276,8 +283,9 @@ public class Migration
     /// <summary>Takes a lock named after the database and the store, held by this connection until disposed.
     /// MySQL/MariaDB: GET_LOCK. PostgreSQL: a session advisory lock (those are per database already).
     /// If the engine refuses the lock itself (for example a cluster that doesn't support it), migrations run
-    /// without it, as before, with a warning.</summary>
-    private IDisposable LockStore()
+    /// without it, as before, with a warning. Once another server is known to hold the lock, an error while waiting
+    /// for it stops this server instead, so that the two don't migrate the store at the same time.</summary>
+    private IDisposable LockStore(string store)
     {
         LockKind kind = KindOf(_conn);
         if (kind == LockKind.None || _conn.State != ConnectionState.Open)
@@ -285,18 +293,19 @@ public class Migration
 
         Func<int, bool> tryLock;
         Action unlock;
+        bool waiting = false;
         try
         {
             if (kind == LockKind.MySql)
             {
-                string name = MySqlLockName(Scalar("SELECT DATABASE()") as string, _type);
+                string name = MySqlLockName(Scalar("SELECT DATABASE()") as string, store);
                 tryLock = secs => Scalar("SELECT GET_LOCK(@name, @secs)", ("@name", name), ("@secs", secs)) is object r
                     && r != DBNull.Value && Convert.ToInt64(r) == 1;
                 unlock = () => Scalar("SELECT RELEASE_LOCK(@name)", ("@name", name));
             }
             else
             {
-                long key = BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes("OpenSim.migrations." + _type)), 0);
+                long key = BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes("OpenSim.migrations." + store)), 0);
                 tryLock = secs =>
                 {
                     DateTime until = DateTime.UtcNow.AddSeconds(secs);
@@ -314,36 +323,43 @@ public class Migration
 
             if (!tryLock(0))
             {
+                waiting = true;
                 TimeSpan timeout = LockTimeout;
                 bool limited = timeout != Timeout.InfiniteTimeSpan;
                 DateTime deadline = limited ? DateTime.UtcNow + timeout : DateTime.MaxValue;
                 if (limited)
-                    m_log.LogInformation("[MIGRATIONS]: Another server is migrating {0} in this database. Waiting for it to finish (at most {1} s).", _type, (int)timeout.TotalSeconds);
+                    m_log.LogInformation("[MIGRATIONS]: Another server is migrating {0} in this database. Waiting for it to finish (at most {1} s).", store, (int)timeout.TotalSeconds);
                 else
-                    m_log.LogInformation("[MIGRATIONS]: Another server is migrating {0} in this database. Waiting for it to finish.", _type);
+                    m_log.LogInformation("[MIGRATIONS]: Another server is migrating {0} in this database. Waiting for it to finish.", store);
                 while (true)
                 {
                     int left = limited ? (int)Math.Ceiling((deadline - DateTime.UtcNow).TotalSeconds) : 30;
                     if (left <= 0)
                         throw new TimeoutException(string.Format(
                             "[MIGRATIONS]: Another server has been migrating {0} in this database for more than {1} s. Start this server again when it has finished.",
-                            _type, (int)timeout.TotalSeconds));
+                            store, (int)timeout.TotalSeconds));
                     if (tryLock(Math.Min(left, 30)))
                         break;
-                    m_log.LogInformation("[MIGRATIONS]: Still waiting for another server to finish migrating {0}.", _type);
+                    m_log.LogInformation("[MIGRATIONS]: Still waiting for another server to finish migrating {0}.", store);
                 }
-                m_log.LogInformation("[MIGRATIONS]: The other server has finished migrating {0}. Checking its version again.", _type);
+                m_log.LogInformation("[MIGRATIONS]: The other server has finished migrating {0}. Checking its version again.", store);
             }
+        }
+        catch (DbException e) when (!waiting)
+        {
+            m_log.LogWarning("[MIGRATIONS]: Could not lock {0} for migrating, so another server starting now could migrate it at the same time: {1}", store, e.Message);
+            return null;
         }
         catch (DbException e)
         {
-            m_log.LogWarning("[MIGRATIONS]: Could not lock {0} for migrating, so another server starting now could migrate it at the same time: {1}", _type, e.Message);
-            return null;
+            throw new DataException(string.Format(
+                "[MIGRATIONS]: Waiting for another server to finish migrating {0} failed. This server stops instead of migrating it at the same time; start it again. {1}",
+                store, e.Message), e);
         }
         return new Releaser(() =>
         {
             try { unlock(); }
-            catch (Exception e) { m_log.LogDebug("[MIGRATIONS]: Releasing the lock on {0}: {1}", _type, e.Message); }
+            catch (Exception e) { m_log.LogDebug("[MIGRATIONS]: Releasing the lock on {0}: {1}", store, e.Message); }
         });
     }
 
