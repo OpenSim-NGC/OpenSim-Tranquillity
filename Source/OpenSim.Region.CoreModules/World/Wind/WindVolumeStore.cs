@@ -82,6 +82,11 @@ public sealed class WindVolumeStore : IWindVolumeStore
         }
     }
 
+    public Func<UUID, UUID> ObjectOfPrim { get; set; }
+
+    public int Create(UUID creatorObject, UUID creatorPrim, UUID owner, in WindVolumeSpec spec)
+        => Create(creatorObject, owner, spec);
+
     public int Create(UUID creatorObject, UUID owner, in WindVolumeSpec spec)
     {
         if (!Enabled) return WindVolumeError.Disabled;
