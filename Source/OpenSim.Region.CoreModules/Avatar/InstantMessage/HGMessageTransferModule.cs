@@ -135,7 +135,7 @@ public class HGMessageTransferModule : ISharedRegionModule, IMessageTransferModu
             return;
         }
 
-        ScenePresence achildsp = null;
+        IClientAPI childClient = null;
         bool rootLeaving = false;
         // Try root avatar first
         foreach (Scene scene in m_Scenes)
@@ -146,24 +146,25 @@ public class HGMessageTransferModule : ISharedRegionModule, IMessageTransferModu
             ScenePresence sp = scene.GetScenePresence(toAgentID);
             if (sp != null && !sp.IsDeleted)
             {
-                // a client that is closing (logout, connection timed out) would lose the message
-                if (!MessageTransferModule.CanReceiveMessages(sp))
+                // a client that is closing (logout, connection timed out) would lose the message. The client checked
+                // is the one used: a close on another thread clears sp.ControllingClient.
+                if (!MessageTransferModule.CanReceiveMessages(sp, out IClientAPI client))
                     rootLeaving |= !sp.IsChildAgent;
                 else if(sp.IsChildAgent)
-                    achildsp = sp;
+                    childClient = client;
                 else
                 {
                     // m_log.LogDebug("[HG INSTANT MESSAGE]: Delivering IM to root agent {0} {1}", user.Name, toAgentID);
-                    sp.ControllingClient.SendInstantMessage(im);
+                    client.SendInstantMessage(im);
                     result(true);
                     return;
                 }
             }
         }
-        if (!ToRootOnly && achildsp != null && !rootLeaving)
+        if (!ToRootOnly && childClient != null && !rootLeaving)
         {
             // m_log.LogDebug("[HG INSTANT MESSAGE]: Delivering IM to child agent {0} {1}", user.Name, toAgentID);
-            achildsp.ControllingClient.SendInstantMessage(im);
+            childClient.SendInstantMessage(im);
             result(true);
             return;
         }
