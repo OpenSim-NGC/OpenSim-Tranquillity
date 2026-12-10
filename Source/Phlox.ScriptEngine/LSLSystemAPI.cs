@@ -20647,8 +20647,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 if (!World.RegionInfo.EstateSettings.AllowEnvironmentOverride
                     || !HasParcelPowers(owner, parcel, (ulong)GroupPowers.AllowEnvironment))
                     return ENV_NO_PERMISSIONS;
-                // A parcel without an environment of its own starts from the region's.
-                env = (parcel.LandData.Environment ?? envModule.GetRegionEnvironment())?.Clone();
+                // SL wiki: a parcel must have had an environment set before a script can change it.
+                env = parcel.LandData.Environment?.Clone();
             }
             return env == null ? ENV_NO_ENVIRONMENT : ENV_OK;
         }
