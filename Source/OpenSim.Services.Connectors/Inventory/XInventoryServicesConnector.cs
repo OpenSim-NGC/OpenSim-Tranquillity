@@ -62,9 +62,9 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
     private const double CACHE_EXPIRATION_SECONDS = 30.0;
     private static readonly ExpiringCacheOS<UUID, InventoryItemBase> m_ItemCache = new(15000);
 
-    // Raised before and after each move. An item read while a move was in flight may be the copy from before the
-    // move, so a read caches what it got only if no move started or ended while it was being read.
-    private static long m_moveGeneration;
+    // Raised before and after each move, delete and update. An item read while one of them was in flight may be the
+    // copy from before it, so a read caches what it got only if no change started or ended while it was being read.
+    private static long m_changeGeneration;
 
     public XInventoryServicesConnector()
     {
@@ -467,7 +467,11 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
     public bool UpdateItem(InventoryItemBase item)
     {
         item.CreatorData ??= string.Empty;
-        Dictionary<string,object> ret = MakeRequest(InventoryMetadata.Write(item,
+
+        // The server may keep fields it was sent (XInventoryService.UpdateItem keeps the invariant ones), and the
+        // caller may change its object afterwards, so the item is dropped from the cache rather than replaced by the
+        // caller's object: the next read asks the server for what it stored.
+        Dictionary<string,object> ret = MakeItemChangeRequest(new[] { item.ID }, InventoryMetadata.Write(item,
                 new Dictionary<string,object> {
                     { "METHOD", "UPDATEITEM"},
                     { "AssetID", item.AssetID.ToString() },
@@ -494,40 +498,29 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
                     { "ExperienceID", item.ExperienceID.ToString() }
                 }));
 
-        bool result = CheckReturn(ret);
-        if (result)
-        {
-            m_ItemCache.AddOrUpdate(item.ID, item, CACHE_EXPIRATION_SECONDS);
-        }
-
-        return result;
+        return CheckReturn(ret);
     }
 
     public bool MoveItems(UUID principalID, List<InventoryItemBase> items)
     {
         List<string> idlist = new();
         List<string> destlist = new();
+        List<UUID> ids = new(items.Count);
 
-        Interlocked.Increment(ref m_moveGeneration);
         foreach (InventoryItemBase item in items)
         {
             idlist.Add(item.ID.ToString());
-            m_ItemCache.Remove(item.ID);
+            ids.Add(item.ID);
             destlist.Add(item.Folder.ToString());
         }
 
-        Dictionary<string,object> ret = MakeRequest(
+        Dictionary<string,object> ret = MakeItemChangeRequest(ids,
                 new Dictionary<string,object> {
                     { "METHOD", "MOVEITEMS"},
                     { "PRINCIPAL", principalID.ToString() },
                     { "IDLIST", idlist },
                     { "DESTLIST", destlist }
                 });
-
-        // A GetItem made while the move was on its way may have cached the item in its old folder.
-        Interlocked.Increment(ref m_moveGeneration);
-        foreach (InventoryItemBase item in items)
-            m_ItemCache.Remove(item.ID);
 
         return CheckReturn(ret);
     }
@@ -537,12 +530,9 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
         List<string> slist = new();
 
         foreach (UUID f in itemIDs)
-        {
             slist.Add(f.ToString());
-            m_ItemCache.Remove(f);
-        }
 
-        Dictionary<string,object> ret = MakeRequest(
+        Dictionary<string,object> ret = MakeItemChangeRequest(itemIDs,
             new Dictionary<string,object> {
                 { "METHOD", "DELETEITEMS"},
                 { "PRINCIPAL", principalID.ToString() },
@@ -552,12 +542,53 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
         return CheckReturn(ret);
     }
 
+    /// <summary>
+    /// Sends a request that moves, deletes or updates items, and keeps the item cache from holding a copy of them
+    /// from before the change.
+    /// </summary>
+    private Dictionary<string, object> MakeItemChangeRequest(IReadOnlyList<UUID> itemIDs, Dictionary<string, object> sendData)
+    {
+        Interlocked.Increment(ref m_changeGeneration);
+        foreach (UUID id in itemIDs)
+            m_ItemCache.Remove(id);
+
+        try
+        {
+            return MakeRequest(sendData);
+        }
+        finally
+        {
+            // A read made while the request was on its way may have cached the copy from before the change. This also
+            // runs when the request fails or times out, since the server may still have made the change.
+            Interlocked.Increment(ref m_changeGeneration);
+            foreach (UUID id in itemIDs)
+                m_ItemCache.Remove(id);
+        }
+    }
+
+    /// <summary>
+    /// Caches an item read from the server if no move, delete or update started or ended since
+    /// <paramref name="generation"/> was taken before the read.
+    /// </summary>
+    private static void CacheIfUnchanged(UUID itemID, InventoryItemBase item, long generation)
+    {
+        if (Interlocked.Read(ref m_changeGeneration) != generation)
+            return;
+
+        m_ItemCache.AddOrUpdate(itemID, item, CACHE_EXPIRATION_SECONDS);
+
+        // A change that started between the check and the add may have evicted before the add. It raises the
+        // counter before evicting, so seeing the counter unchanged here means its eviction comes after the add.
+        if (Interlocked.Read(ref m_changeGeneration) != generation)
+            m_ItemCache.Remove(itemID);
+    }
+
     public InventoryItemBase GetItem(UUID principalID, UUID itemID)
     {
         if (m_ItemCache.TryGetValue(itemID, out InventoryItemBase retrieved))
             return retrieved;
 
-        long generation = Interlocked.Read(ref m_moveGeneration);
+        long generation = Interlocked.Read(ref m_changeGeneration);
         try
         {
             Dictionary<string, object> ret = MakeRequest($"METHOD=GETITEM&ID={itemID}&PRINCIPAL={principalID}");
@@ -573,8 +604,8 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
             return null;
         }
 
-        if (retrieved is not null && Interlocked.Read(ref m_moveGeneration) == generation)
-            m_ItemCache.AddOrUpdate(itemID, retrieved, CACHE_EXPIRATION_SECONDS);
+        if (retrieved is not null)
+            CacheIfUnchanged(itemID, retrieved, generation);
 
         return retrieved;
     }
@@ -611,7 +642,7 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
         sb.Remove(sb.Length - 1, 1);
         sb.Append($"&COUNT={pending}");
 
-        long generation = Interlocked.Read(ref m_moveGeneration);
+        long generation = Interlocked.Read(ref m_changeGeneration);
         try
         {
             Dictionary<string, object> resultSet = MakeRequest(sb.ToString());
@@ -629,8 +660,7 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
                     if (kvp.Value is Dictionary<string, object> dic)
                     {
                         item = ReadItem(dic);
-                        if (Interlocked.Read(ref m_moveGeneration) == generation)
-                            m_ItemCache.AddOrUpdate(item.ID, item, CACHE_EXPIRATION_SECONDS);
+                        CacheIfUnchanged(item.ID, item, generation);
                         itemArr[i++] = item;
                     }
                     else
