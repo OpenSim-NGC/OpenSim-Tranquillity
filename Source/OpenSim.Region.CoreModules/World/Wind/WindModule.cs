@@ -115,6 +115,13 @@ public class WindModule : IWindModule
         m_scene = scene;
         m_frame = 0;
 
+        // A drifting volume stops once it is wholly outside the region, so the store needs the region's size.
+        if (m_windVolumes is WindVolumeStore store)
+        {
+            store.RegionSize = new Vector2(scene.RegionInfo.RegionSizeX, scene.RegionInfo.RegionSizeY);
+            store.RegionName = scene.Name;
+        }
+
         if (m_pluginDiscovery == null)
             m_pluginDiscovery = PluginDiscoveryFactory.Create(m_log);
 
@@ -445,12 +452,15 @@ public class WindModule : IWindModule
             MaxHeight = Math.Max(0f, ReadNumber(weather, "max_height", defaults.MaxHeight)),
             MaxSpeed = Math.Max(0f, ReadNumber(weather, "max_speed", defaults.MaxSpeed)),
             MaxLifetimeSeconds = Math.Max(0f, ReadNumber(weather, "max_lifetime", defaults.MaxLifetimeSeconds)),
+            MaxMoveSpeed = Math.Max(0f, ReadNumber(weather, "max_move_speed", defaults.MaxMoveSpeed)),
+            CreateThrottlePerMinute = ReadThrottle(weather, "create_throttle", defaults.CreateThrottlePerMinute),
         };
         bool enabled = ReadSwitch(weather, "enabled", false);
         if (enabled)
             m_log.LogInformation(
-                "[WEATHER] Enabled: at most {0} wind volumes per region and {1} per object, radius {2} m, height {3} m, speed {4} m/s, lifetime {5} s.",
-                limits.MaxVolumesRegion, limits.MaxVolumesObject, limits.MaxRadius, limits.MaxHeight, limits.MaxSpeed, limits.MaxLifetimeSeconds);
+                "[WEATHER] Enabled: at most {0} wind volumes per region and {1} per object, radius {2} m, height {3} m, speed {4} m/s, lifetime {5} s, drift {6} m/s, {7} create or remove calls per object per minute (0: no limit).",
+                limits.MaxVolumesRegion, limits.MaxVolumesObject, limits.MaxRadius, limits.MaxHeight, limits.MaxSpeed, limits.MaxLifetimeSeconds,
+                limits.MaxMoveSpeed, limits.CreateThrottlePerMinute);
         return new WindVolumeStore(enabled, limits, clockMs);
     }
 
@@ -530,6 +540,17 @@ public class WindModule : IWindModule
             return value;
 
         m_log.LogWarning("[WEATHER] [Weather] {0} = {1} is below 0; using {2}.", key, weather.GetString(key, ""), fallback);
+        return fallback;
+    }
+
+    // The create and remove throttle: 0 sets no limit, so a value below 0 is not read as "no limit" but takes the default.
+    private static int ReadThrottle(IConfig weather, string key, int fallback)
+    {
+        int value = ReadCount(weather, key, fallback);
+        if (value >= 0)
+            return value;
+
+        m_log.LogWarning("[WEATHER] [Weather] {0} = {1} is below 0; using {2}.", key, value, fallback);
         return fallback;
     }
 
