@@ -54,6 +54,9 @@ public class OpenSim : OpenSimBase
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
+    /// <summary>[Startup] MinWorkerThreads when not set: the .NET thread pool's minimum of worker threads.</summary>
+    public const int DefaultMinWorkerThreads = 128;
+
     protected string m_startupCommandsFile;
     protected string m_shutdownCommandsFile;
     protected bool m_gui = false;
@@ -128,6 +131,10 @@ public class OpenSim : OpenSimBase
 
             stpMinThreads = startupConfig.GetInt("MinPoolThreads", 2 );
             stpMaxThreads = startupConfig.GetInt("MaxPoolThreads", 25);
+
+            // the .NET pool (async calls, each client's packet queue) gets a thread at once up to this many busy ones
+            global::OpenSim.Server.Base.Hosting.ProcessSetupService.RaiseMinWorkerThreads(
+                startupConfig.GetInt("MinWorkerThreads", DefaultMinWorkerThreads), m_log);
             m_consolePrompt = startupConfig.GetString("ConsolePrompt", @"Region (\R) ");
 
             int dnsTimeout = startupConfig.GetInt("DnsTimeout", 180000);
