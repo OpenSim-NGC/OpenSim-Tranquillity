@@ -990,20 +990,7 @@ public partial class BunchOfCaps
                     prim.RezzerID = creatorID;
                     prim.CreationDate = Util.UnixTimeSinceEpoch();
 
-                    if (inner_instance_list.TryGetValue("mesh_name", out tmp))
-                    {
-                        string meshName = tmp.AsString();
-                        if (!string.IsNullOrWhiteSpace(meshName))
-                            prim.Name = meshName;
-                        else if (grp == null)
-                            prim.Name = assetName;
-                        else
-                            prim.Name = assetName + "#" + i.ToString();
-                    }
-                    else if (grp == null)
-                        prim.Name = assetName;
-                    else
-                        prim.Name = assetName + "#" + i.ToString();
+                    prim.Name = MeshUploadNames.PieceName(assetName, grp == null, inner_instance_list, i);
 
                     prim.EveryoneMask = 0;
                     prim.GroupMask = 0;
