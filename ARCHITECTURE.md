@@ -139,8 +139,9 @@ see [Docs/ScriptEngineSelection.md](Docs/ScriptEngineSelection.md)), and `[Start
 
 Shipped INI files are in each server's `AppData/` (listed above). The region server's
 [config-include/](Source/OpenSim.Server.RegionServer/AppData/config-include/) also holds `GridCommon.ini.example`,
-`StandaloneCommon.ini.example`, `FlotsamCache.ini.example`, `osslEnable.ini.example` and
-`storage/SQLiteStandalone.ini`. Default asset sets and the inventory library are in
+`StandaloneCommon.ini.example`, `FlotsamCache.ini.example`, `osslEnable.ini` (local OSSL overrides, all
+commented out as shipped), `osslEnable.ini.example` and `storage/SQLiteStandalone.ini`. Default asset sets
+and the inventory library are in
 [Source/OpenSim.Services.InventoryService/AppData/](Source/OpenSim.Services.InventoryService/AppData/).
 
 ## Plugin discovery
