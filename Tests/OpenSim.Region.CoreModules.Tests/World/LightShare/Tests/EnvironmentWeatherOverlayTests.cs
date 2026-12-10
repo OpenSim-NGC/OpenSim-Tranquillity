@@ -199,7 +199,7 @@ public class EnvironmentWeatherOverlayTests : OpenSimTestCase
 
         string read = Text(Ext("GET", id, _owner));
         Assert.DoesNotContain(ParcelSky, read);
-        Assert.Contains("0.9", read);
+        Assert.Contains(">Storm<", read);
         Assert.NotEqual(legacyBefore, Text(Legacy("GET", _owner)));
         Assert.Equal(-1, _env.ViewerParcelEnvironmentVersion(Parcel().LandData.EnvironmentVersion));
         Assert.Contains(ParcelSky, ParcelStored());
