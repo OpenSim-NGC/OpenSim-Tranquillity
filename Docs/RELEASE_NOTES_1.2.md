@@ -3,8 +3,9 @@
 **Previous release:** `v1.1` (tagged 2026-10-29, commit `0b09871c`)
 **This release:** `1.2` (release-candidate draft; final release date not assigned)
 **Coverage:** changes after `v1.1` through the first release candidate
-(`0068ca96ee`, 2026-12-08) and the fixes made on `release/v1.2` after it
-(the `[1.2]` pull requests #675-#704).
+(`0068ca96ee`, 2026-12-08) and the `[1.2]` pull requests merged into
+`release/v1.2` after it: #675, #677, #679, #681, #683, #685, #688, #690, #692,
+#694, #696-#699, #701-#704, #708 and #710-#717.
 
 These notes summarize the code in the 1.2 release-candidate history compared
 with the `v1.1` tag. The range includes merges of the `v1.1.2` and `v1.1.3`
@@ -178,9 +179,11 @@ it on production data:
   person chooses for it (a save with `engine:<Name>`, or `osSetScriptEngine`).
   `ScriptEngineChoiceNoMod = false` keeps owners from choosing the engine of
   scripts they cannot edit.
-- **`[Startup] MinWorkerThreads = 128`** (new): the region server raises the
-  .NET thread pool's minimum of worker threads, so busy regions do not wait
-  seconds for a thread. `0` keeps the runtime's default (#700).
+- **`[Startup] MinWorkerThreads = 128`** (new, pending): only if #700 is
+  merged before the release. The region server would raise the .NET thread
+  pool's minimum of worker threads, so busy regions do not wait seconds for a
+  thread; `0` would keep the runtime's default. The release candidate does not
+  have this setting.
 - **`[Startup] LoginConnectWaitSeconds = 120`** (new): a login whose viewer
   never connects to the region is closed and the user logged out after this
   many seconds.
@@ -348,9 +351,18 @@ list of switches and defaults.
   delayed close (#697), and a teleport within a region moves the avatar before
   telling the viewer (#704).
 - Under load: a client's packet queue gives its thread back when it is empty
-  (#698), the region server raises the thread pool's minimum (#700), and a
-  SQLite statement waits for another connection's lock (#703).
+  (#698), and a SQLite statement waits for another connection's lock (#703).
+  Raising the thread pool's minimum (#700) is pending; see
+  [Changed defaults](#changed-defaults).
 - Shared databases: one server at a time migrates a store (#694).
+- Docker Compose: the region service starts and publishes its ports (#708),
+  and GridServer and MoneyServer read only their own ini (#710).
+- Configuration and documentation: `config-include/osslEnable.ini` is shipped
+  so the default include exists (#711); the Groups V2 rollout guide's
+  `groups-scale.sql` script is added (#712); stale statements in `README`, the
+  shipped ini files, `BUILDING.md`, `TESTING.md`, the CI notes and these notes
+  are corrected (#713-#716); the hardening guide lists the placeholder settings
+  to set before going live (#717).
 
 ## Engineering and validation
 
