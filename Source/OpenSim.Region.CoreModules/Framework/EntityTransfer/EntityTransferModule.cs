@@ -758,11 +758,15 @@ public class EntityTransferModule : INonSharedRegionModule, IEntityTransferModul
             lookAt.Y = 0;
         }
 
-        sp.ControllingClient.SendLocalTeleport(position, lookAt, teleportFlags);
         sp.TeleportFlags = (Constants.TeleportFlags)teleportFlags;
         sp.RotateToLookAt(lookAt);
         sp.Velocity = Vector3.Zero;
         sp.Teleport(position);
+
+        // The viewer is told once the avatar is there, and where that is (a landing point may have moved it). Told
+        // before, an update of the avatar built in between, at the old place where it was still falling or walking,
+        // reached the viewer after the TeleportLocal and put the avatar back there until the next one.
+        sp.ControllingClient.SendLocalTeleport(sp.AbsolutePosition, lookAt, teleportFlags);
 
         m_entityTransferStateMachine.UpdateInTransit(spUUID, AgentTransferState.ReceivedAtDestination);
 
