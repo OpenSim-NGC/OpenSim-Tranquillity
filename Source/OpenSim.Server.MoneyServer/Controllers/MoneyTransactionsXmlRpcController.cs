@@ -277,7 +277,7 @@ public class MoneyTransactionsXmlRpcController
                         else if (transaction.Type == (int)TransactionType.LandSale)
                         {
                             sndMessage = _settings.BalanceMessageLandSale;
-                            sndMessage = _settings.BalanceMessageRcvLandSale;
+                            rcvMessage = _settings.BalanceMessageRcvLandSale;
                         }
                         else if (transaction.Type == (int)TransactionType.PayObject)
                         {
