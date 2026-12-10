@@ -105,7 +105,15 @@ public sealed class WindVolume
     public const float VerticalFalloffFraction = 0.2f;
 
     public int Id { get; }
+    /// <summary>The linkset (its root's UUID) the creating script was in when it made the volume.</summary>
     public UUID CreatorObject { get; }
+
+    /// <summary>
+    /// The prim whose script made the volume. Its UUID survives a link and an unlink, so the store matches the volume to
+    /// whichever object holds this prim now (<see cref="IWindVolumeStore.ObjectOf"/>).
+    /// </summary>
+    public UUID CreatorPrim { get; }
+
     public UUID Owner { get; }
     public WindVolumeShape Shape { get; }
     public Vector3 Center { get; }
@@ -132,10 +140,12 @@ public sealed class WindVolume
     /// From there it adds no wind inside the region, and it lives on until its lifetime ends or it is removed. A volume
     /// made already beyond that point stays where it was made.
     /// </param>
-    public WindVolume(int id, UUID creatorObject, UUID owner, in WindVolumeSpec spec, long createdMs, long expiresAtMs, Vector2 regionSize)
+    public WindVolume(int id, UUID creatorObject, UUID creatorPrim, UUID owner, in WindVolumeSpec spec, long createdMs,
+        long expiresAtMs, Vector2 regionSize)
     {
         Id = id;
         CreatorObject = creatorObject;
+        CreatorPrim = creatorPrim;
         Owner = owner;
         Shape = spec.Shape;
         Center = spec.Center;
@@ -280,24 +290,37 @@ public interface IWindVolumeStore
     /// <see cref="WindVolumeError.Throttled"/>.
     /// </summary>
     /// <param name="creatorObject">The object whose script made the call; its volumes are counted and listed together.</param>
+    /// <param name="creatorPrim">The prim that holds the script.</param>
     /// <param name="owner">The owner of that object.</param>
-    int Create(UUID creatorObject, UUID owner, in WindVolumeSpec spec);
+    int Create(UUID creatorObject, UUID creatorPrim, UUID owner, in WindVolumeSpec spec);
+
+    /// <summary>As the form with a creating prim, for a caller whose prim is the object's root.</summary>
+    int Create(UUID creatorObject, UUID owner, in WindVolumeSpec spec) => Create(creatorObject, creatorObject, owner, spec);
 
     /// <summary>
-    /// Removes a volume. With a creator object, only a volume that object made can be removed
+    /// The object a volume belongs to now: the one that holds its creating prim, or, when the region cannot find that
+    /// prim, the one that made it. Listing, removal, the per-object cap and the console all match on this.
+    /// </summary>
+    UUID ObjectOf(WindVolume volume);
+
+    /// <summary>
+    /// Removes a volume. With an object, only a volume that belongs to it (<see cref="ObjectOf"/>) can be removed
     /// (<see cref="WindVolumeError.NotAllowed"/> otherwise), and the call counts against that object's
     /// <see cref="WindVolumeLimits.CreateThrottlePerMinute"/>; <see cref="UUID.Zero"/> removes any volume and is never
     /// limited.
     /// </summary>
     int Remove(int handle, UUID creatorObject);
 
-    /// <summary>Removes every volume a creating object made, for instance when the object is deleted. Returns how many.</summary>
+    /// <summary>Removes every volume that belongs to an object (<see cref="ObjectOf"/>). Returns how many.</summary>
     int RemoveByCreator(UUID creatorObject);
+
+    /// <summary>Removes every volume whose creating prim is one of these, for instance when their object is deleted. Returns how many.</summary>
+    int RemoveByCreatorPrims(IReadOnlyCollection<UUID> prims);
 
     /// <summary>Removes every volume. Returns how many.</summary>
     int Clear();
 
-    /// <summary>The volumes that have not expired; with a creating object, only those it made. Oldest first.</summary>
+    /// <summary>The volumes that have not expired; with an object, only those that belong to it (<see cref="ObjectOf"/>). Oldest first.</summary>
     IReadOnlyList<WindVolume> List(UUID creatorObject);
 
     /// <summary>

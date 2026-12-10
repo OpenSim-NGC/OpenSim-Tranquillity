@@ -1725,7 +1725,7 @@ public class OSSL_Api : IOSSL_Api, IScriptApi
 
         int bad = WindVolumeRules.TryParse(ToPlainRules(rules), out WindVolumeSpec spec);
         if (bad != WindVolumeError.Ok) return bad;
-        return store.Create(m_host.ParentGroup.UUID, m_host.OwnerID, spec);
+        return store.Create(m_host.ParentGroup.UUID, m_host.UUID, m_host.OwnerID, spec);
     }
 
     /// <summary>Removes a wind volume this object made: 0, or a negative WV_ERR_ code (not allowed, or no such volume).</summary>

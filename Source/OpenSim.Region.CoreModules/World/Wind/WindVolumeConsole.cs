@@ -44,7 +44,7 @@ public static class WindVolumeConsole
             string drift = v.Drift == Vector3.Zero ? "" : " drift " + V(v.Drift);
             output(string.Format(CultureInfo.InvariantCulture,
                 "  handle {0} object {1} owner {2} {3} centre {4} {5} wind {6}{7} {8} s left",
-                v.Id, v.CreatorObject, v.Owner, v.Shape.ToString().ToLowerInvariant(),
+                v.Id, store.ObjectOf(v), v.Owner, v.Shape.ToString().ToLowerInvariant(),
                 V(v.CenterAt(nowMs)), size, V(v.Velocity), drift, (left / 1000L)));
         }
     }

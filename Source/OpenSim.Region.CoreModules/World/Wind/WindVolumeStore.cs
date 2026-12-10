@@ -82,12 +82,22 @@ public sealed class WindVolumeStore : IWindVolumeStore
         }
     }
 
+    /// <summary>
+    /// The object (its root's UUID) that holds a prim now, or zero when the region has no such prim. The wind module sets
+    /// it with <see cref="RegionSize"/>; without it a volume stays with the object that made it.
+    /// </summary>
     public Func<UUID, UUID> ObjectOfPrim { get; set; }
 
-    public int Create(UUID creatorObject, UUID creatorPrim, UUID owner, in WindVolumeSpec spec)
-        => Create(creatorObject, owner, spec);
+    public UUID ObjectOf(WindVolume volume)
+    {
+        UUID now = ObjectOfPrim?.Invoke(volume.CreatorPrim) ?? UUID.Zero;
+        return now.IsZero() ? volume.CreatorObject : now;
+    }
 
     public int Create(UUID creatorObject, UUID owner, in WindVolumeSpec spec)
+        => Create(creatorObject, creatorObject, owner, spec);
+
+    public int Create(UUID creatorObject, UUID creatorPrim, UUID owner, in WindVolumeSpec spec)
     {
         if (!Enabled) return WindVolumeError.Disabled;
 
@@ -99,7 +109,7 @@ public sealed class WindVolumeStore : IWindVolumeStore
             long now = m_clockMs();
             if (!creatorObject.IsZero())
                 call = TakeCall(creatorObject, now);
-            result = call == CallResult.Allowed ? CreateLocked(creatorObject, owner, spec, now, out made) : WindVolumeError.Throttled;
+            result = call == CallResult.Allowed ? CreateLocked(creatorObject, creatorPrim, owner, spec, now, out made) : WindVolumeError.Throttled;
         }
 
         // Logged outside the lock. The throttle bounds how often one object can add a line.
@@ -113,7 +123,7 @@ public sealed class WindVolumeStore : IWindVolumeStore
         return result;
     }
 
-    private int CreateLocked(UUID creatorObject, UUID owner, in WindVolumeSpec spec, long now, out WindVolume made)
+    private int CreateLocked(UUID creatorObject, UUID creatorPrim, UUID owner, in WindVolumeSpec spec, long now, out WindVolume made)
     {
         made = null;
         int bad = Validate(spec);
@@ -126,7 +136,7 @@ public sealed class WindVolumeStore : IWindVolumeStore
             return WindVolumeError.ObjectFull;
 
         int id = NextId(live);
-        made = new WindVolume(id, creatorObject, owner, spec, now, now + (long)(spec.LifetimeSeconds * 1000f), RegionSize);
+        made = new WindVolume(id, creatorObject, creatorPrim, owner, spec, now, now + (long)(spec.LifetimeSeconds * 1000f), RegionSize);
 
         var next = new WindVolume[live.Length + 1];
         live.CopyTo(next, 0);
@@ -163,7 +173,7 @@ public sealed class WindVolumeStore : IWindVolumeStore
             Publish(live);
             return WindVolumeError.NotFound;
         }
-        if (!creatorObject.IsZero() && live[at].CreatorObject != creatorObject)
+        if (!creatorObject.IsZero() && ObjectOf(live[at]) != creatorObject)
         {
             Publish(live);
             return WindVolumeError.NotAllowed;
@@ -172,12 +182,16 @@ public sealed class WindVolumeStore : IWindVolumeStore
         return WindVolumeError.Ok;
     }
 
-    public int RemoveByCreator(UUID creatorObject)
+    public int RemoveByCreator(UUID creatorObject) => RemoveWhere(v => ObjectOf(v) == creatorObject);
+
+    public int RemoveByCreatorPrims(IReadOnlyCollection<UUID> prims) => RemoveWhere(v => prims.Contains(v.CreatorPrim));
+
+    private int RemoveWhere(Func<WindVolume, bool> remove)
     {
         lock (m_writeLock)
         {
             WindVolume[] live = Live(m_snapshot, m_clockMs());
-            WindVolume[] kept = live.Where(v => v.CreatorObject != creatorObject).ToArray();
+            WindVolume[] kept = live.Where(v => !remove(v)).ToArray();
             Volatile.Write(ref m_snapshot, kept);
             return live.Length - kept.Length;
         }
@@ -197,7 +211,7 @@ public sealed class WindVolumeStore : IWindVolumeStore
     {
         long now = m_clockMs();
         return Volatile.Read(ref m_snapshot)
-            .Where(v => now < v.ExpiresAtMs && (creatorObject.IsZero() || v.CreatorObject == creatorObject))
+            .Where(v => now < v.ExpiresAtMs && (creatorObject.IsZero() || ObjectOf(v) == creatorObject))
             .ToArray();
     }
 
@@ -339,11 +353,11 @@ public sealed class WindVolumeStore : IWindVolumeStore
         return expired == 0 ? volumes : volumes.Where(v => now < v.ExpiresAtMs).ToArray();
     }
 
-    private static int CountBy(WindVolume[] volumes, UUID creatorObject)
+    private int CountBy(WindVolume[] volumes, UUID creatorObject)
     {
         int n = 0;
         foreach (WindVolume v in volumes)
-            if (v.CreatorObject == creatorObject) n++;
+            if (ObjectOf(v) == creatorObject) n++;
         return n;
     }
 
