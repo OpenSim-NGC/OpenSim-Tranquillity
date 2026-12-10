@@ -132,6 +132,14 @@ public class RAW32 : ITerrainLoader
         if (trimmedDimension < Constants.RegionSize)
             trimmedDimension = (int)Constants.RegionSize;
 
+        // The size comes from the stream length alone, so check it before allocating. No region is larger
+        // than MaximumRegionSize on a side, so a larger terrain is refused. The limit is not the current
+        // region's size, because a terrain from a larger region can be loaded with a displacement or a
+        // bounding box.
+        if (trimmedDimension > Constants.MaximumRegionSize)
+            throw new ArgumentException(
+                $"RAW32 terrain of {trimmedDimension} x {trimmedDimension} is larger than the largest region, {Constants.MaximumRegionSize} x {Constants.MaximumRegionSize}");
+
         TerrainChannel retval = new TerrainChannel(trimmedDimension, trimmedDimension);
 
         BinaryReader bs = new BinaryReader(s);
