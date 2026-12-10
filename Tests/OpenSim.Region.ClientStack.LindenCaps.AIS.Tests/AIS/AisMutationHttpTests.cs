@@ -547,6 +547,34 @@ public class AisMutationHttpTests
     }
 
     [Fact]
+    public void renaming_a_protected_system_folder_is_403_and_changes_nothing()
+    {
+        var b = Inventory();
+        var (status, body) = Send(b, "PATCH", $"/category/{Clothing}", new OSDMap { ["name"] = "Not Clothing" });
+
+        Assert.Equal((int)HttpStatusCode.Forbidden, status);
+        AssertErrorBody(body, 403);
+        Assert.Equal("Clothing", b.Folders[Clothing].Name);
+        Assert.DoesNotContain(b.Calls, c => c.StartsWith("Update"));
+    }
+
+    [Fact]
+    public void a_protected_folder_patch_that_repeats_its_name_is_still_applied()
+    {
+        // the viewer sends only thumbnail or favorite to a protected folder; a body that repeats the name is no rename
+        var b = Inventory();
+        var (status, _) = Send(b, "PATCH", $"/category/{Clothing}", new OSDMap
+        {
+            ["name"] = "Clothing",
+            ["favorite"] = new OSDMap { ["toggled"] = true },
+        });
+
+        Assert.Equal(200, status);
+        Assert.Equal("Clothing", b.Folders[Clothing].Name);
+        Assert.True(b.Folders[Clothing].IsFavorite);
+    }
+
+    [Fact]
     public void patching_an_unknown_category_is_404()
     {
         var (status, body) = Send(Inventory(), "PATCH", $"/category/{UUID.Random()}", new OSDMap { ["name"] = "x" });
