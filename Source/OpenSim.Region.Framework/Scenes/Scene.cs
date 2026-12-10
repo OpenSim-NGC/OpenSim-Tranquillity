@@ -4316,6 +4316,7 @@ public partial class Scene : SceneBase
 
         ScenePresence sp;
         bool closeEarlierSession = false;
+        IClientAPI earlierClient = null;
 
         lock (m_removeClientLock)
         {
@@ -4335,6 +4336,7 @@ public partial class Scene : SceneBase
                 // before the new circuit is registered.
                 sp.LifecycleState = ScenePresenceState.Removing;
                 closeEarlierSession = true;
+                earlierClient = sp.ControllingClient;
             }
             else if (sp is not null && !sp.IsDeleted && sp.IsChildAgent &&
                 (sp.LifecycleState == ScenePresenceState.Running || sp.LifecycleState == ScenePresenceState.PreRemove))
@@ -4378,8 +4380,9 @@ public partial class Scene : SceneBase
                 "[SCENE]: Closing the child agent of an earlier session of {0} {1} in {2} for a new connection",
                 sp.Name, sp.UUID, Name);
 
-            // a child agent: the connection-closed handlers do not log the user out
-            sp.ControllingClient.Close(true, true);
+            // a child agent: the connection-closed handlers do not log the user out. The client was taken under
+            // the lock: a close of the presence on another thread meanwhile clears sp.ControllingClient.
+            earlierClient?.Close(true, true);
             sp = null;
         }
 
@@ -5315,6 +5318,8 @@ Label_GroupsDone:
     /// <returns>true if it was closed.</returns>
     public bool ClosePreClosedAgent(ScenePresence sp)
     {
+        IClientAPI client;
+
         lock (m_removeClientLock)
         {
             if (sp.IsDeleted || GetScenePresence(sp.UUID) != sp)
@@ -5335,9 +5340,12 @@ Label_GroupsDone:
             }
 
             sp.LifecycleState = ScenePresenceState.Removing;
+            client = sp.ControllingClient;
         }
 
-        sp.ControllingClient.Close(false, false);
+        // the client taken under the lock: a logout or a dead connection on another thread can close the presence
+        // meanwhile, and its Dispose clears sp.ControllingClient
+        client?.Close(false, false);
 
         if (sp.IsNPC && UserManagementModule is not null)
             UserManagementModule.RemoveUser(sp.UUID);
@@ -5356,6 +5364,7 @@ Label_GroupsDone:
     public override bool CloseAgent(UUID agentID, bool force)
     {
         ScenePresence sp;
+        IClientAPI spClient;
 
         lock (m_removeClientLock)
         {
@@ -5409,11 +5418,13 @@ Label_GroupsDone:
             }
 
             sp.LifecycleState = ScenePresenceState.Removing;
+            spClient = sp.ControllingClient;
         }
 
         if (sp is not null)
         {
-            sp.ControllingClient.Close(force, force);
+            // the client taken under the lock: see ClosePreClosedAgent
+            spClient?.Close(force, force);
 
             if(sp.IsNPC && UserManagementModule is not null)
                 UserManagementModule.RemoveUser(sp.UUID);

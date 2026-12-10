@@ -153,4 +153,33 @@ public class PresenceCloseRaceTests : OpenSimTestCase
         Assert.Equal(0, madeRoot);
         Assert.True(sp.IsChildAgent);
     }
+
+    // ClosePreClosedAgent and CloseAgent claim the close under the scene's remove lock, then close the client after
+    // it. A logout or a dead connection on another thread can close the presence in between, and its Dispose clears
+    // sp.ControllingClient: the close threw NullReferenceException. The race cannot be timed from a test, so the
+    // client is cleared here before the call; the close then reads it the way the old code did after the lock.
+    [Fact]
+    public void ClosePreClosedAgent_ClientClearedByAnotherClose_DoesNotThrow()
+    {
+        TestHelpers.InMethod();
+        Scene scene = new SceneHelpers().SetupScene();
+        ScenePresence sp = SceneHelpers.AddScenePresence(scene, TestHelpers.ParseTail(0x58));
+        Assert.True(scene.IncomingPreCloseClient(sp));
+
+        sp.ControllingClient = null;
+
+        Assert.Null(Record.Exception(() => scene.ClosePreClosedAgent(sp)));
+    }
+
+    [Fact]
+    public void CloseAgent_ClientClearedByAnotherClose_DoesNotThrow()
+    {
+        TestHelpers.InMethod();
+        Scene scene = new SceneHelpers().SetupScene();
+        ScenePresence sp = SceneHelpers.AddScenePresence(scene, TestHelpers.ParseTail(0x59));
+
+        sp.ControllingClient = null;
+
+        Assert.Null(Record.Exception(() => scene.CloseAgent(sp.UUID, false)));
+    }
 }
