@@ -215,8 +215,8 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         scene.EventManager.OnFrame += UpdateEnvTime;
         scene.EventManager.OnAvatarEnteringNewParcel += OnAvatarEnteringNewParcel;
 
-        scene.AddCommand("Environment", this, "environment weather", "environment weather storm|off",
-            "Show a storm sky over the region without saving it, or take it away", HandleWeatherCommand);
+        scene.AddCommand("Environment", this, "environment weather", $"environment weather {string.Join('|', WeatherPresets.Names)}|off",
+            "Show a weather sky over the region without saving it, or take it away", HandleWeatherCommand);
     }
 
     public void RemoveRegion(Scene scene)
@@ -403,13 +403,13 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
 
         UUID owner = m_scene.RegionInfo.EstateSettings.EstateOwner;
         bool done;
-        if (cmd.Length == 3 && cmd[2] == "storm")
-            done = SetWeatherOverlay(owner, StormSky.From(GetRegionEnvironment()), 5);
+        if (cmd.Length == 3 && WeatherPresets.TryGet(cmd[2], out ViewerEnvironment sky))
+            done = SetWeatherOverlay(owner, sky, 5);
         else if (cmd.Length == 3 && cmd[2] == "off")
             done = ClearWeatherOverlay(owner, 5);
         else
         {
-            MainConsole.Instance.Output("Usage: environment weather storm|off");
+            MainConsole.Instance.Output($"Usage: environment weather {string.Join('|', WeatherPresets.Names)}|off");
             return;
         }
 
