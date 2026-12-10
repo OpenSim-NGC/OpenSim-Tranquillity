@@ -85,14 +85,14 @@ public class EnvironmentWeatherOverlayTests : OpenSimTestCase
     private static Hashtable ParcelQuery(int parcel)
         => parcel < 0 ? new Hashtable() : new Hashtable { { "parcelid", parcel.ToString() } };
 
-    private OSDMap Ext(string method, int parcel, UUID agent, OSD body = null)
+    private OSDMap Ext(string method, int parcel, UUID agent, OSD body = null, EnvironmentModule env = null)
     {
         var request = new TestOSHttpRequest { HttpMethod = method, Query = ParcelQuery(parcel) };
         if (body is not null)
             request.InputStream = new MemoryStream(OSDParser.SerializeLLSDXmlToBytes(body));
         var response = new TestOSHttpResponse();
         var caps = new Caps(new BaseHttpServer(9), "sim.example.org", 9000, "/CAPS/" + UUID.Random(), agent, "Weather");
-        _env.processExtEnv(request, response, agent, caps);
+        (env ?? _env).processExtEnv(request, response, agent, caps);
         Assert.Equal((int)HttpStatusCode.OK, response.StatusCode);
         return (OSDMap)OSDParser.Deserialize(response.RawBuffer);
     }
@@ -322,5 +322,98 @@ public class EnvironmentWeatherOverlayTests : OpenSimTestCase
         Assert.True(Ext("PUT", -1, _owner, NewSkySave())["success"].AsBoolean());
 
         Assert.Contains("New day", Stored());
+    }
+
+    /// <summary>The same region started again, with a new module, on the data it saved.</summary>
+    private EnvironmentModule Restart()
+    {
+        var env = new EnvironmentModule();
+        SceneHelpers.AddScenePresence(StartRegion(env), _owner);
+        return env;
+    }
+
+    private string RegionRead(EnvironmentModule env) => Text(Ext("GET", -1, _owner, env: env));
+
+    [Fact]
+    public void SetWeatherPreset_ThenRestart_ShowsTheSamePresetAndStoresNoEnvironment()
+    {
+        string regionBefore = Stored();
+        Parcel().StoreEnvironment(Environment(ParcelSky));
+        string parcelBefore = ParcelStored();
+
+        Assert.True(_env.SetWeatherPreset(_owner, "thunderstorm", 0));
+        EnvironmentModule restarted = Restart();
+
+        Assert.Contains("Weather thunderstorm", RegionRead(restarted));
+        Assert.Equal(-1, restarted.ViewerParcelEnvironmentVersion(7));
+        Assert.Equal(regionBefore, Stored());
+        Assert.Equal(parcelBefore, ParcelStored());
+    }
+
+    [Fact]
+    public void ClearWeatherOverlay_ThenRestart_ShowsTheOwnersSky()
+    {
+        Assert.True(_env.SetWeatherPreset(_owner, "thunderstorm", 0));
+        EnvironmentModule restarted = Restart();
+        Assert.Contains("Weather thunderstorm", RegionRead(restarted));
+
+        Assert.True(restarted.ClearWeatherOverlay(_owner, 0));
+        string read = RegionRead(Restart());
+
+        Assert.Contains(OwnerSky, read);
+        Assert.DoesNotContain("Weather thunderstorm", read);
+    }
+
+    [Fact]
+    public void SetWeatherPreset_Twice_RestartShowsTheLastOne()
+    {
+        Assert.True(_env.SetWeatherPreset(_owner, "rain", 0));
+        Assert.True(_env.SetWeatherPreset(_owner, "snow", 0));
+
+        Assert.Contains("Weather snow", RegionRead(Restart()));
+    }
+
+    [Fact]
+    public void SetWeatherOverlay_AfterAPreset_RestartDoesNotBringThePresetBack()
+    {
+        Assert.True(_env.SetWeatherPreset(_owner, "rain", 0));
+        Assert.Contains("Weather rain", RegionRead(Restart()));
+
+        Assert.True(Show());
+
+        Assert.DoesNotContain("Weather rain", RegionRead(Restart()));
+    }
+
+    [Fact]
+    public void AnotherAvatar_CanNeitherSetNorRemoveTheSavedPreset()
+    {
+        Assert.False(_env.SetWeatherPreset(_visitor, "rain", 0));
+        Assert.DoesNotContain("Weather rain", RegionRead(Restart()));
+
+        Assert.True(_env.SetWeatherPreset(_owner, "snow", 0));
+        Assert.False(_env.SetWeatherPreset(_visitor, "rain", 0));
+        Assert.False(_env.ClearWeatherOverlay(_visitor, 0));
+
+        Assert.Contains("Weather snow", RegionRead(Restart()));
+    }
+
+    [Fact]
+    public void SetWeatherPreset_UnknownName_ChangesNothing()
+    {
+        Assert.True(_env.SetWeatherPreset(_owner, "snow", 0));
+
+        Assert.False(_env.SetWeatherPreset(_owner, "hail", 0));
+
+        Assert.Contains("Weather snow", RegionRead(Restart()));
+    }
+
+    [Theory]
+    [InlineData("not a saved preset")]
+    [InlineData("<llsd><map><key>preset</key><string>hail</string></map></llsd>")]
+    public void Restart_WithASavedValueItCannotRead_ShowsTheOwnersSky(string saved)
+    {
+        _scene.StoreExtraSetting("weather_preset", saved);
+
+        Assert.Contains(OwnerSky, RegionRead(Restart()));
     }
 }

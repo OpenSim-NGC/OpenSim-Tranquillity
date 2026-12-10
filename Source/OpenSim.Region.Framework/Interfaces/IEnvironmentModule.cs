@@ -51,6 +51,13 @@ public interface IEnvironmentModule
     /// </summary>
     bool SetWeatherOverlay(UUID setter, ViewerEnvironment sky, int transition);
 
+    /// <summary>
+    /// Show a built-in weather preset by name, as <see cref="SetWeatherOverlay"/> does, and save the choice for the
+    /// region so that it shows again after a restart, until the weather is cleared or another sky is set. False
+    /// when there is no preset of that name or the setter lacks the rights.
+    /// </summary>
+    bool SetWeatherPreset(UUID setter, string name, int transition);
+
     /// <summary>Show viewers the stored environments again. Same rights as <see cref="SetWeatherOverlay"/>.</summary>
     bool ClearWeatherOverlay(UUID setter, int transition);
 
