@@ -169,39 +169,42 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
             return;
 
         m_items.LockItemsForWrite(true);
-        if (m_items.Count == 0)
+        try
+        {
+            if (m_items.Count == 0)
+                return;
+
+            UUID partID = m_part.UUID;
+            IList<TaskInventoryItem> items = new List<TaskInventoryItem>(m_items.Values);
+            m_items.Clear();
+            if(m_scripts == null)
+            {
+                for (int i = 0; i < items.Count; ++i)
+                {
+                    TaskInventoryItem item = items[i];
+                    item.ResetIDs(partID);
+                    m_items.Add(item.ItemID, item);
+                }
+            }
+            else
+            {
+                m_scripts.Clear();
+                for (int i = 0; i < items.Count; ++i)
+                {
+                    TaskInventoryItem item = items[i];
+                    item.ResetIDs(partID);
+                    m_items.Add(item.ItemID, item);
+                    if (item.InvType == (int)InventoryType.LSL)
+                        m_scripts.Add(item.ItemID, item);
+                }
+            }
+            m_inventorySerial++;
+            HasInventoryChanged = true;
+        }
+        finally
         {
             m_items.LockItemsForWrite(false);
-            return;
         }
-
-        UUID partID = m_part.UUID;
-        IList<TaskInventoryItem> items = new List<TaskInventoryItem>(m_items.Values);
-        m_items.Clear();
-        if(m_scripts == null)
-        {
-            for (int i = 0; i < items.Count; ++i)
-            {
-                TaskInventoryItem item = items[i];
-                item.ResetIDs(partID);
-                m_items.Add(item.ItemID, item);
-            }
-        }
-        else
-        {
-            m_scripts.Clear();
-            for (int i = 0; i < items.Count; ++i)
-            {
-                TaskInventoryItem item = items[i];
-                item.ResetIDs(partID);
-                m_items.Add(item.ItemID, item);
-                if (item.InvType == (int)InventoryType.LSL)
-                    m_scripts.Add(item.ItemID, item);
-            }
-        }
-        m_inventorySerial++;
-        HasInventoryChanged = true;
-        m_items.LockItemsForWrite(false);
     }
 
     public void ResetObjectID()
@@ -238,27 +241,32 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
             return;
 
         m_items.LockItemsForWrite(true);
-        if (m_items.Count == 0)
+        try
+        {
+            if (m_items.Count == 0)
+                return;
+
+            foreach (TaskInventoryItem item in m_items.Values)
+            {
+                if (ownerId != item.OwnerID)
+                    item.LastOwnerID = item.OwnerID;
+
+                item.OwnerID = ownerId;
+                item.PermsMask = 0;
+                item.PermsGranter = UUID.Zero;
+                item.OwnerChanged = true;
+            }
+
+            HasInventoryChanged = true;
+            m_inventorySerial++;
+        }
+        finally
         {
             m_items.LockItemsForWrite(false);
-            return;
         }
 
-        foreach (TaskInventoryItem item in m_items.Values)
-        {
-            if (ownerId != item.OwnerID)
-                item.LastOwnerID = item.OwnerID;
-
-            item.OwnerID = ownerId;
-            item.PermsMask = 0;
-            item.PermsGranter = UUID.Zero;
-            item.OwnerChanged = true;
-        }
-
-        HasInventoryChanged = true;
+        // After the lock: the group's change flag calls out to the scene
         m_part.ParentGroup.HasGroupChanged = true;
-        m_inventorySerial++;
-        m_items.LockItemsForWrite(false);
     }
 
     /// <summary>
@@ -270,26 +278,31 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
         if(m_part == null)
             return;
 
-        m_items.LockItemsForWrite(true);
-        if (m_items.Count == 0)
-        {
-            m_items.LockItemsForWrite(false);
-            return;
-        }
-        m_inventorySerial++;
         // Don't let this set the HasGroupChanged flag for attachments
         // as this happens during rez and we don't want a new asset
         // for each attachment each time
-        if (!m_part.ParentGroup.IsAttachment)
+        bool persist = !m_part.ParentGroup.IsAttachment;
+        m_items.LockItemsForWrite(true);
+        try
         {
-            HasInventoryChanged = true;
-            m_part.ParentGroup.HasGroupChanged = true;
+            if (m_items.Count == 0)
+                return;
+
+            m_inventorySerial++;
+            if (persist)
+                HasInventoryChanged = true;
+
+            foreach (TaskInventoryItem item in m_items.Values)
+                item.GroupID = groupID;
+        }
+        finally
+        {
+            m_items.LockItemsForWrite(false);
         }
 
-        foreach (TaskInventoryItem item in m_items.Values)
-                item.GroupID = groupID;
-
-        m_items.LockItemsForWrite(false);
+        // After the lock: the group's change flag calls out to the scene
+        if (persist)
+            m_part.ParentGroup.HasGroupChanged = true;
     }
 
     private void gatherScriptsAndQueryStates()
@@ -1120,21 +1133,29 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
         if (items == null || items.Count == 0)
             return;
 
-        m_items.LockItemsForWrite(true);
         int nchanges = 0;
-        foreach (TaskInventoryItem item in items)
+        m_items.LockItemsForWrite(true);
+        try
         {
-            if(m_items.TryAdd(item.ItemID, item))
-            { 
-                if (item.InvType == (int)InventoryType.LSL)
-                {
-                    m_scripts ??= new Dictionary<UUID, TaskInventoryItem>();
-                    m_scripts[item.ItemID] = item;
+            foreach (TaskInventoryItem item in items)
+            {
+                if (item == null)
+                    continue;
+                if(m_items.TryAdd(item.ItemID, item))
+                { 
+                    if (item.InvType == (int)InventoryType.LSL)
+                    {
+                        m_scripts ??= new Dictionary<UUID, TaskInventoryItem>();
+                        m_scripts[item.ItemID] = item;
+                    }
+                    nchanges++;
                 }
-                nchanges++;
             }
         }
-        m_items.LockItemsForWrite(false);
+        finally
+        {
+            m_items.LockItemsForWrite(false);
+        }
         if(nchanges > 0)
         {
             m_part.AggregateInnerPerms();
@@ -1410,59 +1431,70 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
 
     public bool UpdateInventoryItem(TaskInventoryItem item, bool fireScriptEvents, bool considerChanged)
     {
+        // Only the dictionary and the item change under the lock. Script events and the group's change flags go out
+        // after it is released: a handler that reads this inventory on the same thread would otherwise release the
+        // lock under this method (TaskInventoryDictionary.LockItemsForRead).
+        bool updated = false;
         m_items.LockItemsForWrite(true);
-
-        if (m_items.TryGetValue(item.ItemID, out TaskInventoryItem olditem))
+        try
         {
-            //m_log.LogDebug("[PRIM INVENTORY]: Updating item {0} in {1}", item.Name, m_part.Name);
-
-            item.ParentID = m_part.UUID;
-            item.ParentPartID = m_part.UUID;
-
-            // If group permissions have been set on, check that the groupID is up to date in case it has
-            // changed since permissions were last set.
-            if (item.GroupPermissions != (uint)PermissionMask.None)
-                item.GroupID = m_part.GroupID;
-
-            if(item.OwnerID.IsZero()) // viewer to internal enconding of group owned
-                item.OwnerID = item.GroupID; 
-
-            if (item.AssetID.IsZero())
-                item.AssetID = olditem.AssetID;
-
-            item.ThumbnailID ??= olditem.ThumbnailID;
-            m_items[item.ItemID] = item;
-            if(item.InvType == (int)InventoryType.LSL)
+            if (m_items.TryGetValue(item.ItemID, out TaskInventoryItem olditem))
             {
-                m_scripts ??= new Dictionary<UUID, TaskInventoryItem>();
-                m_scripts[item.ItemID] = item;
+                //m_log.LogDebug("[PRIM INVENTORY]: Updating item {0} in {1}", item.Name, m_part.Name);
+
+                item.ParentID = m_part.UUID;
+                item.ParentPartID = m_part.UUID;
+
+                // If group permissions have been set on, check that the groupID is up to date in case it has
+                // changed since permissions were last set.
+                if (item.GroupPermissions != (uint)PermissionMask.None)
+                    item.GroupID = m_part.GroupID;
+
+                if(item.OwnerID.IsZero()) // viewer to internal enconding of group owned
+                    item.OwnerID = item.GroupID; 
+
+                if (item.AssetID.IsZero())
+                    item.AssetID = olditem.AssetID;
+
+                item.ThumbnailID ??= olditem.ThumbnailID;
+                m_items[item.ItemID] = item;
+                if(item.InvType == (int)InventoryType.LSL)
+                {
+                    m_scripts ??= new Dictionary<UUID, TaskInventoryItem>();
+                    m_scripts[item.ItemID] = item;
+                }
+
+                m_inventorySerial++;
+                if (considerChanged)
+                    HasInventoryChanged = true;
+                updated = true;
             }
-
-            m_inventorySerial++;
-            if (fireScriptEvents)
-                m_part.TriggerScriptChangedEvent(Changed.INVENTORY);
-
-            if (considerChanged)
-            {
-                m_part.ParentGroup.InvalidateDeepEffectivePerms();
-                HasInventoryChanged = true;
-                m_part.ParentGroup.HasGroupChanged = true;
-            }
-            m_items.LockItemsForWrite(false);
-
-            return true;
         }
-        else
+        finally
+        {
+            m_items.LockItemsForWrite(false);
+        }
+
+        if (!updated)
         {
             m_log.LogError(
                 "[PRIM INVENTORY]: " +
                 "Tried to retrieve item ID {0} from prim {1}, {2} at {3} in {4} but the item does not exist in this inventory",
                 item.ItemID, m_part.Name, m_part.UUID,
                 m_part.AbsolutePosition, m_part.ParentGroup.Scene.RegionInfo.RegionName);
+            return false;
         }
-        m_items.LockItemsForWrite(false);
 
-        return false;
+        if (fireScriptEvents)
+            m_part.TriggerScriptChangedEvent(Changed.INVENTORY);
+
+        if (considerChanged)
+        {
+            m_part.ParentGroup.InvalidateDeepEffectivePerms();
+            m_part.ParentGroup.HasGroupChanged = true;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -1473,12 +1505,15 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
     /// in this prim's inventory.</returns>
     public int RemoveInventoryItem(UUID itemID)
     {
+        int type = -1;
+        bool removed = false, scriptsRemain = false;
         m_items.LockItemsForWrite(true);
         try
         {
             if (m_items.Remove(itemID, out TaskInventoryItem olditem))
             {
-                int type = olditem.InvType;
+                removed = true;
+                type = olditem.InvType;
                 if(m_scripts != null)
                 {
                     m_scripts.Remove(itemID);
@@ -1487,32 +1522,36 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
                 }
                 if (m_scripts == null)
                     m_part.RemFlag(PrimFlags.Scripted);
+                scriptsRemain = m_scripts != null;
 
                 m_part.ParentGroup.InvalidateDeepEffectivePerms();
                 m_inventorySerial++;
                 HasInventoryChanged = true;
 
-                m_part.ParentGroup.HasGroupChanged = true;
-                m_part.ScheduleFullUpdate();
-
+                // Script engines are told while the lock is held: they rely on the removal and this call being one
+                // step to anything that takes the inventory lock (PhloxEngine.OnRemoveScript, LSLSystemAPI.WhileOurs).
                 if (type == (int)InventoryType.LSL) // Script
                     m_part.ParentGroup.Scene.EventManager.TriggerRemoveScript(m_part.LocalId, itemID);
-                if (m_scripts != null)
-                    m_part.TriggerScriptChangedEvent(Changed.INVENTORY);
-                return type;
-            }
-            else
-            {
-                m_log.LogError(
-                    "[PRIM INVENTORY]: Tried to remove item ID " +
-                    $"{itemID} from prim {m_part.Name}, {m_part.UUID} but the item does not exist in this inventory");
             }
         }
         finally
         {
             m_items.LockItemsForWrite(false);
         }
-        return -1;
+
+        if (!removed)
+        {
+            m_log.LogError(
+                "[PRIM INVENTORY]: Tried to remove item ID " +
+                $"{itemID} from prim {m_part.Name}, {m_part.UUID} but the item does not exist in this inventory");
+            return -1;
+        }
+
+        m_part.ParentGroup.HasGroupChanged = true;
+        m_part.ScheduleFullUpdate();
+        if (scriptsRemain)
+            m_part.TriggerScriptChangedEvent(Changed.INVENTORY);
+        return type;
     }
 
 

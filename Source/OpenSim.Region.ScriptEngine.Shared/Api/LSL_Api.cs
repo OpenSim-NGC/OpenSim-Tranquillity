@@ -4788,10 +4788,8 @@ public void llDetachFromAvatar()
 
         if ((perm & (~implicitPerms)) == 0) // Requested only implicit perms
         {
-            m_host.TaskInventory.LockItemsForWrite(true);
-            m_host.TaskInventory[m_item.ItemID].PermsGranter = agentID;
-            m_host.TaskInventory[m_item.ItemID].PermsMask = perm;
-            m_host.TaskInventory.LockItemsForWrite(false);
+            if (!SetOwnPermissions(agentID, perm))
+                return;   // the script was removed meanwhile
 
             m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                     "run_time_permissions", new Object[] {
@@ -4812,11 +4810,8 @@ public void llDetachFromAvatar()
             {
                 if (npcModule.CheckPermissions(agentID, m_host.OwnerID))
                 {
-                    lock (m_host.TaskInventory)
-                    {
-                        m_host.TaskInventory[m_item.ItemID].PermsGranter = agentID;
-                        m_host.TaskInventory[m_item.ItemID].PermsMask = perm;
-                    }
+                    if (!SetOwnPermissions(agentID, perm))
+                        return;   // the script was removed meanwhile
 
                     m_ScriptEngine.PostScriptEvent(
                         m_item.ItemID,
@@ -4835,10 +4830,8 @@ public void llDetachFromAvatar()
 
             if (!m_waitingForScriptAnswer)
             {
-                m_host.TaskInventory.LockItemsForWrite(true);
-                m_host.TaskInventory[m_item.ItemID].PermsGranter = agentID;
-                m_host.TaskInventory[m_item.ItemID].PermsMask = 0;
-                m_host.TaskInventory.LockItemsForWrite(false);
+                if (!SetOwnPermissions(agentID, 0))
+                    return;   // the script was removed meanwhile
 
                 presence.ControllingClient.OnScriptAnswer += handleScriptAnswer;
                 m_waitingForScriptAnswer=true;
@@ -4856,6 +4849,32 @@ public void llDetachFromAvatar()
             new EventParams("run_time_permissions", new Object[] { new LSL_Integer(0) }, Array.Empty<DetectParams>()));
     }
 
+    /// <summary>
+    /// Set this script's grant on its item in the prim's inventory, under the inventory's write lock, and say whether
+    /// the item is still there. It is gone when the script was removed meanwhile, for instance before the answer to its
+    /// question came. The lock is released however this ends: a lock left held here is never released by this thread,
+    /// and the next lock it takes on this inventory logs "already holds the write lock".
+    /// </summary>
+    /// <param name="granter">The agent granting, or null to keep the item's granter.</param>
+    private bool SetOwnPermissions(UUID? granter, int mask)
+    {
+        TaskInventoryDictionary inventory = m_host.TaskInventory;
+        inventory.LockItemsForWrite(true);
+        try
+        {
+            if (!inventory.TryGetValue(m_item.ItemID, out TaskInventoryItem item))
+                return false;
+            if (granter.HasValue)
+                item.PermsGranter = granter.Value;
+            item.PermsMask = mask;
+            return true;
+        }
+        finally
+        {
+            inventory.LockItemsForWrite(false);
+        }
+    }
+
     void handleScriptAnswer(IClientAPI client, UUID taskID, UUID itemID, int answer)
     {
         if (taskID != m_host.UUID)
@@ -4867,9 +4886,8 @@ public void llDetachFromAvatar()
         if ((answer & ScriptBaseClass.PERMISSION_TAKE_CONTROLS) == 0)
             llReleaseControls();
 
-        m_host.TaskInventory.LockItemsForWrite(true);
-        m_host.TaskInventory[m_item.ItemID].PermsMask = answer;
-        m_host.TaskInventory.LockItemsForWrite(false);
+        if (!SetOwnPermissions(null, answer))
+            return;   // the script was removed meanwhile
 
         m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                 "run_time_permissions", new Object[] {
@@ -19022,10 +19040,8 @@ public void llDetachFromAvatar()
             {
                 SendExperienceEvent(ExperienceEvent.Permissions);
 
-                m_host.TaskInventory.LockItemsForWrite(true);
-                m_host.TaskInventory[m_item.ItemID].PermsGranter = agentID;
-                m_host.TaskInventory[m_item.ItemID].PermsMask = 408628;
-                m_host.TaskInventory.LockItemsForWrite(false);
+                if (!SetOwnPermissions(agentID, 408628))
+                    return;   // the script was removed meanwhile
 
                 m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                         "experience_permissions", new Object[] {
@@ -19076,8 +19092,7 @@ public void llDetachFromAvatar()
         if ((answer & ScriptBaseClass.PERMISSION_TAKE_CONTROLS) == 0)
             llReleaseControls();
 
-        m_host.TaskInventory.LockItemsForWrite(true);
-
+        // The Experience service and the script engine are called with the inventory lock released.
         if (answer != 0)
         {
             m_log.LogInformation("[EXPERIENCE] Permissions granted by {0} to {1}", client.AgentId, m_item.ExperienceID);
@@ -19085,8 +19100,8 @@ public void llDetachFromAvatar()
             World.ExperienceModule.SetExperiencePermission(client.AgentId, m_item.ExperienceID, ExperiencePermission.Allowed);
             SendExperienceEvent(ExperienceEvent.Permissions);
 
-            m_host.TaskInventory[m_item.ItemID].PermsMask = 408628;
-            m_host.TaskInventory[m_item.ItemID].PermsGranter = client.AgentId;
+            if (!SetOwnPermissions(client.AgentId, 408628))
+                return;   // the script was removed meanwhile
 
             m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                 "experience_permissions", new Object[] {
@@ -19095,8 +19110,8 @@ public void llDetachFromAvatar()
         }
         else
         {
-            m_host.TaskInventory[m_item.ItemID].PermsMask = 0;
-            m_host.TaskInventory[m_item.ItemID].PermsGranter = UUID.Zero;
+            if (!SetOwnPermissions(UUID.Zero, 0))
+                return;   // the script was removed meanwhile
 
             m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                 "experience_permissions_denied", new Object[] {
@@ -19104,8 +19119,6 @@ public void llDetachFromAvatar()
                     new LSL_Integer(ScriptBaseClass.XP_ERROR_NOT_PERMITTED)},
                     new DetectParams[0]));
         }
-
-        m_host.TaskInventory.LockItemsForWrite(false);
     }
 
     public LSL_Integer llAgentInExperience(string agent)
