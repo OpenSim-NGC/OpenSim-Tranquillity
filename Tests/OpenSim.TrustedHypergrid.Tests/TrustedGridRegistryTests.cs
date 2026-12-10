@@ -19,7 +19,7 @@ using Xunit;
 namespace OpenSim.TrustedHypergrid.Tests;
 
 /// <summary>
-/// Slice 3: the trust registry wired end to end over SQLite — data plugin loaded from config the
+/// The trust registry wired end to end over SQLite — data plugin loaded from config the
 /// way Robust does it, TOFU recording, key-change flagging, operator operations, alias resolution,
 /// the hgtrust output formats, and the guarantee that nothing here refuses a caller.
 /// </summary>
@@ -73,7 +73,7 @@ public class TrustedGridRegistryTests : IDisposable
         th.Set("Enabled", enabled ? "true" : "false");
         th.Set("PrivateKeyFile", keyFile ?? TempFile(".ini"));
         if (!string.IsNullOrEmpty(gatekeeperUri))
-            cfg.AddConfig("Hypergrid").Set("GatekeeperURI", gatekeeperUri);   // where Robust.HG.ini carries it
+            cfg.AddConfig("Hypergrid").Set("GatekeeperURI", gatekeeperUri);   // where GridServer.HG.ini carries it
         if (overrideInTrustSection)
         {
             th.Set("StorageProvider", sqliteDll);
@@ -320,7 +320,9 @@ public class TrustedGridRegistryTests : IDisposable
         TrustedHypergridHooks.Runtime = s.Runtime;
         TrustedHypergridHooks.Lookup = reg;
 
-        GridTrustContext ctx = TrustedHypergridHooks.ClassifyInbound(s.Params, "link_region", GridB);
+        GridTrustContext ctx = TrustedHypergridHooks.ClassifyInbound(s.Params, "link_region");
+        Assert.Empty(reg.List());                                    // classifying records nothing
+        ctx = TrustedHypergridHooks.RecordFirstContact(s.Params, ctx, GridB);
 
         Assert.Equal(VerificationOutcome.Verified, ctx.Outcome);
         Assert.Equal(GridTrustContext.TierOpen, ctx.Tier);
@@ -339,7 +341,8 @@ public class TrustedGridRegistryTests : IDisposable
         TrustedHypergridHooks.Runtime = s.Runtime;
         TrustedHypergridHooks.Lookup = reg;
 
-        GridTrustContext ctx = TrustedHypergridHooks.ClassifyInbound(s.Params, "get_region");   // today's call sites
+        GridTrustContext ctx = TrustedHypergridHooks.ClassifyInbound(s.Params, "get_region");
+        TrustedHypergridHooks.RecordFirstContact(s.Params, ctx);   // the request carried no URI
 
         Assert.Equal(VerificationOutcome.Verified, ctx.Outcome);
         Assert.Equal(UUID.Zero, ctx.GridId);
@@ -357,20 +360,20 @@ public class TrustedGridRegistryTests : IDisposable
 
         reg.RecordPresentedKey(GridB, s.CallerKey.PublicKey, s.CallerKey.Fingerprint, DateTime.UtcNow);
         reg.Approve(GridB, "john");
-        GridTrustContext trusted = TrustedHypergridHooks.ClassifyInbound(s.Params, "link_region", GridB);
+        GridTrustContext trusted = TrustedHypergridHooks.ClassifyInbound(s.Params, "link_region");
         Assert.Equal(GridTrustContext.TierTrusted, trusted.Tier);
         Assert.Equal(VerificationOutcome.Verified, trusted.Outcome);
 
         reg.Block(GridB);
         Hashtable again = new() { ["region_name"] = "Welcome" };
         new GridSignatureSigner(s.CallerKey).SignInto(again, "link_region", DateTime.UtcNow);   // fresh nonce
-        GridTrustContext blocked = TrustedHypergridHooks.ClassifyInbound(again, "link_region", GridB);
+        GridTrustContext blocked = TrustedHypergridHooks.ClassifyInbound(again, "link_region");
         Assert.NotNull(blocked);                                             // returned, not refused
         Assert.Equal(GridTrustContext.TierBlocked, blocked.Tier);
         Assert.Equal(VerificationOutcome.Verified, blocked.Outcome);
     }
 
-    // ---- tg_uri: the advisory caller URI (LEDGER D-5) ----------------------------------------------
+    // ---- tg_uri: the advisory caller URI ----------------------------------------------
 
     [Fact]
     public void Signer_WithHomeUri_WritesNormalisedTgUri_WithoutIt_WritesNoKey()
@@ -383,7 +386,7 @@ public class TrustedGridRegistryTests : IDisposable
 
         Hashtable without = new() { ["region_name"] = "x" };
         new GridSignatureSigner(k).SignInto(without, "link_region", DateTime.UtcNow);
-        Assert.False(without.ContainsKey(SignatureMaterial.XmlRpcUri));      // byte-identical to Slice 2
+        Assert.False(without.ContainsKey(SignatureMaterial.XmlRpcUri));      // byte-identical to a request without it
         Assert.Null(SignatureMaterial.FromHashtable(without).Uri);
         Assert.Equal(4, without.Count - 1);                                   // exactly the four tg_* keys
     }
@@ -419,54 +422,54 @@ public class TrustedGridRegistryTests : IDisposable
     }
 
     [Fact]
-    public void Digest_WithoutSenderUri_IsByteIdenticalToSlice2Form()
+    public void Digest_WithoutSenderUri_IsByteIdenticalToTheFormWithoutIt()
     {
         Hashtable p = new() { ["region_name"] = "Welcome", ["region_uuid"] = UUID.Random().ToString() };
-        string slice2 = HGSignatureEnvelope.ParametersDigest(p);
-        Assert.Equal(slice2, HGSignatureEnvelope.ParametersDigest(p, null));
-        Assert.Equal(slice2, HGSignatureEnvelope.ParametersDigest(p, string.Empty));
+        string digestWithoutUri = HGSignatureEnvelope.ParametersDigest(p);
+        Assert.Equal(digestWithoutUri, HGSignatureEnvelope.ParametersDigest(p, null));
+        Assert.Equal(digestWithoutUri, HGSignatureEnvelope.ParametersDigest(p, string.Empty));
 
-        // material attached without a URI (Slice 2 signer) still digests identically
+        // material attached without a URI (a signer without a URI) still digests identically
         new GridSignatureSigner(GridKeypair.Generate()).SignInto(p, "link_region", DateTime.UtcNow);
-        Assert.Equal(slice2, HGSignatureEnvelope.ParametersDigest(p, SignatureMaterial.FromHashtable(p).Uri));
+        Assert.Equal(digestWithoutUri, HGSignatureEnvelope.ParametersDigest(p, SignatureMaterial.FromHashtable(p).Uri));
 
         // with a URI the digest differs, and the raw tg_uri entry is never double-counted
         Hashtable q = new() { ["region_name"] = "Welcome", ["region_uuid"] = p["region_uuid"] };
         string withUri = HGSignatureEnvelope.ParametersDigest(q, GridB);
-        Assert.NotEqual(slice2, withUri);
+        Assert.NotEqual(digestWithoutUri, withUri);
         q[SignatureMaterial.XmlRpcUri] = GridB;
         Assert.Equal(withUri, HGSignatureEnvelope.ParametersDigest(q, GridB));
     }
 
     [Fact]
-    public void Slice2Signer_NoTgUri_StillVerifies_UnderSlice3Verifier()
+    public void SignerWithoutTgUri_StillVerifies()
     {
         TrustedGridRegistryService reg = new(RegistryConfig());
         TrustedHypergridRuntime rt = TrustedHypergridRuntime.FromConfig(RegistryConfig(), reg);
         Hashtable p = new() { ["region_name"] = "x" };
-        new GridSignatureSigner(GridKeypair.Generate()).SignInto(p, "link_region", DateTime.UtcNow);   // Slice 2 form
+        new GridSignatureSigner(GridKeypair.Generate()).SignInto(p, "link_region", DateTime.UtcNow);   // signed without a URI
         GridTrustContext ctx = rt.Verifier.Verify(SignatureMaterial.FromHashtable(p), "link_region", p, DateTime.UtcNow);
         Assert.Equal(VerificationOutcome.Verified, ctx.Outcome);
     }
 
     [Fact]
-    public void Slice3Signer_WithTgUri_DoesNotVerify_UnderSlice2DigestRule_DegradesToOpen()
+    public void SignerWithTgUri_DoesNotVerify_UnderADigestThatExcludesTgKeys_DegradesToOpen()
     {
-        // A Slice 2 verifier excludes every tg_* key from its digest, so a Slice 3 signature
-        // (which covers tg_uri) does not match: the caller classifies Open — never refused.
+        // A verifier that excludes every tg_* key from its digest computes a different digest than a signature
+        // that covers tg_uri, so it does not match: the caller classifies Open — never refused.
         GridKeypair k = GridKeypair.Generate();
         Hashtable p = new() { ["region_name"] = "x" };
         new GridSignatureSigner(k, GridB).SignInto(p, "link_region", DateTime.UtcNow);
         SignatureMaterial m = SignatureMaterial.FromHashtable(p);
 
-        string slice2Digest = HGSignatureEnvelope.ParametersDigest(p);            // no URI folded in
-        string slice3Digest = HGSignatureEnvelope.ParametersDigest(p, m.Uri);
-        Assert.NotEqual(slice2Digest, slice3Digest);
+        string digestWithoutUri = HGSignatureEnvelope.ParametersDigest(p);            // no URI folded in
+        string digestWithUri = HGSignatureEnvelope.ParametersDigest(p, m.Uri);
+        Assert.NotEqual(digestWithoutUri, digestWithUri);
 
-        byte[] slice2Payload = HGSignatureEnvelope.BuildCanonicalPayload("link_region", k.Fingerprint, m.Timestamp, m.Nonce, slice2Digest);
+        byte[] digestWithoutUriPayload = HGSignatureEnvelope.BuildCanonicalPayload("link_region", k.Fingerprint, m.Timestamp, m.Nonce, digestWithoutUri);
         var v = new Org.BouncyCastle.Crypto.Signers.Ed25519Signer();
         v.Init(false, new Org.BouncyCastle.Crypto.Parameters.Ed25519PublicKeyParameters(k.PublicKey, 0));
-        v.BlockUpdate(slice2Payload, 0, slice2Payload.Length);
+        v.BlockUpdate(digestWithoutUriPayload, 0, digestWithoutUriPayload.Length);
         Assert.False(v.VerifySignature(Convert.FromBase64String(m.Signature)));
     }
 
@@ -483,7 +486,10 @@ public class TrustedGridRegistryTests : IDisposable
         Hashtable p = new() { ["region_name"] = "Welcome" };
         remote.Signer.SignInto(p, "link_region", DateTime.UtcNow);
 
-        GridTrustContext ctx = TrustedHypergridHooks.ClassifyInbound(p, "link_region");   // exactly what HypergridHandlers calls
+        // what HypergridHandlers does once the gatekeeper call has succeeded
+        GridTrustContext ctx = TrustedHypergridHooks.ClassifyInbound(p, "link_region");
+        Assert.Empty(reg.List());
+        ctx = TrustedHypergridHooks.RecordFirstContact(p, ctx);
 
         Assert.Equal(VerificationOutcome.Verified, ctx.Outcome);
         TrustedGridData rec = reg.Find("http://remote.example:8002/");
@@ -496,7 +502,7 @@ public class TrustedGridRegistryTests : IDisposable
         // second contact: same row, and still not promoted
         Hashtable again = new() { ["region_name"] = "Welcome" };
         remote.Signer.SignInto(again, "get_region", DateTime.UtcNow);
-        TrustedHypergridHooks.ClassifyInbound(again, "get_region");
+        TrustedHypergridHooks.RecordFirstContact(again, TrustedHypergridHooks.ClassifyInbound(again, "get_region"));
         Assert.Single(reg.List());
         Assert.Equal((int)TrustTier.Open, reg.Find("http://remote.example:8002/").Tier);
     }
@@ -519,7 +525,8 @@ public class TrustedGridRegistryTests : IDisposable
         TrustedHypergridHooks.Runtime = TrustedHypergridRuntime.FromConfig(RegistryConfig(), reg);
         TrustedHypergridHooks.Lookup = reg;
 
-        GridTrustContext ctx = TrustedHypergridHooks.ClassifyInbound(new Hashtable { ["region_name"] = "x" }, "link_region", GridB);
+        GridTrustContext ctx = TrustedHypergridHooks.ClassifyInbound(new Hashtable { ["region_name"] = "x" }, "link_region");
+        TrustedHypergridHooks.RecordFirstContact(new Hashtable { ["region_name"] = "x" }, ctx, GridB);
 
         Assert.Equal(VerificationOutcome.Unverified, ctx.Outcome);
         Assert.Equal(GridTrustContext.TierOpen, ctx.Tier);
@@ -606,5 +613,54 @@ public class TrustedGridRegistryTests : IDisposable
         string pattern = "^" + System.Text.RegularExpressions.Regex.Escape(key) + @" *: " +
                          System.Text.RegularExpressions.Regex.Escape(value) + "$";
         Assert.Matches(new System.Text.RegularExpressions.Regex(pattern, System.Text.RegularExpressions.RegexOptions.Multiline), text);
+    }
+
+    // ---- approving a grid whose key changed ----------------------------------------------------------------
+
+    [Fact]
+    public void Approve_OnAKeyChangedRow_RefusesAndKeepsTheFlag()
+    {
+        TrustedGridRegistryService reg = new(RegistryConfig());
+        byte[] original = Key(0xC1), other = Key(0xC2);
+        reg.RecordPresentedKey(GridA, original, Fp(original), DateTime.UtcNow);
+        reg.RecordPresentedKey(GridA, other, Fp(other), DateTime.UtcNow);     // a different key: flagged
+        Assert.Equal((int)TrustState.KeyChangedPendingReapproval, reg.Find(GridA).State);
+
+        TrustedGridData rec = reg.Approve(GridA, "operator");
+
+        Assert.NotNull(rec);
+        Assert.Equal((int)TrustState.KeyChangedPendingReapproval, rec.State);   // flag not cleared
+        Assert.NotEqual((int)TrustTier.Trusted, rec.Tier);
+        Assert.Equal(string.Empty, rec.ApprovedBy);
+        Assert.Equal(Fp(original), rec.KeyFingerprint);                          // original key still the registered one
+    }
+
+    [Fact]
+    public void ApproveOutput_OnAKeyChangedRow_SaysToForgetAndReconnect()
+    {
+        TrustedGridRegistryService reg = new(RegistryConfig());
+        byte[] original = Key(0xC3), other = Key(0xC4);
+        reg.RecordPresentedKey(GridA, original, Fp(original), DateTime.UtcNow);
+        reg.RecordPresentedKey(GridA, other, Fp(other), DateTime.UtcNow);
+
+        string text = reg.FormatApproveResult(GridA, reg.Approve(GridA, "operator"));
+
+        Assert.Contains("Refused", text);
+        Assert.Contains("hgtrust forget " + GridA, text);
+        Assert.Contains("reconnect", text);
+    }
+
+    [Fact]
+    public void ApproveOutput_OnAPendingRow_ShowsTheApprovedEntry()
+    {
+        TrustedGridRegistryService reg = new(RegistryConfig());
+        byte[] key = Key(0xC5);
+        reg.RecordPresentedKey(GridA, key, Fp(key), DateTime.UtcNow);
+
+        string text = reg.FormatApproveResult(GridA, reg.Approve(GridA, "operator"));
+
+        Assert.DoesNotContain("Refused", text);
+        Assert.Contains("Trusted", text);
+        Assert.Equal("No registry entry matches " + GridB, reg.FormatApproveResult(GridB, reg.Approve(GridB, "operator")));
     }
 }

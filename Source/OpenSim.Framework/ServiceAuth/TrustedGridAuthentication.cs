@@ -24,9 +24,13 @@
  */
 
 using System;
+using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Reflection;
+using System.Threading;
+using Microsoft.Extensions.Logging;
 using Nini.Config;
 using OpenSim.Framework.TrustedHypergrid;
 
@@ -41,8 +45,8 @@ namespace OpenSim.Framework.ServiceAuth;
 /// Because <see cref="IServiceAuth.Authenticate(NameValueCollection, AddHeaderDelegate, out HttpStatusCode)"/>
 /// returns bool where false is an HTTP rejection, it MUST NOT be used to express
 /// "unverified → Open": unsigned, malformed, unknown, replayed and expired requests all return
-/// TRUE here. A grid can be Blocked only by an operator running <c>hgtrust block</c> (Slice 3);
-/// the classification is published per request by <c>TrustedHypergridHooks.Classify</c> (Slice 3b)
+/// TRUE here. A grid can be Blocked only by an operator running <c>hgtrust block</c>;
+/// the classification is published per request by <c>TrustedHypergridHooks.Classify</c>
 /// and is null — Open — for every transport that is not classified. ADR-011: Trusted and Open
 /// receive identical access; this class never distinguishes them.
 /// </summary>
@@ -52,6 +56,12 @@ public class TrustedGridAuthentication : IServiceAuth
     public const string AuthTypeName = "TrustedGridAuthentication";
 
     public string Name { get { return "TrustedGrid"; } }
+
+    /// <summary>The section a Hypergrid gatekeeper reads its settings from.</summary>
+    public const string GatekeeperSection = "GatekeeperService";
+
+    private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
+    private static int s_warned;
 
     /// <summary>
     /// True when <c>AuthType = TrustedGridAuthentication</c> is configured for
@@ -67,6 +77,44 @@ public class TrustedGridAuthentication : IServiceAuth
         string authType = Util.GetConfigVarFromSections<string>(config, "AuthType", new string[] { "Network", section }, "None");
         return string.Equals(authType, AuthTypeName, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// Writes one warning per process when <c>[Network] AuthType = TrustedGridAuthentication</c> is set and
+    /// some service has no <c>AuthType</c> of its own. <c>[Network]</c> holds a single AuthType, shared by every
+    /// service without one, so those services run without HTTP authentication. The warning names them (the
+    /// calling <paramref name="section"/> and every <c>[...Service]</c> section in the configuration without an
+    /// <c>AuthType</c>, other than <c>[GatekeeperService]</c>) and names <c>[GatekeeperService]</c> as the place to
+    /// set <c>TrustedGridAuthentication</c>. Returns true when the warning was written.
+    /// </summary>
+    public static bool WarnIfNetworkAuthTypeIsShared(IConfigSource config, string section)
+    {
+        IConfig network = config?.Configs["Network"];
+        if (network == null || !string.Equals(network.GetString("AuthType", "None"), AuthTypeName, StringComparison.Ordinal))
+            return false;
+
+        SortedSet<string> bare = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (IConfig cnf in config.Configs)
+        {
+            if (cnf.Name.EndsWith("Service", StringComparison.Ordinal) && IsBare(cnf))
+                bare.Add(cnf.Name);
+        }
+        if (!string.IsNullOrEmpty(section) && IsBare(config.Configs[section]))
+            bare.Add(section);
+        bare.Remove(GatekeeperSection);
+        if (bare.Count == 0)
+            return false;
+
+        if (Interlocked.Exchange(ref s_warned, 1) != 0)
+            return false;
+        m_log.LogWarning("[TRUSTED HG]: [Network] AuthType = {AuthType} applies to every service that has no AuthType of its own, so these run without HTTP authentication: {Services}. [Network] holds one AuthType; set {AuthType2} under [{Section}] and give each service its own AuthType.",
+            AuthTypeName, string.Join(", ", bare), AuthTypeName, GatekeeperSection);
+        return true;
+
+        static bool IsBare(IConfig c) => c == null || string.IsNullOrEmpty(c.GetString("AuthType", ""));
+    }
+
+    /// <summary>Makes <see cref="WarnIfNetworkAuthTypeIsShared"/> write its warning again. For tests.</summary>
+    public static void ResetWarningForTesting() => Interlocked.Exchange(ref s_warned, 0);
 
     /// <summary>Optional outbound signer. Null until the local keypair is operationalised, in
     /// which case <see cref="AddAuthorization(NameValueCollection)"/> is a no-op and outbound

@@ -77,7 +77,7 @@ public class MySQLTrustedGridData : MySqlFramework, ITrustedGridData
     public TrustedGridData GetByFingerprint(string keyFingerprint)
     {
         return QuerySingle(
-            $"select * from `{Realm}` where key_fingerprint = ?fp",
+            $"select * from `{Realm}` where key_fingerprint = ?fp order by tier asc, first_seen asc, id asc limit 1",
             cmd => cmd.Parameters.AddWithValue("?fp", keyFingerprint ?? string.Empty));
     }
 
@@ -104,6 +104,67 @@ public class MySQLTrustedGridData : MySqlFramework, ITrustedGridData
                 "first_seen=?first_seen, last_seen=?last_seen, approved_by=?approved_by, approved_at=?approved_at, notes=?notes";
 
             BindRow(cmd, data);
+            return ExecuteNonQuery(cmd) > 0;
+        }
+    }
+
+    public bool TouchLastSeen(UUID id, DateTime lastSeenUtc)
+    {
+        return Update($"update `{Realm}` set last_seen=?last_seen where id=?id", id,
+            cmd => cmd.Parameters.AddWithValue("?last_seen", TrustedGridData.ToDbUtc(lastSeenUtc)));
+    }
+
+    public bool AdoptKey(UUID id, byte[] publicKey, string keyFingerprint, DateTime lastSeenUtc)
+    {
+        return Update(
+            $"update `{Realm}` set public_key=?public_key, key_fingerprint=?key_fingerprint, last_seen=?last_seen " +
+            "where id=?id and (public_key is null or length(public_key) = 0)", id,
+            cmd =>
+            {
+                cmd.Parameters.AddWithValue("?public_key", (object)publicKey ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("?key_fingerprint", keyFingerprint ?? string.Empty);
+                cmd.Parameters.AddWithValue("?last_seen", TrustedGridData.ToDbUtc(lastSeenUtc));
+            });
+    }
+
+    public bool FlagKeyChanged(UUID id, DateTime lastSeenUtc)
+    {
+        return Update($"update `{Realm}` set state=?state, last_seen=?last_seen where id=?id", id,
+            cmd =>
+            {
+                cmd.Parameters.AddWithValue("?state", (int)TrustState.KeyChangedPendingReapproval);
+                cmd.Parameters.AddWithValue("?last_seen", TrustedGridData.ToDbUtc(lastSeenUtc));
+            });
+    }
+
+    public bool SetTier(UUID id, TrustTier tier)
+    {
+        return Update($"update `{Realm}` set tier=?tier where id=?id", id,
+            cmd => cmd.Parameters.AddWithValue("?tier", (int)tier));
+    }
+
+    public bool SetApproved(UUID id, string approvedBy, DateTime approvedAtUtc)
+    {
+        return Update(
+            $"update `{Realm}` set tier=?tier, state=?state, approved_by=?approved_by, approved_at=?approved_at " +
+            "where id=?id and state <> ?keychanged", id,
+            cmd =>
+            {
+                cmd.Parameters.AddWithValue("?tier", (int)TrustTier.Trusted);
+                cmd.Parameters.AddWithValue("?state", (int)TrustState.Approved);
+                cmd.Parameters.AddWithValue("?approved_by", approvedBy ?? string.Empty);
+                cmd.Parameters.AddWithValue("?approved_at", TrustedGridData.ToDbUtc(approvedAtUtc));
+                cmd.Parameters.AddWithValue("?keychanged", (int)TrustState.KeyChangedPendingReapproval);
+            });
+    }
+
+    private bool Update(string sql, UUID id, Action<MySqlCommand> bind)
+    {
+        using (MySqlCommand cmd = new MySqlCommand())
+        {
+            cmd.CommandText = sql;
+            cmd.Parameters.AddWithValue("?id", id.ToString());
+            bind(cmd);
             return ExecuteNonQuery(cmd) > 0;
         }
     }
@@ -137,6 +198,49 @@ public class MySQLTrustedGridData : MySqlFramework, ITrustedGridData
             dbcon.Close();
         }
         return ret.ToArray();
+    }
+
+    public int CountPending()
+    {
+        using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
+        {
+            dbcon.Open();
+            // A Blocked row keeps state Pending but is no longer waiting for a decision, so it takes no place under the cap.
+            using (MySqlCommand cmd = new MySqlCommand($"select count(*) from `{Realm}` where state = ?pending and tier <> ?blocked", dbcon))
+            {
+                cmd.Parameters.AddWithValue("?pending", (int)TrustState.Pending);
+                cmd.Parameters.AddWithValue("?blocked", (int)TrustTier.Blocked);
+                return Convert.ToInt32(cmd.ExecuteScalar());
+            }
+        }
+    }
+
+    public int DeletePending()
+    {
+        // The rows to remove are the pending ones that are neither Trusted nor Blocked.
+        string where = "state = ?pending and tier not in (?blocked, ?trusted)";
+        using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
+        {
+            dbcon.Open();
+            using (MySqlCommand aliases = new MySqlCommand(
+                $"delete from `{AliasRealm}` where grid_id in (select id from `{Realm}` where {where})", dbcon))
+            {
+                BindPendingFilter(aliases);
+                aliases.ExecuteNonQuery();
+            }
+            using (MySqlCommand cmd = new MySqlCommand($"delete from `{Realm}` where {where}", dbcon))
+            {
+                BindPendingFilter(cmd);
+                return cmd.ExecuteNonQuery();
+            }
+        }
+    }
+
+    private static void BindPendingFilter(MySqlCommand cmd)
+    {
+        cmd.Parameters.AddWithValue("?pending", (int)TrustState.Pending);
+        cmd.Parameters.AddWithValue("?blocked", (int)TrustTier.Blocked);
+        cmd.Parameters.AddWithValue("?trusted", (int)TrustTier.Trusted);
     }
 
     public string[] GetAliases(UUID gridId)

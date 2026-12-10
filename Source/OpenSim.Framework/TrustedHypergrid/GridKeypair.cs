@@ -44,8 +44,8 @@ namespace OpenSim.Framework.TrustedHypergrid;
 /// on win-x64, linux-x64 self-contained, and linux-arm64 with no per-RID native dependency.
 ///
 /// The private key is held in memory as its 32-byte seed and persisted, when persisted at
-/// all, to a file OUTSIDE version control following the <c>bin/DirectDeliverySecret.ini</c>
-/// convention: a small INI carrying the secret, loaded via Nini. It is never stored in the
+/// all, to a file OUTSIDE version control:
+/// a small INI carrying the secret, loaded via Nini. It is never stored in the
 /// database and never written into the source tree. Callers supply the path; this type does
 /// not choose an in-repo default.
 /// </summary>

@@ -28,7 +28,7 @@ using Xunit;
 namespace OpenSim.TrustedHypergrid.Tests;
 
 /// <summary>
-/// Slice 2b — the operationalised keypair and the gatekeeper XML-RPC wiring, exercised through the
+/// The operationalised keypair and the gatekeeper XML-RPC wiring, exercised through the
 /// same ambient hooks the call sites use (<see cref="TrustedHypergridHooks"/>).
 /// </summary>
 public class TrustedHypergridWiringTests : IDisposable

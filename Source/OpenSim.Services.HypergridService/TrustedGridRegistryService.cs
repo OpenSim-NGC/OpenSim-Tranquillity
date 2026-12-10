@@ -45,8 +45,8 @@ namespace OpenSim.Services.HypergridService;
 /// (<see cref="IGridTrustRecorder"/>), and exposes the <c>hgtrust</c> console commands.
 /// </summary>
 /// <remarks>
-/// <para>This class NEVER makes an access decision. It reports a tier; nothing in this slice reads
-/// that tier to refuse anything (ADR-005 / Slice 3 NOT). Approval is explicit operator action only;
+/// <para>This class NEVER makes an access decision. It reports a tier; it never reads
+/// that tier to refuse anything (ADR-005). Approval is explicit operator action only;
 /// there is no code path that sets tier Trusted other than <see cref="Approve"/>.</para>
 /// <para>Every URI that reaches the data layer is normalised by the one shared
 /// <see cref="HGUriNormalizer"/> (Recon R6); this class never compares URI strings itself.</para>
@@ -58,6 +58,25 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
     private static TrustedGridRegistryService m_RootInstance = null;
 
     public const string DefaultApprovedBy = "console";
+
+    /// <summary>
+    /// The most rows in state Pending the registry keeps, not counting Blocked rows. A caller with a new key is recorded on first contact;
+    /// past this many unreviewed rows new callers are no longer recorded (they are served as Open, as always), so
+    /// a flood of new keys cannot grow the table without limit. Approving or forgetting a row makes room again.
+    /// </summary>
+    public const int DefaultMaxPendingRows = 1000;
+
+    /// <summary>The pending-row limit in force; <see cref="DefaultMaxPendingRows"/> unless a test changes it.</summary>
+    public int MaxPendingRows { get; set; } = DefaultMaxPendingRows;
+
+    // A caller chooses how often it presents a new key or breaks the store, so each of these lines is written at
+    // most once a minute with a count of the rest.
+    private static readonly RateLimitedLog s_firstContactLog = new();
+    private static readonly RateLimitedLog s_aliasLog = new();
+    private static readonly RateLimitedLog s_keyChangedLog = new();
+    private static readonly RateLimitedLog s_recordFailedLog = new();
+    private static readonly RateLimitedLog s_pendingFullLog = new();
+    private static readonly RateLimitedLog s_lookupFailedLog = new();
 
     public TrustedGridRegistryService(IConfigSource config)
         : base(config)
@@ -71,7 +90,7 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
             m_RootInstance = this;
 
             if (MainConsole.Instance != null)
-                RegisterConsoleCommands();
+                RegisterConsoleCommands(MainConsole.Instance.Commands);
         }
     }
 
@@ -101,37 +120,61 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
         catch (Exception e)
         {
             // ADR-005: a registry fault must not become a request fault. Unresolved → Open.
-            m_log.LogWarning(e, "[TRUSTED HG]: registry lookup failed for fingerprint {0}; treating as unregistered", keyFingerprint);
+            s_lookupFailedLog.Log(m_log, LogLevel.Warning, e, "[TRUSTED HG]: registry lookup failed for fingerprint {0}; treating as unregistered", keyFingerprint);
             return false;
         }
     }
 
     /// <summary>
-    /// TOFU on first contact (§3), delegating the establishment rule to Slice 1's
-    /// <see cref="ITrustedGridData.RecordPresentedKey"/>: unknown → Open/pending; same key →
-    /// last_seen; different key → state 2 with the original key preserved. Never promotes.
+    /// TOFU on first contact (§3), delegating the establishment rule to
+    /// <see cref="ITrustedGridData.RecordPresentedKey"/>: unknown → Open/pending; a known key under
+    /// a new URI → that URI becomes an alias of the existing grid; same key → last_seen; different
+    /// key → state 2 with the original key preserved. Never promotes.
     /// </summary>
     public void RecordPresentedKey(string homeUri, byte[] publicKey, string keyFingerprint, DateTime whenUtc)
     {
         try
         {
-            TrustedGridData before = m_Database.GetByHomeUri(homeUri);
+            TrustedGridData before = m_Database.GetByHomeUri(homeUri) ?? m_Database.GetByAlias(homeUri);
+            if (before == null && IsNewRowWithPendingFull(keyFingerprint))
+            {
+                s_pendingFullLog.Log(m_log, LogLevel.Warning,
+                    "[TRUSTED HG]: {0} pending grids are recorded; not recording {1} (fingerprint {2}). It is served as Open. Approve or forget pending grids to make room.",
+                    MaxPendingRows, homeUri, keyFingerprint);
+                return;
+            }
+
             TrustedGridData after = m_Database.RecordPresentedKey(homeUri, publicKey, keyFingerprint, whenUtc);
             if (after == null)
                 return;
 
-            if (before == null)
-                m_log.LogInformation("[TRUSTED HG]: first contact from {0} fingerprint {1}; recorded tier=Open state=pending id={2}",
+            if (before == null && !string.Equals(after.HomeUri, HGUriNormalizer.Normalize(homeUri), StringComparison.Ordinal))
+                s_aliasLog.Log(m_log, LogLevel.Information, "[TRUSTED HG]: known key {0} seen under a new URI {1}; recorded as an alias of {2} (tier {3})",
+                    keyFingerprint, homeUri, after.HomeUri, TierName(after.Tier));
+            else if (before == null)
+                s_firstContactLog.Log(m_log, LogLevel.Information, "[TRUSTED HG]: first contact from {0} fingerprint {1}; recorded tier=Open state=pending id={2}",
                     after.HomeUri, keyFingerprint, after.Id);
             else if (before.State != (int)TrustState.KeyChangedPendingReapproval
                      && after.State == (int)TrustState.KeyChangedPendingReapproval)
-                m_log.LogWarning("[TRUSTED HG]: {0} presented a DIFFERENT key (fingerprint {1}, registered {2}); flagged for re-approval, original key kept",
+                s_keyChangedLog.Log(m_log, LogLevel.Warning, "[TRUSTED HG]: {0} presented a DIFFERENT key (fingerprint {1}, registered {2}); flagged for re-approval, original key kept",
                     after.HomeUri, keyFingerprint, after.KeyFingerprint);
         }
         catch (Exception e)
         {
-            m_log.LogWarning(e, "[TRUSTED HG]: failed to record presented key for {0}", homeUri);
+            s_recordFailedLog.Log(m_log, LogLevel.Warning, e, "[TRUSTED HG]: failed to record presented key for {0}", homeUri);
         }
+    }
+
+    /// <summary>
+    /// True when recording this caller would add a pending row and the registry already holds the most
+    /// pending rows it keeps. A fingerprint that is already registered adds an alias, not a row.
+    /// </summary>
+    private bool IsNewRowWithPendingFull(string keyFingerprint)
+    {
+        if (!string.IsNullOrEmpty(keyFingerprint) && m_Database.GetByFingerprint(keyFingerprint) != null)
+            return false;
+
+        return m_Database.CountPending() >= MaxPendingRows;
     }
 
     #endregion
@@ -158,29 +201,34 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
         return rec ?? m_Database.GetByAlias(s);
     }
 
-    /// <summary>Operator approval: tier Trusted, state approved. The ONLY path to Trusted.</summary>
+    /// <summary>
+    /// Operator approval: tier Trusted, state approved. The ONLY path to Trusted. A grid flagged
+    /// <see cref="TrustState.KeyChangedPendingReapproval"/> is not approved (the stored key is not the one it now
+    /// presents); the row is returned unchanged. The operator forgets it, lets it reconnect, and approves then.
+    /// </summary>
     public TrustedGridData Approve(string uri, string approvedBy)
     {
         TrustedGridData rec = Find(uri);
         if (rec == null)
             return null;
-        rec.Tier = (int)TrustTier.Trusted;
-        rec.State = (int)TrustState.Approved;
-        rec.ApprovedBy = string.IsNullOrWhiteSpace(approvedBy) ? DefaultApprovedBy : approvedBy;
-        rec.ApprovedAt = DateTime.UtcNow;
-        m_Database.Store(rec);
-        m_log.LogInformation("[TRUSTED HG]: {0} approved as Trusted by {1} (fingerprint {2})", rec.HomeUri, rec.ApprovedBy, rec.KeyFingerprint);
+        if (rec.State == (int)TrustState.KeyChangedPendingReapproval)
+        {
+            m_log.LogWarning("[TRUSTED HG]: not approving {0}: it presented a different key (fingerprint {1} registered)", rec.HomeUri, rec.KeyFingerprint);
+            return rec;
+        }
+        string by = string.IsNullOrWhiteSpace(approvedBy) ? DefaultApprovedBy : approvedBy;
+        if (m_Database.SetApproved(rec.Id, by, DateTime.UtcNow))
+            m_log.LogInformation("[TRUSTED HG]: {0} approved as Trusted by {1} (fingerprint {2})", rec.HomeUri, by, rec.KeyFingerprint);
         return m_Database.Get(rec.Id);
     }
 
-    /// <summary>Operator block: tier Blocked. Recorded only; nothing enforces it in this slice.</summary>
+    /// <summary>Operator block: tier Blocked. Enforced, when configured, by TrustedGridAuthentication.</summary>
     public TrustedGridData Block(string uri)
     {
         TrustedGridData rec = Find(uri);
         if (rec == null)
             return null;
-        rec.Tier = (int)TrustTier.Blocked;
-        m_Database.Store(rec);
+        m_Database.SetTier(rec.Id, TrustTier.Blocked);
         m_log.LogInformation("[TRUSTED HG]: {0} set to Blocked (fingerprint {1})", rec.HomeUri, rec.KeyFingerprint);
         return m_Database.Get(rec.Id);
     }
@@ -197,12 +245,20 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
         return ok;
     }
 
+    /// <summary>Remove every pending row and its aliases. Returns how many rows were removed.</summary>
+    public int ForgetPending()
+    {
+        int removed = m_Database.DeletePending();
+        m_log.LogInformation("[TRUSTED HG]: {0} pending grids forgotten", removed);
+        return removed;
+    }
+
     public string[] Aliases(UUID gridId) => m_Database.GetAliases(gridId) ?? Array.Empty<string>();
 
     /// <summary>
     /// Record an alias URI for an existing grid (§3: several HomeURIs may map to one key). Both
-    /// URIs go through the shared normaliser inside the data layer. Not a console command in this
-    /// slice; aliases are otherwise only ever read.
+    /// URIs go through the shared normaliser inside the data layer. Not a console command;
+    /// aliases are otherwise only ever read.
     /// </summary>
     public bool AddAlias(string uri, string aliasUri)
     {
@@ -214,90 +270,124 @@ public class TrustedGridRegistryService : TrustedGridServiceBase, IGridTrustLook
 
     #region Console
 
-    private void RegisterConsoleCommands()
+    /// <summary>Registers the <c>hgtrust</c> commands on the given command set. Protected so a test can register them on its own.</summary>
+    protected void RegisterConsoleCommands(ICommands commands)
     {
-        MainConsole.Instance.Commands.AddCommand("Hypergrid", false, "hgtrust list",
+        commands.AddCommand("Hypergrid", false, "hgtrust list",
             "hgtrust list",
             "List every remote grid in the trust registry with its tier and state.",
             HandleList);
 
-        MainConsole.Instance.Commands.AddCommand("Hypergrid", false, "hgtrust show",
+        commands.AddCommand("Hypergrid", false, "hgtrust show",
             "hgtrust show <uri|fingerprint>",
             "Show a registry entry by home URI, alias URI, or key fingerprint.",
             HandleShow);
 
-        MainConsole.Instance.Commands.AddCommand("Hypergrid", false, "hgtrust approve",
+        commands.AddCommand("Hypergrid", false, "hgtrust approve",
             "hgtrust approve <uri> [approved-by]",
             "Promote a grid to Trusted. The only way a grid becomes Trusted.",
             HandleApprove);
 
-        MainConsole.Instance.Commands.AddCommand("Hypergrid", false, "hgtrust block",
+        commands.AddCommand("Hypergrid", false, "hgtrust block",
             "hgtrust block <uri>",
             "Set a grid's tier to Blocked.",
             HandleBlock);
 
-        MainConsole.Instance.Commands.AddCommand("Hypergrid", false, "hgtrust forget",
-            "hgtrust forget <uri>",
-            "Remove a grid and its aliases from the registry; its next contact is treated as first contact.",
+        // "forget pending" is not a command of its own: the console completes a typed prefix ("p") to the next
+        // word of a longer command before the handler runs, so a registry URI that starts with "p" would be taken
+        // for it. The handler sees the word as typed and acts on the exact word "pending" only.
+        commands.AddCommand("Hypergrid", false, "hgtrust forget",
+            "hgtrust forget <uri|pending>",
+            "Remove a grid and its aliases from the registry; its next contact is treated as first contact. "
+            + "\"hgtrust forget pending\" removes every grid still in state Pending, and its aliases; Trusted, Blocked and key-changed grids are kept.",
             HandleForget);
 
-        MainConsole.Instance.Commands.AddCommand("Hypergrid", false, "hgtrust key show",
+        commands.AddCommand("Hypergrid", false, "hgtrust key show",
             "hgtrust key show",
             "Show this grid's Trusted Hypergrid identity (public key fingerprint).",
             HandleKeyShow);
     }
 
+    /// <summary>Where console command output goes; the main console unless a test replaces it.</summary>
+    protected virtual void Output(string text) => MainConsole.Instance.Output(text);
+
     private void HandleList(string module, string[] cmd)
     {
-        MainConsole.Instance.Output(FormatList());
+        Output(FormatList());
     }
 
     private void HandleShow(string module, string[] cmd)
     {
         if (cmd.Length < 3)
         {
-            MainConsole.Instance.Output("Usage: hgtrust show <uri|fingerprint>");
+            Output("Usage: hgtrust show <uri|fingerprint>");
             return;
         }
         TrustedGridData rec = Find(cmd[2]);
-        MainConsole.Instance.Output(rec == null ? $"No registry entry matches {cmd[2]}" : FormatEntry(rec));
+        Output(rec == null ? $"No registry entry matches {cmd[2]}" : FormatEntry(rec));
     }
 
     private void HandleApprove(string module, string[] cmd)
     {
         if (cmd.Length < 3)
         {
-            MainConsole.Instance.Output("Usage: hgtrust approve <uri> [approved-by]");
+            Output("Usage: hgtrust approve <uri> [approved-by]");
             return;
         }
         TrustedGridData rec = Approve(cmd[2], cmd.Length > 3 ? cmd[3] : DefaultApprovedBy);
-        MainConsole.Instance.Output(rec == null ? $"No registry entry matches {cmd[2]}" : FormatEntry(rec));
+        Output(FormatApproveResult(cmd[2], rec));
+    }
+
+    /// <summary>
+    /// Output of <c>hgtrust approve</c> for what <see cref="Approve"/> returned: the entry, or a refusal that says
+    /// how to accept a changed key, or that nothing matched.
+    /// </summary>
+    public string FormatApproveResult(string uri, TrustedGridData rec)
+    {
+        if (rec == null)
+            return $"No registry entry matches {uri}";
+        if (rec.State == (int)TrustState.KeyChangedPendingReapproval)
+            return $"Refused: {rec.HomeUri} presented a different key, so it is not approved. To accept the new key, run "
+                   + $"hgtrust forget {uri}, let the grid reconnect, then run hgtrust approve {uri}."
+                   + Environment.NewLine + FormatEntry(rec);
+        return FormatEntry(rec);
     }
 
     private void HandleBlock(string module, string[] cmd)
     {
         if (cmd.Length < 3)
         {
-            MainConsole.Instance.Output("Usage: hgtrust block <uri>");
+            Output("Usage: hgtrust block <uri>");
             return;
         }
         TrustedGridData rec = Block(cmd[2]);
-        MainConsole.Instance.Output(rec == null ? $"No registry entry matches {cmd[2]}" : FormatEntry(rec));
+        Output(rec == null ? $"No registry entry matches {cmd[2]}" : FormatEntry(rec));
     }
 
     private void HandleForget(string module, string[] cmd)
     {
         if (cmd.Length < 3)
         {
-            MainConsole.Instance.Output("Usage: hgtrust forget <uri>");
+            Output("Usage: hgtrust forget <uri|pending>");
             return;
         }
-        MainConsole.Instance.Output(Forget(cmd[2]) ? $"Forgotten {cmd[2]}" : $"No registry entry matches {cmd[2]}");
+        if (cmd[2] == "pending")
+        {
+            Output($"Forgot {ForgetPending()} pending grids");
+            return;
+        }
+        // A shorter word that "pending" starts with is a mistyped "pending", never a URI to look up.
+        if (cmd[2].Length > 0 && "pending".StartsWith(cmd[2], StringComparison.Ordinal))
+        {
+            Output("Usage: hgtrust forget <uri|pending>   (type the whole word \"pending\" to remove every pending grid)");
+            return;
+        }
+        Output(Forget(cmd[2]) ? $"Forgotten {cmd[2]}" : $"No registry entry matches {cmd[2]}");
     }
 
     private void HandleKeyShow(string module, string[] cmd)
     {
-        MainConsole.Instance.Output(FormatKeyShow(TrustedHypergridHooks.Runtime));
+        Output(FormatKeyShow(TrustedHypergridHooks.Runtime));
     }
 
     /// <summary>Output of <c>hgtrust list</c>. Public so the format is testable without a console.</summary>

@@ -27,7 +27,7 @@ using GridRegion = OpenSim.Services.Interfaces.GridRegion;
 namespace OpenSim.TrustedHypergrid.Tests;
 
 /// <summary>
-/// Slice 3b — enforcement, minimum viable (ADR-005, ADR-011): Blocked is the only refusal.
+/// Enforcement, minimum viable (ADR-005, ADR-011): Blocked is the only refusal.
 /// Covers the published per-request context, its non-leak guarantees, the single refusal rule,
 /// every default under which no refusal is possible, and the end-to-end XML-RPC handler path.
 /// </summary>
@@ -113,18 +113,22 @@ public class EnforcementTests : IDisposable
     private sealed class FakeGatekeeper : IGatekeeperService
     {
         public int LinkCalls, GetCalls;
+        /// <summary>When set, the gatekeeper refuses the call: link_region fails and get_region finds no region.</summary>
+        public bool Fail;
         public bool LinkLocalRegion(string regionDescriptor, out UUID regionID, out ulong regionHandle, out string externalName,
             out string imageURL, out string reason, out int sizeX, out int sizeY)
         {
             LinkCalls++;
             regionID = UUID.Random(); regionHandle = 1; externalName = "http://home.example:8002/ Welcome";
             imageURL = string.Empty; reason = string.Empty; sizeX = 256; sizeY = 256;
-            return true;
+            return !Fail;
         }
         public GridRegion GetHyperlinkRegion(UUID regionID, UUID agentID, string agentHomeURI, out string message)
         {
             GetCalls++;
             message = null;
+            if (Fail)
+                return null;
             return new GridRegion
             {
                 RegionID = regionID, RegionName = "Welcome", ExternalHostName = "home.example", HttpPort = 9000,
@@ -261,8 +265,11 @@ public class EnforcementTests : IDisposable
         Remote bad = NewRemote("bad.example");
 
         // first contact records it Open/pending — no refusal possible yet
-        using (TrustedHypergridHooks.Classify(bad.Signed("link_region"), "link_region"))
+        using (InboundScope scope = TrustedHypergridHooks.Classify(bad.Signed("link_region"), "link_region"))
+        {
             Assert.True(Auth(auth));
+            scope.RecordContact();                                // the handler's call succeeded
+        }
         Assert.Equal((int)TrustTier.Open, reg.Find(bad.Uri).Tier);
 
         reg.Block(bad.Uri);                                       // the operator's `hgtrust block`
@@ -274,8 +281,11 @@ public class EnforcementTests : IDisposable
         Assert.Null(GridTrustContext.Current);
 
         Assert.True(reg.Forget(bad.Uri));                         // `hgtrust forget`
-        using (TrustedHypergridHooks.Classify(bad.Signed("get_region"), "get_region"))
+        using (InboundScope scope = TrustedHypergridHooks.Classify(bad.Signed("get_region"), "get_region"))
+        {
             Assert.True(Auth(auth));                              // back to first contact: Open
+            scope.RecordContact();
+        }
         Assert.Equal((int)TrustTier.Open, reg.Find(bad.Uri).Tier);
     }
 
@@ -328,12 +338,19 @@ public class EnforcementTests : IDisposable
         Remote a = NewRemote("a.example"); Remote b = NewRemote("b.example"); Remote c = NewRemote("c.example");
 
         // empty registry: verified but unknown → Open
-        using (TrustedHypergridHooks.Classify(a.Signed("link_region"), "link_region"))
+        using (InboundScope scope = TrustedHypergridHooks.Classify(a.Signed("link_region"), "link_region"))
+        {
             Assert.True(Auth(auth));
+            scope.RecordContact();
+        }
 
         reg.Approve(a.Uri, "john");                               // Trusted
-        // b: recorded pending (Open) by the call above? no — record now
-        using (TrustedHypergridHooks.Classify(b.Signed("link_region"), "link_region")) { }
+        // b: classifying alone records nothing; recorded once the handler asks
+        using (InboundScope scope = TrustedHypergridHooks.Classify(b.Signed("link_region"), "link_region"))
+        {
+            Assert.Null(reg.Find(b.Uri));
+            scope.RecordContact();
+        }
         Assert.Equal((int)TrustState.Pending, reg.Find(b.Uri).State);
 
         using (TrustedHypergridHooks.Classify(a.Signed("get_region"), "get_region"))
@@ -348,6 +365,33 @@ public class EnforcementTests : IDisposable
         }
         using (TrustedHypergridHooks.Classify(c.Signed("get_region"), "get_region"))   // unknown until now
             Assert.True(Auth(auth));
+    }
+
+    [Fact]
+    public void Handlers_FirstContactIsRecordedOnlyWhenTheGatekeeperCallSucceeded()
+    {
+        TrustedGridRegistryService reg = Arm();
+        FakeGatekeeper gk = new() { Fail = true };
+        HypergridHandlers handlers = new(gk, new TrustedGridAuthentication());
+        IPEndPoint ep = new(IPAddress.Loopback, 12345);
+        Remote failing = NewRemote("failing.example"), working = NewRemote("working.example");
+
+        // a signed call the gatekeeper does not satisfy is answered as before and leaves no registry row
+        Hashtable r1 = (Hashtable)handlers.LinkRegionRequest(Rpc("link_region", failing.Signed("link_region")), ep).Value;
+        Hashtable r2 = (Hashtable)handlers.GetRegion(Rpc("get_region", failing.Signed("get_region")), ep).Value;
+        Assert.Equal("False", r1["result"]);
+        Assert.Equal("false", r2["result"]);
+        Assert.Empty(reg.List());
+
+        // once a call succeeds, the grid is recorded as first contact
+        gk.Fail = false;
+        handlers.LinkRegionRequest(Rpc("link_region", working.Signed("link_region")), ep);
+        Assert.Equal((int)TrustState.Pending, reg.Find(working.Uri).State);
+
+        gk.Fail = true;
+        handlers.GetRegion(Rpc("get_region", failing.Signed("get_region")), ep);
+        Assert.Null(reg.Find(failing.Uri));
+        Assert.Single(reg.List());
     }
 
     [Fact]

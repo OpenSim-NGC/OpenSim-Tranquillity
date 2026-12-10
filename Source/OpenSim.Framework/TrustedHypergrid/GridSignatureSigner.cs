@@ -42,8 +42,8 @@ public sealed class GridSignatureSigner
 
     /// <summary>
     /// This grid's own gatekeeper URI, sent as the advisory <c>tg_uri</c> so the far side can
-    /// record first contact against a URI (§3, LEDGER D-5). Null when unknown; then no
-    /// <c>tg_uri</c> is written and the request is byte-identical to Slice 2.
+    /// record first contact against a URI (§3). Null when unknown; then no
+    /// <c>tg_uri</c> is written and the request is byte-identical to a request signed without it.
     /// </summary>
     public string HomeUri { get; }
 
@@ -67,7 +67,7 @@ public sealed class GridSignatureSigner
         string timestamp = HGSignatureEnvelope.FormatTimestamp(nowUtc);
         string nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(HGSignatureEnvelope.NonceByteLength));
         // HomeUri (tg_uri) is folded into the digest so it cannot be rewritten on the wire (R-2);
-        // null adds nothing and yields the Slice 2 digest.
+        // null adds nothing and yields the digest without it.
         string paramsDigest = HGSignatureEnvelope.ParametersDigest(parameters, HomeUri);
 
         byte[] payload = HGSignatureEnvelope.BuildCanonicalPayload(

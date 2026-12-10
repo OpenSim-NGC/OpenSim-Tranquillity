@@ -77,7 +77,7 @@ public class SQLiteTrustedGridData : SQLiteFramework, ITrustedGridData, IDisposa
     public TrustedGridData GetByFingerprint(string keyFingerprint)
     {
         return QuerySingle(
-            $"select * from {Realm} where key_fingerprint = :fp",
+            $"select * from {Realm} where key_fingerprint = :fp order by tier asc, first_seen asc, id asc limit 1",
             cmd => cmd.Parameters.Add(new SQLiteParameter(":fp", keyFingerprint ?? string.Empty)));
     }
 
@@ -123,6 +123,66 @@ public class SQLiteTrustedGridData : SQLiteFramework, ITrustedGridData, IDisposa
         }
     }
 
+    public bool TouchLastSeen(UUID id, DateTime lastSeenUtc)
+    {
+        return Update($"update {Realm} set last_seen=:last_seen where id=:id", id,
+            cmd => cmd.Parameters.Add(new SQLiteParameter(":last_seen", TrustedGridData.ToDbUtc(lastSeenUtc))));
+    }
+
+    public bool AdoptKey(UUID id, byte[] publicKey, string keyFingerprint, DateTime lastSeenUtc)
+    {
+        return Update(
+            $"update {Realm} set public_key=:public_key, key_fingerprint=:key_fingerprint, last_seen=:last_seen " +
+            "where id=:id and (public_key is null or length(public_key) = 0)", id,
+            cmd =>
+            {
+                cmd.Parameters.Add(new SQLiteParameter(":public_key", (object)publicKey ?? DBNull.Value));
+                cmd.Parameters.Add(new SQLiteParameter(":key_fingerprint", keyFingerprint ?? string.Empty));
+                cmd.Parameters.Add(new SQLiteParameter(":last_seen", TrustedGridData.ToDbUtc(lastSeenUtc)));
+            });
+    }
+
+    public bool FlagKeyChanged(UUID id, DateTime lastSeenUtc)
+    {
+        return Update($"update {Realm} set state=:state, last_seen=:last_seen where id=:id", id,
+            cmd =>
+            {
+                cmd.Parameters.Add(new SQLiteParameter(":state", (int)TrustState.KeyChangedPendingReapproval));
+                cmd.Parameters.Add(new SQLiteParameter(":last_seen", TrustedGridData.ToDbUtc(lastSeenUtc)));
+            });
+    }
+
+    public bool SetTier(UUID id, TrustTier tier)
+    {
+        return Update($"update {Realm} set tier=:tier where id=:id", id,
+            cmd => cmd.Parameters.Add(new SQLiteParameter(":tier", (int)tier)));
+    }
+
+    public bool SetApproved(UUID id, string approvedBy, DateTime approvedAtUtc)
+    {
+        return Update(
+            $"update {Realm} set tier=:tier, state=:state, approved_by=:approved_by, approved_at=:approved_at " +
+            "where id=:id and state <> :keychanged", id,
+            cmd =>
+            {
+                cmd.Parameters.Add(new SQLiteParameter(":tier", (int)TrustTier.Trusted));
+                cmd.Parameters.Add(new SQLiteParameter(":state", (int)TrustState.Approved));
+                cmd.Parameters.Add(new SQLiteParameter(":approved_by", approvedBy ?? string.Empty));
+                cmd.Parameters.Add(new SQLiteParameter(":approved_at", TrustedGridData.ToDbUtc(approvedAtUtc)));
+                cmd.Parameters.Add(new SQLiteParameter(":keychanged", (int)TrustState.KeyChangedPendingReapproval));
+            });
+    }
+
+    private bool Update(string sql, UUID id, Action<SQLiteCommand> bind)
+    {
+        using (SQLiteCommand cmd = new SQLiteCommand(sql))
+        {
+            cmd.Parameters.Add(new SQLiteParameter(":id", id.ToString()));
+            bind(cmd);
+            return ExecuteNonQuery(cmd, m_Connection) > 0;
+        }
+    }
+
     public bool StoreAlias(UUID gridId, string aliasUri)
     {
         string norm = HGUriNormalizer.Normalize(aliasUri);
@@ -145,6 +205,43 @@ public class SQLiteTrustedGridData : SQLiteFramework, ITrustedGridData, IDisposa
                 ret.Add(TrustedGridData.FromReader(reader));
         }
         return ret.ToArray();
+    }
+
+    public int CountPending()
+    {
+        // A Blocked row keeps state Pending but is no longer waiting for a decision, so it takes no place under the cap.
+        using (SQLiteCommand cmd = new SQLiteCommand($"select count(*) from {Realm} where state = :pending and tier <> :blocked"))
+        {
+            cmd.Parameters.Add(new SQLiteParameter(":pending", (object)(int)TrustState.Pending));
+            cmd.Parameters.Add(new SQLiteParameter(":blocked", (object)(int)TrustTier.Blocked));
+            using (IDataReader reader = ExecuteReader(cmd, m_Connection))
+                return reader.Read() ? Convert.ToInt32(reader.GetValue(0)) : 0;
+        }
+    }
+
+    public int DeletePending()
+    {
+        // The rows to remove are the pending ones that are neither Trusted nor Blocked.
+        string where = $"state = :pending and tier not in (:blocked, :trusted)";
+        using (SQLiteCommand aliases = new SQLiteCommand($"delete from {AliasRealm} where grid_id in (select id from {Realm} where {where})"))
+        {
+            BindPendingFilter(aliases);
+            ExecuteNonQuery(aliases, m_Connection);
+        }
+        using (SQLiteCommand cmd = new SQLiteCommand($"delete from {Realm} where {where}"))
+        {
+            BindPendingFilter(cmd);
+            return ExecuteNonQuery(cmd, m_Connection);
+        }
+    }
+
+    // The (object) casts matter: a constant 0 converts implicitly to DbType, which would pick the
+    // (string, DbType) constructor and bind no value.
+    private static void BindPendingFilter(SQLiteCommand cmd)
+    {
+        cmd.Parameters.Add(new SQLiteParameter(":pending", (object)(int)TrustState.Pending));
+        cmd.Parameters.Add(new SQLiteParameter(":blocked", (object)(int)TrustTier.Blocked));
+        cmd.Parameters.Add(new SQLiteParameter(":trusted", (int)TrustTier.Trusted));
     }
 
     public string[] GetAliases(UUID gridId)

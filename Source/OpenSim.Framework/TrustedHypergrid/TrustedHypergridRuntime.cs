@@ -32,7 +32,7 @@ namespace OpenSim.Framework.TrustedHypergrid;
 
 /// <summary>
 /// The operational holder for the local grid's Trusted Hypergrid identity (ADR-010 config surface;
-/// Design Brief §8). Built once from <c>[TrustedHypergrid]</c> in <c>Robust.HG.ini</c>.
+/// Design Brief §8). Built once from <c>[TrustedHypergrid]</c> in <c>GridServer.HG.ini</c>.
 ///
 /// When <see cref="Enabled"/> is false NOTHING is loaded — no key file is read or written, no
 /// signer, no verifier — so behaviour is byte-identical to stock. When true, the keypair is loaded
@@ -105,8 +105,7 @@ public sealed class TrustedHypergridRuntime
 
     /// <summary>
     /// Build the runtime from config. <paramref name="lookup"/> resolves a verified fingerprint to
-    /// a registry tier; null (the Slice 2b default) means a verified caller classifies as Open, which
-    /// is all this slice does with the result.
+    /// a registry tier; null (the default) means a verified caller classifies as Open.
     /// </summary>
     public static TrustedHypergridRuntime FromConfig(IConfigSource config, IGridTrustLookup lookup = null)
     {

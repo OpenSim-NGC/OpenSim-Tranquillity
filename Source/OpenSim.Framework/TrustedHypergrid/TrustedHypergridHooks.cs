@@ -58,7 +58,7 @@ public static class TrustedHypergridHooks
     /// <summary>
     /// Initialise the process runtime once from config. Idempotent: the first caller (the inbound
     /// gatekeeper connector, which owns the config) wins; later calls are no-ops.
-    /// <paramref name="lookup"/> is the trust registry (Slice 3); null keeps Slice 2b behaviour,
+    /// <paramref name="lookup"/> is the trust registry; null leaves the verifier without one,
     /// where a verified caller resolves to no grid and classifies Open.
     /// </summary>
     public static void EnsureInitialized(IConfigSource config, IGridTrustLookup lookup = null)
@@ -104,49 +104,16 @@ public static class TrustedHypergridHooks
     /// Classify an inbound XML-RPC request from its param Hashtable and log the resulting tier at
     /// DEBUG. Returns null when the feature is disabled. NEVER rejects and NEVER throws (ADR-005):
     /// no material, malformed, unknown, expired or replayed all yield an Open context and the caller
-    /// proceeds normally. In this slice the context is only logged; nothing is enforced.
+    /// proceeds normally. Classifying records nothing in the registry; see <see cref="RecordFirstContact"/>.
     /// </summary>
     public static GridTrustContext ClassifyInbound(Hashtable parameters, string method)
-        => ClassifyInbound(parameters, method, null);
-
-    /// <summary>
-    /// Classify an inbound XML-RPC request (as <see cref="ClassifyInbound(Hashtable, string)"/>)
-    /// and publish the result as <see cref="GridTrustContext.Current"/> for the duration of the
-    /// returned scope (Slice 3b). Wrap the whole request body in a <c>using</c> so the context is
-    /// cleared on every exit path and can never leak into the next request. When the feature is
-    /// disabled the classification is null and the scope publishes "no context" (Open), so a
-    /// disabled grid behaves exactly as one without this code.
-    /// </summary>
-    public static IDisposable Classify(Hashtable parameters, string method)
-    {
-        return GridTrustContext.Enter(ClassifyInbound(parameters, method));
-    }
-
-    /// <summary>
-    /// As <see cref="ClassifyInbound(Hashtable, string)"/>, additionally recording first contact
-    /// (Design Brief §3) for a signature-verified caller whose home URI is known — from
-    /// <paramref name="claimedHomeUri"/> if the transport supplies one, otherwise from the advisory
-    /// <c>tg_uri</c> the caller sent (LEDGER D-5). Recorded as Open/pending; a repeat contact
-    /// refreshes last-seen; a changed key is flagged — never promoted, never refused. A verified
-    /// caller that sent no URI is classified but not recorded.
-    /// </summary>
-    public static GridTrustContext ClassifyInbound(Hashtable parameters, string method, string claimedHomeUri)
     {
         TrustedHypergridRuntime rt = Runtime;
         if (rt == null || !rt.Enabled || rt.Verifier == null)
             return null;
 
-        DateTime now = DateTime.UtcNow;
         SignatureMaterial material = SignatureMaterial.FromHashtable(parameters);
-        GridTrustContext ctx = rt.Verifier.Verify(material, method, parameters, now);
-
-        string homeUri = !string.IsNullOrWhiteSpace(claimedHomeUri) ? claimedHomeUri : material?.Uri;
-        if (ctx.Outcome == VerificationOutcome.Verified
-            && !string.IsNullOrWhiteSpace(homeUri)
-            && Lookup is IGridTrustRecorder recorder)
-        {
-            ctx = RecordFirstContact(recorder, ctx, material, homeUri, now);
-        }
+        GridTrustContext ctx = rt.Verifier.Verify(material, method, parameters, DateTime.UtcNow);
 
         m_log.LogDebug("[TRUSTED HG]: inbound {0} classified tier={1} outcome={2} grid={3}",
             method, ctx.Tier, ctx.Outcome, ctx.GridId);
@@ -155,9 +122,49 @@ public static class TrustedHypergridHooks
     }
 
     /// <summary>
+    /// Classify an inbound XML-RPC request (as <see cref="ClassifyInbound(Hashtable, string)"/>)
+    /// and publish the result as <see cref="GridTrustContext.Current"/> for the duration of the
+    /// returned scope. Wrap the whole request body in a <c>using</c> so the context is
+    /// cleared on every exit path and can never leak into the next request. When the feature is
+    /// disabled the classification is null and the scope publishes "no context" (Open), so a
+    /// disabled grid behaves exactly as one without this code.
+    /// <para>The caller records first contact only once its own work has succeeded, by calling
+    /// <see cref="InboundScope.RecordContact"/>; a request that fails records nothing.</para>
+    /// </summary>
+    public static InboundScope Classify(Hashtable parameters, string method)
+    {
+        GridTrustContext ctx = ClassifyInbound(parameters, method);
+        return new InboundScope(parameters, ctx, GridTrustContext.Enter(ctx));
+    }
+
+    /// <summary>
+    /// Record first contact (Design Brief §3) for a signature-verified caller whose home URI is
+    /// known: from <paramref name="claimedHomeUri"/> if the transport supplies one, otherwise from
+    /// the advisory <c>tg_uri</c> the caller sent. Recorded as Open/pending; a repeat contact
+    /// refreshes last-seen; a changed key is flagged — never promoted, never refused. A caller that
+    /// was not verified, or sent no URI, is not recorded. Never throws; a failure leaves the
+    /// classification as it was (ADR-005).
+    /// </summary>
+    public static GridTrustContext RecordFirstContact(Hashtable parameters, GridTrustContext ctx, string claimedHomeUri = null)
+    {
+        if (ctx == null || ctx.Outcome != VerificationOutcome.Verified || !(Lookup is IGridTrustRecorder recorder))
+            return ctx;
+
+        SignatureMaterial material = SignatureMaterial.FromHashtable(parameters);
+        string homeUri = !string.IsNullOrWhiteSpace(claimedHomeUri) ? claimedHomeUri : material?.Uri;
+        if (material == null || string.IsNullOrWhiteSpace(homeUri))
+            return ctx;
+
+        return Record(recorder, ctx, material, homeUri, DateTime.UtcNow);
+    }
+
+    // A caller chooses how often it reaches this, so the failure line is written once a minute with a count.
+    private static readonly RateLimitedLog s_recordFailedLog = new();
+
+    /// <summary>
     /// TOFU record and re-resolve. Any failure leaves the context exactly as verified (ADR-005).
     /// </summary>
-    private static GridTrustContext RecordFirstContact(IGridTrustRecorder recorder, GridTrustContext ctx,
+    private static GridTrustContext Record(IGridTrustRecorder recorder, GridTrustContext ctx,
         SignatureMaterial material, string claimedHomeUri, DateTime now)
     {
         try
@@ -178,8 +185,37 @@ public static class TrustedHypergridHooks
         }
         catch (Exception e)
         {
-            m_log.LogWarning(e, "[TRUSTED HG]: first-contact recording failed for {0}; classification unchanged", claimedHomeUri);
+            s_recordFailedLog.Log(m_log, LogLevel.Warning, e, "[TRUSTED HG]: first-contact recording failed for {0}; classification unchanged", claimedHomeUri);
         }
         return ctx;
     }
+}
+
+/// <summary>
+/// The scope <see cref="TrustedHypergridHooks.Classify"/> returns: it holds the classification of one inbound
+/// request, publishes it as <see cref="GridTrustContext.Current"/> until disposed, and records first contact when
+/// the handler asks.
+/// </summary>
+public sealed class InboundScope : IDisposable
+{
+    private readonly Hashtable m_parameters;
+    private readonly IDisposable m_scope;
+
+    internal InboundScope(Hashtable parameters, GridTrustContext context, IDisposable scope)
+    {
+        m_parameters = parameters;
+        Context = context;
+        m_scope = scope;
+    }
+
+    /// <summary>The classification, or null when the feature is disabled.</summary>
+    public GridTrustContext Context { get; }
+
+    /// <summary>
+    /// Record this caller in the registry (first contact, last-seen or a key change). Call it when the request has
+    /// succeeded; a request that failed is not recorded. Does nothing for an unverified caller.
+    /// </summary>
+    public void RecordContact() => TrustedHypergridHooks.RecordFirstContact(m_parameters, Context);
+
+    public void Dispose() => m_scope.Dispose();
 }

@@ -112,9 +112,9 @@ public sealed class GridSignatureVerifier
 
             // Crypto: verify the Ed25519 signature over the canonical payload.
             string fingerprint = HGSignatureEnvelope.Sha256Hex(publicKey);
-            // The sender's advisory URI is inside the digest (LEDGER D-5 / R-2): a tg_uri rewritten
+            // The sender's advisory URI is inside the digest (R-2): a tg_uri rewritten
             // on the wire changes the digest and the signature no longer verifies → Open. Absent
-            // URI → the Slice 2 digest, unchanged.
+            // URI → the digest without it, unchanged.
             string paramsDigest = HGSignatureEnvelope.ParametersDigest(parameters, material.Uri);
             byte[] payload = HGSignatureEnvelope.BuildCanonicalPayload(
                 method, fingerprint, material.Timestamp, material.Nonce, paramsDigest);

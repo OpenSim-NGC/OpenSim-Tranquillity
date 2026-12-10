@@ -121,7 +121,7 @@ public class TrustedGridData
 
 /// <summary>
 /// Persistence for the Trusted Hypergrid trust registry (Design Brief §4).
-/// Slice 1: data only — nothing enforces or verifies against this yet.
+/// This interface is persistence only: it enforces and verifies nothing.
 ///
 /// URI normalisation is the single shared <see cref="HGUriNormalizer"/> applied on both
 /// the write and the lookup side of every URI-keyed operation, per the Design Brief §4
@@ -129,13 +129,23 @@ public class TrustedGridData
 /// </summary>
 public interface ITrustedGridData
 {
+    /// <summary>
+    /// The most alias URIs <see cref="RecordPresentedKey"/> adds to one grid. A caller that holds the key
+    /// chooses the home URI it claims, so without a limit it could add aliases without end.
+    /// </summary>
+    const int MaxAliasesPerGrid = 16;
+
     /// <summary>Lookup by primary key.</summary>
     TrustedGridData Get(UUID id);
 
     /// <summary>Lookup by home URI. The argument is normalised before comparison.</summary>
     TrustedGridData GetByHomeUri(string homeUri);
 
-    /// <summary>Lookup by the SHA-256 key fingerprint (the operator-facing identifier).</summary>
+    /// <summary>
+    /// Lookup by the SHA-256 key fingerprint (the operator-facing identifier). When more than one row
+    /// carries the fingerprint, the row with the most restrictive tier is returned (Blocked, then Open,
+    /// then Trusted), so a block set on any URI of a key applies to the key.
+    /// </summary>
     TrustedGridData GetByFingerprint(string keyFingerprint);
 
     /// <summary>Lookup a grid via one of its alias URIs (<c>hg_grid_aliases</c>).</summary>
@@ -147,11 +157,47 @@ public interface ITrustedGridData
     /// </summary>
     bool Store(TrustedGridData data);
 
+    // ---- Targeted updates: each writes only the columns named, so concurrent writers do not undo each other.
+
+    /// <summary>Set <c>last_seen</c> on a row. No other column is written.</summary>
+    bool TouchLastSeen(UUID id, DateTime lastSeenUtc);
+
+    /// <summary>
+    /// Adopt the first key presented for a row that has none: writes <c>public_key</c>, <c>key_fingerprint</c>
+    /// and <c>last_seen</c>, and only when the row still has no key. Returns false when nothing was changed.
+    /// </summary>
+    bool AdoptKey(UUID id, byte[] publicKey, string keyFingerprint, DateTime lastSeenUtc);
+
+    /// <summary>Flag a row <see cref="TrustState.KeyChangedPendingReapproval"/>: writes <c>state</c> and <c>last_seen</c>.</summary>
+    bool FlagKeyChanged(UUID id, DateTime lastSeenUtc);
+
+    /// <summary>Set <c>tier</c> on a row. No other column is written.</summary>
+    bool SetTier(UUID id, TrustTier tier);
+
+    /// <summary>
+    /// Operator approval: writes <c>tier</c> = Trusted, <c>state</c> = Approved, <c>approved_by</c> and
+    /// <c>approved_at</c>. Refused (returns false) for a row in state
+    /// <see cref="TrustState.KeyChangedPendingReapproval"/>; the check and the write are one statement.
+    /// </summary>
+    bool SetApproved(UUID id, string approvedBy, DateTime approvedAtUtc);
+
     /// <summary>Record an alias URI (normalised) for an existing grid (<c>hg_grid_aliases</c>).</summary>
     bool StoreAlias(UUID gridId, string aliasUri);
 
     /// <summary>Every registry row, ordered by home URI (operator surface, Design Brief §8).</summary>
     TrustedGridData[] GetAll();
+
+    /// <summary>
+    /// The number of rows in state <see cref="TrustState.Pending"/> whose tier is not <see cref="TrustTier.Blocked"/>,
+    /// counted by the database. A blocked row keeps state Pending but is not waiting for a decision.
+    /// </summary>
+    int CountPending();
+
+    /// <summary>
+    /// Remove every row in state <see cref="TrustState.Pending"/> together with its aliases, except rows whose tier
+    /// is Trusted or Blocked. Rows in any other state are not touched. Returns the number of rows removed.
+    /// </summary>
+    int DeletePending();
 
     /// <summary>The alias URIs recorded for a grid, ordered.</summary>
     string[] GetAliases(UUID gridId);
@@ -162,7 +208,9 @@ public interface ITrustedGridData
     /// <summary>
     /// Record a public key presented by a grid at contact, implementing the Design Brief §3
     /// establishment flow:
-    ///   * unknown URI  -> insert (tier Open, state Pending), key adopted;
+    ///   * unknown URI whose key fingerprint is already registered -> the URI is recorded as an
+    ///     alias of that grid (the key is the identity; no second row, so a block follows the key);
+    ///   * unknown URI, unknown key -> insert (tier Open, state Pending), key adopted;
     ///   * same key     -> touch <c>last_seen</c>;
     ///   * a URI that had no key yet -> adopt the key, state unchanged;
     ///   * a *different* key on an established relationship -> state
@@ -174,7 +222,19 @@ public interface ITrustedGridData
     TrustedGridData RecordPresentedKey(string homeUri, byte[] publicKey, string keyFingerprint, DateTime whenUtc)
     {
         string norm = HGUriNormalizer.Normalize(homeUri);
-        TrustedGridData existing = GetByHomeUri(norm);
+        TrustedGridData existing = GetByHomeUri(norm) ?? GetByAlias(norm);
+
+        if (existing == null && !string.IsNullOrEmpty(keyFingerprint))
+        {
+            // The same key under a new URI is the same grid: record the URI as an alias.
+            TrustedGridData sameKey = GetByFingerprint(keyFingerprint);
+            if (sameKey != null)
+            {
+                if (GetAliases(sameKey.Id).Length < MaxAliasesPerGrid)
+                    StoreAlias(sameKey.Id, norm);
+                existing = sameKey;
+            }
+        }
 
         if (existing == null)
         {
@@ -192,28 +252,40 @@ public interface ITrustedGridData
                 ApprovedAt = null,
                 Notes = string.Empty,
             };
-            Store(rec);
-            return GetByHomeUri(norm);
+            try
+            {
+                Store(rec);
+                return GetByHomeUri(norm);
+            }
+            catch
+            {
+                // A concurrent first contact inserted the same home URI (it is unique): carry on with that row.
+                existing = GetByHomeUri(norm);
+                if (existing == null)
+                    throw;
+            }
         }
 
-        existing.LastSeen = whenUtc;
-
+        // Each case below writes only the columns it changes (tier, approval columns and notes belong to the
+        // operator commands, and a full-row write here could put back a value an operator has just set).
         if (existing.PublicKey == null || existing.PublicKey.Length == 0)
         {
             // First key ever seen for this URI: adopt it, leave state as-is.
-            existing.PublicKey = publicKey;
-            existing.KeyFingerprint = keyFingerprint ?? string.Empty;
+            AdoptKey(existing.Id, publicKey, keyFingerprint ?? string.Empty, whenUtc);
         }
         else if (!KeysEqual(existing.PublicKey, publicKey))
         {
             // Different key on an established relationship: flag for re-approval,
             // preserve the stored key and fingerprint (do not overwrite).
-            existing.State = (int)TrustState.KeyChangedPendingReapproval;
+            FlagKeyChanged(existing.Id, whenUtc);
         }
-        // else: same key — nothing to change beyond last_seen.
+        else
+        {
+            // Same key: nothing to change beyond last_seen.
+            TouchLastSeen(existing.Id, whenUtc);
+        }
 
-        Store(existing);
-        return GetByHomeUri(norm);
+        return Get(existing.Id);
     }
 
     private static bool KeysEqual(byte[] a, byte[] b)
