@@ -60,11 +60,12 @@ COMMIT;
 
 -- UserAccountService stores and reads DisplayName and NameChanged, as the MySQL
 -- store does since its version 7. Quoted: PostgreSQL folds unquoted names to lower case.
+-- IF NOT EXISTS: v1.1.2 did not start on PostgreSQL until both columns were added by hand.
 
 BEGIN TRANSACTION;
 
-ALTER TABLE UserAccounts ADD "DisplayName" varchar(31) NULL;
-ALTER TABLE UserAccounts ADD "NameChanged" integer NULL DEFAULT 0;
+ALTER TABLE UserAccounts ADD COLUMN IF NOT EXISTS "DisplayName" varchar(31) NULL;
+ALTER TABLE UserAccounts ADD COLUMN IF NOT EXISTS "NameChanged" integer NULL DEFAULT 0;
 
 COMMIT;
 
@@ -72,9 +73,10 @@ COMMIT;
 
 -- UserAccountService stores UserCountry whenever an account has one (osGetAgentCountry reads it back); with no column
 -- the whole store failed. Quoted: PostgreSQL folds unquoted names to lower case.
+-- IF NOT EXISTS: v1.1.2 already stored UserCountry when an account had one, so its database may have the column.
 
 BEGIN TRANSACTION;
 
-ALTER TABLE UserAccounts ADD "UserCountry" varchar(100) NOT NULL DEFAULT '';
+ALTER TABLE UserAccounts ADD COLUMN IF NOT EXISTS "UserCountry" varchar(100) NOT NULL DEFAULT '';
 
 COMMIT;
