@@ -160,27 +160,36 @@ public class OfflineIMRegionModule : ISharedRegionModule, IOfflineIMService
 
     public void Close()
     {
-        m_SceneList.Clear();
+        lock (m_SceneList)
+            m_SceneList.Clear();
     }
 
     private Scene FindScene(UUID agentID)
     {
-        foreach (Scene s in m_SceneList)
+        // regions are added and removed on other threads
+        lock (m_SceneList)
         {
-            ScenePresence presence = s.GetScenePresence(agentID);
-            if (presence != null && !presence.IsChildAgent)
-                return s;
+            foreach (Scene s in m_SceneList)
+            {
+                ScenePresence presence = s.GetScenePresence(agentID);
+                if (presence != null && !presence.IsChildAgent)
+                    return s;
+            }
         }
         return null;
     }
 
     private IClientAPI FindClient(UUID agentID)
     {
-        foreach (Scene s in m_SceneList)
+        // regions are added and removed on other threads
+        lock (m_SceneList)
         {
-            ScenePresence presence = s.GetScenePresence(agentID);
-            if (presence != null && !presence.IsChildAgent)
-                return presence.ControllingClient;
+            foreach (Scene s in m_SceneList)
+            {
+                ScenePresence presence = s.GetScenePresence(agentID);
+                if (presence != null && !presence.IsChildAgent)
+                    return presence.ControllingClient;
+            }
         }
         return null;
     }
