@@ -99,6 +99,12 @@ public interface ICommandConsole : IConsole
     /// </summary>
     void Prompt();
 
+    /// <summary>
+    /// True once this console can read no more commands: its input has ended, or it cannot read the input it has.
+    /// A loop that calls <see cref="Prompt()"/> stops then, instead of asking again at once, forever.
+    /// </summary>
+    bool InputEnded => false;
+
     void RunCommand(string cmd);
 
     string ReadLine(string p, bool isCommand, bool e);

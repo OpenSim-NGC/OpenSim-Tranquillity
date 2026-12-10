@@ -755,6 +755,9 @@ public class CommandConsole : ConsoleBase, ICommandConsole
         OnOutput?.Invoke(text);
     }
 
+    /// <inheritdoc/>
+    public bool InputEnded { get; protected set; }
+
     /// <summary>
     /// Display a command prompt on the console and wait for user input
     /// </summary>
@@ -776,6 +779,10 @@ public class CommandConsole : ConsoleBase, ICommandConsole
     {
         System.Console.Write("{0}", p);
         string cmdinput = System.Console.ReadLine();
+
+        // null is the end of the input (stdin closed, or /dev/null): nothing more will be read.
+        if (cmdinput == null)
+            InputEnded = true;
 
         if (isCommand)
         {

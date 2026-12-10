@@ -140,7 +140,7 @@ public class RegionInfo
             if (!File.Exists(filename)) // New region config request
             {
                 IniConfigSource newFile = new IniConfigSource();
-                ReadNiniConfig(newFile, configName);
+                ReadNiniConfig(newFile, configName, filename);
 
                 newFile.Save(filename);
 
@@ -452,12 +452,25 @@ public class RegionInfo
         m_extraSettings[keylower] = value;
     }
 
-    private void ReadNiniConfig(IConfigSource source, string name)
+    /// <param name="regionFile">The region file being created, when there is none yet; named in the error when
+    /// nobody can be asked for the region's name.</param>
+    private void ReadNiniConfig(IConfigSource source, string name, string regionFile = null)
     {
         bool creatingNew = false;
 
         if (source.Configs.Count == 0)
         {
+            // A region needs a name, and its default here is empty: with nobody to answer, asking again would get the
+            // same empty answer forever.
+            if (name.Trim().Length == 0 && !MainConsole.Instance.CanPrompt)
+            {
+                throw new InvalidOperationException(
+                    "There is no region configuration" + (regionFile == null ? "" : $" ({regionFile} does not exist)") +
+                    ", and this console has no input to ask for a region name (started with --background, as a " +
+                    "service, or with input redirected). Create the region file (see Regions/Regions.ini.example), " +
+                    "or start the server once from a terminal to answer the questions.");
+            }
+
             MainConsole.Instance.Output("=====================================\n");
             MainConsole.Instance.Output("We are now going to ask a couple of questions about your region.\n");
             MainConsole.Instance.Output("You can press 'enter' without typing anything to use the default\n");
