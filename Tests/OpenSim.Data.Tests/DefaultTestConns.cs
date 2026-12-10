@@ -26,6 +26,7 @@
  */
 
 using System.Reflection;
+using Nini.Config;
 
 namespace OpenSim.Data.Tests
 {

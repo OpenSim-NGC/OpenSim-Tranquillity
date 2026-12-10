@@ -29,6 +29,7 @@ using System.Data;
 using System.Data.Common;
 
 using Microsoft.Extensions.Logging;
+using MySqlConnector;
 
 using OpenSim.Framework;
 using OpenSim.Tests.Common;
@@ -46,11 +47,20 @@ namespace OpenSim.Data.Tests
     /// </remarks>
     /// <typeparam name="TConn"></typeparam>
     /// <typeparam name="TService"></typeparam>
-    public class BasicDataServiceTest<TConn, TService>
+    public class BasicDataServiceTest<TConn, TService> : IDataSuite
         where TConn : DbConnection, new()
         where TService : class, new()
     {
+        /// <summary>The MySQL server the MySQL suites use, e.g. "Server=127.0.0.1;Port=3306;User ID=root;Password=...".
+        /// Each suite makes its own database there and drops it afterwards. Unset: the MySQL suites are skipped.</summary>
+        public const string MySqlEnvVar = "OPENSIM_TEST_MYSQL";
+
         protected string m_connStr;
+        private string m_mysqlAdmin;
+        private string m_mysqlDb;
+        private Exception m_initError;
+
+        public string SkipReason { get; private set; }
         private TService m_service;
         private string m_file;
 
@@ -82,15 +92,36 @@ namespace OpenSim.Data.Tests
         {
         }
 
-        [OneTimeSetUp]
         public void Init()
         {
+            try
+            {
+                Prepare();
+            }
+            catch (Exception e)
+            {
+                m_initError = e;
+            }
+        }
+
+        /// <summary>Rethrows what went wrong setting the store up: a step then fails rather than being skipped.</summary>
+        public void CheckInit()
+        {
+            if (m_initError != null)
+                throw new InvalidOperationException("The store could not be set up", m_initError);
+        }
+
+        private void Prepare()
+        {
             // Sorry, some SQLite-specific stuff goes here (not a big deal, as its just some file ops)
-            if (typeof(TConn).Name.StartsWith("Sqlite"))
+            if (typeof(TConn).Name.StartsWith("Sqlite", StringComparison.OrdinalIgnoreCase))
             {
                 // SQLite doesn't work on power or z linux
                 if (Directory.Exists("/proc/ppc64") || Directory.Exists("/proc/dasd"))
-                    Assert.Ignore();
+                {
+                    SkipReason = "SQLite doesn't work on power or z linux";
+                    return;
+                }
 
                 if (Util.IsWindows())
                     Util.LoadArchSpecificWindowsDll("sqlite3.dll");
@@ -98,16 +129,29 @@ namespace OpenSim.Data.Tests
                 // for SQLite, if no explicit conn string is specified, use a temp file
                 if (String.IsNullOrEmpty(m_connStr))
                 {
-                    m_file = Path.GetTempFileName() + ".db";
-                    m_connStr = "URI=file:" + m_file + ",version=3";
+                    m_file = Path.Combine(Path.GetTempPath(), "datatests_" + Guid.NewGuid().ToString("N") + ".db");
+                    m_connStr = "URI=file:" + m_file;
                 }
+            }
+
+            if (typeof(TConn).Name.StartsWith("MySql"))
+            {
+                string server = Environment.GetEnvironmentVariable(MySqlEnvVar);
+                if (String.IsNullOrEmpty(server))
+                {
+                    SkipReason = $"Set {MySqlEnvVar} to a MySQL server connection string to run the MySQL store tests";
+                    return;
+                }
+                m_mysqlDb = "datatests_" + Guid.NewGuid().ToString("N");
+                m_mysqlAdmin = new MySqlConnectionStringBuilder(server) { Database = "", Pooling = false }.ConnectionString;
+                ExecuteSqlOn(m_mysqlAdmin, $"CREATE DATABASE `{m_mysqlDb}`");
+                m_connStr = new MySqlConnectionStringBuilder(server) { Database = m_mysqlDb }.ConnectionString;
             }
 
             if (String.IsNullOrEmpty(m_connStr))
             {
-                string msg = String.Format("Connection string for {0} is not defined, ignoring tests", typeof(TConn).Name);
-                m_logger?.LogWarning(msg, msg.Message);
-                Assert.Ignore(msg);
+                SkipReason = String.Format("Connection string for {0} is not defined", typeof(TConn).Name);
+                return;
             }
 
             // Try the connection, ignore tests if Open() fails
@@ -119,31 +163,19 @@ namespace OpenSim.Data.Tests
                     conn.Open();
                     conn.Close();
                 }
-                catch
+                catch (Exception e)
                 {
-                    string msg = String.Format("{0} is unable to connect to the database, ignoring tests", typeof(TConn).Name);
-                    m_logger?.LogWarning(msg, msg.Message);
-                    Assert.Ignore(msg);
+                    SkipReason = String.Format("{0} is unable to connect to the database: {1}", typeof(TConn).Name, e.Message);
+                    return;
                 }
             }
 
-            // If we manage to connect to the database with the user
-            // and password above it is our test database, and run
-            // these tests.  If anything goes wrong, ignore these
-            // tests.
-            try
-            {
-                m_service = new TService();
-                InitService(m_service);
-            }
-            catch (Exception e)
-            {
-                m_logger?.LogError(e.ToString());
-                Assert.Ignore();
-            }
+            // The database is reachable, so it is our test database. A failure setting the store up on it (a migration,
+            // say) is a failure of the steps; NUnit used to ignore the tests instead.
+            m_service = new TService();
+            InitService(m_service);
         }
 
-        [OneTimeTearDown]
         public void Cleanup()
         {
             if (m_service != null)
@@ -155,6 +187,22 @@ namespace OpenSim.Data.Tests
 
             if (!String.IsNullOrEmpty(m_file) && File.Exists(m_file))
                 File.Delete(m_file);
+
+            if (m_mysqlDb != null)
+            {
+                MySqlConnection.ClearAllPools();
+                ExecuteSqlOn(m_mysqlAdmin, $"DROP DATABASE IF EXISTS `{m_mysqlDb}`");
+                m_mysqlDb = null;
+            }
+        }
+
+        private static void ExecuteSqlOn(string connStr, string sql)
+        {
+            using MySqlConnection c = new MySqlConnection(connStr);
+            c.Open();
+            using MySqlCommand cmd = c.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.ExecuteNonQuery();
         }
 
         protected virtual DbConnection Connect()

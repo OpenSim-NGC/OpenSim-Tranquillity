@@ -39,7 +39,7 @@ using OpenMetaverse.StructuredData;
 using OpenSim.Framework;
 using OpenSim.Framework.Servers;
 using OpenSim.Framework.Servers.HttpServer;
-using OpenSim.Region.ClientStack.Linden;
+using OpenSim.Region.ClientStack.LindenCaps;
 using OpenSim.Region.CoreModules.Avatar.InstantMessage;
 using OpenSim.Region.CoreModules.Framework;
 using OpenSim.Region.Framework.Scenes;
@@ -58,15 +58,15 @@ namespace OpenSim.Region.OptionalModules.Avatar.XmlRpcGroups.Tests
             base.SetUp();
 
             uint port = 9999;
-            uint sslPort = 9998;
 
             // This is an unfortunate bit of clean up we have to do because MainServer manages things through static
             // variables and the VM is not restarted between tests.
-            MainServer.RemoveHttpServer(port);
+            // MainServer is instance-based now; OpenSimTestCase removed the previous default server, so this one
+            // becomes DefaultServer (as in EventQueueTests).
+            MainServer.Instance.RemoveHttpServer(port);
 
-            BaseHttpServer server = new BaseHttpServer(port, false, sslPort, "");
-            MainServer.AddHttpServer(server);
-            MainServer.Instance = server;
+            BaseHttpServer server = new BaseHttpServer(port, false, "", "", "");
+            MainServer.Instance.AddHttpServer(server);
         }
 
         [Fact]
@@ -104,7 +104,7 @@ namespace OpenSim.Region.OptionalModules.Avatar.XmlRpcGroups.Tests
                     eventsResponse = eqgm.GetEvents(UUID.Zero, sp.UUID);
             }
 
-            Assert.True((int)eventsResponse["int_response_code"])HttpStatusCode.OK));
+            Assert.Equal((int)HttpStatusCode.OK, (int)eventsResponse["int_response_code"]);
 
 //            Console.WriteLine("Response [{0}]", (string)eventsResponse["str_response_string"]);
 
@@ -120,7 +120,7 @@ namespace OpenSim.Region.OptionalModules.Avatar.XmlRpcGroups.Tests
                     foundUpdate = true;
             }
 
-            Assert.True(foundUpdate);
+            Assert.True(foundUpdate, "Did not find AgentGroupDataUpdate in response");
 
             // TODO: More checking of more actual event data.
 */
@@ -188,16 +188,16 @@ namespace OpenSim.Region.OptionalModules.Avatar.XmlRpcGroups.Tests
 
             tc.HandleImprovedInstantMessage(noticeIm);
 
-            Assert.Equal(,);
-            Assert.Equal(,);
+            Assert.Single(spReceivedMessages);
+            Assert.Equal(combinedSubjectMessage, spReceivedMessages[0].message);
 
             List<GroupNoticeData> notices = mgsc.GetGroupNotices(UUID.Zero, groupID);
-            Assert.Equal(1, notices.Count);
+            Assert.Single(notices);
 
             // OpenSimulator (possibly also SL) transport the notice ID as the session ID!
             Assert.Equal(notices[0].NoticeID.Guid, spReceivedMessages[0].imSessionID);
 
-            Assert.Equal(,);
+            Assert.Empty(sp2ReceivedMessages);
         }
 
         /// <summary>
@@ -265,10 +265,10 @@ namespace OpenSim.Region.OptionalModules.Avatar.XmlRpcGroups.Tests
 
             tc.HandleImprovedInstantMessage(noticeIm);
 
-            Assert.Equal(,);
-            Assert.Equal(,);
+            Assert.Single(spReceivedMessages);
+            Assert.Equal(combinedSubjectMessage, spReceivedMessages[0].message);
 
-            Assert.Equal(,);
+            Assert.Empty(sp2ReceivedMessages);
         }
     }
 }
