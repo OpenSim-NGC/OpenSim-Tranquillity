@@ -10298,7 +10298,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (!WindVolumeAccess.MayChangeWind(World, m_host.OwnerID)) return WindVolumeError.NotAllowed;
             int bad = WindVolumeRules.TryParse(rules?.Data, out WindVolumeSpec spec);
             if (bad != WindVolumeError.Ok) return bad;
-            return store.Create(m_host.ParentGroup.UUID, m_host.OwnerID, spec);
+            return store.Create(m_host.ParentGroup.UUID, m_host.UUID, m_host.OwnerID, spec);
         }
 
         /// <summary>Removes a volume this object made: 0, or a negative WindVolumeError (not allowed, or no such volume).</summary>

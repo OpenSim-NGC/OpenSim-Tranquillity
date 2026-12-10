@@ -115,6 +115,15 @@ public class WindModule : IWindModule
         m_scene = scene;
         m_frame = 0;
 
+        // A drifting volume stops once it is wholly outside the region, so the store needs the region's size.
+        if (m_windVolumes is WindVolumeStore store)
+        {
+            store.RegionSize = new Vector2(scene.RegionInfo.RegionSizeX, scene.RegionInfo.RegionSizeY);
+            store.RegionName = scene.Name;
+            // A volume follows the prim whose script made it, so the store asks which object holds that prim now.
+            store.ObjectOfPrim = prim => scene.GetSceneObjectPart(prim)?.ParentGroup?.UUID ?? UUID.Zero;
+        }
+
         if (m_pluginDiscovery == null)
             m_pluginDiscovery = PluginDiscoveryFactory.Create(m_log);
 
@@ -445,12 +454,15 @@ public class WindModule : IWindModule
             MaxHeight = Math.Max(0f, ReadNumber(weather, "max_height", defaults.MaxHeight)),
             MaxSpeed = Math.Max(0f, ReadNumber(weather, "max_speed", defaults.MaxSpeed)),
             MaxLifetimeSeconds = Math.Max(0f, ReadNumber(weather, "max_lifetime", defaults.MaxLifetimeSeconds)),
+            MaxMoveSpeed = Math.Max(0f, ReadNumber(weather, "max_move_speed", defaults.MaxMoveSpeed)),
+            CreateThrottlePerMinute = ReadThrottle(weather, "create_throttle", defaults.CreateThrottlePerMinute),
         };
         bool enabled = ReadSwitch(weather, "enabled", false);
         if (enabled)
             m_log.LogInformation(
-                "[WEATHER] Enabled: at most {0} wind volumes per region and {1} per object, radius {2} m, height {3} m, speed {4} m/s, lifetime {5} s.",
-                limits.MaxVolumesRegion, limits.MaxVolumesObject, limits.MaxRadius, limits.MaxHeight, limits.MaxSpeed, limits.MaxLifetimeSeconds);
+                "[WEATHER] Enabled: at most {0} wind volumes per region and {1} per object, radius {2} m, height {3} m, speed {4} m/s, lifetime {5} s, drift {6} m/s, {7} create or remove calls per object per minute (0: no limit).",
+                limits.MaxVolumesRegion, limits.MaxVolumesObject, limits.MaxRadius, limits.MaxHeight, limits.MaxSpeed, limits.MaxLifetimeSeconds,
+                limits.MaxMoveSpeed, limits.CreateThrottlePerMinute);
         return new WindVolumeStore(enabled, limits, clockMs);
     }
 
@@ -533,6 +545,17 @@ public class WindModule : IWindModule
         return fallback;
     }
 
+    // The create and remove throttle: 0 sets no limit, so a value below 0 is not read as "no limit" but takes the default.
+    private static int ReadThrottle(IConfig weather, string key, int fallback)
+    {
+        int value = ReadCount(weather, key, fallback);
+        if (value >= 0)
+            return value;
+
+        m_log.LogWarning("[WEATHER] [Weather] {0} = {1} is below 0; using {2}.", key, value, fallback);
+        return fallback;
+    }
+
     #region Weather volumes
 
     /// <summary>
@@ -540,8 +563,8 @@ public class WindModule : IWindModule
     /// which every way an object goes passes through: delete, take (to inventory or a copy taken and the original
     /// deleted), return, die, crossing out of the region (the sending region lets go of its copy), and an attachment
     /// being detached or its wearer leaving.
-    /// A volume is keyed by the object's linkset (its root's UUID, which the script functions store from
-    /// SceneObjectPart.ParentGroup), so a volume made from a child prim ends with its linkset. A script that is reset or
+    /// A volume records the prim whose script made it, and ends with whichever object holds that prim when it leaves: a
+    /// link or an unlink raises no removal, and the prim's UUID survives both. A script that is reset or
     /// removed does not end its volumes, as with a particle system: the object keeps them, a fresh script lists them
     /// again, and their lifetime bounds them.
     /// </summary>
@@ -551,7 +574,7 @@ public class WindModule : IWindModule
         if (group == null || m_windVolumes.Count == 0)
             return;
 
-        int removed = m_windVolumes.RemoveByCreator(group.UUID);
+        int removed = m_windVolumes.RemoveByCreatorPrims(Array.ConvertAll(group.Parts, p => p.UUID));
         if (removed > 0)
             m_log.LogDebug("[WEATHER] Removed {0} wind volume(s) of object {1}, which left {2}.", removed, group.UUID, m_scene.Name);
     }

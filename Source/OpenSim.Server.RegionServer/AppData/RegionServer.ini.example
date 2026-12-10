@@ -1247,6 +1247,24 @@
     ;; The longest lifetime in seconds a volume may be given. Every volume needs a lifetime above zero.
     ; max_lifetime = 3600
 
+    ;# {max_move_speed} {enabled:true} {Fastest drift in metres per second?} {} 40
+    ;; A volume can drift: the WV_DRIFT rule gives the speed in metres per second at which the volume
+    ;; itself moves (the wind inside it is WV_VELOCITY). Its centre is worked out from the time, so it
+    ;; moves smoothly with no further script calls. A drift faster than this is refused
+    ;; (WV_ERR_DRIFT_TOO_FAST); 0 refuses every drift. A volume may start outside the region, but not
+    ;; wholly outside it; a drifting volume stops once it is wholly outside the region (one radius past
+    ;; the edge, or half its height above the region's height or below 0), adds no wind there, and
+    ;; lasts until its lifetime ends or it is removed.
+    ; max_move_speed = 40
+
+    ;# {create_throttle} {enabled:true} {Create and remove calls per object per minute?} {} 10
+    ;; How many create and remove calls one object may make in any 60 seconds, whatever their
+    ;; result. A call past the limit is refused (WV_ERR_THROTTLED) and not counted. An object that has
+    ;; used its allowance cannot remove its own volumes until the oldest call is 60 seconds old; the
+    ;; console's "weather clear" is never limited. 0 sets no limit (each create and remove is still
+    ;; logged, so with no limit the log is not bounded either).
+    ; create_throttle = 10
+
     ;# {min_change_interval} {enabled:true} {Seconds between weather state changes?} {} 5
     ;; Seconds that must pass after a change of the weather state before the next change is taken;
     ;; a change asked for sooner is refused (WEATHER_ERR_THROTTLED). It bounds how often every
