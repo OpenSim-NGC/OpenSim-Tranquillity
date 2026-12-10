@@ -44,15 +44,17 @@ public interface IEnvironmentModule
     ViewerEnvironment GetRegionEnvironment();
 
     /// <summary>
-    /// Show viewers a storm sky in place of the stored region and parcel environments. Held in memory only:
-    /// nothing is stored. False when the setter is not the estate owner, an estate manager or a god.
+    /// Show viewers the caller's environment as the weather, in place of the stored region and parcel
+    /// environments. Held in memory only: nothing is stored, and every environment save made through the viewer
+    /// capabilities is refused until the weather is cleared. False when the setter is not the estate owner, an
+    /// estate manager or a god.
     /// </summary>
-    bool SetStormOverlay(UUID setter, int transition);
+    bool SetWeatherOverlay(UUID setter, ViewerEnvironment sky, int transition);
 
-    /// <summary>Show viewers the stored environments again. Same rights as <see cref="SetStormOverlay"/>.</summary>
-    bool ClearStormOverlay(UUID setter, int transition);
+    /// <summary>Show viewers the stored environments again. Same rights as <see cref="SetWeatherOverlay"/>.</summary>
+    bool ClearWeatherOverlay(UUID setter, int transition);
 
-    /// <summary>The parcel environment version to tell a viewer: -1 (use the region's) while the storm shows.</summary>
+    /// <summary>The parcel environment version to tell a viewer: -1 (use the region's) while weather shows.</summary>
     int ViewerParcelEnvironmentVersion(int storedVersion);
 
     float GetRegionDayFractionTime();

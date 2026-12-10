@@ -6939,7 +6939,7 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         else
             envVersion = -1;
 
-        // While a storm sky is shown it covers parcel environments too.
+        // While a weather overlay is shown it covers parcel environments too.
         envVersion = Scene.RequestModuleInterface<IEnvironmentModule>()?.ViewerParcelEnvironmentVersion(envVersion)
             ?? envVersion;
 

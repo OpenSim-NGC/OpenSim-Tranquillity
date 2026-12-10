@@ -25,14 +25,14 @@ using Caps = OpenSim.Framework.Capabilities.Caps;
 namespace OpenSim.Region.CoreModules.Tests.World.LightShare;
 
 /// <summary>
-/// The unsaved storm sky: what viewers read through the environment capabilities while it shows, and that no save
-/// made during it puts the storm into the stored environment.
+/// The unsaved weather overlay: what viewers read through the environment capabilities while it shows, and that no
+/// environment save made through those capabilities changes anything while it is on.
 /// </summary>
-public class EnvironmentStormOverlayTests : OpenSimTestCase
+public class EnvironmentWeatherOverlayTests : OpenSimTestCase
 {
     private const string OwnerSky = "Owner day";
     private const string ParcelSky = "Parcel day";
-    private const string Storm = "Storm overlay";
+    private const string Shown = "Shown weather";
 
     private readonly UUID _owner = UUID.Random();
     private readonly UUID _visitor = UUID.Random();
@@ -42,7 +42,7 @@ public class EnvironmentStormOverlayTests : OpenSimTestCase
     private readonly EnvironmentModule _env = new();
     private readonly ScenePresence _ownerPresence;
 
-    public EnvironmentStormOverlayTests()
+    public EnvironmentWeatherOverlayTests()
     {
         _scene = StartRegion(_env);
         _env.StoreOnRegion(Environment(OwnerSky));
@@ -55,7 +55,7 @@ public class EnvironmentStormOverlayTests : OpenSimTestCase
         var config = new IniConfigSource();
         config.AddConfig("ClientStack.LindenCaps").Set("Cap_EnvironmentSettings", "localhost");
 
-        TestScene scene = _helpers.SetupScene("Storm test region", _regionId, 1000, 1000, config);
+        TestScene scene = _helpers.SetupScene("Weather test region", _regionId, 1000, 1000, config);
         scene.RegionInfo.EstateSettings.EstateOwner = _owner;
         scene.RegionInfo.EstateSettings.AllowEnvironmentOverride = true;
 
@@ -91,7 +91,7 @@ public class EnvironmentStormOverlayTests : OpenSimTestCase
         if (body is not null)
             request.InputStream = new MemoryStream(OSDParser.SerializeLLSDXmlToBytes(body));
         var response = new TestOSHttpResponse();
-        var caps = new Caps(new BaseHttpServer(9), "sim.example.org", 9000, "/CAPS/" + UUID.Random(), agent, "Storm");
+        var caps = new Caps(new BaseHttpServer(9), "sim.example.org", 9000, "/CAPS/" + UUID.Random(), agent, "Weather");
         _env.processExtEnv(request, response, agent, caps);
         Assert.Equal((int)HttpStatusCode.OK, response.StatusCode);
         return (OSDMap)OSDParser.Deserialize(response.RawBuffer);
@@ -124,181 +124,221 @@ public class EnvironmentStormOverlayTests : OpenSimTestCase
         };
     }
 
+    private bool Show() => _env.SetWeatherOverlay(_owner, Environment(Shown), 0);
+
+    private string ParcelStored() => ViewerEnvironment.ToOSDString(Parcel().LandData.Environment, true);
+
+    private static OSDMap NewSkySave() => new()
+    {
+        ["environment"] = new OSDMap { ["day_cycle"] = ((OSDMap)Environment("New day").ToOSD())["day_cycle"] }
+    };
+
+    private static void AssertRefused(OSDMap reply, string reason = "message")
+    {
+        Assert.False(reply["success"].AsBoolean());
+        Assert.Contains("Clear the weather first", reply[reason].AsString());
+    }
+
     [Fact]
-    public void SetStormOverlay_ByEstateOwner_RegionReadShowsStormAndStoredIsUnchanged()
+    public void SetWeatherOverlay_ByEstateOwner_RegionReadShowsTheCallersSkyAndStoredIsUnchanged()
     {
         string before = Stored();
 
-        bool set = _env.SetStormOverlay(_owner, 0);
+        Assert.True(Show());
 
-        Assert.True(set);
-        Assert.Contains(Storm, Text(Ext("GET", -1, _owner)));
+        Assert.Contains(Shown, Text(Ext("GET", -1, _owner)));
         Assert.Equal(before, Stored());
-        Assert.DoesNotContain(Storm, before);
+        Assert.DoesNotContain(Shown, before);
     }
 
     [Fact]
-    public void SetStormOverlay_ByAnotherAvatar_IsRefused()
+    public void SetWeatherOverlay_LeavesTheCallersEnvironmentAsItWas()
     {
-        Assert.False(_env.SetStormOverlay(_visitor, 0));
-        Assert.DoesNotContain(Storm, Text(Ext("GET", -1, _owner)));
+        ViewerEnvironment sky = Environment(Shown);
+        int version = sky.version;
 
-        Assert.True(_env.SetStormOverlay(_owner, 0));
-        Assert.False(_env.ClearStormOverlay(_visitor, 0));
-        Assert.Contains(Storm, Text(Ext("GET", -1, _owner)));
+        Assert.True(_env.SetWeatherOverlay(_owner, sky, 0));
+
+        Assert.Equal(version, sky.version);
+        var read = (OSDMap)Ext("GET", -1, _owner)["environment"];
+        Assert.True(read["env_version"].AsInteger() > _scene.RegionEnvironment.version);
     }
 
     [Fact]
-    public void ClearStormOverlay_AfterSet_ReadsOwnersSkyAgain()
+    public void SetWeatherOverlay_ByAnotherAvatar_IsRefused()
     {
-        _env.SetStormOverlay(_owner, 0);
+        Assert.False(_env.SetWeatherOverlay(_visitor, Environment(Shown), 0));
+        Assert.DoesNotContain(Shown, Text(Ext("GET", -1, _owner)));
 
-        bool cleared = _env.ClearStormOverlay(_owner, 0);
+        Assert.True(Show());
+        Assert.False(_env.ClearWeatherOverlay(_visitor, 0));
+        Assert.Contains(Shown, Text(Ext("GET", -1, _owner)));
+    }
 
-        Assert.True(cleared);
+    [Fact]
+    public void ClearWeatherOverlay_AfterSet_ReadsOwnersSkyAgain()
+    {
+        Assert.True(Show());
+
+        Assert.True(_env.ClearWeatherOverlay(_owner, 0));
+
         string read = Text(Ext("GET", -1, _owner));
         Assert.Contains(OwnerSky, read);
-        Assert.DoesNotContain(Storm, read);
+        Assert.DoesNotContain(Shown, read);
     }
 
     [Fact]
-    public void StormOverlay_OnParcelWithOwnEnvironment_CoversBothParcelReads()
+    public void WeatherOverlay_OnParcelWithOwnEnvironment_CoversBothParcelReads()
     {
         Parcel().StoreEnvironment(Environment(ParcelSky));
         int id = Parcel().LandData.LocalID;
 
-        _env.SetStormOverlay(_owner, 0);
+        Assert.True(Show());
 
-        Assert.Contains(Storm, Text(Ext("GET", id, _owner)));
-        Assert.Contains(Storm, Text(Legacy("GET", _owner)));
+        Assert.Contains(Shown, Text(Ext("GET", id, _owner)));
+        Assert.Contains(Shown, Text(Legacy("GET", _owner)));
         Assert.Equal(-1, _env.ViewerParcelEnvironmentVersion(Parcel().LandData.EnvironmentVersion));
-        Assert.Contains(ParcelSky, ViewerEnvironment.ToOSDString(Parcel().LandData.Environment, true));
+        Assert.Contains(ParcelSky, ParcelStored());
     }
 
     [Fact]
-    public void StormOverlay_PersonalEnvironment_StillWins()
+    public void WeatherOverlay_PersonalEnvironment_StillWins()
     {
         _ownerPresence.Environment = Environment("Personal day");
 
-        Assert.True(_env.SetStormOverlay(_owner, 0));
+        Assert.True(Show());
 
         string read = Text(Ext("GET", -1, _owner));
         Assert.Contains("Personal day", read);
-        Assert.DoesNotContain(Storm, read);
+        Assert.DoesNotContain(Shown, read);
     }
 
     [Fact]
-    public void StormOverlay_RegionStartedAgain_ShowsNoStorm()
+    public void WeatherOverlay_RegionStartedAgain_ShowsOwnersSky()
     {
-        Assert.True(_env.SetStormOverlay(_owner, 0));
+        Assert.True(Show());
 
         var again = new EnvironmentModule();
         TestScene restarted = StartRegion(again);
 
         string read = ViewerEnvironment.ToOSDString(again.GetRegionEnvironment(), true);
         Assert.Contains(OwnerSky, read);
-        Assert.DoesNotContain(Storm, read);
+        Assert.DoesNotContain(Shown, read);
         Assert.NotNull(restarted.RegionEnvironment);
         Assert.Equal(7, again.ViewerParcelEnvironmentVersion(7));
     }
 
-    [Fact]
-    public void RegionSaveOfTheStorm_WithFramesUnderNewKeys_IsRefused()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RegionSave_WhileWeatherShows_IsRefused(bool sendsTheShownSkyBack)
     {
         string before = Stored();
-        Assert.True(_env.SetStormOverlay(_owner, 0));
-        OSDMap body = SaveBody(Ext("GET", -1, _owner));
-        var day = (OSDMap)((OSDMap)body["environment"])["day_cycle"];
+        Assert.True(Show());
 
-        // A viewer may file the frames under keys of its own; each frame keeps its name.
-        var frames = (OSDMap)day["frames"];
-        var keys = new List<string>();
-        foreach (KeyValuePair<string, OSD> frame in frames)
-            keys.Add(frame.Key);
-        var renamed = new OSDMap();
-        for (int i = 0; i < keys.Count; i++)
-            renamed["key" + i] = frames[keys[i]];
-        day["frames"] = renamed;
-        foreach (OSD track in (OSDArray)day["tracks"])
-            foreach (OSD entry in (OSDArray)track)
-                ((OSDMap)entry)["key_name"] = "key" + keys.IndexOf(((OSDMap)entry)["key_name"].AsString());
-        day["name"] = "Edited";
+        OSDMap reply = Ext("PUT", -1, _owner, sendsTheShownSkyBack ? SaveBody(Ext("GET", -1, _owner)) : NewSkySave());
 
-        OSDMap reply = Ext("PUT", -1, _owner, body);
-
-        Assert.False(reply["success"].AsBoolean());
+        AssertRefused(reply);
         Assert.Equal(before, Stored());
+        Assert.Contains(Shown, Text(Ext("GET", -1, _owner)));
     }
 
-    [Fact]
-    public void RegionSaveOfTheStorm_DuringStorm_IsRefusedAndKeepsTheOwnersSky()
-    {
-        string before = Stored();
-        Assert.True(_env.SetStormOverlay(_owner, 0));
-
-        OSDMap reply = Ext("PUT", -1, _owner, SaveBody(Ext("GET", -1, _owner)));
-
-        Assert.False(reply["success"].AsBoolean());
-        Assert.Contains("storm", reply["message"].AsString());
-        Assert.Equal(before, Stored());
-        Assert.Contains(Storm, Text(Ext("GET", -1, _owner)));
-    }
-
-    [Fact]
-    public void ParcelSaveOfTheStorm_DuringStorm_IsRefusedAndKeepsTheParcelsSky()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ParcelSave_WhileWeatherShows_IsRefused(bool sendsTheShownSkyBack)
     {
         Parcel().StoreEnvironment(Environment(ParcelSky));
         int id = Parcel().LandData.LocalID;
-        string before = ViewerEnvironment.ToOSDString(Parcel().LandData.Environment, true);
-        Assert.True(_env.SetStormOverlay(_owner, 0));
+        string before = ParcelStored();
+        Assert.True(Show());
 
-        OSDMap reply = Ext("PUT", id, _owner, SaveBody(Ext("GET", id, _owner)));
+        OSDMap reply = Ext("PUT", id, _owner, sendsTheShownSkyBack ? SaveBody(Ext("GET", id, _owner)) : NewSkySave());
 
-        Assert.False(reply["success"].AsBoolean());
-        Assert.Equal(before, ViewerEnvironment.ToOSDString(Parcel().LandData.Environment, true));
-        Assert.Contains(Storm, Text(Ext("GET", id, _owner)));
+        AssertRefused(reply);
+        Assert.Equal(before, ParcelStored());
     }
 
     [Fact]
-    public void LegacySaveOfTheStorm_DuringStorm_IsRefused()
+    public void DayLengthSave_WhileWeatherShows_IsRefused()
     {
         string before = Stored();
-        Assert.True(_env.SetStormOverlay(_owner, 0));
-        OSD read = Legacy("GET", _owner);
-        Assert.Contains(Storm, Text(read));
+        Assert.True(Show());
 
-        var reply = (OSDMap)Legacy("POST", _owner, read);
+        OSDMap reply = Ext("PUT", -1, _owner, new OSDMap { ["environment"] = new OSDMap { ["day_length"] = 7200 } });
 
-        Assert.False(reply["success"].AsBoolean());
-        Assert.Contains("storm", reply["fail_reason"].AsString());
+        AssertRefused(reply);
+        Assert.Equal(before, Stored());
+        Assert.NotEqual(7200, _scene.RegionEnvironment.DayLength);
+    }
+
+    [Fact]
+    public void RegionReset_WhileWeatherShows_IsRefused()
+    {
+        string before = Stored();
+        Assert.True(Show());
+
+        AssertRefused(Ext("DELETE", -1, _owner));
+
         Assert.Equal(before, Stored());
     }
 
     [Fact]
-    public void RegionSaveOfTheOwnersOwnSky_DuringStorm_IsStoredAndStormStaysShown()
+    public void ParcelReset_WhileWeatherShows_IsRefused()
     {
-        Assert.True(_env.SetStormOverlay(_owner, 0));
-        var body = new OSDMap
-        {
-            ["environment"] = new OSDMap { ["day_cycle"] = ((OSDMap)Environment("New day").ToOSD())["day_cycle"] }
-        };
+        Parcel().StoreEnvironment(Environment(ParcelSky));
+        string before = ParcelStored();
+        Assert.True(Show());
 
-        OSDMap reply = Ext("PUT", -1, _owner, body);
+        AssertRefused(Ext("DELETE", Parcel().LandData.LocalID, _owner));
 
-        Assert.True(reply["success"].AsBoolean());
-        Assert.Contains("New day", Stored());
-        Assert.Contains(Storm, Text(Ext("GET", -1, _owner)));
+        Assert.NotNull(Parcel().LandData.Environment);
+        Assert.Equal(before, ParcelStored());
     }
 
     [Fact]
-    public void DayLengthSave_DuringStorm_IsStoredWithoutTheStorm()
+    public void LegacySave_WhileWeatherShows_IsRefused()
     {
-        Assert.True(_env.SetStormOverlay(_owner, 0));
+        string before = Stored();
+        OSD ownSky = Legacy("GET", _owner);
+        Assert.True(Show());
 
-        Ext("PUT", -1, _owner, new OSDMap { ["environment"] = new OSDMap { ["day_length"] = 7200 } });
+        AssertRefused((OSDMap)Legacy("POST", _owner, ownSky), "fail_reason");
 
-        Assert.Equal(7200, _scene.RegionEnvironment.DayLength);
-        Assert.DoesNotContain(Storm, Stored());
-        Assert.Contains(Storm, Text(Ext("GET", -1, _owner)));
+        Assert.Equal(before, Stored());
+    }
+
+    [Fact]
+    public void RegionSave_AfterTheWeatherIsCleared_IsStored()
+    {
+        Assert.True(Show());
+        Assert.True(_env.ClearWeatherOverlay(_owner, 0));
+
+        Assert.True(Ext("PUT", -1, _owner, NewSkySave())["success"].AsBoolean());
+
+        Assert.Contains("New day", Stored());
+    }
+
+    [Fact]
+    public void StormSky_DarkensEverySkyAndLeavesTheSourceAsItWas()
+    {
+        ViewerEnvironment source = Environment(OwnerSky);
+        string before = ViewerEnvironment.ToOSDString(source, true);
+
+        ViewerEnvironment storm = StormSky.From(source);
+
+        var frames = (OSDMap)((OSDMap)((OSDMap)storm.ToOSD())["day_cycle"])["frames"];
+        int skies = 0;
+        foreach (KeyValuePair<string, OSD> pair in frames)
+        {
+            var frame = (OSDMap)pair.Value;
+            if (frame["type"].AsString() != "sky")
+                continue;
+            skies++;
+            Assert.Equal(0.9, frame["cloud_shadow"].AsReal(), 3);
+            Assert.True(frame["haze_density"].AsReal() >= 2.0 || ((OSDMap)frame["legacy_haze"])["haze_density"].AsReal() >= 2.0);
+        }
+        Assert.True(skies > 0);
+        Assert.Equal(before, ViewerEnvironment.ToOSDString(source, true));
     }
 }

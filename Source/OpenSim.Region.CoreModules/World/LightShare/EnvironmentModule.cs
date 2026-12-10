@@ -73,8 +73,8 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
 
     private double m_framets;
 
-    // Shown to viewers in place of the region and parcel environments while set. Never stored.
-    private volatile ViewerEnvironment m_storm;
+    // The weather overlay: shown to viewers in place of the region and parcel environments while set. Never stored.
+    private volatile ViewerEnvironment m_weather;
 
     private const string StormSaveRefused =
         "The storm sky is showing and was not saved. Clear the storm, then save your environment.";
@@ -215,8 +215,8 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         scene.EventManager.OnFrame += UpdateEnvTime;
         scene.EventManager.OnAvatarEnteringNewParcel += OnAvatarEnteringNewParcel;
 
-        scene.AddCommand("Environment", this, "environment storm", "environment storm on|off",
-            "Show a storm sky over the region without saving it, or take it away", HandleStormCommand);
+        scene.AddCommand("Environment", this, "environment weather", "environment weather storm|off",
+            "Show a storm sky over the region without saving it, or take it away", HandleWeatherCommand);
     }
 
     public void RemoveRegion(Scene scene)
@@ -229,28 +229,28 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     #endregion
 
     #region IEnvironmentModule
-    public bool SetStormOverlay(UUID setter, int transition)
+    public bool SetWeatherOverlay(UUID setter, ViewerEnvironment sky, int transition)
     {
         if (!Enabled || !WindVolumeAccess.MayChangeWind(m_scene, setter))
             return false;
 
-        m_storm = StormSky.From(GetRegionEnvironment());
+        m_weather = StormSky.From(GetRegionEnvironment());
         ShowChangedSky(transition);
         return true;
     }
 
-    public bool ClearStormOverlay(UUID setter, int transition)
+    public bool ClearWeatherOverlay(UUID setter, int transition)
     {
         if (!Enabled || !WindVolumeAccess.MayChangeWind(m_scene, setter))
             return false;
 
-        m_storm = null;
+        m_weather = null;
         ShowChangedSky(transition);
         return true;
     }
 
     // A viewer takes -1 as "this parcel has no environment of its own" and uses the region's, which is the storm.
-    public int ViewerParcelEnvironmentVersion(int storedVersion) => m_storm is null ? storedVersion : -1;
+    public int ViewerParcelEnvironmentVersion(int storedVersion) => m_weather is null ? storedVersion : -1;
 
     public void StoreOnRegion(ViewerEnvironment VEnv)
     {
@@ -393,26 +393,26 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         UpdateEnvTime();
     }
 
-    private void HandleStormCommand(string module, string[] cmd)
+    private void HandleWeatherCommand(string module, string[] cmd)
     {
         if (MainConsole.Instance.ConsoleScene is Scene console && console != m_scene)
             return;
 
         UUID owner = m_scene.RegionInfo.EstateSettings.EstateOwner;
         bool done;
-        if (cmd.Length == 3 && cmd[2] == "on")
-            done = SetStormOverlay(owner, 5);
+        if (cmd.Length == 3 && cmd[2] == "storm")
+            done = SetWeatherOverlay(owner, StormSky.From(GetRegionEnvironment()), 5);
         else if (cmd.Length == 3 && cmd[2] == "off")
-            done = ClearStormOverlay(owner, 5);
+            done = ClearWeatherOverlay(owner, 5);
         else
         {
-            MainConsole.Instance.Output("Usage: environment storm on|off");
+            MainConsole.Instance.Output("Usage: environment weather storm|off");
             return;
         }
 
         MainConsole.Instance.Output(done
-            ? $"Storm sky {cmd[2]} in {m_scene.Name}"
-            : $"Storm sky not changed in {m_scene.Name}");
+            ? $"Weather {cmd[2]} in {m_scene.Name}"
+            : $"Weather not changed in {m_scene.Name}");
     }
 
     #region Events
@@ -535,8 +535,8 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         ViewerEnvironment VEnv = null;
         if (sp.Environment is not null)
             VEnv = sp.Environment;
-        else if (m_storm is ViewerEnvironment storm)
-            VEnv = storm.Clone(); // the reply bytes are cached per object and carry the parcel id
+        else if (m_weather is ViewerEnvironment weather)
+            VEnv = weather.Clone(); // the reply bytes are cached per object and carry the parcel id
         else if (parcelid == -1)
             VEnv = GetRegionEnvironment();
         else
@@ -769,8 +769,8 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
 
         if (sp.Environment is not null)
             VEnv = sp.Environment;
-        else if (m_storm is ViewerEnvironment storm)
-            VEnv = storm;
+        else if (m_weather is ViewerEnvironment weather)
+            VEnv = weather;
         else
         {
             if(m_scene.RegionInfo.EstateSettings.AllowEnvironmentOverride)
@@ -944,11 +944,11 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
 
     public List<byte[]> MakeLightShareData()
     {
-        ViewerEnvironment storm = m_storm;
-        if(storm is null && m_scene.RegionEnvironment == null)
+        ViewerEnvironment weather = m_weather;
+        if(weather is null && m_scene.RegionEnvironment == null)
             return null;
 
-        RegionLightShareData wl = storm?.ToLightShare() ?? ToLightShare();
+        RegionLightShareData wl = weather?.ToLightShare() ?? ToLightShare();
         byte[] mBlock = new Byte[249];
         int pos = 0;
 
@@ -1043,7 +1043,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             if(sp.Environment is not null)
                 VEnv = sp.Environment;
             else
-                VEnv = m_storm ?? GetEnvironment(sp.AbsolutePosition.X, sp.AbsolutePosition.Y);
+                VEnv = m_weather ?? GetEnvironment(sp.AbsolutePosition.X, sp.AbsolutePosition.Y);
 
             float dayFrac = GetDayFractionTime(VEnv);
 
