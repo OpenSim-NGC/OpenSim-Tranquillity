@@ -81,13 +81,25 @@ public sealed class AisHandler : SimpleStreamHandler
 
     protected override void ProcessRequest(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
     {
-        var route = AisRouter.Parse(httpRequest.HttpMethod, httpRequest.RawUrl ?? httpRequest.UriPath, m_capPath);
+        // The query carries depth, children and tid. OSHttpRequest.RawUrl and UriPath are the path alone, so the
+        // router reads the request's Url (path and query); the others are kept for a request without one.
+        var pathAndQuery = PathAndQuery(httpRequest);
+        var route = AisRouter.Parse(httpRequest.HttpMethod, pathAndQuery, m_capPath);
         // A6: without this a request that arrives and fails is indistinguishable in the log from one that never
         // arrived, which is exactly what made the first live run take a code read to diagnose.
         if (m_log.IsEnabled(LogLevel.Debug))
             m_log.LogDebug("[AIS]: {Verb} {Url} -> {Operation} (cap {Mode}, agent {Agent})",
-                httpRequest.HttpMethod, httpRequest.RawUrl ?? httpRequest.UriPath, route.Operation, m_mode, m_agentId);
+                httpRequest.HttpMethod, pathAndQuery, route.Operation, m_mode, m_agentId);
         Dispatch(route, httpRequest, httpResponse);
+    }
+
+    /// <summary>The request's path with its query string, which the router reads depth, children and tid from.</summary>
+    internal static string PathAndQuery(IOSHttpRequest httpRequest)
+    {
+        Uri url = httpRequest.Url;
+        if (url is not null && url.IsAbsoluteUri)
+            return url.PathAndQuery;
+        return httpRequest.RawUrl ?? httpRequest.UriPath;
     }
 
     /// <summary>Dispatch a parsed route. Public so the HTTP-level tests can drive it without a scene.</summary>
