@@ -23,10 +23,10 @@ public class WindVolumeCreatorPrimTests
     private readonly UUID m_after = UUID.Random();
     private UUID m_holder;
 
-    private WindVolumeStore Store(WindVolumeLimits limits = null)
+    private WindVolumeStore Store(WindVolumeLimits? limits = null)
     {
         m_holder = m_before;
-        return new WindVolumeStore(true, limits, () => 1000)
+        return new WindVolumeStore(true, limits ?? new WindVolumeLimits(), () => 1000)
         {
             ObjectOfPrim = prim => prim == m_prim ? m_holder : UUID.Zero,
         };
