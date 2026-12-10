@@ -38,13 +38,16 @@ namespace OpenSim.Region.OptionalModules.Avatar.ServerSideBaking;
 /// missing). A bake that only reuses stored bakes never reaches the backend, so it is never queued.
 /// </para>
 /// </remarks>
-public sealed class LimitedBakeBackend : IBakeBackend
+public sealed class LimitedBakeBackend : IBakeBackend, IDisposable
 {
     /// <summary>How long a finished bake's results are kept for an equal request.</summary>
     public static readonly TimeSpan KeepFor = TimeSpan.FromMinutes(2);
 
     /// <summary>The most finished bakes kept.</summary>
     public const int KeepMost = 64;
+
+    /// <summary>How often kept bakes are dropped by age when no request comes to do it.</summary>
+    private static readonly TimeSpan ExpireEvery = TimeSpan.FromSeconds(30);
 
     private readonly IBakeBackend m_inner;
     private readonly AvatarBakeCompositor m_compositor;
@@ -53,6 +56,7 @@ public sealed class LimitedBakeBackend : IBakeBackend
     private readonly Dictionary<string, Task<IReadOnlyList<BakeResult>>> m_inFlight = new();
     private readonly Dictionary<string, (IReadOnlyList<BakeResult> Results, long At)> m_done = new();
     private readonly Queue<string> m_doneOrder = new();
+    private readonly Timer m_expireTimer;
     private int m_running;
     private int m_waiting;
     private long m_baked;
@@ -66,7 +70,11 @@ public sealed class LimitedBakeBackend : IBakeBackend
             throw new ArgumentOutOfRangeException(nameof(maxConcurrent), maxConcurrent, "at least one bake must be able to run");
         MaxConcurrent = maxConcurrent;
         m_slots = new SemaphoreSlim(maxConcurrent, maxConcurrent);
+        m_expireTimer = new Timer(_ => { lock (m_lock) Expire(); }, null, ExpireEvery, ExpireEvery);
     }
+
+    /// <summary>Stops the timer that drops kept bakes by age.</summary>
+    public void Dispose() => m_expireTimer.Dispose();
 
     /// <summary>The most different bakes that run at once.</summary>
     public int MaxConcurrent { get; }
@@ -105,44 +113,53 @@ public sealed class LimitedBakeBackend : IBakeBackend
         ct.ThrowIfCancellationRequested();
         string key = KeyOf(r);
 
-        Task<IReadOnlyList<BakeResult>> running;
-        bool mine = false;
-        TaskCompletionSource<IReadOnlyList<BakeResult>> tcs = null;
-        lock (m_lock)
+        while (true)
         {
-            Expire();
-            if (m_done.TryGetValue(key, out var done))
+            Task<IReadOnlyList<BakeResult>> running;
+            TaskCompletionSource<IReadOnlyList<BakeResult>> tcs = null;
+            lock (m_lock)
             {
-                Interlocked.Increment(ref m_shared);
-                return Task.FromResult(done.Results);
+                Expire();
+                if (m_done.TryGetValue(key, out var done))
+                {
+                    Interlocked.Increment(ref m_shared);
+                    return Task.FromResult(done.Results);
+                }
+                if (!m_inFlight.TryGetValue(key, out running))
+                {
+                    tcs = new TaskCompletionSource<IReadOnlyList<BakeResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    m_inFlight[key] = tcs.Task;
+                }
             }
-            if (!m_inFlight.TryGetValue(key, out running))
-            {
-                tcs = new TaskCompletionSource<IReadOnlyList<BakeResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
-                running = tcs.Task;
-                m_inFlight[key] = running;
-                mine = true;
-            }
-        }
 
-        if (!mine)
-        {
-            // An equal bake is being made: wait for it (blocking, see below) and take its results. If it failed or
-            // was cancelled, bake this request on its own.
+            if (tcs is not null)
+                return Task.FromResult(BakeOwn(r, key, tcs, ct));
+
+            // An equal bake is being made: wait for it (blocking, see BakeLimited) and take its results. If it was
+            // cancelled (its avatar left) or failed, look again: the first waiter back makes the bake and the others
+            // wait on that one, instead of each baking on its own.
             Interlocked.Increment(ref m_shared);
             try
             {
                 running.Wait(ct);
                 return Task.FromResult(running.Result);
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException)
+            {
+                Interlocked.Decrement(ref m_shared);
+                throw;
+            }
             catch (Exception)
             {
                 Interlocked.Decrement(ref m_shared);
-                return Task.FromResult(BakeLimited(r, ct));
+                ct.ThrowIfCancellationRequested();
             }
         }
+    }
 
+    /// <summary>Makes the bake equal requests wait on, keeps its results, and hands them (or its failure) to the waiters.</summary>
+    private IReadOnlyList<BakeResult> BakeOwn(BakeRequest r, string key, TaskCompletionSource<IReadOnlyList<BakeResult>> tcs, CancellationToken ct)
+    {
         try
         {
             var results = BakeLimited(r, ct);
@@ -154,14 +171,19 @@ public sealed class LimitedBakeBackend : IBakeBackend
                 Expire();
             }
             tcs.SetResult(results);
-            return Task.FromResult(results);
+            return results;
         }
         catch (Exception e)
         {
             lock (m_lock)
                 m_inFlight.Remove(key);
             if (e is OperationCanceledException oce) tcs.SetCanceled(oce.CancellationToken);
-            else tcs.SetException(e);
+            else
+            {
+                tcs.SetException(e);
+                // The caller gets the exception from this call; with no waiter, nothing else reads the task's.
+                _ = tcs.Task.Exception;
+            }
             throw;
         }
     }

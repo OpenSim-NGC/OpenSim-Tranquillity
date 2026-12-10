@@ -100,7 +100,7 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
     }
 
     public void PostInitialise() { }
-    public void Close() { }
+    public void Close() => (m_backend as IDisposable)?.Dispose();
 
     public void AddRegion(Scene scene)
     {
