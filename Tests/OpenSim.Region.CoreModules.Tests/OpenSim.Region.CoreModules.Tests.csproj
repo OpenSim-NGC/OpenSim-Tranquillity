@@ -59,4 +59,9 @@
     </PackageReference>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- A library texture for the texture decoder's tests. -->
+    <None Include="..\..\Source\OpenSim.Services.InventoryService\AppData\assets\TexturesAssetSet\0187babf-6c0d-5891-ebed-4ecab1426683.j2c" LinkBase="Textures" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
