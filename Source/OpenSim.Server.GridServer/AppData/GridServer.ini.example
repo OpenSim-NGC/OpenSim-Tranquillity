@@ -1,5 +1,5 @@
 ; * Run
-; * $ Robust.exe -inifile Robust.ini
+; * $ dotnet OpenSim.Server.GridServer.dll --inifile GridServer.ini
 ; *
 ; **
 ; *
@@ -45,23 +45,23 @@
 [Startup]
     ; Place to create a PID file
     ; If no path if specified then a PID file is not created.
-    ; PIDFile = "/tmp/Robust.exe.pid"
+    ; PIDFile = "/tmp/GridServer.pid"
 
     ; Plugin discovery location
     ; Set path to the directory scanned for plugin assemblies.
-    ; The Robust.exe process must have R/W access to the location.
+    ; The GridServer process must have R/W access to the location.
     RegistryLocation = "."
 
     ; Modular configurations
     ; Set path to directory for modular ini files...
-    ; The Robust.exe process must have R/W access to the location
+    ; The GridServer process must have R/W access to the location
     ConfigDirectory = "robust-include"
 
     ; Console commands can be saved to a file, so the command history persists after a restart. (default is true)
     ConsoleHistoryFileEnabled = true
 
-    ; The history file can be just a filename (relative to OpenSim's bin/ directory
-    ; or it can be a full path to somewhere else. (default is OpenSimConsoleHistory.txt in bin/)
+    ; The history file can be just a filename (relative to the server's working directory)
+    ; or it can be a full path to somewhere else. (default is OpenSimConsoleHistory.txt in the server's working directory)
     ConsoleHistoryFile = "RobustConsoleHistory.txt"
 
     ; How many lines of command history should we keep? (default is 100)
@@ -482,7 +482,7 @@
 
 [ViewerAddress]
     ;; Which address a viewer is given for its region in the login response. The region servers have the same
-    ;; section in OpenSim.ini (and per region in Regions.ini) for teleports, crossings and neighbouring regions;
+    ;; section in RegionServer.ini (and per region in Regions.ini) for teleports, crossings and neighbouring regions;
     ;; set the same values in both.
     ;;
     ;; By default every viewer is given the address that the region's ExternalHostName resolves to on this
@@ -521,7 +521,7 @@
     ;; grid, else the address the region's ExternalHostName resolves to on this machine, which is what it is
     ;; given today). The first entry whose network contains the viewer's address is used; a viewer that no entry
     ;; matches is given today's address. 0.0.0.0/0 matches every IPv4 viewer, so put it last. An entry that
-    ;; cannot be read is logged and skipped. LocalAddress is set in the regions' OpenSim.ini or Regions.ini;
+    ;; cannot be read is logged and skipped. LocalAddress is set in the regions' RegionServer.ini or Regions.ini;
     ;; Robust only passes on what the regions registered.
     ;; Default: empty.
     ;;
