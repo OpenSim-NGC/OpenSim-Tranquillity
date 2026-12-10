@@ -87,7 +87,7 @@ public static class WindVolumeConsole
             && UUID.TryParse(args[1], out UUID creator) && !creator.IsZero())
         {
             int n = store.RemoveByCreator(creator);
-            output($"Removed {n} wind volume(s) made by object {creator} in {regionName}.");
+            output($"Removed {n} wind volume(s) of object {creator} in {regionName}.");
             return n;
         }
 
