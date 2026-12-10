@@ -113,6 +113,10 @@ export REGION_LOG_DIR=/path/to/region/logs
 docker compose -f compose.yaml -f compose.mounts.yaml up
 ```
 
+The override uses the same service names as `compose.yaml` (`gridserver-grid`,
+`moneyserver` and `regionserver-welcome`) and replaces only their `/app/config` and
+`/app/logdata` mounts; `/app/data` still comes from `DATADIR`. If you rename a service
+in `compose.yaml`, rename it in `compose.mounts.yaml` too.
 All six directory variables and directories are required when using this override,
 even when starting just one service. Config directories are mounted read-only at
 `/app/config`. Any referenced include files must also be accessible inside the
