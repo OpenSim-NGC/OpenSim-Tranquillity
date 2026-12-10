@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 DarkHearts contributors
+/* Copyright (c) 2026 OpenSimulator NGC contributors
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -19,6 +19,12 @@ public class ObjectMailTests : OpenSimTestCase
 {
     private static (EmailModule Mail, UUID Prim) Region(string name, uint x, string? database = null, bool external = true)
     {
+        var (mail, part, _) = RegionWithPart(name, x, database, external);
+        return (mail, part.UUID);
+    }
+
+    private static (EmailModule Mail, SceneObjectPart Part, UUID Script) RegionWithPart(string name, uint x, string? database = null, bool external = true)
+    {
         var config = new IniConfigSource();
         config.AddConfig("Startup").Set("emailmodule", "DefaultEmailModule");
         var smtp = config.AddConfig("SMTP");
@@ -32,9 +38,9 @@ public class ObjectMailTests : OpenSimTestCase
         var mail = new EmailModule();
         SceneHelpers.SetupSceneModules(scene, config, mail);
         var part = SceneHelpers.AddSceneObject(scene, name, UUID.Random()).RootPart;
-        part.SetScriptEvents(UUID.Random(), (ulong)scriptEvents.email);
-        var id = part.UUID;
-        return (mail, id);
+        var script = UUID.Random();
+        part.SetScriptEvents(script, (ulong)scriptEvents.email);
+        return (mail, part, script);
     }
 
     [Fact]
@@ -71,9 +77,22 @@ public class ObjectMailTests : OpenSimTestCase
         mail.SendEmail(part.UUID, part.OwnerID, target, "keep", "one");
         part.RemoveScriptEvents(other);
         Assert.Equal("keep", mail.GetNextEmail(part.UUID, "", "")?.subject);
-        mail.SendEmail(part.UUID, part.OwnerID, target, "discard", "two");
+
+        // A state without an email event keeps the mailbox: mail sent meanwhile waits.
+        part.SetScriptEvents(listener, (ulong)scriptEvents.touch);
+        mail.SendEmail(part.UUID, part.OwnerID, target, "waits", "two");
+        Assert.Equal("waits", mail.GetNextEmail(part.UUID, "", "")?.subject);
+        part.SetScriptEvents(listener, (ulong)scriptEvents.email);
+        mail.SendEmail(part.UUID, part.OwnerID, target, "kept", "three");
         part.SetScriptEvents(listener, 0);
         part.SetScriptEvents(listener, (ulong)scriptEvents.email);
+        Assert.Equal("kept", mail.GetNextEmail(part.UUID, "", "")?.subject);
+
+        // Removing the last script that handled email removes the mailbox and its mail.
+        mail.SendEmail(part.UUID, part.OwnerID, target, "discard", "four");
+        part.RemoveScriptEvents(listener);
+        Assert.Null(mail.GetNextEmail(part.UUID, "", ""));
+        mail.SendEmail(part.UUID, part.OwnerID, target, "no mailbox", "five");
         Assert.Null(mail.GetNextEmail(part.UUID, "", ""));
     }
 
@@ -94,7 +113,8 @@ public class ObjectMailTests : OpenSimTestCase
             command.ExecuteNonQuery();
             options.Database = db;
             var (a, sender) = Region("Origin", 1000, options.ConnectionString);
-            var (b, recipient) = Region("Destination", 1001, options.ConnectionString);
+            var (b, recipientPart, recipientScript) = RegionWithPart("Destination", 1001, options.ConnectionString);
+            UUID recipient = recipientPart.UUID;
             try
             {
                 string target = recipient + "@lsl.secondlife.com";
@@ -120,6 +140,11 @@ public class ObjectMailTests : OpenSimTestCase
                 a.SendEmail(sender, sender, target, "discard", "after removal");
                 b.AddPartMailBox(recipient);
                 Assert.Null(b.GetNextEmail(recipient, "", ""));
+                // A state without an email event keeps the shared mailbox: mail sent meanwhile waits.
+                recipientPart.SetScriptEvents(recipientScript, (ulong)scriptEvents.touch);
+                a.SendEmail(sender, sender, target, "state", "kept");
+                Assert.Equal("state", b.GetNextEmail(recipient, "", "")?.subject);
+                recipientPart.SetScriptEvents(recipientScript, (ulong)scriptEvents.email);
                 for (int i = 0; i < 51; i++)
                     a.SendEmail(sender, sender, target, i.ToString(), "bounded");
                 Assert.Null(b.GetNextEmail(recipient, "", "50"));

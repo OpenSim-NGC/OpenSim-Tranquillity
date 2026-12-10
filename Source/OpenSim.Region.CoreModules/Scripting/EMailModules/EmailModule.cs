@@ -198,7 +198,7 @@ public class EmailModule : ISharedRegionModule, IEmailModule
             string store = SMTPConfig.GetString("ObjectMailConnectionString", "").Trim();
             if (m_enableEmailToExternalObjects && store.Length > 0)
             {
-                try { m_gridMail = new GridObjectMail(store, m_log); }
+                try { m_gridMail = new GridObjectMail(store, m_log, m_MaxQueueSize); }
                 catch (ArgumentException)
                 {
                     m_log.LogError("[EMAIL]: Invalid ObjectMailConnectionString");
@@ -576,7 +576,7 @@ public class EmailModule : ISharedRegionModule, IEmailModule
                           LastObjectPosition + "\n\n" + body;
 
             if (m_gridMail != null)
-                m_gridMail.Send(toID, email, m_MaxQueueSize);
+                m_gridMail.Send(toID, email);
             else if (IsLocal(toID))
                 InsertEmail(toID, email);
         }

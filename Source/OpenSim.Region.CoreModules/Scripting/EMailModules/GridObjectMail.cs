@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 DarkHearts contributors
+/* Copyright (c) 2026 OpenSimulator NGC contributors
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -30,10 +30,13 @@ internal sealed class GridObjectMail : IDisposable
     private long nextError;
     private int maintaining;
 
-    public GridObjectMail(string settings, ILogger logger)
+    private readonly int maxQueue;
+
+    public GridObjectMail(string settings, ILogger logger, int maxQueueSize)
     {
         connectionString = new MySqlConnectionStringBuilder(settings).ConnectionString;
         log = logger;
+        maxQueue = Math.Max(1, maxQueueSize);
         maintenance = new Timer(Maintain, null, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5));
     }
 
@@ -57,6 +60,16 @@ internal sealed class GridObjectMail : IDisposable
             long expected = Interlocked.Read(ref nextError);
             if (now >= expected && Interlocked.CompareExchange(ref nextError, now + 60000, expected) == expected)
                 log.LogWarning("[EMAIL]: Shared object mail database operation failed (MySQL {Number})", e.Number);
+            return false;
+        }
+        catch (Exception e) when (e is InvalidOperationException or TimeoutException or System.IO.IOException
+                                    or System.Net.Sockets.SocketException or ObjectDisposedException)
+        {
+            // Never let a mail store failure escape into a script call or the scene.
+            long now = Environment.TickCount64;
+            long expected = Interlocked.Read(ref nextError);
+            if (now >= expected && Interlocked.CompareExchange(ref nextError, now + 60000, expected) == expected)
+                log.LogWarning("[EMAIL]: Shared object mail database operation failed ({Type})", e.GetType().Name);
             return false;
         }
     }
@@ -105,7 +118,7 @@ internal sealed class GridObjectMail : IDisposable
         cmd.ExecuteNonQuery();
     });
 
-    public void Send(UUID id, Email mail, int limit) => WithConnection(db =>
+    public void Send(UUID id, Email mail) => WithConnection(db =>
     {
         using var tx = db.BeginTransaction(IsolationLevel.ReadCommitted);
         using var cmd = Command(db, """
@@ -124,7 +137,7 @@ internal sealed class GridObjectMail : IDisposable
         cmd.Parameters.AddWithValue("@sender", mail.sender);
         cmd.Parameters.AddWithValue("@subject", mail.subject);
         cmd.Parameters.AddWithValue("@body", mail.message);
-        cmd.Parameters.AddWithValue("@limit", limit);
+        cmd.Parameters.AddWithValue("@limit", maxQueue);
         cmd.ExecuteNonQuery();
         tx.Commit();
     });
@@ -148,20 +161,30 @@ internal sealed class GridObjectMail : IDisposable
             if (cmd.ExecuteScalar() == null)
                 return;
             cmd.CommandText = """
-                SELECT id,sender,subject FROM object_mail WHERE recipient=@recipient
-                AND created > UTC_TIMESTAMP() - INTERVAL 30 MINUTE ORDER BY id
+                SELECT COUNT(*) FROM object_mail WHERE recipient=@recipient
+                AND created > UTC_TIMESTAMP() - INTERVAL 30 MINUTE
                 """;
+            int count = Convert.ToInt32(cmd.ExecuteScalar());
+            if (count == 0)
+                return;
+            // Send keeps at most maxQueue live messages per prim; the LIMIT makes that bound
+            // hold for the read too, whatever is in the table.
+            cmd.CommandText = """
+                SELECT id,sender,subject FROM object_mail WHERE recipient=@recipient
+                AND created > UTC_TIMESTAMP() - INTERVAL 30 MINUTE ORDER BY id LIMIT @limit
+                """;
+            cmd.Parameters.AddWithValue("@limit", maxQueue);
             ulong? chosen = null;
-            int count = 0;
             using (var rows = cmd.ExecuteReader())
             {
                 while (rows.Read())
                 {
-                    count++;
-                    if (!chosen.HasValue
-                        && EmailModule.Matches(sender, rows.GetString(1))
+                    if (EmailModule.Matches(sender, rows.GetString(1))
                         && EmailModule.Matches(subject, rows.GetString(2)))
+                    {
                         chosen = rows.GetUInt64(0);
+                        break;
+                    }
                 }
             }
             if (!chosen.HasValue)
