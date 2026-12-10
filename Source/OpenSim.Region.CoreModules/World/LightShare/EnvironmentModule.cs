@@ -30,6 +30,7 @@ using System.Reflection;
 using OpenMetaverse;
 using OpenMetaverse.StructuredData;
 using OpenSim.Framework;
+using OpenSim.Framework.Console;
 using OpenSim.Framework.Servers.HttpServer;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
@@ -71,6 +72,12 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     private int m_regionEnvVersion = -1;
 
     private double m_framets;
+
+    // Shown to viewers in place of the region and parcel environments while set. Never stored.
+    private volatile ViewerEnvironment m_storm;
+
+    private const string StormSaveRefused =
+        "The storm sky is showing and was not saved. Clear the storm, then save your environment.";
 
     #region INonSharedRegionModule
     public void Initialise(IConfigSource source)
@@ -207,6 +214,9 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         scene.EventManager.OnRegisterCaps += OnRegisterCaps;
         scene.EventManager.OnFrame += UpdateEnvTime;
         scene.EventManager.OnAvatarEnteringNewParcel += OnAvatarEnteringNewParcel;
+
+        scene.AddCommand("Environment", this, "environment storm", "environment storm on|off",
+            "Show a storm sky over the region without saving it, or take it away", HandleStormCommand);
     }
 
     public void RemoveRegion(Scene scene)
@@ -219,6 +229,29 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     #endregion
 
     #region IEnvironmentModule
+    public bool SetStormOverlay(UUID setter, int transition)
+    {
+        if (!Enabled || !WindVolumeAccess.MayChangeWind(m_scene, setter))
+            return false;
+
+        m_storm = StormSky.From(GetRegionEnvironment());
+        ShowChangedSky(transition);
+        return true;
+    }
+
+    public bool ClearStormOverlay(UUID setter, int transition)
+    {
+        if (!Enabled || !WindVolumeAccess.MayChangeWind(m_scene, setter))
+            return false;
+
+        m_storm = null;
+        ShowChangedSky(transition);
+        return true;
+    }
+
+    // A viewer takes -1 as "this parcel has no environment of its own" and uses the region's, which is the storm.
+    public int ViewerParcelEnvironmentVersion(int storedVersion) => m_storm is null ? storedVersion : -1;
+
     public void StoreOnRegion(ViewerEnvironment VEnv)
     {
         try
@@ -348,6 +381,40 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     }
     #endregion
 
+    // Tells every viewer to read its environment again: the region's, and the parcel's where the parcel has one.
+    private void ShowChangedSky(int transition)
+    {
+        m_scene.ForEachRootScenePresence(sp =>
+        {
+            if (!sp.IsInTransit && !sp.IsNPC)
+                WindlightRefreshForced(sp, transition);
+        });
+        m_framets = 0;
+        UpdateEnvTime();
+    }
+
+    private void HandleStormCommand(string module, string[] cmd)
+    {
+        if (MainConsole.Instance.ConsoleScene is Scene console && console != m_scene)
+            return;
+
+        UUID owner = m_scene.RegionInfo.EstateSettings.EstateOwner;
+        bool done;
+        if (cmd.Length == 3 && cmd[2] == "on")
+            done = SetStormOverlay(owner, 5);
+        else if (cmd.Length == 3 && cmd[2] == "off")
+            done = ClearStormOverlay(owner, 5);
+        else
+        {
+            MainConsole.Instance.Output("Usage: environment storm on|off");
+            return;
+        }
+
+        MainConsole.Instance.Output(done
+            ? $"Storm sky {cmd[2]} in {m_scene.Name}"
+            : $"Storm sky not changed in {m_scene.Name}");
+    }
+
     #region Events
     private void OnRegisterCaps(UUID agentID, Caps caps)
     {
@@ -369,7 +436,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     }
     #endregion
 
-    private void processEnv(IOSHttpRequest request, IOSHttpResponse response, UUID agentID)
+    internal void processEnv(IOSHttpRequest request, IOSHttpResponse response, UUID agentID)
     {
         switch (request.HttpMethod)
         {
@@ -387,7 +454,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         }
     }
 
-    private void processExtEnv(IOSHttpRequest request, IOSHttpResponse response, UUID agentID, Caps caps)
+    internal void processExtEnv(IOSHttpRequest request, IOSHttpResponse response, UUID agentID, Caps caps)
     {
         switch(request.HttpMethod)
         {
@@ -468,6 +535,8 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         ViewerEnvironment VEnv = null;
         if (sp.Environment is not null)
             VEnv = sp.Environment;
+        else if (m_storm is ViewerEnvironment storm)
+            VEnv = storm.Clone(); // the reply bytes are cached per object and carry the parcel id
         else if (parcelid == -1)
             VEnv = GetRegionEnvironment();
         else
@@ -579,6 +648,12 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         try
         {
             OSD req = OSDParser.Deserialize(httpRequest.InputStream);
+            if (StormSky.IsCarriedBy(req))
+            {
+                message = StormSaveRefused;
+                goto Error;
+            }
+
             if(req is OSDMap map)
             {
                 if(map.TryGetValue("environment", out OSD env))
@@ -599,6 +674,11 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
                         try
                         {
                             OSD oenv = OSDParser.Deserialize(asset.Data);
+                            if (StormSky.IsCarriedBy(oenv))
+                            {
+                                message = StormSaveRefused;
+                                goto Error;
+                            }
                             evmap.TryGetValue("day_name", out tmp);
                             if(tmp is OSDString)
                                 VEnv.FromAssetOSD(tmp.AsString(), oenv);
@@ -689,6 +769,8 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
 
         if (sp.Environment is not null)
             VEnv = sp.Environment;
+        else if (m_storm is ViewerEnvironment storm)
+            VEnv = storm;
         else
         {
             if(m_scene.RegionInfo.EstateSettings.AllowEnvironmentOverride)
@@ -770,6 +852,12 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
                     "[{0}]: rejected a legacy WindLight setting for region {1} from agentID {2}: the body is {3}, an LLSD array was expected",
                     Name, m_scene.Name, agentID, env is null ? "null" : env.Type.ToString());
                 fail_reason = string.Format("Environment settings for region {0} were not in the expected format, settings not saved.", m_scene.Name);
+                goto Error;
+            }
+
+            if (StormSky.IsCarriedBy(env))
+            {
+                fail_reason = StormSaveRefused;
                 goto Error;
             }
 
@@ -856,10 +944,11 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
 
     public List<byte[]> MakeLightShareData()
     {
-        if(m_scene.RegionEnvironment == null)
+        ViewerEnvironment storm = m_storm;
+        if(storm is null && m_scene.RegionEnvironment == null)
             return null;
 
-        RegionLightShareData wl = ToLightShare();
+        RegionLightShareData wl = storm?.ToLightShare() ?? ToLightShare();
         byte[] mBlock = new Byte[249];
         int pos = 0;
 
@@ -954,7 +1043,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             if(sp.Environment is not null)
                 VEnv = sp.Environment;
             else
-                VEnv = GetEnvironment(sp.AbsolutePosition.X, sp.AbsolutePosition.Y);
+                VEnv = m_storm ?? GetEnvironment(sp.AbsolutePosition.X, sp.AbsolutePosition.Y);
 
             float dayFrac = GetDayFractionTime(VEnv);
 
