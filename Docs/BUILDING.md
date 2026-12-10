@@ -43,7 +43,7 @@ format for Msbuild which is simplified and really directly replaces what prebuil
 Configure. See below
 
 For rebuilding and debugging use the dotnet command options
-  *  clean:  `dotnet clean
+  *  clean:  `dotnet clean`
   *  restore: dotnet restore
   *  debug:   dotnet publish --configuration Debug
   *  release: dotnet publish --configuration Release

@@ -107,7 +107,7 @@
     ; ConsolePrompt = "Region (\R) "
 
     ;# {ConsoleHistoryFileEnabled} {} {Save console commands to a history file?} {true false} true
-    ;; Console commands can be saved to a file, so the command history persists after a restart. (default is false)
+    ;; Console commands can be saved to a file, so the command history persists after a restart. (default is true)
     ; ConsoleHistoryFileEnabled = true
 
     ;# {ConsoleHistoryFile} {} {Filename in which to save history} {} OpenSimConsoleHistory.txt
@@ -669,7 +669,7 @@
 [Network]
     ;# {ConsoleUser} {} {User name for console account} {}
     ;; Configure the remote console user here. This will not actually be used
-    ;; unless you use -console=rest at startup.
+    ;; unless you use --console rest at startup.
     ; ConsoleUser = "Test"
     ;# {ConsolePass} {} {Password for console account} {}
     ; ConsolePass = "secret"
@@ -824,7 +824,7 @@
 
 
 [ClientStack.LindenUDP]
-    ;; See OpensSimDefaults.ini for the throttle options. You can copy the
+    ;; See RegionServerDefaults.ini for the throttle options. You can copy the
     ;; relevant sections and override them here.
     ;; DO NOT MODIFY RegionServerDefaults.ini, as your changes would be lost
     ;; with the next update!
