@@ -4314,6 +4314,20 @@ public partial class Scene : SceneBase
             return false;
         }
 
+        // The agent is here with another session: one of the two sessions is an ended one. A neighbour's child agent
+        // for a session that has just logged out (sent before the logout, delivered after it) can come after the
+        // next login's connection, and then the presence below is the new session's. Closing it ended that login.
+        // An ended session is no longer in the presence service; refuse it here, before anything of the agent's
+        // other session is touched.
+        if (requirePresenceLookup && IsEndedSessionOverAnother(acd))
+        {
+            reason = "Your session has ended";
+            m_log.LogInformation(
+                "[SCENE]: Refused a connection of an ended session of {0} {1} in {2}: the agent is here with another session",
+                acd.firstname, acd.lastname, Name);
+            return false;
+        }
+
         ScenePresence sp;
         bool closeEarlierSession = false;
         IClientAPI earlierClient = null;
@@ -4679,6 +4693,30 @@ public partial class Scene : SceneBase
         }
         reason = "";
         return true;
+    }
+
+    /// <summary>
+    /// True when the agent has a presence here of another session and the incoming session is not in the presence
+    /// service. With no presence service, or one that throws, there is no answer: false.
+    /// </summary>
+    private bool IsEndedSessionOverAnother(AgentCircuitData acd)
+    {
+        ScenePresence sp = GetScenePresence(acd.AgentID);
+        if (sp is null || sp.IsDeleted || sp.ControllingClient is null || sp.ControllingClient.SessionId.Equals(acd.SessionID))
+            return false;
+
+        if (RequestModuleInterface<IPresenceService>() is null)
+            return false;
+
+        try
+        {
+            return !VerifyUserPresence(acd, out _);
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning(e, "[SCENE]: Could not check the session of an incoming connection of {0} in {1}", acd.AgentID, Name);
+            return false;
+        }
     }
 
     /// <summary>
