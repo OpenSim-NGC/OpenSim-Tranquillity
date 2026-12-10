@@ -215,7 +215,7 @@ public class HttpMimeTypeTests : OpenSimTestCase
         // On Windows, once the process has completed a TLS 1.2 handshake with a host name, its next ClientHello for that
         // name offers nothing newer than TLS 1.2 (there is no supported_versions extension), whatever the port, so a
         // TLS 1.3-only listener answers "no common algorithm". With TLS resume switched off on the client it offers
-        // TLS 1.3 again, so it comes from the system's session cache, which is keyed by name; the module's client has
+        // TLS 1.3 again, so it appears to come from the system's TLS session cache for that name; the module's client has
         // no switch for that. Other cases and classes here speak TLS 1.2 to "localhost" and 127.0.0.1, so on Windows
         // the TLS 1.3 cases use a loopback name no other test uses.
         bool ownAddress = protocol == SslProtocols.Tls13 && OperatingSystem.IsWindows();
@@ -233,7 +233,7 @@ public class HttpMimeTypeTests : OpenSimTestCase
             DateTimeOffset.UtcNow.AddDays(1));
         // Windows SChannel cannot run a server handshake with a certificate whose private key exists only in
         // memory ("the platform does not support ephemeral keys"). A PFX round trip gives it a key it accepts;
-        // the key is removed when the certificate is disposed. Other platforms are unaffected.
+        // the key is removed when the certificate is disposed.
         using var certificate = X509CertificateLoader.LoadPkcs12(generated.Export(X509ContentType.Pfx), null,
             X509KeyStorageFlags.Exportable);
         var listener = new TcpListener(address, 0);
