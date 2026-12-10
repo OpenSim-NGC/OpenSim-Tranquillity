@@ -174,6 +174,9 @@ public interface ITrustedGridData
     /// <summary>Set <c>tier</c> on a row. No other column is written.</summary>
     bool SetTier(UUID id, TrustTier tier);
 
+    /// <summary>Set <c>notes</c> on a row. No other column is written.</summary>
+    bool SetNotes(UUID id, string notes);
+
     /// <summary>
     /// Operator approval: writes <c>tier</c> = Trusted, <c>state</c> = Approved, <c>approved_by</c> and
     /// <c>approved_at</c>. Refused (returns false) for a row in state

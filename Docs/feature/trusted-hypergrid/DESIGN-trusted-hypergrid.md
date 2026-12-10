@@ -130,8 +130,8 @@ Unverified always means Open (§2).
 Stock grids ignore keys they don't recognise.
 
 **HTTP carriage.** `SignatureMaterial` defines the headers `X-TG-Key`, `X-TG-Timestamp`, `X-TG-Nonce`,
-`X-TG-Signature` and `X-TG-Uri`, and `TrustedGridAuthentication.AddAuthorization` can write them. No HTTP call
-site is wired yet (§7).
+`X-TG-Signature` and `X-TG-Uri`. `TrustedGridAuthentication.AddAuthorization` writes none of them: no HTTP
+signature is verified yet, so outbound HTTP requests carry no signature headers (§7).
 
 ### 5.1 Version compatibility
 
@@ -211,12 +211,16 @@ operator has blocked your grid."
 | `hgtrust show <uri\|fingerprint>` | One row, found by home URI, alias URI or fingerprint, with its aliases and any key-change warning. |
 | `hgtrust approve <uri> [approved-by]` | Sets the grid Trusted and approved. The only way to make a grid Trusted. |
 | `hgtrust block <uri>` | Sets the grid Blocked. |
+| `hgtrust open <uri> [reason]` | Sets the grid's tier to Open without deleting the row, for a grid that was Blocked or Trusted. The key, aliases and state are kept, so a key-changed row keeps its flag. The optional reason is written to the row's notes. The argument is looked up as typed; a word that is not a registered URI changes nothing. |
 | `hgtrust forget <uri>` | Removes the row and its aliases. The grid's next contact is a first contact. |
 | `hgtrust forget pending` | Removes every row still in state Pending, with its aliases, and prints how many. Only the whole word `pending` does this; a shortened word prints the usage and removes nothing. Rows that are Trusted or Blocked, approved rows and key-changed rows are kept. Makes room when the pending cap (§3) is reached. |
 | `hgtrust key show` | Shows this grid's own fingerprint. |
 
 **Logs.** The tag is `[TRUSTED HG]`. Generating or loading the key logs at INFO, inbound classification logs at
-DEBUG, and refusals log at INFO. The first-contact, alias, key-change, lookup-failure and record-failure lines
+DEBUG, and refusals log at INFO. A signed call whose timestamp is outside the tolerance is classified Open; it
+logs at WARNING, with the key fingerprint, when that key is registered, and at INFO otherwise. Loading or
+generating the key logs the absolute path of the key file, and generating a key while the registry holds grids logs
+a WARNING that existing trust relationships will see a new key. The first-contact, alias, key-change, lookup-failure and record-failure lines
 are rate limited to one line a minute, with a count of the lines held back. The replay cache keeps at most
 100000 nonces, evicting the oldest first.
 
