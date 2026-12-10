@@ -76,8 +76,8 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     // The weather overlay: shown to viewers in place of the region and parcel environments while set. Never stored.
     private volatile ViewerEnvironment m_weather;
 
-    private const string StormSaveRefused =
-        "The storm sky is showing and was not saved. Clear the storm, then save your environment.";
+    private const string WeatherSaveRefused =
+        "The weather is showing and nothing was saved. Clear the weather first, then save your environment.";
 
     #region INonSharedRegionModule
     public void Initialise(IConfigSource source)
@@ -234,7 +234,10 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         if (!Enabled || !WindVolumeAccess.MayChangeWind(m_scene, setter))
             return false;
 
-        m_weather = StormSky.From(GetRegionEnvironment());
+        ViewerEnvironment shown = sky.Clone();
+        // Above any stored version, so a viewer does not take the overlay for the sky it already holds.
+        shown.version = 0x7000000 | Random.Shared.Next(0x1000000);
+        m_weather = shown;
         ShowChangedSky(transition);
         return true;
     }
@@ -249,7 +252,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         return true;
     }
 
-    // A viewer takes -1 as "this parcel has no environment of its own" and uses the region's, which is the storm.
+    // A viewer takes -1 as "this parcel has no environment of its own" and uses the region's, which is the weather.
     public int ViewerParcelEnvironmentVersion(int storedVersion) => m_weather is null ? storedVersion : -1;
 
     public void StoreOnRegion(ViewerEnvironment VEnv)
@@ -488,6 +491,18 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             }
         }
 
+        if (m_weather is not null)
+        {
+            osUTF8 refused = LLSDxmlEncode2.Start();
+            LLSDxmlEncode2.AddMap(refused);
+            LLSDxmlEncode2.AddElem("success", false, refused);
+            LLSDxmlEncode2.AddElem("message", WeatherSaveRefused, refused);
+            LLSDxmlEncode2.AddEndMap(refused);
+            httpResponse.RawBuffer = LLSDxmlEncode2.EndToBytes(refused);
+            httpResponse.StatusCode = (int)HttpStatusCode.OK;
+            return;
+        }
+
         if(parcel == -1)
         {
             StoreOnRegion(null);
@@ -645,14 +660,15 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             VEnv = lchannel.LandData.Environment;
         }
 
+        if (m_weather is not null)
+        {
+            message = WeatherSaveRefused;
+            goto Error;
+        }
+
         try
         {
             OSD req = OSDParser.Deserialize(httpRequest.InputStream);
-            if (StormSky.IsCarriedBy(req))
-            {
-                message = StormSaveRefused;
-                goto Error;
-            }
 
             if(req is OSDMap map)
             {
@@ -674,11 +690,6 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
                         try
                         {
                             OSD oenv = OSDParser.Deserialize(asset.Data);
-                            if (StormSky.IsCarriedBy(oenv))
-                            {
-                                message = StormSaveRefused;
-                                goto Error;
-                            }
                             evmap.TryGetValue("day_name", out tmp);
                             if(tmp is OSDString)
                                 VEnv.FromAssetOSD(tmp.AsString(), oenv);
@@ -821,6 +832,12 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             return;
         }
 
+        if (m_weather is not null)
+        {
+            fail_reason = WeatherSaveRefused;
+            goto Error;
+        }
+
         if (sp.Environment is not null)
         {
             fail_reason = "The environment you see is a forced one. Disable if on control object or tp out and back to region";
@@ -852,12 +869,6 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
                     "[{0}]: rejected a legacy WindLight setting for region {1} from agentID {2}: the body is {3}, an LLSD array was expected",
                     Name, m_scene.Name, agentID, env is null ? "null" : env.Type.ToString());
                 fail_reason = string.Format("Environment settings for region {0} were not in the expected format, settings not saved.", m_scene.Name);
-                goto Error;
-            }
-
-            if (StormSky.IsCarriedBy(env))
-            {
-                fail_reason = StormSaveRefused;
                 goto Error;
             }
 

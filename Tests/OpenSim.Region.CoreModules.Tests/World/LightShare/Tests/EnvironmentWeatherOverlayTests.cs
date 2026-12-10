@@ -192,11 +192,15 @@ public class EnvironmentWeatherOverlayTests : OpenSimTestCase
     {
         Parcel().StoreEnvironment(Environment(ParcelSky));
         int id = Parcel().LandData.LocalID;
+        // The legacy read carries sky values and no names, so the weather here has skies of its own.
+        string legacyBefore = Text(Legacy("GET", _owner));
 
-        Assert.True(Show());
+        Assert.True(_env.SetWeatherOverlay(_owner, StormSky.From(Environment(Shown)), 0));
 
-        Assert.Contains(Shown, Text(Ext("GET", id, _owner)));
-        Assert.Contains(Shown, Text(Legacy("GET", _owner)));
+        string read = Text(Ext("GET", id, _owner));
+        Assert.DoesNotContain(ParcelSky, read);
+        Assert.Contains("0.9", read);
+        Assert.NotEqual(legacyBefore, Text(Legacy("GET", _owner)));
         Assert.Equal(-1, _env.ViewerParcelEnvironmentVersion(Parcel().LandData.EnvironmentVersion));
         Assert.Contains(ParcelSky, ParcelStored());
     }
