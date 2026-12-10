@@ -7,7 +7,7 @@
     <PackageReference Include="System.Configuration.ConfigurationManager" Version="10.0.15" />
   </ItemGroup>
   <ItemGroup>
-    <Reference Include="xmlrpc" HintPath="..\..\Library\xmlrpc.dll" />
+    <ProjectReference Include="..\..\Source\OpenSim.Framework.XmlRpc\OpenSim.Framework.XmlRpc.csproj" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Source\OpenSim.Data\OpenSim.Data.csproj" />

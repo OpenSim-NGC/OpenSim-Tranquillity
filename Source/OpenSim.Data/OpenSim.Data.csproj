@@ -6,7 +6,7 @@
     <Copyright>Copyright (c) OpenSimulator.org Developers 2007-2009</Copyright>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="xmlrpc" HintPath="../../Library/xmlrpc.dll" />
+    <ProjectReference Include="..\OpenSim.Framework.XmlRpc\OpenSim.Framework.XmlRpc.csproj" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../Source/OpenSim.Framework/OpenSim.Framework.csproj" />

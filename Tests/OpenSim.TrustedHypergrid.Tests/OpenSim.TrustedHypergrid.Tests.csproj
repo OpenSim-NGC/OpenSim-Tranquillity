@@ -29,7 +29,7 @@
 
   <ItemGroup>
     <!-- XmlRpcRequest for the handler-level enforcement tests; same private reference the handlers use. -->
-    <Reference Include="xmlrpc" HintPath="../../Library/xmlrpc.dll" />
+    <ProjectReference Include="..\..\Source\OpenSim.Framework.XmlRpc\OpenSim.Framework.XmlRpc.csproj" />
   </ItemGroup>
 
 </Project>
