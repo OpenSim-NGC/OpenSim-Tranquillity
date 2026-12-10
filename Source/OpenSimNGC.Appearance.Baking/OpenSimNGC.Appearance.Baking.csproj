@@ -12,7 +12,8 @@
         the four that are not needed are removed below so the dependency graph stays honest.
       * SkiaSharp and CoreJ2K.Skia are pinned to the versions the rest of the tree uses.
         CoreJ2K.Skia is a plain NuGet package, so it can be
-        referenced here directly — no region code is pulled in.
+        referenced here directly — no region code is pulled in. JPEG 2000 goes through OpenSimNGC.J2k,
+        which references no OpenSim project either.
   -->
 
   <PropertyGroup>
@@ -62,6 +63,11 @@
     <None Include="..\..\ThirdPartyLicenses\SecondLifeViewer-LICENSE-source.txt" Pack="true" PackagePath="ThirdPartyLicenses\" Link="ThirdPartyLicenses\SecondLifeViewer-LICENSE-source.txt" />
     <None Include="..\..\ThirdPartyLicenses\SecondLifeViewer-LGPL-2.1.txt" Pack="true" PackagePath="ThirdPartyLicenses\" Link="ThirdPartyLicenses\SecondLifeViewer-LGPL-2.1.txt" />
     <None Include="..\..\ThirdPartyLicenses\SecondLifeViewer-LICENSE-logos.txt" Pack="true" PackagePath="ThirdPartyLicenses\" Link="ThirdPartyLicenses\SecondLifeViewer-LICENSE-logos.txt" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- JPEG 2000 through one interface: pnj2k where installed, CoreJ2K otherwise. References no OpenSim project either. -->
+    <ProjectReference Include="../OpenSimNGC.J2k/OpenSimNGC.J2k.csproj" />
   </ItemGroup>
 
 </Project>
