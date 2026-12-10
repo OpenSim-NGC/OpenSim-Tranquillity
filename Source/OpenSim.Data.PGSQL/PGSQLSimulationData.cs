@@ -2127,6 +2127,7 @@ public class PGSQLSimulationData : ISimulationDataStore
         const string queryString = """
                                    INSERT INTO regionextra ("RegionID", "Name", "value")
                                    VALUES (:RegionID, :Name, :Value)
+                                   ON CONFLICT ("RegionID", "Name") DO UPDATE SET "value" = EXCLUDED."value"
                                    """;
         using var connection = new NpgsqlConnection(m_connectionString);
         connection.Open();
