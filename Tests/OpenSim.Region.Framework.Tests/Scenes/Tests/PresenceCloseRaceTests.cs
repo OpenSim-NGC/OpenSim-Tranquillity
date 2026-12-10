@@ -110,4 +110,47 @@ public class PresenceCloseRaceTests : OpenSimTestCase
 
         Assert.Null(Record.Exception(() => closed.SendAppearanceToAgentNF(other)));
     }
+
+    // Dispose set the known neighbour regions to null, and they were also the lock every reader took: a child agent
+    // update or a neighbour check still running for the closed presence threw ArgumentNullException ("Value cannot
+    // be null", from the lock), logged as "Util STP threadfunc ... terminated" under load.
+    [Fact]
+    public void AClosedPresenceKnowsNoNeighbourRegions()
+    {
+        TestHelpers.InMethod();
+        Scene scene = new SceneHelpers().SetupScene();
+        ScenePresence sp = SceneHelpers.AddScenePresence(scene, TestHelpers.ParseTail(0x56));
+
+        scene.CloseAgent(sp.UUID, false);
+        Assert.True(sp.IsDeleted);
+
+        Assert.Null(Record.Exception(() => Assert.Empty(sp.KnownRegionHandles)));
+        Assert.Null(Record.Exception(() => Assert.Equal(0, sp.KnownRegionCount)));
+        Assert.Null(Record.Exception(() => Assert.Empty(sp.KnownRegions)));
+        Assert.Null(Record.Exception(() => Assert.False(sp.knowsNeighbourRegion(scene.RegionInfo.RegionHandle))));
+        Assert.Null(Record.Exception(() => sp.RemoveNeighbourRegion(scene.RegionInfo.RegionHandle)));
+    }
+
+    // A viewer's CompleteAgentMovement is queued on its client and can be worked after the presence was closed (here
+    // the close after a failed teleport: "was closed in Alpha before the viewer finished arriving"). It made the
+    // closed presence root: every OnMakeRootAgent handler then failed on its cleared client (search, friends, groups),
+    // and the arrival itself on the next use of the client.
+    [Fact]
+    public void AnArrivalWorkedAfterThePresenceClosedMakesNoRootAgent()
+    {
+        TestHelpers.InMethod();
+        Scene scene = new SceneHelpers().SetupScene();
+        UUID agent = TestHelpers.ParseTail(0x57);
+        ScenePresence sp = SceneHelpers.AddChildScenePresence(scene, agent);
+        IClientAPI client = sp.ControllingClient;
+        int madeRoot = 0;
+        scene.EventManager.OnMakeRootAgent += p => { if (p.UUID == agent) madeRoot++; };
+
+        scene.CloseAgent(agent, false);
+        Assert.True(sp.IsDeleted);
+
+        Assert.Null(Record.Exception(() => sp.CompleteMovement(client, true)));
+        Assert.Equal(0, madeRoot);
+        Assert.True(sp.IsChildAgent);
+    }
 }

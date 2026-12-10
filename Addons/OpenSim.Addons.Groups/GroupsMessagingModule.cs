@@ -442,7 +442,11 @@ public class GroupsMessagingModule : ISharedRegionModule, IGroupsMessagingModule
 
     void OnMakeRootAgent(ScenePresence sp)
     {
-        sp.ControllingClient.OnInstantMessage += OnInstantMessage;
+        // null once the presence is closed (a close while it arrives)
+        IClientAPI client = sp.ControllingClient;
+        if (client is null)
+            return;
+        client.OnInstantMessage += OnInstantMessage;
     }
 
     void OnMakeChildAgent(ScenePresence sp)

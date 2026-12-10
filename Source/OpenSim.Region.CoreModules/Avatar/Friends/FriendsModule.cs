@@ -337,7 +337,12 @@ public class FriendsModule : ISharedRegionModule, IFriendsModule
         if(sp.m_gotCrossUpdate)
             return;
 
-        RecacheFriends(sp.ControllingClient);
+        // null once the presence is closed (a close while it arrives): nothing to cache for
+        IClientAPI client = sp.ControllingClient;
+        if (client is null)
+            return;
+
+        RecacheFriends(client);
 
         lock (m_NeedsToNotifyStatus)
         {
