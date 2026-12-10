@@ -772,8 +772,12 @@ public class TestClient : IClientAPI, IClientCore
     {
     }
 
+    /// <summary>A script dialog sent to this client: object, message, channel and buttons.</summary>
+    public event Action<UUID, string, int, string[]> OnReceivedDialog;
+
     public virtual void SendDialog(string objectname, UUID objectID, UUID ownerID, string ownerFirstName, string ownerLastName, string msg, UUID textureID, int ch, string[] buttonlabels)
     {
+        OnReceivedDialog?.Invoke(objectID, msg, ch, buttonlabels);
     }
 
     public void SendEntityFullUpdateImmediate(ISceneEntity ent)
