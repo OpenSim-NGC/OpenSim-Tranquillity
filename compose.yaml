@@ -27,7 +27,7 @@ services:
         target: /app/data
         bind:
           create_host_path: false
-    command: ["--inifile", "/app/config/GridServer.Grid.ini", "--inidirectory", "/app/config", "--console", "local"]
+    command: ["--inifile", "/app/config/GridServer.Grid.ini", "--inidirectory", "", "--console", "local"]
     networks:
       - private-network
     build:
@@ -63,7 +63,7 @@ services:
         target: /app/data
         bind:
           create_host_path: false
-    command: ["--inifile", "/app/config/MoneyServer.ini", "--inidirectory", "/app/config", "--console", "local"]
+    command: ["--inifile", "/app/config/MoneyServer.ini", "--inidirectory", "", "--console", "local"]
     networks:
       - private-network
     build:
