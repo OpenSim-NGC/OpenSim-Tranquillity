@@ -1293,9 +1293,10 @@
 
 [Economy]
     ; the economy module in use
-    ; To use other modules you need to override this setting
-    ; EconomyModule  = BetaGridLikeMoneyModule, DTLNSLMoneyModule, Gloebit, None
-    ; economymodule = BetaGridLikeMoneyModule
+    ; To use other modules you need to override this setting. When it is unset, or names no module that runs,
+    ; the NullMoneyModule is used: parcels and objects can be given away for 0, nothing is sold for a price.
+    ; EconomyModule  = NullMoneyModule, BetaGridLikeMoneyModule, DTLNSLMoneyModule, Gloebit, None
+    ; economymodule = NullMoneyModule
     ; EconomyModule = DTLNSLMoneyModule
     ; EconomyModule = Gloebit
 
