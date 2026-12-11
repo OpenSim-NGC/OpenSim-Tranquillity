@@ -60,6 +60,9 @@ public class XInventoryItemCacheTests : OpenSimTestCase
     private bool m_deleted;
     private int m_getItems;
 
+    // Set once the server has deleted or purged a folder: the item, which was below it, is gone.
+    private bool m_itemGone;
+
     // Hooks the tests set to hold a request at the server.
     private Action m_onMove;
     private Action m_onDelete;
@@ -136,6 +139,12 @@ public class XInventoryItemCacheTests : OpenSimTestCase
         {
             case "GETITEM":
                 Interlocked.Increment(ref m_getItems);
+                if (m_itemGone)
+                {
+                    // The server's answer for an item it does not have: no "item".
+                    m_onGetItemRead?.Invoke();
+                    break;
+                }
                 if (m_breakNextGetItem)
                 {
                     // A reply the connector cannot read an item from.
@@ -183,6 +192,12 @@ public class XInventoryItemCacheTests : OpenSimTestCase
             case "MOVEITEMS":
                 m_onMove?.Invoke();
                 m_folder = s_newFolder;
+                result["RESULT"] = "True";
+                break;
+
+            case "PURGEFOLDER":
+            case "DELETEFOLDERS":
+                m_itemGone = true;
                 result["RESULT"] = "True";
                 break;
         }
@@ -437,5 +452,63 @@ public class XInventoryItemCacheTests : OpenSimTestCase
         Assert.NotSame(sent, read);
         Assert.Equal("renamed", read.Name);
         Assert.Equal((int)InventoryType.Notecard, read.InvType);
+    }
+    // A folder purge or delete removes everything below the folder, at any depth. The connector cannot tell from a
+    // cached item whether its folder was below the one removed, so the owner's cached items must not outlive it.
+
+    [Fact]
+    public void AnItemBelowAPurgedFolderIsNotReadFromTheCacheAfterThePurge()
+    {
+        Assert.NotNull(m_connector.GetItem(s_owner, m_item.ID));
+
+        // Empty Trash: the item's folder is a subfolder of the one purged.
+        Assert.True(m_connector.PurgeFolder(new InventoryFolderBase(UUID.Random(), s_owner)));
+
+        Assert.Null(m_connector.GetItem(s_owner, m_item.ID));
+    }
+
+    [Fact]
+    public void AnItemInADeletedFolderIsNotReadFromTheCacheAfterTheDelete()
+    {
+        Assert.NotNull(m_connector.GetItem(s_owner, m_item.ID));
+
+        Assert.True(m_connector.DeleteFolders(s_owner, new List<UUID> { s_oldFolder }, false));
+
+        Assert.Null(m_connector.GetItem(s_owner, m_item.ID));
+    }
+
+    [Fact]
+    public void AnItemBelowAPurgedFolderOfNoKnownOwnerIsNotReadFromTheCacheAfterThePurge()
+    {
+        Assert.NotNull(m_connector.GetItem(s_owner, m_item.ID));
+
+        // A folder given by its id alone, as the inventory server handler builds one.
+        Assert.True(m_connector.PurgeFolder(new InventoryFolderBase(UUID.Random())));
+
+        Assert.Null(m_connector.GetItem(s_owner, m_item.ID));
+    }
+
+    [Fact]
+    public async Task AnItemReadBeforeAPurgeButAnsweredAfterItIsNotKept()
+    {
+        using ManualResetEventSlim readDone = new(false);
+        using ManualResetEventSlim releaseRead = new(false);
+        m_onGetItemRead = () =>
+        {
+            m_onGetItemRead = null;
+            readDone.Set();
+            releaseRead.Wait(s_wait);
+        };
+
+        // The server reads the item before the purge; its answer is held until the purge is done.
+        Task<InventoryItemBase> read = Task.Run(() => m_connector.GetItem(s_owner, m_item.ID));
+        Assert.True(readDone.Wait(s_wait, TestContext.Current.CancellationToken), "the read did not reach the server");
+
+        Assert.True(m_connector.PurgeFolder(new InventoryFolderBase(UUID.Random(), s_owner)));
+
+        releaseRead.Set();
+        Assert.NotNull(await read.WaitAsync(s_wait, TestContext.Current.CancellationToken));
+
+        Assert.Null(m_connector.GetItem(s_owner, m_item.ID));
     }
 }

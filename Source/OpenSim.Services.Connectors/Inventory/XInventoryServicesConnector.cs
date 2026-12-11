@@ -62,8 +62,9 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
     private const double CACHE_EXPIRATION_SECONDS = 30.0;
     private static readonly ExpiringCacheOS<UUID, InventoryItemBase> m_ItemCache = new(15000);
 
-    // Raised before and after each move, delete and update. An item read while one of them was in flight may be the
-    // copy from before it, so a read caches what it got only if no change started or ended while it was being read.
+    // Raised before and after each move, delete, update, and folder delete or purge. An item read while one of them
+    // was in flight may be the copy from before it, so a read caches what it got only if no change started or ended
+    // while it was being read.
     private static long m_changeGeneration;
 
     public XInventoryServicesConnector()
@@ -417,16 +418,59 @@ public class XInventoryServicesConnector : BaseServiceConnector, IInventoryServi
         if (!onlyIfTrash)
             request["ONLYIFTRASH"] = "0";
 
-        Dictionary<string,object> ret = MakeRequest(request);
+        Dictionary<string,object> ret = MakeFolderRemovalRequest(principalID, request);
 
         return CheckReturn(ret);
     }
 
     public bool PurgeFolder(InventoryFolderBase folder)
     {
-        Dictionary<string,object> ret = MakeRequest(
-            $"METHOD=PURGEFOLDER&ID={folder.ID}");
+        Dictionary<string,object> ret = MakeFolderRemovalRequest(folder.Owner,
+            new Dictionary<string,object> {
+                { "METHOD", "PURGEFOLDER" },
+                { "ID", folder.ID.ToString() }
+            });
         return CheckReturn(ret);
+    }
+
+    /// <summary>
+    /// Send a request that removes folders with everything below them (DELETEFOLDERS, PURGEFOLDER).
+    /// </summary>
+    /// <remarks>
+    /// The items those folders held, at any depth, are gone on the server, but a cached item knows only its own
+    /// folder, not where that folder sits in the tree. So every cached item of the owner is dropped, before the
+    /// request and again after it, and the change counter keeps a read that overlapped the request from caching
+    /// the copy it got from before. An owner of UUID.Zero drops the whole cache. The second drop is in a finally:
+    /// the HTTP call throws on a failure or a timeout while the server may still have removed the folders.
+    /// </remarks>
+    private Dictionary<string,object> MakeFolderRemovalRequest(UUID owner, Dictionary<string,object> request)
+    {
+        Interlocked.Increment(ref m_changeGeneration);
+        ForgetCachedItemsOf(owner);
+        try
+        {
+            return MakeRequest(request);
+        }
+        finally
+        {
+            Interlocked.Increment(ref m_changeGeneration);
+            ForgetCachedItemsOf(owner);
+        }
+    }
+
+    private static void ForgetCachedItemsOf(UUID owner)
+    {
+        if (owner.IsZero())
+        {
+            m_ItemCache.Clear();
+            return;
+        }
+
+        foreach (InventoryItemBase item in m_ItemCache.Values)
+        {
+            if (item is not null && item.Owner == owner)
+                m_ItemCache.Remove(item.ID);
+        }
     }
 
     public bool AddItem(InventoryItemBase item)
