@@ -27,9 +27,9 @@
   </ItemGroup>
   
   <ItemGroup>
-    <PackageReference Include="System.CommandLine" Version="2.0.15" />
-    <PackageReference Include="Autofac" Version="9.3.4" />
-    <PackageReference Include="Autofac.Extensions.DependencyInjection" Version="11.0.2" />
+    <PackageReference Include="System.CommandLine" Version="2.0.16" />
+    <PackageReference Include="Autofac" Version="9.3.5" />
+    <PackageReference Include="Autofac.Extensions.DependencyInjection" Version="11.0.3" />
   </ItemGroup>
 
   <ItemGroup>

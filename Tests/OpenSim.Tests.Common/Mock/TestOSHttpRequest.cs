@@ -86,13 +86,7 @@ public class TestOSHttpRequest : IOSHttpRequest
 
     public NameValueCollection Headers { get; set; }
 
-    public string HttpMethod
-    {
-        get
-        {
-            throw new NotImplementedException ();
-        }
-    }
+    public string HttpMethod { get; set; }
 
     public Stream InputStream { get; set;}
 
@@ -120,13 +114,7 @@ public class TestOSHttpRequest : IOSHttpRequest
         }
     }
 
-    public Hashtable Query
-    {
-        get
-        {
-            throw new NotImplementedException();
-        }
-    }
+    public Hashtable Query { get; set; } = new Hashtable();
 
     public Dictionary<string, string> QueryAsDictionary
     {

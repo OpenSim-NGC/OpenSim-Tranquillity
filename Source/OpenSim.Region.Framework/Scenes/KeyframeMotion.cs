@@ -103,6 +103,29 @@ public class KeyframeTimer
         }
     }
 
+    /// <summary>Whether any keyframed motion in the scene is running now.</summary>
+    internal static bool HasMovingMotion(Scene scene)
+    {
+        KeyframeTimer timer;
+
+        lock (m_timers)
+        {
+            if (!m_timers.TryGetValue(scene, out timer))
+                return false;
+        }
+
+        lock (timer.m_lockObject)
+        {
+            foreach (KeyframeMotion motion in timer.m_motions.Keys)
+            {
+                if (motion.IsMoving)
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
     public static void Add(KeyframeMotion motion)
     {
         KeyframeTimer timer;
@@ -283,6 +306,8 @@ public class KeyframeMotion
             UpdatePhysicsHint();
         }
     }
+
+    internal bool IsMoving => m_running && !m_timerStopped && !m_selected;
 
     private void StartTimer()
     {
@@ -540,6 +565,7 @@ public class KeyframeMotion
             StartTimer();
             m_running = true;
             UpdatePhysicsHint();
+            m_group.Scene.WakeFromIdle("keyframed motion");
             m_group.Scene.EventManager.TriggerMovingStartEvent(m_group.RootPart.LocalId);
         }
         else

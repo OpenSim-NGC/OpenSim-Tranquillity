@@ -55,12 +55,13 @@ public sealed class SchedulerHarness : IDisposable
     /// The engine's bytecode cache folder. Null (the default) is the calling test class's own folder, see
     /// <see cref="BytecodeDirForCaller"/>; <see cref="ProductionBytecodeDir"/> is the loader's own shared folder.
     /// </param>
+    /// <param name="sceneConfig">Config the region itself reads (e.g. [RegionIdle]). Null is the default test region.</param>
     /// <param name="keepMasterThread">
     /// Leave the region's own scheduler thread running, as in a region, instead of pumping from the test. The pump
     /// methods must not be used then: the thread and the test would both drive the schedulers.
     /// </param>
     public SchedulerHarness(Action<IConfigSource> configure = null, bool withYEngine = false, string bytecodeDir = null,
-        bool keepMasterThread = false)
+        bool keepMasterThread = false, IConfigSource sceneConfig = null)
     {
         // YEngine keeps process-wide state (its compiler's statics and OSSL_Api's settings), so only one harness with it is up at a time.
         if (withYEngine)
@@ -78,7 +79,9 @@ public sealed class SchedulerHarness : IDisposable
             configure?.Invoke(config);
             Config = config;
 
-            Scene = new SceneHelpers().SetupScene();
+            Scene = sceneConfig is null
+                ? new SceneHelpers().SetupScene()
+                : new SceneHelpers().SetupScene("Phlox test region", UUID.Random(), 1000, 1000, sceneConfig);
 
             if (withYEngine)
             {

@@ -29,6 +29,7 @@ using System.Reflection;
 
 using OpenSim.Framework;
 using OpenSim.Framework.Monitoring;
+using OpenSim.Framework.TrustedHypergrid;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Services.Connectors.Hypergrid;
@@ -140,6 +141,7 @@ public class HGEntityTransferModule : EntityTransferModule, IUserAgentVerificati
                 }
 
                 InitialiseCommon(source);
+                TrustedHypergridHooks.EnsureRegionSigner(source);
                 m_log.LogDebug("[HG ENTITY TRANSFER MODULE]: {0} enabled.", Name);
             }
         }

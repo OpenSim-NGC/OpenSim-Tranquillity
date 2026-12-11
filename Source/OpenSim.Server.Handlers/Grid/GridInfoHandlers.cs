@@ -81,13 +81,13 @@ public class GridInfoHandlers
     {
         IConfig gridCfg = configSource.Configs["GridInfoService"];
 
-        stats_available = !gridCfg.GetBoolean("DisableStatsEndpoint", false);
+        stats_available = !(gridCfg?.GetBoolean("DisableStatsEndpoint", false) ?? false);
         _lastrun = 0;
 
         if (stats_available)
         {
             stats_available = false;
-            string gridService = m_Config.Configs["GridService"].GetString("LocalServiceModule", string.Empty);
+            string gridService = m_Config.Configs["GridService"]?.GetString("LocalServiceModule", string.Empty) ?? string.Empty;
             if(!string.IsNullOrEmpty(gridService))
             {
                 m_GridService = ServerUtils.LoadPlugin<IGridService>(gridService, [m_Config]);

@@ -424,6 +424,24 @@
     ;; comma separated list of stun servers (in host:port format), for webrtc support, possible other uses in future
     StunServers = stun.l.google.com:19302, stun.cloudflare.com:3478
 
+[RegionIdle]
+    ;; A region with no agents and nothing in motion can run its heartbeat slowly to save CPU. Physics keeps its
+    ;; normal timestep, and scripts, timers and sensors keep their timing. The region returns to full rate as
+    ;; soon as an agent or object arrives, an object becomes physical, or a script starts moving something.
+    ;; The console command "show idle" lists each region's state.
+    ;; While a region idles, its statistics and llGetRegionFPS / llGetRegionTimeDilation show the low rate
+    ;; it is really running at.
+
+    ;; Set to true to allow regions to idle
+    ; Enabled = false
+
+    ;; Seconds a region must have nothing to do before it idles
+    ; IdleAfterSeconds = 60
+
+    ;; Heartbeat frames per second while idle (0.5 at the least)
+    ; IdleFrameRate = 1
+
+
 [AccessControl]
     ;# {AllowedClients} {} {Bar (|) separated list of allowed clients} {}
     ;; Bar (|) separated list of viewers which may gain access to the regions.
@@ -1050,6 +1068,17 @@
     ;; This applies to both core groups module.
     ; ForwardOfflineGroupMessages = true
 
+
+[TrustedHypergrid]
+    ;; Ask this grid to sign this region server's outbound Hypergrid get_region calls (the teleport
+    ;; destination lookup), so the grid you are going to can tell which grid they come from. The grid
+    ;; needs RegionSigning = true and its signing service listed; see GridServer.HG.ini. Empty (the
+    ;; default) = off: calls go out as they do without it. If the service is unreachable, answers
+    ;; slowly (2 seconds at most) or refuses, the call goes out unsigned and the teleport is not held up.
+    ; RegionSigningServiceURI = "http://robust.example.org:8003/"
+    ;; The same user name and password as [RegionSigningService] in the grid's GridServer.HG.ini.
+    ; HttpAuthUsername = "some_username"
+    ; HttpAuthPassword = "some_password"
 
 [BulletSim]
     ;# {AvatarToAvatarCollisionsByDefault} {[Startup]physics:BulletSim} {Should avatars collide with each other?} {true false} true

@@ -30,6 +30,7 @@ using Nini.Config;
 using OpenMetaverse;
 
 using OpenSim.Framework;
+using OpenSim.Framework.TrustedHypergrid;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Services.Connectors.Hypergrid;
@@ -59,6 +60,7 @@ public class HGLureModule : ISharedRegionModule
             if (config.Configs["Messaging"].GetString("LureModule", string.Empty) == Name)
             {
                 m_Enabled = true;
+                TrustedHypergridHooks.EnsureRegionSigner(config);
             }
         }
     }
