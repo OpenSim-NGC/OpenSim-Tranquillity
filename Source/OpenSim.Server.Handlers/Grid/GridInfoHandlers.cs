@@ -81,7 +81,7 @@ public class GridInfoHandlers
     {
         IConfig gridCfg = configSource.Configs["GridInfoService"];
 
-        stats_available = !gridCfg.GetBoolean("DisableStatsEndpoint", false);
+        stats_available = !(gridCfg?.GetBoolean("DisableStatsEndpoint", false) ?? false);
         _lastrun = 0;
 
         if (stats_available)
