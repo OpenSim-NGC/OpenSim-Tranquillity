@@ -65,6 +65,7 @@ public class EnvironmentWeatherOverlayTests : OpenSimTestCase
 
         scene.Permissions.OnIssueEstateCommand += (user, ownerCommand) => user == _owner;
         scene.Permissions.OnIsAdministrator += user => false;
+        scene.Permissions.OnEditParcelProperties += (user, parcel, powers, allowManager) => user == _owner;
         return scene;
     }
 
@@ -285,6 +286,37 @@ public class EnvironmentWeatherOverlayTests : OpenSimTestCase
         AssertRefused(Ext("DELETE", -1, _owner));
 
         Assert.Equal(before, Stored());
+    }
+
+    [Fact]
+    public void RegionReset_WithoutEstateRights_WhileWeatherShows_IsRefusedForTheRights()
+    {
+        SceneHelpers.AddScenePresence(_scene, _visitor);
+        string before = Stored();
+        Assert.True(Show());
+
+        OSDMap reply = Ext("DELETE", -1, _visitor);
+
+        Assert.False(reply["success"].AsBoolean());
+        Assert.Contains("Insufficient estate permissions", reply["message"].AsString());
+        Assert.DoesNotContain("Clear the weather first", reply["message"].AsString());
+        Assert.Equal(before, Stored());
+    }
+
+    [Fact]
+    public void ParcelReset_WithoutParcelRights_WhileWeatherShows_IsRefusedForTheRights()
+    {
+        SceneHelpers.AddScenePresence(_scene, _visitor);
+        Parcel().StoreEnvironment(Environment(ParcelSky));
+        string before = ParcelStored();
+        Assert.True(Show());
+
+        OSDMap reply = Ext("DELETE", Parcel().LandData.LocalID, _visitor);
+
+        Assert.False(reply["success"].AsBoolean());
+        Assert.Contains("No permission to change parcel environment", reply["message"].AsString());
+        Assert.DoesNotContain("Clear the weather first", reply["message"].AsString());
+        Assert.Equal(before, ParcelStored());
     }
 
     [Fact]

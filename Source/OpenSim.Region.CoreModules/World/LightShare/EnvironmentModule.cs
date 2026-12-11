@@ -482,39 +482,58 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     private void DeleteExtEnvironmentSettings(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse, UUID agentID)
     {
         int parcel = -1;
+        bool success = false;
+        string message = null;
 
-        if (httpRequest.Query.Count > 0)
+        // A reset needs what a save needs; keep these checks in step with SetExtEnvironmentSettings.
+        ScenePresence sp = m_scene.GetScenePresence(agentID);
+        if (sp is null || sp.IsChildAgent || sp.IsNPC)
         {
-            if (httpRequest.Query.ContainsKey("parcelid"))
+            message = "Could not locate your avatar";
+        }
+        else if (httpRequest.Query.ContainsKey("parcelid")
+            && !Int32.TryParse((string)httpRequest.Query["parcelid"], out parcel))
+        {
+            message = "Failed to decode request";
+        }
+        else if (parcel == -1)
+        {
+            if (!m_scene.Permissions.CanIssueEstateCommand(agentID, false))
             {
-                _ = Int32.TryParse((string)httpRequest.Query["parcelid"], out parcel);
+                message = "Insufficient estate permissions, settings has not been reset.";
             }
-        }
-
-        if (m_weather is not null)
-        {
-            osUTF8 refused = LLSDxmlEncode2.Start();
-            LLSDxmlEncode2.AddMap(refused);
-            LLSDxmlEncode2.AddElem("success", false, refused);
-            LLSDxmlEncode2.AddElem("message", WeatherSaveRefused, refused);
-            LLSDxmlEncode2.AddEndMap(refused);
-            httpResponse.RawBuffer = LLSDxmlEncode2.EndToBytes(refused);
-            httpResponse.StatusCode = (int)HttpStatusCode.OK;
-            return;
-        }
-
-        if(parcel == -1)
-        {
-            StoreOnRegion(null);
-            WindlightRefresh(0);
+            else if (m_weather is not null)
+            {
+                // The rights are checked first, so a caller without them is told that, not about the weather.
+                message = WeatherSaveRefused;
+            }
+            else
+            {
+                StoreOnRegion(null);
+                WindlightRefresh(0);
+                success = true;
+            }
         }
         else
         {
-            ILandObject land = m_scene.LandChannel.GetLandObject(parcel);
-            if (land is not null && land.LandData is not null)
+            ILandObject land = m_landChannel.GetLandObject(parcel);
+            if (land is null || land.LandData is null)
+            {
+                message = "Could not locate requested parcel";
+            }
+            else if (!m_scene.Permissions.CanEditParcelProperties(agentID, land, GroupPowers.AllowEnvironment, true))
+            {
+                message = "No permission to change parcel environment";
+            }
+            else if (m_weather is not null)
+            {
+                message = WeatherSaveRefused;
+            }
+            else
             {
                 land.StoreEnvironment(null);
                 WindlightRefresh(0, false);
+                success = true;
             }
         }
 
@@ -522,7 +541,9 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         LLSDxmlEncode2.AddMap(sb);
         LLSDxmlEncode2.AddElem("messageID", UUID.Zero, sb);
         LLSDxmlEncode2.AddElem("regionID", regionID, sb);
-        LLSDxmlEncode2.AddElem("success", true, sb);
+        LLSDxmlEncode2.AddElem("success", success, sb);
+        if (!success)
+            LLSDxmlEncode2.AddElem("message", message, sb);
         LLSDxmlEncode2.AddEndMap(sb);
         httpResponse.RawBuffer = LLSDxmlEncode2.EndToBytes(sb);
         httpResponse.StatusCode = (int)HttpStatusCode.OK;
@@ -724,6 +745,13 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             }
             else if (req is OSDArray)
             {
+                // The array (WindLight) form is a region save, so it needs the region rights.
+                if (parcel != -1 && !m_scene.Permissions.CanIssueEstateCommand(agentID, false))
+                {
+                    message = "Insufficient estate permissions, settings has not been saved.";
+                    goto Error;
+                }
+
                 VEnv = new ViewerEnvironment();
                 VEnv.FromWLOSD(req);
                 StoreOnRegion(VEnv);
