@@ -778,6 +778,7 @@ public class RemoteAdminPlugin : IApplicationPlugin
             region.ExternalHostName = (string) requestData["external_address"];
 
             bool persist = Convert.ToBoolean(requestData["persist"]);
+            string regionIniPath = null;
             if (persist)
             {
                 // default place for region configuration files is in the
@@ -793,8 +794,6 @@ public class RemoteAdminPlugin : IApplicationPlugin
                 {
                     // No INI setting recorded.
                 }
-
-                string regionIniPath;
 
                 if (requestData.Contains("region_file"))
                 {
@@ -820,9 +819,8 @@ public class RemoteAdminPlugin : IApplicationPlugin
                                                             Replace("/", "_")));
                 }
 
-                m_log.LogDebug("[RADMIN] CreateRegion: persisting region {0} to {1}",
-                                  region.RegionID, regionIniPath);
-                region.SaveRegionToFile("dynamic region", regionIniPath);
+                // The file is written once the estate is set up: a region file left by a request that failed would
+                // start the region at the next start.
             }
             else
             {
@@ -900,8 +898,34 @@ public class RemoteAdminPlugin : IApplicationPlugin
 
             // Create the region and perform any initial initialization
 
+            if (regionIniPath != null)
+            {
+                m_log.LogDebug("[RADMIN] CreateRegion: persisting region {0} to {1}",
+                                  region.RegionID, regionIniPath);
+                region.SaveRegionToFile("dynamic region", regionIniPath);
+            }
+
             IScene newScene;
-            m_application.CreateRegion(region, out newScene);
+            try
+            {
+                m_application.CreateRegion(region, out newScene);
+            }
+            catch
+            {
+                if (regionIniPath != null)
+                {
+                    try
+                    {
+                        region.RemoveFromRegionFile();
+                    }
+                    catch (Exception e)
+                    {
+                        m_log.LogError("[RADMIN] CreateRegion: could not take region {0} out of {1} after it failed: {2}",
+                            region.RegionName, regionIniPath, e.Message);
+                    }
+                }
+                throw;
+            }
             newScene.Start();
 
             // If an access specification was provided, use it.

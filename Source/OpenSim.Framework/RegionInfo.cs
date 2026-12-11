@@ -899,10 +899,52 @@ public class RegionInfo
 
             source.Save(filename);
 
+            // Deleting the region later takes it out of this file again.
+            RegionFile = filename;
+
             return;
         }
         else
             throw new Exception("Invalid file type for region persistence.");
+    }
+
+    /// <summary>
+    /// Take this region out of the file it was loaded from or saved to, so it is not loaded at the next start.
+    /// </summary>
+    /// <remarks>
+    /// An .xml region file holds one region and is deleted. In an .ini file the region's section is removed, and the
+    /// file is deleted when no section is left.
+    /// </remarks>
+    /// <returns>Whether the region was in its file and was taken out.</returns>
+    /// <exception cref="IOException">The file could not be read or written.</exception>
+    public bool RemoveFromRegionFile()
+    {
+        if (string.IsNullOrEmpty(RegionFile) || !File.Exists(RegionFile))
+            return false;
+
+        if (RegionFile.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+        {
+            File.Delete(RegionFile);
+            return true;
+        }
+
+        if (!RegionFile.EndsWith(".ini", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        IniConfigSource source = new IniConfigSource(RegionFile);
+        IConfig section = source.Configs[RegionName];
+        if (section == null)
+            return false;
+
+        // The collection removes the section it is given; a name matches nothing.
+        source.Configs.Remove(section);
+
+        if (source.Configs.Count == 0)
+            File.Delete(RegionFile);
+        else
+            source.Save(RegionFile);
+
+        return true;
     }
 
 

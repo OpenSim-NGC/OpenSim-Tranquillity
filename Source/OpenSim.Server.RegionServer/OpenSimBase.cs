@@ -709,36 +709,20 @@ public class OpenSimBase : RegionApplicationBase, IOpenSimBase
         if (!cleanup)
             return;
 
-        if (!String.IsNullOrEmpty(scene.RegionInfo.RegionFile))
+        // Without this the region is loaded again at the next start.
+        RegionInfo regionInfo = scene.RegionInfo;
+        try
         {
-            if (scene.RegionInfo.RegionFile.ToLower().EndsWith(".xml"))
-            {
-                File.Delete(scene.RegionInfo.RegionFile);
-                m_log.LogInformation("[OPENSIM]: deleting region file \"{0}\"", scene.RegionInfo.RegionFile);
-            }
-            if (scene.RegionInfo.RegionFile.ToLower().EndsWith(".ini"))
-            {
-                try
-                {
-                    IniConfigSource source = new IniConfigSource(scene.RegionInfo.RegionFile);
-                    if (source.Configs[scene.RegionInfo.RegionName] != null)
-                    {
-                        source.Configs.Remove(scene.RegionInfo.RegionName);
-
-                        if (source.Configs.Count == 0)
-                        {
-                            File.Delete(scene.RegionInfo.RegionFile);
-                        }
-                        else
-                        {
-                            source.Save(scene.RegionInfo.RegionFile);
-                        }
-                    }
-                }
-                catch (Exception)
-                {
-                }
-            }
+            if (regionInfo.RemoveFromRegionFile())
+                m_log.LogInformation("[OPENSIM]: Removed region {0} from region file \"{1}\"", regionInfo.RegionName, regionInfo.RegionFile);
+            else if (regionInfo.Persistent)
+                m_log.LogWarning("[OPENSIM]: Region {0} was not found in a region file (\"{1}\"); if it is in one, remove it there or it is loaded again at the next start",
+                    regionInfo.RegionName, regionInfo.RegionFile);
+        }
+        catch (Exception e)
+        {
+            m_log.LogError(e, "[OPENSIM]: Could not remove region {0} from region file \"{1}\"; it is loaded again at the next start unless it is removed there: {2}",
+                regionInfo.RegionName, regionInfo.RegionFile, e.Message);
         }
     }
 
