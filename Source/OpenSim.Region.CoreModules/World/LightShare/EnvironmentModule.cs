@@ -234,13 +234,16 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     #endregion
 
     #region IEnvironmentModule
-    public bool SetWeatherOverlay(UUID setter, ViewerEnvironment sky, int transition)
+    // A preset saved earlier is no longer what shows, so it must not come back after a restart.
+    public bool SetWeatherOverlay(UUID setter, ViewerEnvironment sky, int transition) =>
+        ShowAndSave(setter, sky, transition, null);
+
+    private bool ShowAndSave(UUID setter, ViewerEnvironment sky, int transition, OSDMap saved)
     {
         if (!Enabled || !WindVolumeAccess.MayChangeWind(m_scene, setter))
             return false;
 
-        // A preset saved earlier is no longer what shows, so it must not come back after a restart.
-        SaveWeatherPreset(null);
+        SaveWeatherPreset(saved);
         ShowWeather(sky);
         ShowChangedSky(transition);
         return true;
@@ -248,17 +251,13 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
 
     public bool SetWeatherPreset(UUID setter, string name, int transition)
     {
-        if (!WeatherPresets.TryGet(name, out ViewerEnvironment sky) || !SetWeatherOverlay(setter, sky, transition))
-            return false;
-
-        SaveWeatherPreset(new OSDMap
+        return WeatherPresets.TryGet(name, out ViewerEnvironment sky) && ShowAndSave(setter, sky, transition, new OSDMap
         {
             ["version"] = 1,
             ["preset"] = name,
             ["setter"] = setter,
             ["time"] = Util.UnixTimeSinceEpoch(),
         });
-        return true;
     }
 
     public bool ClearWeatherOverlay(UUID setter, int transition)
@@ -417,9 +416,9 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     {
         try
         {
-            // Removed first because not every region store replaces a value that is already there.
-            m_scene.RemoveExtraSetting(WeatherPresetSetting);
-            if (saved is not null)
+            if (saved is null)
+                m_scene.RemoveExtraSetting(WeatherPresetSetting);
+            else
                 m_scene.StoreExtraSetting(WeatherPresetSetting, OSDParser.SerializeLLSDXmlString(saved));
         }
         catch (Exception e)
