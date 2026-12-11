@@ -617,8 +617,13 @@
     ; enabled = false
 
     ;# {enabled} {[Startup]emailmodule:DefaultEmailModule} {Enable send to objects to regions not on instance?} {true false} true
-    ;; Enable sending email to regions not on current opensimulator instance. Currently does not work
+    ;; Enable sending email to regions not on current opensimulator instance. Requires a shared object mail database on participating simulators.
     ; enableEmailToExternalObjects = true
+
+    ;; Optional shared MySQL/MariaDB mailbox for this grid. Apply config-include/object-mail.mysql.sql
+    ;; once to a private, dedicated database. Supply the connection string in a private override.
+    ;; Empty uses the simulator's existing in-memory mailboxes. External SMTP is independent.
+    ; ObjectMailConnectionString =
 
 
     ;# {enabled} {[Startup]emailmodule:DefaultEmailModule} {maximum number of emails from a object owner per hour} {} 500
