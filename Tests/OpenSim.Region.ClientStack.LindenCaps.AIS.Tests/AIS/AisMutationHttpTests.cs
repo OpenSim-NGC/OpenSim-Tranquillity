@@ -730,17 +730,33 @@ public class AisMutationHttpTests
         }
     }
 
-    /// <summary>The verification survives: a service that really does nothing is a 500, not a false 200.</summary>
+    /// <summary>
+    /// The verification survives: a service that answers yes and really does nothing is a 500, not a false 200.
+    /// A service that answers no is a refusal, and that is a 403 (<see cref="AisRefusedDeleteHttpTests"/>).
+    /// </summary>
     [Fact]
     public void a_delete_the_service_did_not_perform_is_reported_as_a_failure()
+    {
+        var b = Inventory();
+        b.DeletesClaimSuccessButDoNothing = true;   // DeleteFolders returns true and changes nothing
+
+        var (status, body) = Send(b, "DELETE", $"/category/{Outfits}");
+
+        Assert.Equal((int)HttpStatusCode.InternalServerError, status);
+        AssertErrorBody(body, 500);
+        Assert.True(b.Folders.ContainsKey(Outfits));
+    }
+
+    [Fact]
+    public void a_delete_the_service_refuses_is_403()
     {
         var b = Inventory();
         b.AllowWrite = false;   // DeleteFolders returns false and changes nothing
 
         var (status, body) = Send(b, "DELETE", $"/category/{Outfits}");
 
-        Assert.Equal((int)HttpStatusCode.InternalServerError, status);
-        AssertErrorBody(body, 500);
+        Assert.Equal((int)HttpStatusCode.Forbidden, status);
+        AssertErrorBody(body, 403);
         Assert.True(b.Folders.ContainsKey(Outfits));
     }
 
