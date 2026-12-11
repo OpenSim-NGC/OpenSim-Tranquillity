@@ -184,20 +184,21 @@ public class NullDataStore : ISimulationDataStore
     }
 
     #region Environment Settings
+    private readonly Dictionary<UUID, string> m_environments = new();
+
     public string LoadRegionEnvironmentSettings(UUID regionUUID)
     {
-        //This connector doesn't support the Environment module yet
-        return string.Empty;
+        return m_environments.TryGetValue(regionUUID, out string settings) ? settings : string.Empty;
     }
 
     public void StoreRegionEnvironmentSettings(UUID regionUUID, string settings)
     {
-        //This connector doesn't support the Environment module yet
+        m_environments[regionUUID] = settings;
     }
 
     public void RemoveRegionEnvironmentSettings(UUID regionUUID)
     {
-        //This connector doesn't support the Environment module yet
+        m_environments.Remove(regionUUID);
     }
     #endregion
 
