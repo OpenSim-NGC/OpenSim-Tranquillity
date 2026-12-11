@@ -44,25 +44,18 @@ public class PGSQLFriendsData : PGSQLGenericTableHandler<FriendsData>, IFriendsD
     }
 
 
+    /// <summary>
+    /// Deletes one friendship row. The principal is compared as text, as the MySQL and SQLite stores do: it is a
+    /// uuid for a local user, and a "uuid;url;name;secret" id for the converse row of a Hypergrid friendship. Parsing
+    /// it as a uuid refused the second, so ending a Hypergrid friendship left that row behind.
+    /// </summary>
     public override bool Delete(string principalID, string friend)
-    {
-        UUID princUUID = UUID.Zero;
-
-        bool ret = UUID.TryParse(principalID, out princUUID);
-
-        if (ret)
-            return Delete(princUUID, friend);
-        else
-            return false;
-    }
-
-    public bool Delete(UUID principalID, string friend)
     {
         using (NpgsqlConnection conn = new NpgsqlConnection(m_ConnectionString))
         using (NpgsqlCommand cmd = new NpgsqlCommand())
         {
             cmd.CommandText = String.Format("delete from {0} where \"PrincipalID\" = :PrincipalID and \"Friend\" = :Friend", m_Realm);
-            cmd.Parameters.Add(m_database.CreateParameter("PrincipalID", principalID.ToString()));
+            cmd.Parameters.Add(m_database.CreateParameter("PrincipalID", principalID ?? string.Empty));
             cmd.Parameters.Add(m_database.CreateParameter("Friend", friend));
             cmd.Connection = conn;
             conn.Open();
@@ -72,20 +65,20 @@ public class PGSQLFriendsData : PGSQLGenericTableHandler<FriendsData>, IFriendsD
         }
     }
 
-    public FriendsData[] GetFriends(string principalID)
+    public bool Delete(UUID principalID, string friend)
     {
-        UUID princUUID = UUID.Zero;
-
-        bool ret = UUID.TryParse(principalID, out princUUID);
-
-        if (ret)
-           return GetFriends(princUUID);
-        else
-            return new FriendsData[0];
+        return Delete(principalID.ToString(), friend);
     }
 
-    public FriendsData[] GetFriends(UUID principalID)
+    /// <summary>
+    /// The friendships of a principal, compared as text (as the SQLite store does): a uuid, or the
+    /// "uuid;url;name;secret" id a Hypergrid friend's rows are stored under. An empty id names nobody.
+    /// </summary>
+    public FriendsData[] GetFriends(string principalID)
     {
+        if (string.IsNullOrEmpty(principalID))
+            return new FriendsData[0];
+
         using (NpgsqlConnection conn = new NpgsqlConnection(m_ConnectionString))
         using (NpgsqlCommand cmd = new NpgsqlCommand())
         {
@@ -93,11 +86,16 @@ public class PGSQLFriendsData : PGSQLGenericTableHandler<FriendsData>, IFriendsD
             cmd.CommandText = String.Format("select a.*,case when b.\"Flags\" is null then '-1' else b.\"Flags\" end as \"TheirFlags\" from {0} as a " +
                                             " left join {0} as b on a.\"PrincipalID\" = b.\"Friend\" and a.\"Friend\" = b.\"PrincipalID\" " +
                                             " where a.\"PrincipalID\" = :PrincipalID", m_Realm);
-            cmd.Parameters.Add(m_database.CreateParameter("PrincipalID", principalID.ToString()));
+            cmd.Parameters.Add(m_database.CreateParameter("PrincipalID", principalID));
             cmd.Connection = conn;
             conn.Open();
             return DoQuery(cmd);
         }
+    }
+
+    public FriendsData[] GetFriends(UUID principalID)
+    {
+        return GetFriends(principalID.ToString());
     }
 
     public FriendsData[] GetFriends(Guid principalID)
