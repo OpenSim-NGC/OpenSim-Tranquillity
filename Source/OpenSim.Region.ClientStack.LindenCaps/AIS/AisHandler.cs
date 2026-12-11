@@ -703,6 +703,15 @@ public sealed class AisHandler : SimpleStreamHandler
             var refused = AisMutation.RefusedFolderChanges(body, folder);
             if (refused.Count > 0) { WriteRefused(response, "category", route, refused); return; }
 
+            // The viewer never renames a protected folder (it sends only thumbnail or favorite to one); refuse it
+            // as a delete is refused, rather than answer 200 while the inventory service keeps the old name.
+            if (body.ContainsKey("name") && (body["name"].AsString() ?? "") != folder.Name && IsProtected(folder))
+            {
+                WriteError(response, HttpStatusCode.Forbidden,
+                    $"category {route.Id} is a protected system folder and cannot be renamed", route);
+                return;
+            }
+
             var applied = AisMutation.ApplyToFolder(body, folder);
             if (applied.Any && !m_backend.UpdateFolder(folder))
             {
