@@ -13,8 +13,15 @@ CREATE TABLE UserAccounts (
 
 :VERSION 2
 
+-- Copies the rows of the "users" table of a version before 0.7. A database this store created never had
+-- that table: the copy is skipped, instead of failing and being recorded as done on every new database.
+
 BEGIN TRANSACTION;
 
+DO $migration$
+BEGIN
+  IF to_regclass('users') IS NOT NULL THEN
+    EXECUTE $copy$
 INSERT INTO UserAccounts ("PrincipalID", "ScopeID", "FirstName", "LastName", "Email", "ServiceURLs", "Created") 
 SELECT UUID AS "PrincipalID", '00000000-0000-0000-0000-000000000000' AS "ScopeID", 
 username AS "FirstName", 
@@ -22,7 +29,11 @@ lastname AS "LastName",
 email as "Email", (
 'AssetServerURI=' +  
 userAssetURI + ' InventoryServerURI='  + userInventoryURI + ' GatewayURI= HomeURI=') AS "ServiceURLs", 
-created as "Created" FROM users;
+created as "Created" FROM users
+    $copy$;
+  END IF;
+END
+$migration$;
 
 COMMIT;
 
