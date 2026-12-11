@@ -179,6 +179,8 @@ public class HGFriendsService : IHGFriendsService
                 m_log.LogDebug("[HGFRIENDS SERVICE]: Delete friendship {0} {1}", friend.PrincipalID, friend.Friend);
                 m_FriendsService.Delete(friend.PrincipalID, finfo.Friend);
                 m_FriendsService.Delete(finfo.Friend, friend.PrincipalID.ToString());
+                // notify the user, if online here, as a local friendship end does
+                ForwardToSim("FriendshipTerminated", requestedFriendID, "", "", friend.PrincipalID, "");
 
                 return true;
             }
@@ -385,6 +387,12 @@ public class HGFriendsService : IHGFriendsService
                     return m_FriendsLocalSimConnector.LocalFriendshipApproved(fromID, name, toID);
                 else if (region != null) //grid
                     return m_FriendsSimConnector.FriendshipApproved(region, fromID, name, toID);
+                break;
+            case "FriendshipTerminated":
+                if (m_FriendsLocalSimConnector != null) // standalone
+                    return m_FriendsLocalSimConnector.LocalFriendshipTerminated(fromID, toID);
+                else if (region != null) // grid
+                    return m_FriendsSimConnector.FriendshipTerminated(region, fromID, toID);
                 break;
         }
 
