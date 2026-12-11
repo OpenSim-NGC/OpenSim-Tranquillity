@@ -1853,14 +1853,18 @@ public class RemoteAdminPlugin : IApplicationPlugin
                     xml_version = (string) requestData["xml_version"];
                 }
 
+                // The region asked for, not the console's current region.
+                IRegionSerialiserModule serialiser = scene.RequestModuleInterface<IRegionSerialiserModule>()
+                    ?? throw new Exception(String.Format("region {0} has no serialiser module", scene.RegionInfo.RegionName));
+
                 switch (xml_version)
                 {
                     case "1":
-                        m_application.SceneManager.LoadCurrentSceneFromXml(filename, true, new Vector3(0, 0, 0));
+                        serialiser.LoadPrimsFromXml(scene, filename, true, new Vector3(0, 0, 0));
                         break;
 
                     case "2":
-                        m_application.SceneManager.LoadCurrentSceneFromXml2(filename);
+                        serialiser.LoadPrimsFromXml2(scene, filename);
                         break;
 
                     default:
@@ -1905,14 +1909,18 @@ public class RemoteAdminPlugin : IApplicationPlugin
                 xml_version = (string) requestData["xml_version"];
             }
 
+            // The region asked for, not the console's current region.
+            IRegionSerialiserModule serialiser = scene.RequestModuleInterface<IRegionSerialiserModule>()
+                ?? throw new Exception(String.Format("region {0} has no serialiser module", scene.RegionInfo.RegionName));
+
             switch (xml_version)
             {
                 case "1":
-                    m_application.SceneManager.SaveCurrentSceneToXml(filename);
+                    serialiser.SavePrimsToXml(scene, filename);
                     break;
 
                 case "2":
-                    m_application.SceneManager.SaveCurrentSceneToXml2(filename);
+                    serialiser.SavePrimsToXml2(scene, filename);
                     break;
 
                 default:
