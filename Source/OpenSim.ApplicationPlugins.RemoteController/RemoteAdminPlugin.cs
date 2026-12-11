@@ -178,7 +178,7 @@ public class RemoteAdminPlugin : IApplicationPlugin
 
                 // The assumption here is that simply enabling Remote Admin as before will produce the same
                 // behavior - enable all methods unless the whitelist is in place for backward-compatibility.
-                if (enabledMethods.ToLower() == "all" || String.IsNullOrEmpty(enabledMethods))
+                if (enabledMethods.Trim().ToLower() == "all" || String.IsNullOrEmpty(enabledMethods))
                 {
                     foreach (string method in availableMethods.Keys)
                     {
@@ -187,9 +187,19 @@ public class RemoteAdminPlugin : IApplicationPlugin
                 }
                 else
                 {
-                    foreach (string enabledMethod in enabledMethods.Split('|'))
+                    // A space around a name, or a name that is not a method, used to stop the server from starting.
+                    foreach (string listed in enabledMethods.Split('|'))
                     {
-                        m_httpServer.AddXmlRPCHandler(enabledMethod, availableMethods[enabledMethod], false);
+                        string enabledMethod = listed.Trim();
+                        if (enabledMethod.Length == 0)
+                            continue;
+
+                        if (availableMethods.TryGetValue(enabledMethod, out XmlRpcMethod method))
+                            m_httpServer.AddXmlRPCHandler(enabledMethod, method, false);
+                        else
+                            m_log.LogWarning(
+                                "[RADMIN]: [RemoteAdmin] enabled_methods lists \"{0}\", which is not a RemoteAdmin method; it is ignored",
+                                enabledMethod);
                     }
                 }
             }
