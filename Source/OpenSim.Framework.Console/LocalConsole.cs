@@ -609,7 +609,7 @@ public class LocalConsole : CommandConsole
 
                     if (isCommand)
                     {
-                        string[] cmd = Commands.Resolve(Parser.Parse(commandLine));
+                        string[] cmd = RunTypedCommand(commandLine);
 
                         if (cmd.Length != 0)
                         {

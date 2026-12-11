@@ -764,7 +764,7 @@ public class Parser
 /// </summary>
 public class CommandConsole : ConsoleBase, ICommandConsole
 {
-    //        private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
+    private static readonly ILogger s_log = LoggerProvider.CreateLogger<CommandConsole>();
 
     public event OnOutputDelegate OnOutput;
     public static event OnCntrCCelegate OnCntrC;
@@ -807,6 +807,27 @@ public class CommandConsole : ConsoleBase, ICommandConsole
             Output("Invalid command");
     }
 
+    /// <summary>
+    /// Runs a command line typed at this console and returns the command as it was resolved, or an empty array when
+    /// the line is not a command. A command that fails, as many do on a missing or bad argument, is reported in one
+    /// warning (the stack trace at debug) and counts as run, so the prompt goes on.
+    /// </summary>
+    protected string[] RunTypedCommand(string commandLine)
+    {
+        string[] parts = Parser.Parse(commandLine);
+        try
+        {
+            return Commands.Resolve(parts);
+        }
+        catch (Exception e)
+        {
+            Exception error = e is System.Reflection.TargetInvocationException && e.InnerException != null ? e.InnerException : e;
+            s_log.LogWarning("[CONSOLE]: \"{0}\" failed: {1}", commandLine?.Trim(), error.Message);
+            s_log.LogDebug(error, "[CONSOLE]: \"{0}\" failed", commandLine?.Trim());
+            return parts.Length > 0 ? parts : new[] { commandLine };
+        }
+    }
+
     public void RunCommand(string cmd)
     {
         string[] parts = Parser.Parse(cmd);
@@ -824,7 +845,7 @@ public class CommandConsole : ConsoleBase, ICommandConsole
 
         if (isCommand)
         {
-            string[] cmd = Commands.Resolve(Parser.Parse(cmdinput));
+            string[] cmd = RunTypedCommand(cmdinput);
 
             if (cmd.Length != 0)
             {
