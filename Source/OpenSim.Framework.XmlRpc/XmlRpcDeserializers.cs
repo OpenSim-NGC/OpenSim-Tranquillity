@@ -74,9 +74,11 @@ public class XmlRpcDeserializer
         {
             switch (element)
             {
-                // Strict and culture independent: text that is not the declared type is refused, not read as 0.
+                // Culture independent. Text that is not a number of the declared type is refused, not read as 0.
+                // A boolean number other than 0 or 1 stays the text it was sent as, as the old library read it.
                 case BOOLEAN:
-                    _value = short.Parse(_text, CultureInfo.InvariantCulture) == 1;
+                    short flag = short.Parse(_text, CultureInfo.InvariantCulture);
+                    _value = flag is 0 or 1 ? flag == 1 : _text;
                     break;
                 case INT:
                 case ALT_INT:

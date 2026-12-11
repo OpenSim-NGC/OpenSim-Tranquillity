@@ -200,6 +200,42 @@ public class WireTests
         Assert.Equal(expected, Describe(ReadResponse(Member(value))));
     }
 
+    // Badly typed values that the old library read. Each expectation is what the old library returned for the same document.
+    [Theory]
+    [InlineData("<value><boolean>1</boolean></value>", "{a=Boolean True,z=\"n\"}")]
+    [InlineData("<value><boolean> 1 </boolean></value>", "{a=Boolean True,z=\"n\"}")]
+    [InlineData("<value><boolean>2</boolean></value>", "{a=\"2\",z=\"n\"}")]
+    [InlineData("<value><int> 5 </int></value>", "{a=Int32 5,z=\"n\"}")]
+    [InlineData("<value><i4>+5</i4></value>", "{a=Int32 5,z=\"n\"}")]
+    [InlineData("<value><int>-0</int></value>", "{a=Int32 0,z=\"n\"}")]
+    [InlineData("<value><double>1,5</double></value>", "{a=Double 15,z=\"n\"}")]
+    [InlineData("<value><double>1e3</double></value>", "{a=Double 1000,z=\"n\"}")]
+    [InlineData("<value><double>NaN</double></value>", "{a=Double NaN,z=\"n\"}")]
+    [InlineData("<value><foo>x</foo></value>", "{a=\"x\",z=\"n\"}")]
+    public void BadlyTypedValuesAreReadAsTheOldLibraryReadThem(string value, string expected)
+    {
+        Assert.Equal(expected, Describe(ReadResponse(Member(value))));
+        Assert.Equal(expected.Replace("{a=", "").Replace(",z=\"n\"}", ""),
+            Describe(ReadResponse("<methodResponse><params><param>" + value + "</param></params></methodResponse>")));
+    }
+
+    [Theory]
+    [InlineData("<value><boolean>true</boolean></value>")]
+    [InlineData("<value><boolean>TRUE</boolean></value>")]
+    [InlineData("<value><boolean></boolean></value>")]
+    [InlineData("<value><int>5.0</int></value>")]
+    [InlineData("<value><int>2147483648</int></value>")]
+    [InlineData("<value><double>abc</double></value>")]
+    [InlineData("<value><double></double></value>")]
+    [InlineData("<value><dateTime.iso8601>2026-12-11T10:00:00</dateTime.iso8601></value>")]
+    [InlineData("<value><dateTime.iso8601>2026-12-11T10:00:00Z</dateTime.iso8601></value>")]
+    [InlineData("<value><dateTime.iso8601></dateTime.iso8601></value>")]
+    [InlineData("<value><base64>!!!</base64></value>")]
+    public void ValuesTheOldLibraryRefusedAreStillRefused(string value)
+    {
+        Assert.ThrowsAny<Exception>(() => ReadResponse(Member(value)));
+    }
+
     [Theory]
     [InlineData("<value><boolean>true</boolean></value>")]
     [InlineData("<value><int></int></value>")]
