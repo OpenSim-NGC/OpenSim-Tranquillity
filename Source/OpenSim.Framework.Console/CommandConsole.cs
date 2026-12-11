@@ -88,6 +88,12 @@ public class Commands : ICommands
             new Dictionary<string, object>();
 
     /// <summary>
+    /// Guards <see cref="tree"/> and the handler lists in it. A region that restarts registers its commands again
+    /// from its own thread while the console may be finding or running a command. Handlers are not run under it.
+    /// </summary>
+    private readonly object m_treeLock = new object();
+
+    /// <summary>
     /// Commands organized by module
     /// </summary>
     private Dictionary<string, List<CommandInfo>> m_modulesCommands = new Dictionary<string, List<CommandInfo>>();
@@ -167,6 +173,12 @@ public class Commands : ICommands
             return help;
         }
 
+        lock (m_treeLock)
+            return CollectCommandHelp(helpParts, originalHelpRequest, help);
+    }
+
+    private List<string> CollectCommandHelp(List<string> helpParts, string originalHelpRequest, List<string> help)
+    {
         Dictionary<string, object> dict = tree;
         while (helpParts.Count > 0)
         {
@@ -292,45 +304,47 @@ public class Commands : ICommands
             CommandDelegate fn)
     {
         string[] parts = Parser.Parse(command);
-
-        Dictionary<string, Object> current = tree;
-
-        foreach (string part in parts)
-        {
-            if (current.ContainsKey(part))
-            {
-                if (current[part] is Dictionary<string, Object>)
-                    current = (Dictionary<string, Object>)current[part];
-                else
-                    return;
-            }
-            else
-            {
-                current[part] = new Dictionary<string, Object>();
-                current = (Dictionary<string, Object>)current[part];
-            }
-        }
-
         CommandInfo info;
 
-        if (current.ContainsKey(String.Empty))
+        lock (m_treeLock)
         {
-            info = (CommandInfo)current[String.Empty];
-            if (!info.shared && !info.fn.Contains(fn))
-                info.fn.Add(fn);
+            Dictionary<string, Object> current = tree;
 
-            return;
+            foreach (string part in parts)
+            {
+                if (current.ContainsKey(part))
+                {
+                    if (current[part] is Dictionary<string, Object>)
+                        current = (Dictionary<string, Object>)current[part];
+                    else
+                        return;
+                }
+                else
+                {
+                    current[part] = new Dictionary<string, Object>();
+                    current = (Dictionary<string, Object>)current[part];
+                }
+            }
+
+            if (current.ContainsKey(String.Empty))
+            {
+                info = (CommandInfo)current[String.Empty];
+                if (!info.shared && !info.fn.Contains(fn))
+                    info.fn.Add(fn);
+
+                return;
+            }
+
+            info = new CommandInfo();
+            info.module = module;
+            info.shared = shared;
+            info.help_text = help;
+            info.long_help = longhelp;
+            info.descriptive_help = descriptivehelp;
+            info.fn = new List<CommandDelegate>();
+            info.fn.Add(fn);
+            current[String.Empty] = info;
         }
-
-        info = new CommandInfo();
-        info.module = module;
-        info.shared = shared;
-        info.help_text = help;
-        info.long_help = longhelp;
-        info.descriptive_help = descriptivehelp;
-        info.fn = new List<CommandDelegate>();
-        info.fn.Add(fn);
-        current[String.Empty] = info;
 
         // Now add command to modules dictionary
         lock (m_modulesCommands)
@@ -352,6 +366,12 @@ public class Commands : ICommands
     }
 
     public string[] FindNextOption(string[] cmd, bool term)
+    {
+        lock (m_treeLock)
+            return FindNextOptionLocked(cmd, term);
+    }
+
+    private string[] FindNextOptionLocked(string[] cmd, bool term)
     {
         Dictionary<string, object> current = tree;
 
@@ -470,24 +490,30 @@ public class Commands : ICommands
     public bool HasCommand(string command)
     {
         string[] result;
-        return ResolveCommand(Parser.Parse(command), out result) != null;
+        lock (m_treeLock)
+            return ResolveCommand(Parser.Parse(command), out result) != null;
     }
 
     public string[] Resolve(string[] cmd)
     {
         string[] result;
-        CommandInfo ci = ResolveCommand(cmd, out result);
+        CommandDelegate[] handlers;
+        string module;
+        lock (m_treeLock)
+        {
+            CommandInfo ci = ResolveCommand(cmd, out result);
+            if (ci == null || ci.fn.Count == 0)
+                return new string[0];
 
-        if (ci == null)
-            return new string[0];
+            // Run a copy: a handler, or a region coming back from a restart, may register the command again.
+            handlers = ci.fn.ToArray();
+            module = ci.module;
+        }
 
-        if (ci.fn.Count == 0)
-            return new string[0];
-
-        foreach (CommandDelegate fn in ci.fn)
+        foreach (CommandDelegate fn in handlers)
         {
             if (fn != null)
-                fn(ci.module, result);
+                fn(module, result);
             else
                 return new string[0];
         }
@@ -528,6 +554,12 @@ public class Commands : ICommands
     }
 
     public XmlElement GetXml(XmlDocument doc)
+    {
+        lock (m_treeLock)
+            return GetXmlLocked(doc);
+    }
+
+    private XmlElement GetXmlLocked(XmlDocument doc)
     {
         CommandInfo help = TakeLocalCommand("help");
         CommandInfo quit = TakeLocalCommand("quit");
@@ -589,6 +621,12 @@ public class Commands : ICommands
     }
 
     public void FromXml(XmlElement root, CommandDelegate fn)
+    {
+        lock (m_treeLock)
+            FromXmlLocked(root, fn);
+    }
+
+    private void FromXmlLocked(XmlElement root, CommandDelegate fn)
     {
         CommandInfo help = TakeLocalCommand("help");
         CommandInfo quit = TakeLocalCommand("quit");
