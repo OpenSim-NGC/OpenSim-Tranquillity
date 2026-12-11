@@ -364,12 +364,11 @@ public class NullDataStore : ISimulationDataStore
 
     private readonly Dictionary<UUID, Dictionary<string, string>> m_extra = new();
 
-    // A save does not replace a value already there, as with the PostgreSQL store's plain insert.
     public void SaveExtra(UUID regionID, string name, string value)
     {
         if (!m_extra.TryGetValue(regionID, out Dictionary<string, string> region))
             m_extra[regionID] = region = new Dictionary<string, string>();
-        region.TryAdd(name, value);
+        region[name] = value;
     }
 
     public void RemoveExtra(UUID regionID, string name)

@@ -374,6 +374,25 @@ public class EnvironmentWeatherOverlayTests : OpenSimTestCase
     }
 
     [Fact]
+    public void SetWeatherPreset_OverASavedOne_ReplacesItWithoutRemovingItFirst()
+    {
+        Assert.True(_env.SetWeatherPreset(_owner, "rain", 0));
+        var changes = new List<string>();
+        _scene.EventManager.OnExtraSettingChanged += (_, name, value) =>
+        {
+            if (name == "weather_preset")
+                changes.Add(value);
+        };
+
+        Assert.True(_env.SetWeatherPreset(_owner, "snow", 0));
+
+        // A removal is announced with an empty value.
+        string saved = Assert.Single(changes);
+        Assert.Contains("snow", saved);
+        Assert.Contains("Weather snow", RegionRead(Restart()));
+    }
+
+    [Fact]
     public void SetWeatherOverlay_AfterAPreset_RestartDoesNotBringThePresetBack()
     {
         Assert.True(_env.SetWeatherPreset(_owner, "rain", 0));
