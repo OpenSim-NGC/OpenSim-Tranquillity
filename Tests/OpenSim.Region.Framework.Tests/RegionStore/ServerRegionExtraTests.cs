@@ -7,16 +7,28 @@
  */
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using MySqlConnector;
+using Nini.Config;
 using Npgsql;
 using OpenMetaverse;
+using OpenMetaverse.StructuredData;
+using OpenSim.Framework.Servers.HttpServer;
 using OpenSim.Data;
 using OpenSim.Data.MySQL;
+using OpenSim.Data.Null;
 using OpenSim.Data.PGSQL;
+using OpenSim.Region.CoreModules.World.Estate;
+using OpenSim.Region.CoreModules.World.Land;
+using OpenSim.Region.CoreModules.World.LightShare;
 using OpenSim.Region.Framework.Interfaces;
+using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.Framework.Scenes.Tests;
+using OpenSim.Tests.Common;
 using Xunit;
+using Caps = OpenSim.Framework.Capabilities.Caps;
 
 namespace OpenSim.Region.Framework.RegionStore.Tests;
 
@@ -43,6 +55,33 @@ public class ServerRegionExtraTests : IDisposable
     [PGSQLServerFact]
     public void SavingANameAgainReplacesItsValue_PostgreSQL()
     {
+        string conn = NewPostgreSQLDatabase();
+        SaveTwiceAndReadBack(() => new PGSQLSimulationData(conn));
+    }
+
+    [MySQLServerFact]
+    public void SavingANameAgainReplacesItsValue_MySQL()
+    {
+        string conn = NewMySQLDatabase();
+        SaveTwiceAndReadBack(() => new MySQLSimulationData(conn));
+    }
+
+    [PGSQLServerFact]
+    public void WeatherPreset_IsSavedReplacedRemovedAndKeptOverRestarts_PostgreSQL()
+    {
+        string conn = NewPostgreSQLDatabase();
+        SaveReplaceRemoveAndRestart(() => new PGSQLSimulationData(conn));
+    }
+
+    [MySQLServerFact]
+    public void WeatherPreset_IsSavedReplacedRemovedAndKeptOverRestarts_MySQL()
+    {
+        string conn = NewMySQLDatabase();
+        SaveReplaceRemoveAndRestart(() => new MySQLSimulationData(conn));
+    }
+
+    private string NewPostgreSQLDatabase()
+    {
         string server = Environment.GetEnvironmentVariable(PGSQLServerFactAttribute.EnvVar);
         string name = "regionextra_" + Guid.NewGuid().ToString("N");
         string admin = new NpgsqlConnectionStringBuilder(server) { Database = "postgres", Pooling = false }.ConnectionString;
@@ -55,12 +94,10 @@ public class ServerRegionExtraTests : IDisposable
                 NpgsqlConnection.ClearPool(c);
             PostgreSQL(admin, $"DROP DATABASE IF EXISTS \"{name}\"");
         });
-
-        SaveTwiceAndReadBack(() => new PGSQLSimulationData(conn));
+        return conn;
     }
 
-    [MySQLServerFact]
-    public void SavingANameAgainReplacesItsValue_MySQL()
+    private string NewMySQLDatabase()
     {
         string server = Environment.GetEnvironmentVariable(MySQLServerFactAttribute.EnvVar);
         string name = "regionextra_" + Guid.NewGuid().ToString("N");
@@ -73,8 +110,74 @@ public class ServerRegionExtraTests : IDisposable
                 MySqlConnection.ClearPool(c);
             MySQL(server, $"DROP DATABASE IF EXISTS `{name}`");
         });
+        return conn;
+    }
 
-        SaveTwiceAndReadBack(() => new MySQLSimulationData(conn));
+    /// <summary>
+    /// The environment module sets, replaces and removes a weather preset with the region's extra settings in the
+    /// given store. Each restart is a new module and scene that read them back through a new store.
+    /// </summary>
+    internal static void SaveReplaceRemoveAndRestart(Func<ISimulationDataStore> newStore)
+    {
+        SceneHelpers helpers = new SceneHelpers();
+        UUID regionID = UUID.Random();
+        UUID owner = UUID.Random();
+        TestScene scene = null;
+
+        EnvironmentModule Restart()
+        {
+            ((NullDataService)helpers.SimDataService).ExtraStore = newStore();
+
+            var config = new IniConfigSource();
+            config.AddConfig("ClientStack.LindenCaps").Set("Cap_EnvironmentSettings", "localhost");
+            scene = helpers.SetupScene("Weather test region", regionID, 1000, 1000, config);
+            scene.RegionInfo.EstateSettings.EstateOwner = owner;
+
+            var module = new EnvironmentModule();
+            var land = new LandManagementModule();
+            SceneHelpers.SetupSceneModules(
+                scene, config, module, new TestEventQueueGetModule(), land, new EstateManagementModule());
+            land.EventManagerOnNoLandDataFromStorage();
+            scene.Permissions.OnIssueEstateCommand += (user, ownerCommand) => user == owner;
+            scene.Permissions.OnIsAdministrator += user => false;
+            SceneHelpers.AddScenePresence(scene, owner);
+            return module;
+        }
+
+        string Shown(EnvironmentModule module)
+        {
+            var request = new TestOSHttpRequest { HttpMethod = "GET", Query = new Hashtable() };
+            var response = new TestOSHttpResponse();
+            var caps = new Caps(
+                new BaseHttpServer(9), "sim.example.org", 9000, "/CAPS/" + UUID.Random(), owner, "Weather");
+            // The environment capability's handler is internal to the module's assembly.
+            typeof(EnvironmentModule)
+                .GetMethod("processExtEnv", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+                .Invoke(module, new object[] { request, response, owner, caps });
+            return OSDParser.SerializeLLSDXmlString(OSDParser.Deserialize(response.RawBuffer));
+        }
+
+        Dictionary<string, string> Saved() => newStore().GetExtra(regionID);
+
+        Assert.True(Restart().SetWeatherPreset(owner, "rain", 0));
+        Assert.Contains("rain", Saved()["weather_preset"]);
+
+        EnvironmentModule env = Restart();
+        Assert.Contains("Weather rain", Shown(env));
+
+        var changes = new List<string>();
+        scene.EventManager.OnExtraSettingChanged += (_, name, value) => changes.Add(name + "=" + value);
+        Assert.True(env.SetWeatherPreset(owner, "snow", 0));
+        Assert.Contains("snow", Assert.Single(changes));
+        Assert.Single(Saved());
+        Assert.Contains("snow", Saved()["weather_preset"]);
+
+        env = Restart();
+        Assert.Contains("Weather snow", Shown(env));
+
+        Assert.True(env.ClearWeatherOverlay(owner, 0));
+        Assert.Empty(Saved());
+        Assert.DoesNotContain("Weather ", Shown(Restart()));
     }
 
     /// <summary>

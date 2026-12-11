@@ -132,6 +132,14 @@ public class SQLiteRegionExtraTests : OpenSimTestCase
     }
 
     [Fact]
+    public void WeatherPreset_IsSavedReplacedRemovedAndKeptOverRestarts()
+    {
+        string conn = NewMemoryDatabase();
+
+        ServerRegionExtraTests.SaveReplaceRemoveAndRestart(() => NewStore(conn));
+    }
+
+    [Fact]
     public void RemovingANameRemovesOnlyThatName()
     {
         string conn = NewMemoryDatabase();

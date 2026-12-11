@@ -39,6 +39,9 @@ public class NullDataService : ISimulationDataService
 {
     private NullDataStore m_store;
 
+    /// <summary>When set, a region's extra settings are kept in this store instead of in memory.</summary>
+    public ISimulationDataStore ExtraStore { get; set; }
+
     public NullDataService()
     {
         m_store = new NullDataStore();
@@ -141,17 +144,17 @@ public class NullDataService : ISimulationDataService
 
     public void SaveExtra(UUID regionID, string name, string value)
     {
-        m_store.SaveExtra(regionID, name, value);
+        (ExtraStore ?? m_store).SaveExtra(regionID, name, value);
     }
 
     public void RemoveExtra(UUID regionID, string name)
     {
-        m_store.RemoveExtra(regionID, name);
+        (ExtraStore ?? m_store).RemoveExtra(regionID, name);
     }
 
     public Dictionary<string, string> GetExtra(UUID regionID)
     {
-        return m_store.GetExtra(regionID);
+        return (ExtraStore ?? m_store).GetExtra(regionID);
     }
 }
 
