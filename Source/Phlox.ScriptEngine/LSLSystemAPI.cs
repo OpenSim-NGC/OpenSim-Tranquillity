@@ -1744,20 +1744,7 @@ namespace Phlox.ScriptEngine
 			ScenePresence sp = World?.GetScenePresence(avatarId);
 			if (sp == null || sp.IsChildAgent) return;
 
-			string ownerFirst = string.Empty, ownerLast = string.Empty;
-			ScenePresence ownerSp = World?.GetScenePresence(m_host.OwnerID);
-			if (ownerSp != null)
-			{
-				var parts = ownerSp.Name.Split(' ');
-				ownerFirst = parts[0];
-				ownerLast  = parts.Length > 1 ? parts[1] : string.Empty;
-			}
-			else
-			{
-				UserAccount acct = World?.UserAccountService?.GetUserAccount(
-					World.RegionInfo.ScopeID, m_host.OwnerID);
-				if (acct != null) { ownerFirst = acct.FirstName; ownerLast = acct.LastName; }
-			}
+			OwnerNames(m_host.OwnerID, out string ownerFirst, out string ownerLast);
 
 			sp.ControllingClient?.SendDialog(
 				m_host.Name,
@@ -1772,6 +1759,26 @@ namespace Phlox.ScriptEngine
 
 			ScriptSleep(1000);
 		}
+
+        /// <summary>The owner's first and last name for a dialog: from their presence here, else their account.</summary>
+        private void OwnerNames(UUID owner, out string ownerFirst, out string ownerLast)
+        {
+            ownerFirst = string.Empty;
+            ownerLast = string.Empty;
+            ScenePresence ownerSp = World?.GetScenePresence(owner);
+            if (ownerSp != null)
+            {
+                var parts = ownerSp.Name.Split(' ');
+                ownerFirst = parts[0];
+                ownerLast = parts.Length > 1 ? parts[1] : string.Empty;
+            }
+            else
+            {
+                UserAccount acct = World?.UserAccountService?.GetUserAccount(World.RegionInfo.ScopeID, owner);
+                if (acct != null) { ownerFirst = acct.FirstName; ownerLast = acct.LastName; }
+            }
+        }
+
         public void llTextBox(string avatar, string message, int chat_channel)
         {
             IDialogModule dm = World?.RequestModuleInterface<IDialogModule>();
@@ -10325,7 +10332,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         // The reference for each is its page on the SL wiki and its entry in LL's lsl-definitions (lsl_definitions.yaml).
 
         private const int PERMISSION_PRIVILEGED_LAND_ACCESS = 524288;
-        private const int TRANSFER_OK = 0, TRANSFER_BAD_OPTS = -1, TRANSFER_NO_TARGET = -2, TRANSFER_NO_ITEMS = -4,
+        private const int TRANSFER_OK = 0, TRANSFER_BAD_OPTS = -1, TRANSFER_NO_TARGET = -2, TRANSFER_THROTTLE = -3, TRANSFER_NO_ITEMS = -4,
             TRANSFER_BAD_ROOT = -5, TRANSFER_NO_PERMS = -6, TRANSFER_NO_ATTACHMENT = -7;
         private const int TRANSFER_DEST = 0, TRANSFER_FLAGS = 1, TRANSFER_FLAG_TAKE = 2, TRANSFER_FLAG_COPY = 4;
         private const string NotecardNak = "\n\u0015\n";
@@ -10609,6 +10616,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// removes it from the region; TRANSFER_FLAG_COPY gives the agent a copy and the object stays. No options are
         /// defined; the reserved flag, an unknown flag and TAKE with COPY are TRANSFER_BAD_OPTS (the wiki is silent on
         /// the last). The object must be transferable (and copyable for COPY), and not an attachment.
+        /// The agent is asked first, as in SL ("When transfer is accepted"; the script "cannot detect whether the
+        /// receiver ignored, rejected, or blocked the transfer"): TRANSFER_OK means the offer was made, and nothing
+        /// changes hands unless the agent accepts it (<see cref="OwnershipOffers"/>). An agent who muted the object or
+        /// its owner is not asked. While an offer from the object is open, another is TRANSFER_THROTTLE. The owner
+        /// taking or copying the object to themselves is not asked.
         /// </summary>
         public int llTransferOwnership(string agent, int flags, LSLList options)
         {
@@ -10627,26 +10639,116 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (grp.OwnerID != m_host.OwnerID || (perms & (uint)OpenSim.Framework.PermissionMask.Transfer) == 0) return TRANSFER_NO_PERMS;
             if ((flags & TRANSFER_FLAG_COPY) != 0 && (perms & (uint)OpenSim.Framework.PermissionMask.Copy) == 0) return TRANSFER_NO_PERMS;
 
+            if ((flags & (TRANSFER_FLAG_TAKE | TRANSFER_FLAG_COPY)) != 0 && World.RequestModuleInterface<IInventoryAccessModule>() == null)
+            {
+                ShoutError("llTransferOwnership: this region cannot deliver an object to an inventory");
+                return TRANSFER_NO_PERMS;
+            }
+
+            UUID owner = grp.OwnerID;
+            if (agentId == owner)
+                return (flags & (TRANSFER_FLAG_TAKE | TRANSFER_FLAG_COPY)) == 0 || CompleteTransfer(grp, owner, agentId, flags) ? TRANSFER_OK : TRANSFER_NO_PERMS;
+            if (GiveRefusedByMute(agentId, "object")) return TRANSFER_OK;
+
+            if (!OwnershipOffers.TryOpen(grp.UUID, sp.ControllingClient, () => CompleteTransfer(grp, owner, agentId, flags), out int channel))
+                return TRANSFER_THROTTLE;
+            string question = (flags & TRANSFER_FLAG_COPY) != 0
+                ? "This object offers you a copy of itself, into your inventory."
+                : (flags & TRANSFER_FLAG_TAKE) != 0
+                    ? "This object offers itself to you: it will be taken into your inventory and become yours."
+                    : "This object offers to make you its owner where it stands. Its scripts would then run as yours, "
+                      + "with your rights on any land or estate you own or manage.";
+            OwnerNames(owner, out string ownerFirst, out string ownerLast);
+            sp.ControllingClient.SendDialog(grp.Name, grp.UUID, owner, ownerFirst, ownerLast, question, UUID.Zero, channel,
+                new[] { OwnershipOffers.Accept, OwnershipOffers.Decline });
+            return TRANSFER_OK;
+        }
+
+        /// <summary>
+        /// The accepted transfer, done only if it is still allowed: the object is still in the region, not attached,
+        /// owned by the owner who offered it and transferable (copyable for COPY), and the agent is still here.
+        /// </summary>
+        private bool CompleteTransfer(SceneObjectGroup grp, UUID owner, UUID agentId, int flags)
+        {
+            if (World == null || grp.IsDeleted || grp.IsAttachment || grp.OwnerID != owner) return false;
+            ScenePresence sp = World.GetScenePresence(agentId);
+            if (sp == null || sp.IsChildAgent) return false;
+            uint perms = grp.EffectiveOwnerPerms;
+            if ((perms & (uint)OpenSim.Framework.PermissionMask.Transfer) == 0) return false;
+            if ((flags & TRANSFER_FLAG_COPY) != 0 && (perms & (uint)OpenSim.Framework.PermissionMask.Copy) == 0) return false;
+
             if ((flags & (TRANSFER_FLAG_TAKE | TRANSFER_FLAG_COPY)) == 0)
-                return GiveToTempWearer(grp, sp, GetInventorySelf()) ? TRANSFER_OK : TRANSFER_NO_PERMS;
+                return GiveToTempWearer(grp, sp, grp == m_host?.ParentGroup ? GetInventorySelf() : null);
 
             IInventoryAccessModule access = World.RequestModuleInterface<IInventoryAccessModule>();
             if (access == null)
             {
                 ShoutError("llTransferOwnership: this region cannot deliver an object to an inventory");
-                return TRANSFER_NO_PERMS;
+                return false;
             }
             bool take = (flags & TRANSFER_FLAG_TAKE) != 0;
             List<InventoryItemBase> items = access.CopyToInventory(take ? DeRezAction.Take : DeRezAction.TakeCopy, UUID.Zero, new List<SceneObjectGroup> { grp }, sp.ControllingClient, false);
             // The module answers one item per object, null where the copy failed. The object leaves the region only once
-            // the agent has it, so a failed copy keeps it and is not TRANSFER_OK.
+            // the agent has it, so a failed copy keeps it.
             if (items == null || items.Count == 0 || items.Contains(null))
             {
                 ShoutError("llTransferOwnership: the object could not be put in the agent's inventory");
-                return TRANSFER_NO_PERMS;
+                return false;
             }
             if (take) World.DeleteSceneObject(grp, false);
-            return TRANSFER_OK;
+            return true;
+        }
+
+        /// <summary>
+        /// The open llTransferOwnership offers, one per object. The agent is sent a dialog on a random negative channel
+        /// (a viewer cannot type on one) and only a button reply from that agent's own client, within
+        /// <see cref="Lifetime"/>, settles it; Ignore, a logout or the time running out leave everything as it was.
+        /// </summary>
+        internal static class OwnershipOffers
+        {
+            internal const string Accept = "Accept", Decline = "Decline";
+            internal static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
+
+            private static readonly System.Collections.Concurrent.ConcurrentDictionary<UUID, Offer> s_open = new();
+
+            private sealed class Offer
+            {
+                public UUID ObjectId;
+                public IClientAPI Client;
+                public int Channel;
+                public Func<bool> OnAccept;
+                public ChatMessage Handler;
+                public System.Threading.Timer Timer;
+            }
+
+            internal static bool IsOpen(UUID objectId) => s_open.ContainsKey(objectId);
+
+            /// <summary>False, and nothing opened, while the object already has an open offer.</summary>
+            internal static bool TryOpen(UUID objectId, IClientAPI client, Func<bool> onAccept, out int channel)
+            {
+                channel = System.Security.Cryptography.RandomNumberGenerator.GetInt32(int.MinValue, -1000);
+                var offer = new Offer { ObjectId = objectId, Client = client, Channel = channel, OnAccept = onAccept };
+                if (!s_open.TryAdd(objectId, offer)) return false;
+                offer.Handler = (sender, chat) =>
+                {
+                    if (chat.Channel != offer.Channel || chat.Sender?.AgentId != offer.Client.AgentId) return;
+                    if (!Close(offer)) return;
+                    if (chat.Message != Accept) return;
+                    try { offer.OnAccept(); }
+                    catch (Exception e) { m_log.LogWarning("[PhloxAPI]: llTransferOwnership accept of {0} failed: {1}", offer.ObjectId, e.Message); }
+                };
+                client.OnChatFromClient += offer.Handler;
+                offer.Timer = new System.Threading.Timer(_ => Close(offer), null, Lifetime, System.Threading.Timeout.InfiniteTimeSpan);
+                return true;
+            }
+
+            private static bool Close(Offer offer)
+            {
+                if (!s_open.TryRemove(new KeyValuePair<UUID, Offer>(offer.ObjectId, offer))) return false;
+                offer.Client.OnChatFromClient -= offer.Handler;
+                offer.Timer?.Dispose();
+                return true;
+            }
         }
 
         // The region's store when weather is switched on; otherwise null and the error to return.
@@ -21392,45 +21494,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
 
         // ── 654: llTransferOwnership ──
+        /// <summary>
+        /// The earlier one-argument form (not an SL signature): the three-argument form with no flag, so the same
+        /// checks and the same offer to the agent; 1 when the offer was made, else 0.
+        /// </summary>
         public int llTransferOwnership(string destination)
-        {
-            // Transfer ownership of this object to another agent
-            // This is a newer SL function; implementation requires careful
-            // permission checking
-            if (m_host == null || World == null) return 0;
-
-            UUID destId;
-            if (!UUID.TryParse(destination, out destId)) return 0;
-
-            // Check that the object has transfer permission
-            if ((m_host.OwnerMask & (uint)OpenSim.Framework.PermissionMask.Transfer) == 0)
-                return 0;
-
-            try
-            {
-                var group = m_host.ParentGroup;
-                if (group == null) return 0;
-
-                // Must be owned by the script owner
-                if (group.OwnerID != m_host.OwnerID) return 0;
-
-                // Perform the ownership transfer
-                foreach (SceneObjectPart part in group.Parts)
-                {
-                    part.OwnerID = destId;
-                    part.LastOwnerID = group.OwnerID;
-                    part.Inventory.ChangeInventoryOwner(destId);
-                }
-                group.HasGroupChanged = true;
-                group.ScheduleGroupForFullUpdate();
-                return 1;
-            }
-            catch (Exception e)
-            {
-                m_log.LogWarning("[PhloxAPI]: llTransferOwnership error: {0}", e.Message);
-                return 0;
-            }
-        }
+            => llTransferOwnership(destination, 0, new LSLList()) == TRANSFER_OK ? 1 : 0;
 
         // ── 655: llDetectedDamage ──
         /// <summary>

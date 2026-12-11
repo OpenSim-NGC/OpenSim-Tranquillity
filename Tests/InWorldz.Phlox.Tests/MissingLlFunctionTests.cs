@@ -33,7 +33,7 @@ public class MissingLlFunctionTests
     private const int DEBUG_CHANNEL = 0x7FFFFFFF;
     private const int ATTACH_CHEST = 1, ATTACH_SKULL = 2, ATTACH_PELVIS = 10, ATTACH_ANY_HUD = -1;
     private const int FILTER_INCLUDE = 1, FILTER_FLAGS = 2, FILTER_FLAG_HUDS = 1;
-    private const int TRANSFER_OK = 0, TRANSFER_BAD_OPTS = -1, TRANSFER_NO_TARGET = -2, TRANSFER_NO_ITEMS = -4,
+    private const int TRANSFER_OK = 0, TRANSFER_BAD_OPTS = -1, TRANSFER_NO_TARGET = -2, TRANSFER_THROTTLE = -3, TRANSFER_NO_ITEMS = -4,
         TRANSFER_BAD_ROOT = -5, TRANSFER_NO_PERMS = -6, TRANSFER_NO_ATTACHMENT = -7;
     private const int TRANSFER_DEST = 0, TRANSFER_FLAGS = 1, TRANSFER_FLAG_TAKE = 2, TRANSFER_FLAG_COPY = 4;
     private const int PARCEL_SALE_PRICE = 1, PARCEL_SALE_AGENT = 2, PARCEL_SALE_OBJECTS = 3;
@@ -563,26 +563,102 @@ public class MissingLlFunctionTests
         public bool IsForeignUser(UUID userID, out string assetServerURL) { assetServerURL = null; return false; }
     }
 
+    // The agent is asked first (SL: "When transfer is accepted"): a dialog with Accept and Decline on a negative
+    // channel, and only that agent's reply settles it.
+    private sealed class DialogsTo
+    {
+        public readonly ConcurrentQueue<(UUID Object, string Message, int Channel, string[] Buttons)> Seen = new();
+        public DialogsTo(ScenePresence sp) =>
+            ((TestClient)sp.ControllingClient).OnReceivedDialog += (o, m, ch, b) => Seen.Enqueue((o, m, ch, b));
+
+        public int Offer(UUID objectId)
+        {
+            Assert.True(Seen.TryDequeue(out var d), "the agent was not asked");
+            Assert.Equal(objectId, d.Object);
+            Assert.Equal(new[] { "Accept", "Decline" }, d.Buttons);
+            Assert.True(d.Channel < 0);
+            return d.Channel;
+        }
+    }
+
+    private static void Reply(ScenePresence sp, int channel, string button) =>
+        ((TestClient)sp.ControllingClient).Chat(channel, ChatTypeEnum.Region, button);
+
     [Fact]
-    public void WithNoFlagsTheObjectChangesOwnerInPlace()
+    public void WithNoFlagsTheObjectChangesOwnerInPlaceOnlyWhenTheAgentAccepts()
     {
         using var r = new InventoryGivesRig();
         var sp = Present(r);
+        var dialogs = new DialogsTo(sp);
+        var owner = r.H.Prim.OwnerID;
         var result = r.Accounted(a => a.llTransferOwnership(sp.UUID.ToString(), 0, L()));
         Assert.Equal(TRANSFER_OK, result.Ret);
         Assert.Equal(0, result.Ms);
+        Assert.Equal(owner, r.H.Prim.OwnerID);
+        int channel = dialogs.Offer(r.H.Prim.ParentGroup.UUID);
+        Reply(sp, channel, "Accept");
         Assert.Equal(sp.UUID, r.H.Prim.OwnerID);
     }
 
     [Fact]
-    public void TheCopyFlagGivesACopyAndLeavesTheObjectWithItsOwner()
+    public void ADeclinedOfferChangesNothingAndClosesIt()
     {
         using var r = new InventoryGivesRig();
         var sp = Present(r);
+        var dialogs = new DialogsTo(sp);
+        var owner = r.H.Prim.OwnerID;
+        Assert.Equal(TRANSFER_OK, r.Api.llTransferOwnership(sp.UUID.ToString(), 0, L()));
+        int channel = dialogs.Offer(r.H.Prim.ParentGroup.UUID);
+        Reply(sp, channel, "Decline");
+        Reply(sp, channel, "Accept");   // too late: the offer is closed
+        Assert.Equal(owner, r.H.Prim.OwnerID);
+        Assert.Equal(TRANSFER_OK, r.Api.llTransferOwnership(sp.UUID.ToString(), 0, L()));
+    }
+
+    [Fact]
+    public void OneOfferIsOpenAtATimeAndOtherChatDoesNotSettleIt()
+    {
+        using var r = new InventoryGivesRig();
+        var sp = Present(r);
+        var dialogs = new DialogsTo(sp);
+        var owner = r.H.Prim.OwnerID;
+        Assert.Equal(TRANSFER_OK, r.Api.llTransferOwnership(sp.UUID.ToString(), 0, L()));
+        int channel = dialogs.Offer(r.H.Prim.ParentGroup.UUID);
+        Reply(sp, channel + 1, "Accept");                 // another channel
+        Reply(sp, 0, "Accept");                           // open chat
+        Assert.Equal(owner, r.H.Prim.OwnerID);
+        Assert.Equal(TRANSFER_THROTTLE, r.Api.llTransferOwnership(sp.UUID.ToString(), 0, L()));
+        Assert.True(dialogs.Seen.IsEmpty);
+        Reply(sp, channel, "Accept");
+        Assert.Equal(sp.UUID, r.H.Prim.OwnerID);
+    }
+
+    [Fact]
+    public void AnOfferAcceptedAfterTheObjectChangedHandsDoesNothing()
+    {
+        using var r = new InventoryGivesRig();
+        var sp = Present(r);
+        var dialogs = new DialogsTo(sp);
+        Assert.Equal(TRANSFER_OK, r.Api.llTransferOwnership(sp.UUID.ToString(), 0, L()));
+        int channel = dialogs.Offer(r.H.Prim.ParentGroup.UUID);
+        var someoneElse = UUID.Random();
+        r.H.Prim.ParentGroup.SetOwner(someoneElse, UUID.Zero);
+        Reply(sp, channel, "Accept");
+        Assert.Equal(someoneElse, r.H.Prim.OwnerID);
+    }
+
+    [Fact]
+    public void TheCopyFlagGivesACopyWhenAcceptedAndLeavesTheObjectWithItsOwner()
+    {
+        using var r = new InventoryGivesRig();
+        var sp = Present(r);
+        var dialogs = new DialogsTo(sp);
         var access = new FakeInventoryAccess();
         r.H.Scene.RegisterModuleInterface<IInventoryAccessModule>(access);
         var owner = r.H.Prim.OwnerID;
         Assert.Equal(TRANSFER_OK, r.Api.llTransferOwnership(sp.UUID.ToString(), TRANSFER_FLAG_COPY, L()));
+        Assert.True(access.Copies.IsEmpty);
+        Reply(sp, dialogs.Offer(r.H.Prim.ParentGroup.UUID), "Accept");
         Assert.True(access.Copies.TryDequeue(out var copy));
         Assert.Equal(sp.UUID, copy.Agent);
         Assert.Same(r.H.Prim.ParentGroup, copy.Groups.Single());
@@ -595,35 +671,42 @@ public class MissingLlFunctionTests
     {
         using var r = new InventoryGivesRig();
         var sp = Present(r);
+        var dialogs = new DialogsTo(sp);
         var access = new FakeInventoryAccess { Fails = true };
         r.H.Scene.RegisterModuleInterface<IInventoryAccessModule>(access);
         var id = r.H.Prim.ParentGroup.UUID;
-        Assert.Equal(TRANSFER_NO_PERMS, r.Api.llTransferOwnership(sp.UUID.ToString(), TRANSFER_FLAG_TAKE, L()));
+        Assert.Equal(TRANSFER_OK, r.Api.llTransferOwnership(sp.UUID.ToString(), TRANSFER_FLAG_TAKE, L()));
+        Reply(sp, dialogs.Offer(id), "Accept");
         Assert.True(access.Copies.TryDequeue(out _));
         Assert.NotNull(r.H.Scene.GetSceneObjectGroup(id));
     }
 
     [Fact]
-    public void WhenTheCopyCannotReachTheInventoryTheAnswerIsNotOk()
+    public void WhenTheCopyCannotReachTheInventoryTheObjectStays()
     {
         using var r = new InventoryGivesRig();
         var sp = Present(r);
+        var dialogs = new DialogsTo(sp);
         var access = new FakeInventoryAccess { Fails = true };
         r.H.Scene.RegisterModuleInterface<IInventoryAccessModule>(access);
-        Assert.Equal(TRANSFER_NO_PERMS, r.Api.llTransferOwnership(sp.UUID.ToString(), TRANSFER_FLAG_COPY, L()));
+        Assert.Equal(TRANSFER_OK, r.Api.llTransferOwnership(sp.UUID.ToString(), TRANSFER_FLAG_COPY, L()));
+        Reply(sp, dialogs.Offer(r.H.Prim.ParentGroup.UUID), "Accept");
         Assert.True(access.Copies.TryDequeue(out _));
         Assert.NotNull(r.H.Scene.GetSceneObjectGroup(r.H.Prim.ParentGroup.UUID));
     }
 
     [Fact]
-    public void TheTakeFlagMovesTheObjectIntoTheAgentsInventory()
+    public void TheTakeFlagMovesTheObjectIntoTheAgentsInventoryWhenAccepted()
     {
         using var r = new InventoryGivesRig();
         var sp = Present(r);
+        var dialogs = new DialogsTo(sp);
         var access = new FakeInventoryAccess();
         r.H.Scene.RegisterModuleInterface<IInventoryAccessModule>(access);
         var id = r.H.Prim.ParentGroup.UUID;
         Assert.Equal(TRANSFER_OK, r.Api.llTransferOwnership(sp.UUID.ToString(), TRANSFER_FLAG_TAKE, L()));
+        Assert.NotNull(r.H.Scene.GetSceneObjectGroup(id));
+        Reply(sp, dialogs.Offer(id), "Accept");
         Assert.True(access.Copies.TryDequeue(out var taken));
         Assert.Equal(sp.UUID, taken.Agent);
         Assert.Null(r.H.Scene.GetSceneObjectGroup(id));
@@ -653,11 +736,17 @@ public class MissingLlFunctionTests
     }
 
     [Fact]
-    public void TheEarlierOneArgumentFormStillWorks()
+    public void TheEarlierOneArgumentFormAsksTheAgentToo()
     {
         using var r = new InventoryGivesRig();
         var sp = Present(r);
+        var dialogs = new DialogsTo(sp);
+        var owner = r.H.Prim.OwnerID;
+        Assert.Equal(0, r.Api.llTransferOwnership(UUID.Random().ToString()));   // nobody here by that key
+        Assert.Equal(owner, r.H.Prim.OwnerID);
         Assert.Equal(1, r.Api.llTransferOwnership(sp.UUID.ToString()));
+        Assert.Equal(owner, r.H.Prim.OwnerID);
+        Reply(sp, dialogs.Offer(r.H.Prim.ParentGroup.UUID), "Accept");
         Assert.Equal(sp.UUID, r.H.Prim.OwnerID);
     }
 }

@@ -70,6 +70,8 @@ public class TestClient : IClientAPI, IClientCore
     public event Action<UUID> OnReceivedSendRebakeAvatarTextures;
 
     public event Action<string> OnReceivedAlertMessage;
+    /// <summary>A script dialog sent to this client: the object, the message, the channel and the buttons.</summary>
+    public event Action<UUID, string, int, string[]> OnReceivedDialog;
     public event Action<string, bool> OnReceivedAgentAlertMessage;
     public event Action<UUID, int, UUID[], uint> OnReceivedEstateList;
     public event Action<UUID, EstateBan[], uint> OnReceivedBannedUserList;
@@ -777,6 +779,7 @@ public class TestClient : IClientAPI, IClientCore
 
     public virtual void SendDialog(string objectname, UUID objectID, UUID ownerID, string ownerFirstName, string ownerLastName, string msg, UUID textureID, int ch, string[] buttonlabels)
     {
+        OnReceivedDialog?.Invoke(objectID, msg, ch, buttonlabels);
     }
 
     public void SendEntityFullUpdateImmediate(ISceneEntity ent)
