@@ -87,7 +87,7 @@ public class GridInfoHandlers
         if (stats_available)
         {
             stats_available = false;
-            string gridService = m_Config.Configs["GridService"].GetString("LocalServiceModule", string.Empty);
+            string gridService = m_Config.Configs["GridService"]?.GetString("LocalServiceModule", string.Empty) ?? string.Empty;
             if(!string.IsNullOrEmpty(gridService))
             {
                 m_GridService = ServerUtils.LoadPlugin<IGridService>(gridService, [m_Config]);
