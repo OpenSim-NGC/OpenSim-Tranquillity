@@ -103,6 +103,9 @@ public class ArchiveWriteRequest
     {
         m_savePath = savePath;
         m_partPath = savePath + ".part";
+        string folder = Path.GetDirectoryName(Path.GetFullPath(savePath));
+        if (!string.IsNullOrEmpty(folder) && !Directory.Exists(folder))
+            throw new DirectoryNotFoundException($"folder {folder} does not exist; {savePath} was not saved");
         try
         {
             m_saveStream = new GZipStream(new FileStream(m_partPath, FileMode.Create), System.IO.Compression.CompressionMode.Compress);

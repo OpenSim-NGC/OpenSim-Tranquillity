@@ -114,6 +114,20 @@ public class ArchiveSaveFailureTests : OpenSimTestCase
         Assert.Null(error);
     }
 
+    /// <summary>The error named the temporary "x.oar.part" file, not the folder that is missing.</summary>
+    [Fact]
+    public void SaveOar_FolderDoesNotExist_TheErrorNamesTheFolder()
+    {
+        Region region = MakeRegion(withTerrain: true);
+        string folder = Path.Combine(m_dir, "no-such-folder");
+
+        Exception error = Assert.ThrowsAny<Exception>(
+            () => region.Archiver.ArchiveRegion(Path.Combine(folder, "x.oar"), Guid.NewGuid(), new Dictionary<string, object>()));
+
+        Assert.Contains(folder + " does not exist", error.Message);
+        Assert.DoesNotContain(".part", error.Message);
+    }
+
     [Fact]
     public void SaveOar_ToAFile_ReplacesTheEarlierFileAndLeavesNoPartFile()
     {
