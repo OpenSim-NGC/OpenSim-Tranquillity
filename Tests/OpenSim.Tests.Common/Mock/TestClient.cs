@@ -59,6 +59,8 @@ public class TestClient : IClientAPI, IClientCore
     public event Action<ulong, IPEndPoint> OnTestClientInformClientOfNeighbour;
     public event TestClientOnSendRegionTeleportDelegate OnTestClientSendRegionTeleport;
     public event Action<ulong, IPEndPoint> OnTestClientCrossRegion;
+    /// <summary>A TeleportLocal sent to the viewer: the position it was told.</summary>
+    public event Action<Vector3> OnTestClientSendLocalTeleport;
 
     public event Action<ISceneEntity, PrimUpdateFlags> OnReceivedEntityUpdate;
 
@@ -750,6 +752,7 @@ public class TestClient : IClientAPI, IClientCore
 
     public virtual void SendLocalTeleport(Vector3 position, Vector3 lookAt, uint flags)
     {
+        OnTestClientSendLocalTeleport?.Invoke(position);
     }
 
     public virtual void SendTeleportStart(uint flags)

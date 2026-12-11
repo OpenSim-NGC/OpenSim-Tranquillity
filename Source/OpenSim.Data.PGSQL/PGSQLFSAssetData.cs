@@ -349,7 +349,10 @@ public class PGSQLFSAssetData : IFSAssetDataPlugin
                         meta.Description = String.Empty;
                         meta.Type = (sbyte)Convert.ToInt32(reader["assetType"]);
                         meta.ContentType = SLUtil.SLAssetTypeToContentType(meta.Type);
-                        meta.CreationDate = Util.ToDateTime(Convert.ToInt32(reader["create_time"]));
+                        // The legacy table's create_time is nullable (AssetStore migration 4 recreates it as int NULL);
+                        // a row without one is imported with time 0 instead of stopping the import there.
+                        object createTime = reader["create_time"];
+                        meta.CreationDate = Util.ToDateTime(createTime is DBNull ? 0 : Convert.ToInt32(createTime));
 
                         asset.Metadata = meta;
                         asset.Data = (byte[])reader["data"];

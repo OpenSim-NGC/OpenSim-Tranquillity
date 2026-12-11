@@ -20,7 +20,9 @@ get or update source from git
 If no configuration is specified the default is a release build. If no platform is specified default 
 is the platform being used for the compilation.
 
-The output from the publish will be in build/<Configuration>/net10.0/<platform>/
+The output from the publish of each server will be in
+Source/<Project>/bin/<Configuration>/net10.0/<platform>/publish/, for example
+Source/OpenSim.Server.RegionServer/bin/Release/net10.0/linux-x64/publish/.
 
 Where Configuration is either Debug or Release and Platform is either linux-x64 or win-x64 as shown above.
 
@@ -41,7 +43,7 @@ format for Msbuild which is simplified and really directly replaces what prebuil
 Configure. See below
 
 For rebuilding and debugging use the dotnet command options
-  *  clean:  `dotnet clean
+  *  clean:  `dotnet clean`
   *  restore: dotnet restore
   *  debug:   dotnet publish --configuration Debug
   *  release: dotnet publish --configuration Release
@@ -68,29 +70,33 @@ to nuget.org; GitHub credentials are not required with the included NuGet config
 
 ### Container startup and optional mounts
 
-The container entrypoints run the packaged startup scripts in the foreground.
-Set `GRID_SERVICE_NAME` and `REGION_NAME` for Compose; MoneyServer needs no name:
+The container entrypoints run the servers directly (`dotnet <Server>.dll`), with the
+arguments given in `compose.yaml`. Compose bind-mounts three host directories into each
+service. They must exist, since Compose does not create them:
 
-```bash
-export GRID_SERVICE_NAME=mygrid
-export REGION_NAME=myregion
-```
+| variable | default | mounted at |
+|---|---|---|
+| `CONFIGDIR` | `/var/opt/opensim/config` | `/app/config` (read-only) |
+| `LOGDIR` | `/var/opt/opensim/logs` | `/app/logdata` |
+| `DATADIR` | `/var/opt/opensim/data` | `/app/data` |
 
-GridServer reads `/app/config/GridServer.mygrid.ini`. RegionServer reads
+Under Compose, GridServer reads `/app/config/GridServer.Grid.ini`. RegionServer reads
 `/app/config/RegionServer.ini`, its packaged `RegionServerDefaults.ini`, and
-the `.ini` files in `/app/config/regions/myregion`. MoneyServer reads
-`/app/config/MoneyServer.ini`. GridServer and MoneyServer do not scan other
-files in `/app/config`; use includes as needed. The scripts accept one name
-argument for GridServer and RegionServer, and none for MoneyServer.
+the `.ini` files in `/app/config/regions/Welcome`. MoneyServer reads
+`/app/config/MoneyServer.ini`. GridServer and MoneyServer are started with
+`--inidirectory ""`, as the start scripts do, so they do not read the other `.ini` files
+in `/app/config` (such as `RegionServer.ini`); use includes as needed.
 
-The scripts default `CONFIGDIR` to `/app/config` and these environment variables 
-and `CONFIGFILE` can be overridden. RegionServer also accepts `DEFAULTCONFIG` and 
-`REGIONDIR`. The directories and selected configuration must exist. Set `SERVER_NAME` 
-if the hostname cannot be resolved to the fully qualified name required by your 
-configuration. The scripts run the server directly, including outside containers; 
-the existing screen-based command and stop scripts cannot control these processes. 
-The servers use a local interactive console, so Compose allocates a TTY, keeps 
-stdin open, and allows 60 seconds for shutdown. When using `docker run`, use `-it` 
+The start scripts in `Scripts/` (`grid-start.sh <name>`, `region-start.sh <name>` and
+`service-start.sh` for MoneyServer, which takes no name) start the servers the same way
+outside Compose. They default `CONFIGDIR` to `/app/config`; it and `CONFIGFILE` can be
+overridden. RegionServer's script also accepts `DEFAULTCONFIG` and `REGIONDIR`. The
+directories and selected configuration must exist. Set `SERVER_NAME` if the hostname
+cannot be resolved to the fully qualified name required by your configuration. The
+scripts run the server in the foreground; the screen-based command and stop scripts no
+longer ship, so use `screen`, `tmux` or a service manager yourself if you need one.
+The servers use a local interactive console, so Compose allocates a TTY, keeps
+stdin open, and allows 60 seconds for shutdown. When using `docker run`, use `-it`
 for the console and `--stop-timeout 60` to allow time for shutdown.
 
 To supply host directories, create separate config and log directories for each
@@ -107,6 +113,10 @@ export REGION_LOG_DIR=/path/to/region/logs
 docker compose -f compose.yaml -f compose.mounts.yaml up
 ```
 
+The override uses the same service names as `compose.yaml` (`gridserver-grid`,
+`moneyserver` and `regionserver-welcome`) and replaces only their `/app/config` and
+`/app/logdata` mounts; `/app/data` still comes from `DATADIR`. If you rename a service
+in `compose.yaml`, rename it in `compose.mounts.yaml` too.
 All six directory variables and directories are required when using this override,
 even when starting just one service. Config directories are mounted read-only at
 `/app/config`. Any referenced include files must also be accessible inside the
@@ -119,11 +129,11 @@ default `LOGDIR` to `/app/logdata`; it can be overridden with an environment
 variable. Without the mount, logs there are lost when the container
 is removed.
 
-The log mount does not automatically redirect database files, caches, region
-configuration, or explicitly configured log paths. Configure and mount those paths
-separately where persistence is needed, and back up external databases
-independently. Do not mount over `/app/data`: the RegionServer image contains
-packaged resources there.
+The mounts do not automatically redirect database files, caches, region
+configuration, or explicitly configured log paths. Point those at `/app/data` (or
+another mounted path) in your configuration where persistence is needed, and back up
+external databases independently. The RegionServer's packaged web resources are in
+`/app/wwwroot`; do not mount over it.
 
 # Configure #
 The steps below are for the RegionServer, in the directory it was published to (see above). Its settings
@@ -137,14 +147,16 @@ give it on top of that. Only settings you change go in your own files.
 3. Copy `config-include/StandaloneCommon.ini.example` to `config-include/StandaloneCommon.ini`. It sets the
    database and the services the region uses. It uses SQLite by default, which needs no setup; MySQL,
    MariaDB and PostgreSQL are optional. Experiences are stored only in MySQL or MariaDB, so with SQLite
-   the region runs but logs `Can't load experience service` at startup and experiences are unavailable.
+   the region runs but logs `Experiences are not available: OpenSim.Data.SQLite.dll has no Experience store`
+   at startup and experiences are unavailable.
 4. Start the region server with your file:
 
    ```sh
    dotnet OpenSim.Server.RegionServer.dll --inifile RegionServer.ini
    ```
 
-   `Scripts/region-start.sh` does the same for a config directory (see the Docker section above).
+   `Scripts/region-start.sh <name>` starts it with `$CONFIGDIR/RegionServer.ini` and reads the `.ini` files
+   in `$CONFIGDIR/regions/<name>/` instead of a `config/` folder (see the Docker section above).
 
 ## Grid mode ##
 Each grid may have its own requirements, so follow your grid's instructions. In general:
@@ -189,7 +201,7 @@ difference for it.
 | Heap hard limit (percent) | `DOTNET_GCHeapHardLimitPercent=<hexadecimal percent, 1-100>` | Caps committed GC memory as a share of physical memory instead of a byte count. Writing the percentage in decimal sets the wrong limit: `=90` is read as hex `0x90` (144), outside the valid 1-100 range. Worked example: a 90% limit is `90` as the `runtimeconfig.json` decimal value, `DOTNET_GCHeapHardLimitPercent=0x5A` (or `5A`) as the environment variable. See [GCHeapHardLimitPercent](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/garbage-collector#heap-limit). |
 | Invariant globalization | `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` (`0` access cultural data / `1` invariant mode; not a hexadecimal value) | Skips loading ICU and switches all culture-sensitive string comparison and formatting to ordinal/invariant rules. Saves that memory (shared file pages on Windows; a real process cost on Linux, where ICU is not already resident) but changes string sorting, casing and formatting for any culture-sensitive text. See [Invariant mode](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/globalization#invariant-mode). |
 
-These are runtime knobs, not `OpenSim.ini`/`GridServer.ini`/`MoneyServer.ini` settings: they
+These are runtime knobs, not `RegionServer.ini`/`GridServer.ini`/`MoneyServer.ini` settings: they
 take effect before OpenSimulator's own configuration is read, and `config show` on the
 console does not list them.
 

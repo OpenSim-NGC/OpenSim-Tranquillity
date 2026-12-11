@@ -41,7 +41,7 @@ namespace OpenSim.Framework.Serialization.Tests
         private static string preSerializedWithParcelAccessList
             = "<?xml version=\"1.0\" encoding=\"utf-16\"?>\n<LandData>\n  <Area>128</Area>\n  <AuctionID>0</AuctionID>\n  <AuthBuyerID>00000000-0000-0000-0000-000000000000</AuthBuyerID>\n  <Category>10</Category>\n  <ClaimDate>0</ClaimDate>\n  <ClaimPrice>0</ClaimPrice>\n  <GlobalID>54ff9641-dd40-4a2c-b1f1-47dd3af24e50</GlobalID>\n  <GroupID>d740204e-bbbf-44aa-949d-02c7d739f6a5</GroupID>\n  <IsGroupOwned>False</IsGroupOwned>\n  <Bitmap>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</Bitmap>\n  <Description>land data to test LandDataSerializer</Description>\n  <Flags>536870944</Flags>\n  <LandingType>2</LandingType>\n  <Name>LandDataSerializerTest Land</Name>\n  <Status>0</Status>\n  <LocalID>0</LocalID>\n  <MediaAutoScale>1</MediaAutoScale>\n  <MediaID>d4452578-2f25-4b97-a81b-819af559cfd7</MediaID>\n  <MediaURL>http://videos.opensimulator.org/bumblebee.mp4</MediaURL>\n  <MusicURL />\n  <OwnerID>1b8eedf9-6d15-448b-8015-24286f1756bf</OwnerID>\n  <ParcelAccessList>\n    <ParcelAccessEntry>\n      <AgentID>62d65d45-c91a-4f77-862c-46557d978b6c</AgentID>\n      <Time>0</Time>\n      <AccessList>2</AccessList>\n    </ParcelAccessEntry>\n    <ParcelAccessEntry>\n      <AgentID>ec2a8d18-2378-4fe0-8b68-2a31b57c481e</AgentID>\n      <Time>0</Time>\n      <AccessList>1</AccessList>\n    </ParcelAccessEntry>\n  </ParcelAccessList>\n  <PassHours>0</PassHours>\n  <PassPrice>0</PassPrice>\n  <SalePrice>0</SalePrice>\n  <SnapshotID>00000000-0000-0000-0000-000000000000</SnapshotID>\n  <UserLocation>&lt;0, 0, 0&gt;</UserLocation>\n  <UserLookAt>&lt;0, 0, 0&gt;</UserLookAt>\n  <Dwell>0</Dwell>\n  <OtherCleanTime>0</OtherCleanTime>\n</LandData>";
 
-        public void setup()
+        public override void SetUp()
         {
             // setup LandData object
             this.land = new LandData();
@@ -117,27 +117,27 @@ namespace OpenSim.Framework.Serialization.Tests
 
             Dictionary<string, object> options = new Dictionary<string, object>();
             LandData ld = LandDataSerializer.Deserialize(LandDataSerializer.Serialize(this.land, options));
-            Assert.True(ld) returned null");
-//            Assert.Equal(,);
-//            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.True(ld.GlobalID), "Reified LandData.GlobalID != original LandData.GlobalID");
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.True(ld.Name), "Reified LandData.Name != original LandData.Name");
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
+            Assert.NotNull(ld); // "Deserialize(string) returned null"
+//            Assert.That(ld.AABBMax, Is.EqualTo(land.AABBMax));
+//            Assert.That(ld.AABBMin, Is.EqualTo(land.AABBMin));
+            Assert.Equal(land.Area, ld.Area);
+            Assert.Equal(land.AuctionID, ld.AuctionID);
+            Assert.Equal(land.AuthBuyerID, ld.AuthBuyerID);
+            Assert.Equal(land.Category, ld.Category);
+            Assert.Equal(land.ClaimDate, ld.ClaimDate);
+            Assert.Equal(land.ClaimPrice, ld.ClaimPrice);
+            Assert.Equal(land.GlobalID, ld.GlobalID); // "Reified LandData.GlobalID != original LandData.GlobalID"
+            Assert.Equal(land.GroupID, ld.GroupID);
+            Assert.Equal(land.Description, ld.Description);
+            Assert.Equal(land.Flags, ld.Flags);
+            Assert.Equal(land.LandingType, ld.LandingType);
+            Assert.Equal(land.Name, ld.Name); // "Reified LandData.Name != original LandData.Name"
+            Assert.Equal(land.Status, ld.Status);
+            Assert.Equal(land.LocalID, ld.LocalID);
+            Assert.Equal(land.MediaAutoScale, ld.MediaAutoScale);
+            Assert.Equal(land.MediaID, ld.MediaID);
+            Assert.Equal(land.MediaURL, ld.MediaURL);
+            Assert.Equal(land.OwnerID, ld.OwnerID);
         }
 
         [Fact]
@@ -147,14 +147,11 @@ namespace OpenSim.Framework.Serialization.Tests
 //            TestHelpers.EnableLogging();
 
             LandData ld = LandDataSerializer.Deserialize(LandDataSerializerTest.preSerializedWithParcelAccessList);
-            Assert.That(ld != null,
-                        "Deserialize(string) returned null (pre-serialized with parcel access list)");
-            Assert.That(ld.GlobalID == this.landWithParcelAccessList.GlobalID,
-                        "Reified LandData.GlobalID != original LandData.GlobalID (pre-serialized with parcel access list)");
-            Assert.That(ld.Name == this.landWithParcelAccessList.Name,
-                        "Reified LandData.Name != original LandData.Name (pre-serialized with parcel access list)");
-            Assert.Equal(,);
-            Assert.Equal(,));
+            Assert.True(ld != null, "Deserialize(string) returned null (pre-serialized with parcel access list)");
+            Assert.True(ld.GlobalID == this.landWithParcelAccessList.GlobalID, "Reified LandData.GlobalID != original LandData.GlobalID (pre-serialized with parcel access list)");
+            Assert.True(ld.Name == this.landWithParcelAccessList.Name, "Reified LandData.Name != original LandData.Name (pre-serialized with parcel access list)");
+            Assert.Equal(2, ld.ParcelAccessList.Count);
+            Assert.Equal(UUID.Parse("62d65d45-c91a-4f77-862c-46557d978b6c"), ld.ParcelAccessList[0].AgentID);
         }
     }
 }

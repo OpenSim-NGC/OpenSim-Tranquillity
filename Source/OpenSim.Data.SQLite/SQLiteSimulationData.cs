@@ -113,7 +113,7 @@ public class SQLiteSimulationData : ISimulationDataStore
             ds = new DataSet("Region");
 
             m_log.LogInformation("[SQLITE REGION DB]: Sqlite - connecting: " + Util.GetDisplayConnectionString(connectionString));
-            m_conn = new SQLiteConnection(m_connectionString);
+            m_conn = new SQLiteConnection(SQLiteUtil.WithBusyTimeout(m_connectionString));
             m_conn.Open();
 
             SQLiteCommand primSelectCmd = new SQLiteCommand(primSelect, m_conn);

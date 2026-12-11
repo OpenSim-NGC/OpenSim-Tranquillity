@@ -268,7 +268,7 @@ public class PGSQLInventoryData : IInventoryDataPlugin
                                                        ""folderName"" = :folderName,
                                                        type = :type,
                                                        version = :version
-                           WHERE folderID = :folderID";
+                           WHERE ""folderID"" = :folderID";
 
         string folderName = folder.Name;
         if (folderName.Length > 64)

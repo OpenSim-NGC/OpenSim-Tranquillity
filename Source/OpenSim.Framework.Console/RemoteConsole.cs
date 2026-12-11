@@ -314,7 +314,7 @@ public class RemoteConsole : CommandConsole
             // This call will actually execute the command and create
             // any output associated with it. The core just gets an
             // empty string so it will call again immediately.
-            string[] cmd = Commands.Resolve(Parser.Parse(cmdinput));
+            string[] cmd = RunTypedCommand(cmdinput);
 
             if (cmd.Length != 0)
             {

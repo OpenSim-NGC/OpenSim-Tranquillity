@@ -176,7 +176,8 @@ public class AisPurgeCopyHttpTests
     public void a_partial_purge_reports_the_survivors_and_does_not_claim_success()
     {
         // a purge is destructive by intent: there is nothing to roll back to, so the contract is to say what
-        // actually went and name what did not
+        // actually went and name what did not. The survivor is there because the service refused to delete it,
+        // so the answer is a refusal (403), not a server fault.
         var b = Inventory();
         b.DeleteFoldersOnlyIfTrash = false;
         b.AllowWrite = true;
@@ -187,7 +188,7 @@ public class AisPurgeCopyHttpTests
 
         var (status, body) = Purge(b, $"/category/{Trash}/children");
 
-        Assert.Equal((int)HttpStatusCode.InternalServerError, status);
+        Assert.Equal((int)HttpStatusCode.Forbidden, status);
         Assert.Contains(TrashSub.ToString(), body["message"].AsString());
         Assert.True(b.Folders.ContainsKey(TrashSub), "and it really is still there");
         Assert.False(b.Items.ContainsKey(TrashItem), "while the item that could be removed was removed");

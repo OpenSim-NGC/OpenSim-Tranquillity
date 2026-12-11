@@ -208,6 +208,48 @@ public class SqliteOfflineIMStoreTests
         Assert.True(Undelivered("after both restarted", out UUID second));
         Assert.Equal(["after both restarted"], module.GetMessages(second).Select(m => m.message));
     }
+
+    /// <summary>
+    /// Regions are added and removed on other threads, under the region list's lock. Looking up the sender of an
+    /// undelivered message (FindClient, FindScene) and Close used the list without that lock, so a region coming or
+    /// going at the same moment could fail the lookup ("Collection was modified"). Each now waits for the lock.
+    /// </summary>
+    [Fact]
+    public async Task TheRegionListIsReadAndClearedOnlyUnderItsLock()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        const System.Reflection.BindingFlags Private =
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var module = new OfflineIMRegionModule();
+        object list = typeof(OfflineIMRegionModule).GetField("m_SceneList", Private)!.GetValue(module)!;
+        System.Reflection.MethodInfo findClient = typeof(OfflineIMRegionModule).GetMethod("FindClient", Private)!;
+        System.Reflection.MethodInfo findScene = typeof(OfflineIMRegionModule).GetMethod("FindScene", Private)!;
+
+        using var held = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        Task holder = Task.Run(() =>
+        {
+            lock (list)
+            {
+                held.Set();
+                release.Wait(ct);
+            }
+        }, ct);
+        held.Wait(ct);
+
+        Task[] users =
+        [
+            Task.Run(() => findClient.Invoke(module, [UUID.Random()]), ct),
+            Task.Run(() => findScene.Invoke(module, [UUID.Random()]), ct),
+            Task.Run(module.Close, ct),
+        ];
+        await Task.Delay(300, ct);
+        Assert.All(users, t => Assert.False(t.IsCompleted, "the region list was used while another thread held its lock"));
+
+        release.Set();
+        await Task.WhenAll(users).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await holder;
+    }
 }
 
 /// <summary>A region whose offline IM store cannot be loaded runs without offline messages instead of stopping.</summary>

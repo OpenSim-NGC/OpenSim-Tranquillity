@@ -52,7 +52,6 @@ public class RemoteAdminPlugin : IApplicationPlugin
 
     private static bool m_defaultAvatarsLoaded = false;
     private static Object   m_requestLock = new Object();
-    private static Object   m_saveOarLock = new Object();
 
     private IOpenSimBase m_application;
     private IHttpServer m_httpServer;
@@ -178,7 +177,7 @@ public class RemoteAdminPlugin : IApplicationPlugin
 
                 // The assumption here is that simply enabling Remote Admin as before will produce the same
                 // behavior - enable all methods unless the whitelist is in place for backward-compatibility.
-                if (enabledMethods.ToLower() == "all" || String.IsNullOrEmpty(enabledMethods))
+                if (enabledMethods.Trim().ToLower() == "all" || String.IsNullOrEmpty(enabledMethods))
                 {
                     foreach (string method in availableMethods.Keys)
                     {
@@ -187,9 +186,19 @@ public class RemoteAdminPlugin : IApplicationPlugin
                 }
                 else
                 {
-                    foreach (string enabledMethod in enabledMethods.Split('|'))
+                    // A space around a name, or a name that is not a method, used to stop the server from starting.
+                    foreach (string listed in enabledMethods.Split('|'))
                     {
-                        m_httpServer.AddXmlRPCHandler(enabledMethod, availableMethods[enabledMethod], false);
+                        string enabledMethod = listed.Trim();
+                        if (enabledMethod.Length == 0)
+                            continue;
+
+                        if (availableMethods.TryGetValue(enabledMethod, out XmlRpcMethod method))
+                            m_httpServer.AddXmlRPCHandler(enabledMethod, method, false);
+                        else
+                            m_log.LogWarning(
+                                "[RADMIN]: [RemoteAdmin] enabled_methods lists \"{0}\", which is not a RemoteAdmin method; it is ignored",
+                                enabledMethod);
                     }
                 }
             }
@@ -438,6 +447,8 @@ public class RemoteAdminPlugin : IApplicationPlugin
         Hashtable responseData = (Hashtable)response.Value;
         Hashtable requestData = (Hashtable)request.Params[0];
 
+        CheckStringParameters(requestData, responseData, new string[] { "message" });
+
         string message = (string) requestData["message"];
         m_log.LogInformation("[RADMIN]: Broadcasting: {0}", message);
 
@@ -543,7 +554,16 @@ public class RemoteAdminPlugin : IApplicationPlugin
             ITerrainModule terrainModule = scene.RequestModuleInterface<ITerrainModule>();
             if (null == terrainModule) throw new Exception("terrain module not available");
 
+            string directory = Path.GetDirectoryName(Path.GetFullPath(file));
+            if (!Directory.Exists(directory))
+                throw new Exception(String.Format("directory {0} does not exist", directory));
+
+            // The terrain module logs a failed save and returns; the file is the only sign that it worked.
+            DateTime started = DateTime.UtcNow.AddSeconds(-2);
             terrainModule.SaveToFile(file);
+            if (!File.Exists(file) || File.GetLastWriteTimeUtc(file) < started)
+                throw new Exception(String.Format(
+                    "terrain was not saved to {0}; the file type is chosen by its extension, see the region log", file));
 
             responseData["success"] = true;
         }
@@ -714,6 +734,10 @@ public class RemoteAdminPlugin : IApplicationPlugin
                                                });
             CheckIntegerParams(requestData, responseData, new string[] {"region_x", "region_y", "listen_port"});
 
+            // Read now, so a bad value fails the request before a region is made.
+            bool publicAccess = GetBoolean(requestData, "public", m_publicAccess);
+            bool enableVoice = GetBoolean(requestData, "enable_voice", m_enableVoiceForNewRegions);
+
             // check whether we still have space left (iff we are using limits)
             if (m_regionLimit != 0 && m_application.SceneManager.Scenes.Count >= m_regionLimit)
                 throw new Exception(String.Format("cannot instantiate new region, server capacity {0} already reached; delete regions first",
@@ -778,6 +802,7 @@ public class RemoteAdminPlugin : IApplicationPlugin
             region.ExternalHostName = (string) requestData["external_address"];
 
             bool persist = Convert.ToBoolean(requestData["persist"]);
+            string regionIniPath = null;
             if (persist)
             {
                 // default place for region configuration files is in the
@@ -793,8 +818,6 @@ public class RemoteAdminPlugin : IApplicationPlugin
                 {
                     // No INI setting recorded.
                 }
-
-                string regionIniPath;
 
                 if (requestData.Contains("region_file"))
                 {
@@ -820,9 +843,8 @@ public class RemoteAdminPlugin : IApplicationPlugin
                                                             Replace("/", "_")));
                 }
 
-                m_log.LogDebug("[RADMIN] CreateRegion: persisting region {0} to {1}",
-                                  region.RegionID, regionIniPath);
-                region.SaveRegionToFile("dynamic region", regionIniPath);
+                // The file is written once the estate is set up: a region file left by a request that failed would
+                // start the region at the next start.
             }
             else
             {
@@ -900,19 +922,45 @@ public class RemoteAdminPlugin : IApplicationPlugin
 
             // Create the region and perform any initial initialization
 
+            if (regionIniPath != null)
+            {
+                m_log.LogDebug("[RADMIN] CreateRegion: persisting region {0} to {1}",
+                                  region.RegionID, regionIniPath);
+                region.SaveRegionToFile("dynamic region", regionIniPath);
+            }
+
             IScene newScene;
-            m_application.CreateRegion(region, out newScene);
+            try
+            {
+                m_application.CreateRegion(region, out newScene);
+            }
+            catch
+            {
+                if (regionIniPath != null)
+                {
+                    try
+                    {
+                        region.RemoveFromRegionFile();
+                    }
+                    catch (Exception e)
+                    {
+                        m_log.LogError("[RADMIN] CreateRegion: could not take region {0} out of {1} after it failed: {2}",
+                            region.RegionName, regionIniPath, e.Message);
+                    }
+                }
+                throw;
+            }
             newScene.Start();
 
             // If an access specification was provided, use it.
             // Otherwise accept the default.
-            newScene.RegionInfo.EstateSettings.PublicAccess = GetBoolean(requestData, "public", m_publicAccess);
+            newScene.RegionInfo.EstateSettings.PublicAccess = publicAccess;
             m_application.EstateDataService.StoreEstateSettings(newScene.RegionInfo.EstateSettings);
 
             // enable voice on newly created region if
             // requested by either the XmlRpc request or the
             // configuration
-            if (GetBoolean(requestData, "enable_voice", m_enableVoiceForNewRegions))
+            if (enableVoice)
             {
                 List<ILandObject> parcels = ((Scene)newScene).LandChannel.AllParcels();
 
@@ -1089,15 +1137,17 @@ public class RemoteAdminPlugin : IApplicationPlugin
             Scene scene = null;
             GetSceneFromRegionParams(requestData, responseData, out scene);
 
+            // Both are read before anything changes, so a bad value changes nothing.
+            bool publicAccess = GetBoolean(requestData, "public", scene.RegionInfo.EstateSettings.PublicAccess);
+            bool enableVoice = GetBoolean(requestData, "enable_voice", true);
+
             // Modify access
-            scene.RegionInfo.EstateSettings.PublicAccess =
-                GetBoolean(requestData,"public", scene.RegionInfo.EstateSettings.PublicAccess);
+            scene.RegionInfo.EstateSettings.PublicAccess = publicAccess;
             if (scene.RegionInfo.Persistent)
                 m_application.EstateDataService.StoreEstateSettings(scene.RegionInfo.EstateSettings);
 
             if (requestData.ContainsKey("enable_voice"))
             {
-                bool enableVoice = GetBoolean(requestData, "enable_voice", true);
                 List<ILandObject> parcels = ((Scene)scene).LandChannel.AllParcels();
 
                 foreach (ILandObject parcel in parcels)
@@ -1676,12 +1726,34 @@ public class RemoteAdminPlugin : IApplicationPlugin
                 if (lookupAliases) archiveOptions.Add("lookup-aliases", null);
                 if (noDefaultUser) archiveOptions.Add("no-defaultuser", null);
 
-                if (archiver != null)
-                    archiver.DearchiveRegion(filename, Guid.Empty, archiveOptions);
-                else
+                if (archiver == null)
                     throw new Exception("Archiver module not present for scene");
 
+                // The archiver reports a failed load (not an OAR, a damaged file) only through this event.
+                Guid requestId = Guid.NewGuid();
+                string loadError = null;
+                EventManager.OarFileLoaded loaded = (id, scenes, message) =>
+                {
+                    if (id == requestId)
+                        loadError = message ?? string.Empty;
+                };
+                scene.EventManager.OnOarFileLoaded += loaded;
+                try
+                {
+                    archiver.DearchiveRegion(filename, requestId, archiveOptions);
+                }
+                finally
+                {
+                    scene.EventManager.OnOarFileLoaded -= loaded;
+                }
+
+                if (loadError == null)
+                    throw new Exception("the OAR load did not report a result");
+                if (loadError.Length > 0)
+                    throw new Exception(loadError);
+
                 responseData["loaded"] = true;
+                responseData["success"] = true;
             }
             catch
             {
@@ -1783,28 +1855,43 @@ public class RemoteAdminPlugin : IApplicationPlugin
 
             IRegionArchiverModule archiver = scene.RequestModuleInterface<IRegionArchiverModule>();
 
-            if (archiver != null)
-            {
-                Guid requestId = Guid.NewGuid();
-                scene.EventManager.OnOarFileSaved += RemoteAdminOarSaveCompleted;
+            if (archiver == null)
+                throw new Exception("Archiver module not present for scene");
 
+            // The archiver writes the OAR before it returns and reports the result through this event. The result
+            // of this request only: a save from the console at the same time is not this one.
+            Guid requestId = Guid.NewGuid();
+            string saveError = null;
+            using ManualResetEventSlim saved = new ManualResetEventSlim(false);
+            EventManager.OarFileSaved onSaved = (id, message) =>
+            {
+                if (id != requestId)
+                    return;
+                saveError = message ?? string.Empty;
+                saved.Set();
+            };
+            scene.EventManager.OnOarFileSaved += onSaved;
+            try
+            {
                 m_log.LogInformation(
                     "[RADMIN]: Submitting save OAR request for {0} to file {1}, request ID {2}",
                     scene.Name, filename, requestId);
 
                 archiver.ArchiveRegion(filename, requestId, options);
 
-                lock (m_saveOarLock)
-                    Monitor.Wait(m_saveOarLock,5000);
-
-                scene.EventManager.OnOarFileSaved -= RemoteAdminOarSaveCompleted;
+                if (!saved.Wait(5000))
+                    throw new Exception("the OAR save did not report a result");
             }
-            else
+            finally
             {
-                throw new Exception("Archiver module not present for scene");
+                scene.EventManager.OnOarFileSaved -= onSaved;
             }
+
+            if (saveError.Length > 0)
+                throw new Exception(saveError);
 
             responseData["saved"] = true;
+            responseData["success"] = true;
         }
         catch
         {
@@ -1813,17 +1900,6 @@ public class RemoteAdminPlugin : IApplicationPlugin
         }
 
         m_log.LogInformation("[RADMIN]: Save OAR Request complete");
-    }
-
-    private void RemoteAdminOarSaveCompleted(Guid uuid, string name)
-    {
-        if (name != "")
-            m_log.LogError("[RADMIN]: Saving of OAR file with request ID {0} failed with message {1}", uuid, name);
-        else
-            m_log.LogDebug("[RADMIN]: Saved OAR file for request {0}", uuid);
-
-        lock (m_saveOarLock)
-            Monitor.Pulse(m_saveOarLock);
     }
 
     private void XmlRpcLoadXMLMethod(XmlRpcRequest request, XmlRpcResponse response, IPEndPoint remoteClient)
@@ -1853,14 +1929,18 @@ public class RemoteAdminPlugin : IApplicationPlugin
                     xml_version = (string) requestData["xml_version"];
                 }
 
+                // The region asked for, not the console's current region.
+                IRegionSerialiserModule serialiser = scene.RequestModuleInterface<IRegionSerialiserModule>()
+                    ?? throw new Exception(String.Format("region {0} has no serialiser module", scene.RegionInfo.RegionName));
+
                 switch (xml_version)
                 {
                     case "1":
-                        m_application.SceneManager.LoadCurrentSceneFromXml(filename, true, new Vector3(0, 0, 0));
+                        serialiser.LoadPrimsFromXml(scene, filename, true, new Vector3(0, 0, 0));
                         break;
 
                     case "2":
-                        m_application.SceneManager.LoadCurrentSceneFromXml2(filename);
+                        serialiser.LoadPrimsFromXml2(scene, filename);
                         break;
 
                     default:
@@ -1905,14 +1985,18 @@ public class RemoteAdminPlugin : IApplicationPlugin
                 xml_version = (string) requestData["xml_version"];
             }
 
+            // The region asked for, not the console's current region.
+            IRegionSerialiserModule serialiser = scene.RequestModuleInterface<IRegionSerialiserModule>()
+                ?? throw new Exception(String.Format("region {0} has no serialiser module", scene.RegionInfo.RegionName));
+
             switch (xml_version)
             {
                 case "1":
-                    m_application.SceneManager.SaveCurrentSceneToXml(filename);
+                    serialiser.SavePrimsToXml(scene, filename);
                     break;
 
                 case "2":
-                    m_application.SceneManager.SaveCurrentSceneToXml2(filename);
+                    serialiser.SavePrimsToXml2(scene, filename);
                     break;
 
                 default:
@@ -1944,17 +2028,20 @@ public class RemoteAdminPlugin : IApplicationPlugin
         CheckRegionParams(requestData, responseData);
 
         Scene scene = null;
+        bool found = true;
         try
         {
             GetSceneFromRegionParams(requestData, responseData, out scene);
             health = scene.GetHealth(out flags, out text);
         }
-        catch
+        catch (Exception e)
         {
-            responseData["error"] = null;
+            // An unknown region or id is not a healthy answer; the error says which.
+            found = false;
+            responseData["error"] = e.Message;
         }
 
-        responseData["success"] = true;
+        responseData["success"] = found;
         responseData["health"] = health;
         responseData["flags"] = flags;
         responseData["message"] = text;
@@ -2018,7 +2105,7 @@ public class RemoteAdminPlugin : IApplicationPlugin
             List<UUID> uuids = new List<UUID>();
             foreach (string name in users.Values)
             {
-                string[] parts = name.Split();
+                string[] parts = SplitUserName(name);
                 UserAccount account = userService.GetUserAccount(scopeID, parts[0], parts[1]);
                 if (account != null)
                 {
@@ -2041,6 +2128,7 @@ public class RemoteAdminPlugin : IApplicationPlugin
         }
 
         responseData["added"] = addedUsers;
+        responseData["success"] = true;
 
         m_log.LogInformation("[RADMIN]: Access List Add Request complete");
     }
@@ -2068,7 +2156,7 @@ public class RemoteAdminPlugin : IApplicationPlugin
             List<UUID> uuids = new List<UUID>();
             foreach (string name in users.Values)
             {
-                string[] parts = name.Split();
+                string[] parts = SplitUserName(name);
                 UserAccount account = userService.GetUserAccount(scopeID, parts[0], parts[1]);
                 if (account != null)
                 {
@@ -2328,6 +2416,7 @@ public class RemoteAdminPlugin : IApplicationPlugin
         else
         {
             responseData["success"] = false;
+            responseData["error"] = String.Format("region {0} has no search module", scene.RegionInfo.RegionName);
         }
 
         m_log.LogInformation("[RADMIN]: Refresh Search Request complete");
@@ -2504,6 +2593,18 @@ public class RemoteAdminPlugin : IApplicationPlugin
         return;
     }
 
+    /// <summary>
+    /// A user name in the "First Last" form, as its two parts.
+    /// </summary>
+    /// <exception cref="Exception">The name is not two words.</exception>
+    private static string[] SplitUserName(string name)
+    {
+        string[] parts = (name ?? string.Empty).Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 2)
+            throw new Exception(String.Format("user name \"{0}\" is not in the form \"First Last\"", name));
+        return parts;
+    }
+
     private bool GetBoolean(Hashtable requestData, string tag, bool defaultValue)
     {
         // If an access value has been provided, apply it.
@@ -2520,7 +2621,7 @@ public class RemoteAdminPlugin : IApplicationPlugin
                 case "0" :
                     return false;
                 default :
-                    return defaultValue;
+                    throw new Exception(String.Format("parameter {0} must be true or false", tag));
             }
         }
         else

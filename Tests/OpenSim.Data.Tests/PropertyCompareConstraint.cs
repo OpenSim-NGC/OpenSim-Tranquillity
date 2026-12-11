@@ -33,13 +33,22 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using Xunit;
-using NUnit.Framework.Constraints;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Tests.Common;
 
 namespace OpenSim.Data.Tests
 {
+    /// <summary>Asserts with a <see cref="PropertyCompareConstraint{T}"/> (was NUnit's Assert.That(actual, constraint)).</summary>
+    public static class PropertyCompareConstraint
+    {
+        public static void AssertMatches<T>(object actual, PropertyCompareConstraint<T> constraint)
+        {
+            if (!constraint.Matches(actual))
+                Assert.Fail(constraint.FailureMessage);
+        }
+    }
+
     public static class Constraints
     {
         //This is here because C# has a gap in the language, you can't infer type from a constructor
@@ -49,7 +58,7 @@ namespace OpenSim.Data.Tests
         }
     }
 
-    public class PropertyCompareConstraint<T> : NUnit.Framework.Constraints.Constraint
+    public class PropertyCompareConstraint<T>
     {
         private readonly object _expected;
         //the reason everywhere uses propertyNames.Reverse().ToArray() is because the stack is backwards of the order we want to display the properties in.
@@ -62,7 +71,7 @@ namespace OpenSim.Data.Tests
             _expected = expected;
         }
 
-        public override bool Matches(object actual)
+        public bool Matches(object actual)
         {
             return ObjectCompare(_expected, actual, new Stack<string>());
         }
@@ -217,17 +226,9 @@ namespace OpenSim.Data.Tests
             return true;
         }
 
-        public override void WriteDescriptionTo(MessageWriter writer)
-        {
-            writer.WriteExpectedValue(failingExpected);
-        }
-
-        public override void WriteActualValueTo(MessageWriter writer)
-        {
-            writer.WriteActualValue(failingActual);
-            writer.WriteLine();
-            writer.Write("  On Property: " + failingPropertyName);
-        }
+        /// <summary>What differed, after <see cref="Matches"/> returned false.</summary>
+        public string FailureMessage =>
+            string.Format("Expected: {0}\n  But was: {1}\n  On Property: {2}", failingExpected, failingActual, failingPropertyName);
 
         //These notes assume the lambda: (x=>x.Parent.Value)
         //ignores should really contain like a fully dotted version of the property name, but I'm starting with small steps
@@ -253,7 +254,6 @@ namespace OpenSim.Data.Tests
             }
         }
     }
-
     public class PropertyCompareConstraintTest : OpenSimTestCase
     {
         public class HasInt
@@ -278,7 +278,7 @@ namespace OpenSim.Data.Tests
             HasInt expected = new HasInt { TheValue = 4 };
             var constraint = Constraints.PropertyCompareConstraint(expected);
 
-            Assert.True(constraint.Matches(actual));
+            Assert.False(constraint.Matches(actual));
         }
 
 
@@ -313,7 +313,7 @@ namespace OpenSim.Data.Tests
 
             var constraint = Constraints.PropertyCompareConstraint(expected);
 
-            Assert.True(constraint.Matches(actual));
+            Assert.False(constraint.Matches(actual));
         }
 
         [Fact]
@@ -325,7 +325,7 @@ namespace OpenSim.Data.Tests
 
             var constraint = Constraints.PropertyCompareConstraint(expected);
 
-            Assert.True(constraint.Matches(actual));
+            Assert.False(constraint.Matches(actual));
         }
 
         [Fact]
@@ -347,7 +347,7 @@ namespace OpenSim.Data.Tests
 
             var constraint = Constraints.PropertyCompareConstraint(uuid1);
 
-            Assert.True(constraint.Matches(uuid2));
+            Assert.False(constraint.Matches(uuid2));
         }
 
         [Fact]
@@ -379,7 +379,7 @@ namespace OpenSim.Data.Tests
             List<int> actual = new List<int> { 1, 2, 4 };
 
             var constraint = Constraints.PropertyCompareConstraint(expected);
-            Assert.True(constraint.Matches(actual));
+            Assert.False(constraint.Matches(actual));
         }
 
         [Fact]
@@ -389,7 +389,7 @@ namespace OpenSim.Data.Tests
             List<int> actual = new List<int> { 1, 2 };
 
             var constraint = Constraints.PropertyCompareConstraint(expected);
-            Assert.True(constraint.Matches(actual));
+            Assert.False(constraint.Matches(actual));
         }
 
         public class Recursive
@@ -406,7 +406,7 @@ namespace OpenSim.Data.Tests
             child.Other = parent;
 
             var constraint = Constraints.PropertyCompareConstraint(child);
-            Assert.True(constraint.Matches(child));
+            Assert.False(constraint.Matches(child));
         }
     }
 }
