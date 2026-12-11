@@ -42,7 +42,7 @@ public class GridInfoServerInConnector : ServiceConnector
 
         IConfig gridCfg = config.Configs["GridInfoService"];
 
-        bool stats_disabled = gridCfg.GetBoolean("DisableStatsEndpoint", false);
+        bool stats_disabled = gridCfg?.GetBoolean("DisableStatsEndpoint", false) ?? false;
 
         server.AddSimpleStreamHandler(new SimpleStreamHandler("/get_grid_info",
                                                            handlers.RestGetGridInfoMethod));
