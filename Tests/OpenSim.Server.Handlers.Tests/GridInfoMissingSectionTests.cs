@@ -42,6 +42,19 @@ public class GridInfoMissingSectionTests
     }
 
     [Fact]
+    public void ConnectorStartsWithNoGridServiceSection()
+    {
+        IniConfigSource config = new();
+        config.AddConfig("GridInfoService").Set("login", "http://example.org:8002/");
+        BaseHttpServer server = new(0);
+
+        Exception? error = Record.Exception(() => new GridInfoServerInConnector(config, server, "GridInfoService"));
+
+        Assert.Null(error);
+        Assert.Contains("/get_grid_info", server.GetSimpleStreamHandlerKeys());
+    }
+
+    [Fact]
     public void GridInfoGuessesTheLoginAddressFromTheListenerPort()
     {
         GridInfoHandlers? handlers = null;
