@@ -40,7 +40,13 @@ namespace OpenSim.Region.CoreModules.World.Wind;
 public class WindModule : IWindModule
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
-    private IPluginDiscovery m_pluginDiscovery;
+
+    // The wind plugin types are found once per process. A scan of the plugin folder loads every DLL it probes into
+    // a load context of its own, and those contexts are never freed, so a scan per region costs memory per region.
+    // Only the types are shared: each region creates plugin instances of its own from them (AddRegion).
+    private static readonly object s_discoveryLock = new object();
+    private static IPluginDiscovery s_pluginDiscovery;
+    private static IReadOnlyList<PluginExtensionNode> s_windPluginNodes;
 
     private uint m_frame = 0;
     private int m_dataVersion = 0;
@@ -101,8 +107,6 @@ public class WindModule : IWindModule
         if (m_enabled)
         {
             m_log.LogInformation("[WIND] Enabled with an update rate of {0} frames.", m_frameUpdateRate);
-            m_pluginDiscovery = PluginDiscoveryFactory.Create(m_log);
-
         }
 
     }
@@ -124,13 +128,7 @@ public class WindModule : IWindModule
             store.ObjectOfPrim = prim => scene.GetSceneObjectPart(prim)?.ParentGroup?.UUID ?? UUID.Zero;
         }
 
-        if (m_pluginDiscovery == null)
-            m_pluginDiscovery = PluginDiscoveryFactory.Create(m_log);
-
-        m_pluginDiscovery.Initialize(".");
-
-        IReadOnlyList<PluginExtensionNode> discoveredNodes =
-            m_pluginDiscovery.GetExtensionNodes("/OpenSim/WindModule", typeof(IWindModelPlugin));
+        IReadOnlyList<PluginExtensionNode> discoveredNodes = DiscoverWindPlugins();
 
         // Register all the Wind Model Plug-ins
         foreach (PluginExtensionNode node in discoveredNodes)
@@ -145,7 +143,7 @@ public class WindModule : IWindModule
 
         m_log.LogInformation(
             "[WIND] Discovery summary path=/OpenSim/WindModule backend={0} discovered={1} loaded={2}",
-            m_pluginDiscovery.GetType().Name,
+            s_pluginDiscovery.GetType().Name,
             discoveredNodes.Count,
             m_availableWindPlugins.Count);
 
@@ -259,9 +257,6 @@ public class WindModule : IWindModule
             windPlugin.Dispose();
         }
 
-        m_pluginDiscovery?.Dispose();
-        m_pluginDiscovery = null;
-
         m_availableWindPlugins.Clear();
 
         //  Remove our hooks
@@ -270,6 +265,27 @@ public class WindModule : IWindModule
         m_weather.WeatherChanged -= OnWeatherChanged;
 //            m_scene.EventManager.OnMakeRootAgent -= OnAgentEnteredRegion;
 
+    }
+
+    /// <summary>
+    /// The wind plugin types, found by the first call and kept for the life of the process. The discovery is kept
+    /// too and is never disposed: the types of the plugins it loaded belong to its load contexts, and other regions
+    /// create their plugins from them.
+    /// </summary>
+    private static IReadOnlyList<PluginExtensionNode> DiscoverWindPlugins()
+    {
+        lock (s_discoveryLock)
+        {
+            if (s_windPluginNodes == null)
+            {
+                IPluginDiscovery discovery = PluginDiscoveryFactory.Create(m_log);
+                discovery.Initialize(".");
+                s_windPluginNodes = discovery.GetExtensionNodes("/OpenSim/WindModule", typeof(IWindModelPlugin));
+                s_pluginDiscovery = discovery;
+            }
+
+            return s_windPluginNodes;
+        }
     }
 
     public void Close()
