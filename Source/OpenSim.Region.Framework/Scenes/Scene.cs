@@ -4586,6 +4586,12 @@ public partial class Scene : SceneBase
                 if ((teleportFlags & (uint)TPFlags.ViaLogin) != 0)
                     AwaitLoginArrival(acd);
 
+                // Know the user before their caps are made: the modules that register caps look the user up as
+                // they do (GetAssetsModule takes a Hypergrid visitor's home asset service from it, to fetch what
+                // this grid does not have). Cached after the caps, a region that had not seen the visitor since
+                // it started gave them caps with no home asset service, and their own bakes and textures
+                // answered 404 there for the whole visit.
+                CacheUserName(null, acd);
 
                 if (m_capsModule is not null)
                 {
@@ -4596,6 +4602,11 @@ public partial class Scene : SceneBase
             else
             {
                 sp.TeleportFlags = (TPFlags)teleportFlags;
+
+                // Try caching an incoming user name much earlier on to see if this helps with an issue
+                // where HG users are occasionally seen by others as "Unknown User" because their UUIDName
+                // request for the HG avatar appears to trigger before the user name is cached.
+                CacheUserName(null, acd);
 
                 if (sp.IsChildAgent)
                 {
@@ -4612,11 +4623,6 @@ public partial class Scene : SceneBase
                     sp.AdjustKnownSeeds();
                 }
             }
-
-            // Try caching an incoming user name much earlier on to see if this helps with an issue
-            // where HG users are occasionally seen by others as "Unknown User" because their UUIDName
-            // request for the HG avatar appears to trigger before the user name is cached.
-            CacheUserName(null, acd);
         }
 
         m_capsModule?.ActivateCaps(acd.circuitcode);
