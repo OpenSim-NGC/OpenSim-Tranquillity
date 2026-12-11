@@ -424,6 +424,24 @@
     ;; comma separated list of stun servers (in host:port format), for webrtc support, possible other uses in future
     StunServers = stun.l.google.com:19302, stun.cloudflare.com:3478
 
+[RegionIdle]
+    ;; A region with no agents and nothing in motion can run its heartbeat slowly to save CPU. Physics keeps its
+    ;; normal timestep, and scripts, timers and sensors keep their timing. The region returns to full rate as
+    ;; soon as an agent or object arrives, an object becomes physical, or a script starts moving something.
+    ;; The console command "show idle" lists each region's state.
+    ;; While a region idles, its statistics and llGetRegionFPS / llGetRegionTimeDilation show the low rate
+    ;; it is really running at.
+
+    ;; Set to true to allow regions to idle
+    ; Enabled = false
+
+    ;; Seconds a region must have nothing to do before it idles
+    ; IdleAfterSeconds = 60
+
+    ;; Heartbeat frames per second while idle (0.5 at the least)
+    ; IdleFrameRate = 1
+
+
 [AccessControl]
     ;# {AllowedClients} {} {Bar (|) separated list of allowed clients} {}
     ;; Bar (|) separated list of viewers which may gain access to the regions.

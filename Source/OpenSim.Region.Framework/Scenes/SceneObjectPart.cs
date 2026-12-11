@@ -2245,6 +2245,8 @@ public class SceneObjectPart : EntityBase, IDisposable
     //      SetVelocity for LSL llSetVelocity..  may need revision if having other uses in future
     public void SetVelocity(Vector3 pVel, bool localGlobalTF)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         if (ParentGroup == null || ParentGroup.IsDeleted || ParentGroup.inTransit)
             return;
 
@@ -2270,6 +2272,8 @@ public class SceneObjectPart : EntityBase, IDisposable
     //      SetAngularVelocity for LSL llSetAngularVelocity..  may need revision if having other uses in future
     public void SetAngularVelocity(Vector3 pAngVel, bool localGlobalTF)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         if (ParentGroup == null || ParentGroup.IsDeleted || ParentGroup.inTransit)
             return;
 
@@ -3780,6 +3784,8 @@ public class SceneObjectPart : EntityBase, IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void SetBuoyancy(float fvalue)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         Buoyancy = fvalue;
     }
 
@@ -3803,6 +3809,8 @@ public class SceneObjectPart : EntityBase, IDisposable
 
     public void SetForce(Vector3 force)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         Force = force;
     }
 
@@ -3813,6 +3821,8 @@ public class SceneObjectPart : EntityBase, IDisposable
     /// </summary>
     public void SetForce(Vector3 force, bool local)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         if (ParentGroup != null && ParentGroup.RootPart != null && ParentGroup.RootPart != this)
         {
             ParentGroup.RootPart.SetForce(force, local);
@@ -3827,6 +3837,8 @@ public class SceneObjectPart : EntityBase, IDisposable
     /// </summary>
     public void SetTorque(Vector3 torque, bool local)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         if (ParentGroup != null && ParentGroup.RootPart != null && ParentGroup.RootPart != this)
         {
             ParentGroup.RootPart.SetTorque(torque, local);
@@ -3878,6 +3890,8 @@ public class SceneObjectPart : EntityBase, IDisposable
 
     public void SetVehicleType(int type)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         m_vehicleParams = null;
 
         if (type == (int)Vehicle.TYPE_NONE)
@@ -3916,6 +3930,8 @@ public class SceneObjectPart : EntityBase, IDisposable
 
     public void SetVehicleFlags(int param, bool remove)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         if (m_vehicleParams == null)
             return;
 
@@ -3929,6 +3945,8 @@ public class SceneObjectPart : EntityBase, IDisposable
 
     public void SetVehicleFloatParam(int param, float value)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         if (m_vehicleParams == null)
             return;
 
@@ -3942,6 +3960,8 @@ public class SceneObjectPart : EntityBase, IDisposable
 
     public void SetVehicleVectorParam(int param, Vector3 value)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         if (m_vehicleParams == null)
             return;
 
@@ -3955,6 +3975,8 @@ public class SceneObjectPart : EntityBase, IDisposable
 
     public void SetVehicleRotationParam(int param, Quaternion rotation)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         if (m_vehicleParams == null)
             return;
 
