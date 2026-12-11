@@ -81,6 +81,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         // order: the PhysicsSystem retains the filter interfaces and the
         // job system for its lifetime, so the system MUST be torn down first.
         private PhysicsSystem? _system;
+        private TempAllocator? _tempAllocator;
         // ONE shared, process-capped set of JobSystemThreadPools for ALL regions, created with Foundation
         // (first region in) and disposed with it (last region out). A per-region pool of ProcessorCount-1
         // threads makes N regions cost N*(cores-1) threads (measured ~36/region, 78 for two). InWorldz ran
@@ -413,9 +414,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
 
         /// <summary>
         /// The job pools that run on <paramref name="native"/>: <see cref="ResolveJobPools(int)"/>, or 1 when the native
-        /// is not safe for more than one pool. On such a native (the stock joltc) every physics system draws on one
-        /// process-wide TempAllocator, and two physics updates at once on two pools stop the process ("TempAllocator:
-        /// Freeing in the wrong order"); one pool admits one update at a time, so its regions take turns on it.
+        /// has not been validated for more than one pool. Stock native builds remain on one pool, which admits one
+        /// update at a time so its regions take turns.
         /// </summary>
         public static int ResolveJobPools(int requested, JoltNativeInfo native)
             => native.SafeForMultiplePools ? ResolveJobPools(requested) : 1;
@@ -429,8 +429,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             if (ResolveJobPools(requested, native) == ResolveJobPools(requested))
                 return null;
             string what = native.Build?.Source ?? "a build this module has no record of";
-            return $"the loaded joltc ({what}) is not safe for more than one job pool: its physics systems share one " +
-                   "scratch allocator, and two physics updates at once would stop the process";
+            return $"the loaded joltc ({what}) is not enabled for more than one job pool: concurrent updates have " +
+                   "not been validated for this native";
         }
 
         /// <summary>
@@ -443,9 +443,6 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         private ObjectLayerPairFilterTable? _objectLayerPairFilter;
         private BroadPhaseLayerInterfaceTable? _broadPhaseInterface;
         private ObjectVsBroadPhaseLayerFilterTable? _objectVsBroadPhaseFilter;
-        // NOTE: 2.19.1 has NO TempAllocator - temp allocation is internal
-        // to PhysicsSystem.Update. There is deliberately no _tempAllocator field.
-
         // Cached BodyInterface, valid for the PhysicsSystem's lifetime.
         //
         // This LOCKING BodyInterface is NOT "safe to call from any thread" in the sense that would let the
@@ -455,8 +452,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         //   2. Dispose races Step              -> use-after-free      (so Dispose takes _simLock + _disposed)
         //   3. body Create/Remove races Update -> TempAllocator abort on login with a physical object
         //      (so EVERY body op takes _simLock)
-        //   4. Update races Update ACROSS REGIONS on a process-shared TempAllocator (stock joltc) -> abort
-        //      (so every region's Update runs on one job pool - see _simLock's comment).
+        //   4. Updates across regions run on the stock native's single conservative job pool
+        //      (so every region's Update takes the pool gate).
         // The per-body locking BodyInterface protects per-body DATA, but structural broadphase mutation
         // (add/remove) and the LIFO TempAllocator are NOT safe concurrent with _system.Update.
         //
@@ -537,40 +534,23 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         // parallel across cores.
         //
         // !!! CRITICAL DEPENDENCY: the scratch allocator !!!
-        // Stock JoltPhysics.Native 1.0.4 joltc supplies ONE process-global
-        // TempAllocatorImpl (a LIFO stack, NOT thread-safe) to every
-        // JPH_PhysicsSystem_Update and all six JPH_CharacterVirtual_* scratch
-        // consumers. With it shared, three regions' heartbeats stepping
-        // concurrently produce "TempAllocator: Freeing in the wrong order" ->
-        // std::abort(). With the STOCK DLL a per-instance
-        // lock CANNOT protect it - two regions each holding their own _simLock
-        // still hammer the one allocator. What protects it there is the job
-        // pool's gate (one Step at a time per pool; see "The pool gate rule")
-        // and ONE pool: ResolveJobPools(requested, native) gives one pool on a
-        // native that JoltNative's record does not mark safe for more. Anyone
-        // touching this lock's scope or the gate must keep every allocator use
-        // inside the gate (ShapeAndAllocatorRuleTests).
+        // JoltPhysicsSharp 2.30.0 requires a caller-owned TempAllocator. Each
+        // backend has one allocator, shared by its PhysicsSystem and
+        // CharacterVirtual operations. A TempAllocator is a LIFO scratch stack,
+        // so this region's lock must cover every operation that uses it.
+        // The stock native is conservatively limited to one job pool until
+        // concurrent updates across pools are validated.
         //
-        // The stock joltc (amerkoleci/joltc @ 1715c5aab8, the source of
-        // JoltPhysics.Native 1.0.4) has ONE process-wide
-        // TempAllocatorImplWithMallocFallback(8MB), used at ALL SEVEN consuming
-        // sites: PhysicsSystem_Update and CharacterVirtual Update /
-        // ExtendedUpdate / RefreshContacts / WalkStairs / StickToFloor /
-        // SetShape. All regions in the process therefore share one job pool,
-        // and its gate keeps two regions' native calls from overlapping.
-        // _simLock guards the INTRA-region races (this region's scene thread vs
-        // its own heartbeat Step). A joltc with an allocator per physics system
-        // (BulletSim's per-world scratch, PhysX's per-PxScene scratch) would
-        // allow one pool per region; that needs a change in joltc itself.
+        // With one pool, its gate keeps calls from different regions from
+        // overlapping. _simLock guards the intra-region races (this region's
+        // scene thread vs its own heartbeat Step).
         //
         // The races (all real, all still needed):
         //   1. NarrowPhaseQuery races Update   -> queries take _simLock
         //   2. Dispose races Step              -> Dispose takes _simLock + _disposed
         //   3. body Create/Remove races Update -> all body ops take _simLock
-        //   4. Update races Update ACROSS REGIONS on the stock shared allocator
-        //      -> the one job pool's gate covers it (a STATIC _simLock would
-        //      too); this lock stays per-instance.
-        //      1-3 are the races this lock guards.
+        //   4. Updates across regions share the conservative one-pool queue
+        //      -> the pool gate covers it; this lock stays per-instance.
         //
         // LOCK ORDER - always _simLock FIRST, then _characterGate. Both are
         // per-instance and _characterGate is only ever taken INSIDE _simLock, so
@@ -585,7 +565,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         // =====================================================================
         // The allocator owner check.
         //
-        // joltc hands its TempAllocator to exactly SEVEN native entry points
+        // JoltPhysicsSharp passes the backend's TempAllocator to exactly SEVEN native entry points
         // (joltc.cpp:1050 PhysicsSystem_Update, :8107/:8135/:8151/:8182/:8198/:8223 the CharacterVirtual
         // scratch users). TempAllocatorImpl is a LIFO stack with a non-atomic mTop whose ordering Jolt
         // guarantees "though job dependencies" (Jolt/Core/TempAllocator.h:11-13) - so two callers that are
@@ -629,11 +609,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         // ---------------------------------------------------------------------
         // The pool gate rule.
         //
-        // Several regions can share one job pool, and with the stock joltc of the
-        // JoltPhysics.Native package every PhysicsSystem draws on ONE process-wide TempAllocatorImpl. Two regions on one pool
-        // are then safe only because every use of that allocator happens inside the pool's gate, which admits one
-        // Step at a time: PhysicsSystem::Update and CharacterVirtual::ExtendedUpdate are called only from Step, under
-        // the gate. CharacterVirtual::SetShape is the one call outside it, and it never reaches the allocator (see
+        // Several regions can share one job pool. Every allocator-using operation
+        // happens inside the pool's gate, which admits one Step at a time:
+        // PhysicsSystem::Update and CharacterVirtual::ExtendedUpdate are called only from Step, under the gate.
+        // CharacterVirtual::SetShape is the one call outside it, and it never reaches the allocator (see
         // SetShapeWithoutScratch). Nothing in the native checks this, so the allocator check does: Step records the
         // pool whose gate this thread holds, and a site that needs the gate fails when this thread does not hold
         // its region's. ShapeAndAllocatorRuleTests also lists every call into the seven allocator entry points.
@@ -657,8 +636,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 if (needsGate && (owner._pool == null || !ReferenceEquals(t_gateHeld, owner._pool)))
                     throw new InvalidOperationException(
                         $"TempAllocator use outside the job pool gate: {api} reaches a TempAllocator but the calling thread "
-                        + "does not hold this region's pool gate. On a joltc whose regions share one allocator, the gate is "
-                        + "what keeps two regions' calls apart (Jolt/Core/TempAllocator.h:83-84).");
+                        + "does not hold this region's pool gate. The stock native's one-pool policy relies on this gate "
+                        + "to keep regions' steps from overlapping (Jolt/Core/TempAllocator.h:83-84).");
 
                 string? open = t_allocatorSiteInFlight;
                 if (open is not null)
@@ -1010,6 +989,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             lock (s_systemMapGate)
             {
                 _system = new PhysicsSystem(systemSettings);
+                _tempAllocator = TempAllocator.CreateDefault();
                 ClearContactValidateProc();
             }
             _system.Gravity = settings.Gravity;
@@ -1043,7 +1023,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
 
             AfterSystemCreatedForTest?.Invoke();
 
-            // Worker pool (Update takes a JobSystem; no TempAllocator): shared, process-capped
+            // Worker pool (Update takes this backend's TempAllocator and a JobSystem): shared, process-capped
             // pools created once under s_foundationGate above, NOT one per region; Update()
             // takes this region's _pool in Step. `threads` (above) sizes them on first region.
 
@@ -1373,6 +1353,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             if (_system != null)
                 DestroyPhysicsSystem(_system);
             _system = null;
+            _tempAllocator?.Dispose();
+            _tempAllocator = null;
 
             // Shared job pool is process-wide: disposed by the LAST region out in
             // Dispose()'s s_foundationGate block, NOT per-region here.
@@ -4209,17 +4191,29 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         // Update. The process dies with "TempAllocator: Freeing in the wrong order" on the console.
         //
         // The rule at the top of this file says character ops take _characterGate INSIDE _simLock. Taking both,
-        // in that order, is the whole fix - no allocator change, no native change.
+        // in that order, is the whole fix - no native change.
         // The maximum penetration depth rule. CharacterVirtual::SetShape draws on the TempAllocator only to test the new
         // shape for penetration, which it does only when inMaxPenetrationDepth is below FLT_MAX (Jolt
         // CharacterVirtual.cpp:1504, v5.4.0); at FLT_MAX it swaps the shape and touches no allocator. That is what
-        // lets this call run outside the pool gate (see the pool gate rule) on a joltc whose regions share one
-        // allocator. Every SetShape goes through here, with the depth fixed: ShapeAndAllocatorRuleTests fails if
+        // lets this call run outside the pool gate (see the pool gate rule). Every SetShape goes through here, with
+        // the depth fixed: ShapeAndAllocatorRuleTests fails if
         // another caller appears or the depth changes.
         internal const float CharacterShapeMaxPenetrationDepth = float.MaxValue;
 
-        private static bool SetShapeWithoutScratch(CharacterVirtual character, Shape shape, PhysicsSystem system)
-            => character.SetShape(0f, shape, CharacterShapeMaxPenetrationDepth, new ObjectLayer((uint)PhysicsLayer.Avatar), system, null, null);
+        private static bool SetShapeWithoutScratch(
+            CharacterVirtual character,
+            Shape shape,
+            PhysicsSystem system,
+            TempAllocator tempAllocator)
+            => character.SetShape(
+                0f,
+                shape,
+                CharacterShapeMaxPenetrationDepth,
+                new ObjectLayer((uint)PhysicsLayer.Avatar),
+                system,
+                tempAllocator,
+                null,
+                null);
 
         public void SetCharacterShape(CharacterId character, float capsuleHalfHeight, float capsuleRadius)
         {
@@ -4235,7 +4229,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 // want a silent no-op if the new capsule momentarily overlaps the floor.
                 bool ok;
                 using (EnterOutsideGate("CharacterVirtual::SetShape (joltc.cpp:8223)"))
-                    ok = SetShapeWithoutScratch(rec.Character, wrapper, _system);
+                    ok = SetShapeWithoutScratch(rec.Character, wrapper, _system, _tempAllocator!);
                 if (ok)
                 {
                     rec.StandingShape?.Dispose();
@@ -4302,7 +4296,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                     return;
                 RequireSimLock("CharacterVirtual::SetShape (joltc.cpp:8223)");
                 (Shape wrapper, Shape inner) = BuildStandingCapsule(capsuleHalfHeight, capsuleRadius);
-                SetShapeWithoutScratch(rec.Character, wrapper, _system);
+                SetShapeWithoutScratch(rec.Character, wrapper, _system, _tempAllocator!);
                 wrapper.Dispose();
                 inner.Dispose();
             }
@@ -4483,7 +4477,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             // the ground again, as after a teleport, takes the new body's velocity at once.
             if (!_removedBodyIds.IsEmpty && ch.GroundBodyId != 0 && _removedBodyIds.ContainsKey(ch.GroundBodyId))
                 using (Enter("CharacterVirtual::RefreshContacts (joltc.cpp:8151)"))
-                    ch.RefreshContacts(new ObjectLayer((uint)PhysicsLayer.Avatar), _system, null, null);
+                    ch.RefreshContacts(new ObjectLayer((uint)PhysicsLayer.Avatar), _system, _tempAllocator!, null, null);
 
             // Buoyancy scales gravity as it does on a prim: 1 floats, 0.5 falls at half gravity, above 1 rises. As in ubODE
             // (ODECharacter.MoveCharacter), it does nothing while the avatar flies or hovers. With none set, gz * 1 is gz.
@@ -4635,7 +4629,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             if (ch.Mass != characterMass)
                 ch.Mass = characterMass;
             using (Enter("CharacterVirtual::ExtendedUpdate (joltc.cpp:8135)"))
-                ch.ExtendedUpdate(dt, ext, new ObjectLayer((uint)PhysicsLayer.Avatar), _system, null, null);
+                ch.ExtendedUpdate(dt, ext, new ObjectLayer((uint)PhysicsLayer.Avatar), _system, _tempAllocator!, null, null);
 
             // The second half of the step's gravity, while the character is still in the air after the move (on
             // landing the ground takes over its vertical velocity next step).
@@ -4689,7 +4683,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             // the floor by stick-to-floor (4.75 cm in 1/45 s, 2.14 m/s) instead of falling to it.
             if (setClear)
                 using (Enter("CharacterVirtual::RefreshContacts (joltc.cpp:8151)"))
-                    ch.RefreshContacts(new ObjectLayer((uint)PhysicsLayer.Avatar), _system, null, null);
+                    ch.RefreshContacts(new ObjectLayer((uint)PhysicsLayer.Avatar), _system, _tempAllocator!, null, null);
         }
 
         // How much further than its velocity takes it (m) an avatar may move in the update after it was put in place before
@@ -4986,8 +4980,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         //
         // EVERY query below MUST hold _simLock for the whole call. They are NOT
         // safe concurrent with Step: NarrowPhaseQuery walks the same broadphase
-        // Update mutates, and both draw on the PhysicsSystem's internal LIFO
-        // TempAllocator, whose out-of-order free aborts the process (see the
+        // Update mutates, and both draw on this backend's LIFO TempAllocator,
+        // whose out-of-order free aborts the process (see the
         // _simLock note at the top of this file).
         //
         // Cost: a query issued while the step is running blocks for the remainder
@@ -5497,7 +5491,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             _stepTimer.Restart();
 
             // _simLock spans the WHOLE step, not just _system.Update: CharacterVirtual.ExtendedUpdate
-            // (phase 1 below) draws on the SAME internal TempAllocator as Update, so a query landing
+            // (phase 1 below) draws on the SAME caller-owned TempAllocator as Update, so a query landing
             // between the two would corrupt it just as surely. Held here, released on exit - every
             // off-thread query blocks for the step duration (single-digit ms) and then proceeds.
             // Order is _simLock -> _characterGate, matching the rule at the top of this file.
@@ -5544,7 +5538,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 _removedBodyIds.Clear();   // every avatar has been stepped since
             }
 
-            // 2. Advance the simulation (3-arg Update, temp allocation internal).
+            // 2. Advance the simulation.
             //    Uses this region's shared, process-capped job pool, not a per-region one.
             if (_system != null && pool != null)
             {
@@ -5563,7 +5557,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                     RecordInside(pool, Interlocked.Increment(ref pool.Inside));
                     // Draws on the TempAllocator: only here, inside the pool gate (the pool gate rule).
                     using (Enter("PhysicsSystem::Update (joltc.cpp:1050)"))
-                        updateError = _system.Update(deltaTime, collisionSteps, pool.System);
+                        updateError = _system.Update(deltaTime, collisionSteps, _tempAllocator!, pool.System);
                 }
                 finally
                 {

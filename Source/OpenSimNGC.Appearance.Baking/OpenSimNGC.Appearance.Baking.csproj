@@ -42,7 +42,7 @@
 
   <ItemGroup>
     <!-- Versions match the rest of the tree. -->
-    <PackageReference Include="SkiaSharp" Version="4.157.0" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
     <PackageReference Include="CoreJ2K.Skia" Version="2.4.2.112" />
   </ItemGroup>
 
