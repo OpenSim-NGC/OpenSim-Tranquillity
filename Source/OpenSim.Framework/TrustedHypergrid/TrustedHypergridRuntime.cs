@@ -123,14 +123,17 @@ public sealed class TrustedHypergridRuntime
         {
             keypair = GridKeypair.Load(path);
             generated = false;
-            m_log.LogInformation("[TRUSTED HG]: loaded grid identity from {0}, fingerprint {1}", file, keypair.Fingerprint);
+            m_log.LogInformation("[TRUSTED HG]: loaded grid identity from {0}, fingerprint {1}", path, keypair.Fingerprint);
         }
         else
         {
             keypair = GridKeypair.Generate();
             keypair.Save(path);
             generated = true;
-            m_log.LogInformation("[TRUSTED HG]: generated new grid identity at {0}, fingerprint {1}", file, keypair.Fingerprint);
+            m_log.LogInformation("[TRUSTED HG]: generated new grid identity at {0}, fingerprint {1}", path, keypair.Fingerprint);
+            if (lookup != null && lookup.HasRegisteredGrids())
+                m_log.LogWarning("[TRUSTED HG]: generated a new key at {0} while the trust registry already holds grids: existing trust relationships will see a new key. If {1} was lost or moved, restore the old file before this grid signs anything.",
+                    path, path);
         }
 
         string homeUri = ResolveHomeUri(config);

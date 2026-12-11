@@ -41,4 +41,10 @@ public interface IGridTrustLookup
     /// contact is Open/pending).
     /// </summary>
     bool TryResolveByFingerprint(string keyFingerprint, out UUID gridId, out int tier);
+
+    /// <summary>
+    /// True when the registry already holds at least one grid. Used to warn when a new grid keypair is generated
+    /// while existing trust relationships were made with the previous key. Defaults to false.
+    /// </summary>
+    bool HasRegisteredGrids() => false;
 }

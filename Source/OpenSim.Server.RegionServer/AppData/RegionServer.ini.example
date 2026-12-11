@@ -134,6 +134,19 @@
     ;; 0 leaves the timer alone (default). On other systems the setting is ignored with one log line.
     ; TimerResolutionMs = 0
     
+    ;# {J2kCodec} {} {JPEG 2000 codec} {auto pnj2k corej2k} auto
+    ;; Which codec decodes and encodes JPEG 2000 (textures, map tiles, bakes). "auto" uses the native pnj2k
+    ;; library when it is installed (beside the binaries or on the system library path) and the managed
+    ;; CoreJ2K otherwise; pnj2k decodes several times faster to the same pixels. "corej2k" always uses CoreJ2K.
+    ;; Images pnj2k cannot handle go to CoreJ2K either way. The log says which codec is in use at startup.
+    ;; The environment variable OPENSIM_J2K_CODEC is the default.
+    ; J2kCodec = auto
+
+    ;# {Pnj2kLibrary} {} {Path to the pnj2k library} {} 
+    ;; Where the pnj2k library (libpnj2k_capi.so, pnj2k_capi.dll, libpnj2k_capi.dylib) is, when it is not
+    ;; beside the binaries or on the library path. The environment variable OPENSIM_PNJ2K_LIBRARY is the default.
+    ; Pnj2kLibrary =
+
     ;# {save_crashes} {} {Save crashes to disk?} {true false} false
     ;; Set this to true if you want to log crashes to disk
     ;; this can be useful when submitting bug reports.
@@ -1189,6 +1202,22 @@
     ;; clears it with the console commands "weather volumes" and "weather clear". Resetting or
     ;; removing the script that made it does not end it, like a particle system.
     ;;
+    ;; When on, the region also has a weather state: a name (up to 32 bytes, such as "storm") and an
+    ;; intensity from 0 to 1, which a script whose owner is the estate owner, an estate manager or a
+    ;; god sets, and every script can read, so objects can react to the weather. Phlox scripts use
+    ;; iwSetWeather and iwGetWeather; YEngine scripts use osSetWeather (threat level High; the
+    ;; shipped osslDefaultEnable.ini allows it for estate owners, estate managers and gods) and
+    ;; osGetWeather. The read returns [state, intensity, since, serial, target, remaining]: the
+    ;; intensity now (part way up a ramp, if one is running), when the state was set (seconds since
+    ;; 1970, UTC), the number of changes since the region started, the intensity the weather is going
+    ;; to, and the seconds left in the ramp (0 once the target is reached). Each change raises changed(CHANGED_WEATHER) once in every script that handles
+    ;; changed(); setting the weather already in force (the same name and an intensity less than
+    ;; 0.05 from its target) raises nothing. Values out of range are refused, not clamped. The
+    ;; state is kept in memory only: a region starts, and restarts, with an empty state and
+    ;; intensity 0 and raises no CHANGED_WEATHER for it, so a script that needs the weather reads
+    ;; it in state_entry or on changed(CHANGED_REGION_START). The console command "weather state"
+    ;; shows it.
+    ;;
     ;; With weather on, osSetWindParam also needs an owner who is the estate owner, an estate
     ;; manager or a god. With weather off, osSetWindParam keeps the permission it always had.
     ; enabled = false
@@ -1217,6 +1246,34 @@
     ;# {max_lifetime} {enabled:true} {Longest lifetime in seconds?} {} 3600
     ;; The longest lifetime in seconds a volume may be given. Every volume needs a lifetime above zero.
     ; max_lifetime = 3600
+
+    ;# {max_move_speed} {enabled:true} {Fastest drift in metres per second?} {} 40
+    ;; A volume can drift: the WV_DRIFT rule gives the speed in metres per second at which the volume
+    ;; itself moves (the wind inside it is WV_VELOCITY). Its centre is worked out from the time, so it
+    ;; moves smoothly with no further script calls. A drift faster than this is refused
+    ;; (WV_ERR_DRIFT_TOO_FAST); 0 refuses every drift. A volume may start outside the region, but not
+    ;; wholly outside it; a drifting volume stops once it is wholly outside the region (one radius past
+    ;; the edge, or half its height above the region's height or below 0), adds no wind there, and
+    ;; lasts until its lifetime ends or it is removed.
+    ; max_move_speed = 40
+
+    ;# {create_throttle} {enabled:true} {Create and remove calls per object per minute?} {} 10
+    ;; How many create and remove calls one object may make in any 60 seconds, whatever their
+    ;; result. A call past the limit is refused (WV_ERR_THROTTLED) and not counted. An object that has
+    ;; used its allowance cannot remove its own volumes until the oldest call is 60 seconds old; the
+    ;; console's "weather clear" is never limited. 0 sets no limit (each create and remove is still
+    ;; logged, so with no limit the log is not bounded either).
+    ; create_throttle = 10
+
+    ;# {min_change_interval} {enabled:true} {Seconds between weather state changes?} {} 5
+    ;; Seconds that must pass after a change of the weather state before the next change is taken;
+    ;; a change asked for sooner is refused (WEATHER_ERR_THROTTLED). It bounds how often every
+    ;; script in the region is woken by changed(CHANGED_WEATHER). 0 turns the limit off.
+    ; min_change_interval = 5
+
+    ;# {max_transition} {enabled:true} {Longest weather transition in seconds?} {} 3600
+    ;; The longest transition, in seconds, over which a new weather intensity may ramp in.
+    ; max_transition = 3600
 
 
 [Materials]
@@ -1267,9 +1324,10 @@
 
 [Economy]
     ; the economy module in use
-    ; To use other modules you need to override this setting
-    ; EconomyModule  = BetaGridLikeMoneyModule, DTLNSLMoneyModule, Gloebit, None
-    ; economymodule = BetaGridLikeMoneyModule
+    ; To use other modules you need to override this setting. When it is unset, or names no module that runs,
+    ; the NullMoneyModule is used: parcels and objects can be given away for 0, nothing is sold for a price.
+    ; EconomyModule  = NullMoneyModule, BetaGridLikeMoneyModule, DTLNSLMoneyModule, Gloebit, None
+    ; economymodule = NullMoneyModule
     ; EconomyModule = DTLNSLMoneyModule
     ; EconomyModule = Gloebit
 

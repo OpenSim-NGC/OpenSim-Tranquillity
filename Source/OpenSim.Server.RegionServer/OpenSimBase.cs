@@ -41,6 +41,7 @@ using OpenSim.Services.Interfaces;
 using OpenSim.Services.UserAccountService;
 
 using Microsoft.Extensions.Logging;
+using OpenSimNGC.J2k;
 
 namespace OpenSim.Server.RegionServer;
 
@@ -221,6 +222,7 @@ public class OpenSimBase : RegionApplicationBase, IOpenSimBase
     private void StartupSpecificCore()
     {
         IConfig startupConfig = Config.Configs["Startup"];
+        Jpeg2000.Log = message => m_log.LogDebug("[JPEG2000]: {0}", message);
         if (startupConfig != null)
         {
             // refuse to run MegaRegions
@@ -237,6 +239,13 @@ public class OpenSimBase : RegionApplicationBase, IOpenSimBase
             userStatsURI = startupConfig.GetString("Stats_URI", string.Empty);
 
             m_securePermissionsLoading = startupConfig.GetBoolean("SecurePermissionsLoading", true);
+
+            // JPEG 2000: the native pnj2k codec where it loads, CoreJ2K otherwise (OPENSIM_J2K_CODEC and
+            // OPENSIM_PNJ2K_LIBRARY when these are not set).
+            string j2kCodec = startupConfig.GetString("J2kCodec", string.Empty);
+            string pnj2kLibrary = startupConfig.GetString("Pnj2kLibrary", string.Empty);
+            Jpeg2000.Configure(j2kCodec.Length > 0 ? j2kCodec : null, pnj2kLibrary.Length > 0 ? pnj2kLibrary : null);
+            m_log.LogInformation("[JPEG2000]: {0}", Jpeg2000.Status);
 
             // Empty or 0 (the default) leaves the Windows timer alone; see TimerResolution.
             m_timerResolution = TimerResolution.Apply(startupConfig.GetString("TimerResolutionMs", "0"));

@@ -196,6 +196,12 @@ public class VerifierLogRateTests : IDisposable
         });
     }
 
+    private sealed class ThrowingLookup : IGridTrustLookup
+    {
+        public bool TryResolveByFingerprint(string keyFingerprint, out UUID gridId, out int tier)
+            => throw new InvalidOperationException("registry unavailable");
+    }
+
     private sealed class Unprintable
     {
         public override string ToString() => throw new InvalidOperationException("cannot be printed");
@@ -205,14 +211,14 @@ public class VerifierLogRateTests : IDisposable
     public void AnUnexpectedFaultWritesOneLineAMinute()
     {
         var signer = new GridSignatureSigner(GridKeypair.Generate());
-        var verifier = new GridSignatureVerifier(lookup: null);
+        var verifier = new GridSignatureVerifier(new ThrowingLookup());
         DateTime now = DateTime.UtcNow;
 
         AssertOneLineThenOneSummary("unexpected error during verification", LogLevel.Warning, () =>
         {
             Hashtable p = SampleParams();
             SignatureMaterial material = signer.Sign(Method, p, now);
-            p["region_name"] = new Unprintable();           // the digest cannot be built
+            // the signature is valid, then the registry lookup throws
             Assert.Equal(VerificationOutcome.Unverified, verifier.Verify(material, Method, p, now).Outcome);
         });
     }

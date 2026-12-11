@@ -143,6 +143,12 @@ public class MySQLTrustedGridData : MySqlFramework, ITrustedGridData
             cmd => cmd.Parameters.AddWithValue("?tier", (int)tier));
     }
 
+    public bool SetNotes(UUID id, string notes)
+    {
+        return Update($"update `{Realm}` set notes=?notes where id=?id", id,
+            cmd => cmd.Parameters.AddWithValue("?notes", notes ?? string.Empty));
+    }
+
     public bool SetApproved(UUID id, string approvedBy, DateTime approvedAtUtc)
     {
         return Update(

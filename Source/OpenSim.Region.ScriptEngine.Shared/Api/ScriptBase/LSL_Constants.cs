@@ -387,6 +387,8 @@ public partial class ScriptBaseClass
     public const int CHANGED_ANIMATION = 16384;
     //ApiDesc opensim specific
     public const int CHANGED_POSITION = 32768;
+    //ApiDesc The region's weather state changed (osGetWeather). Not a Second Life flag; Phlox's CHANGED_WEATHER has the same value.
+    public const int CHANGED_WEATHER = 65536;
 
     public const int TYPE_INVALID = 0;
     public const int TYPE_INTEGER = 1;
@@ -908,6 +910,7 @@ public partial class ScriptBaseClass
     public const int WV_FALLOFF = 4;
     public const int WV_VELOCITY = 5;
     public const int WV_LIFETIME = 6;
+    public const int WV_DRIFT = 7;
     public const int WV_SPHERE = 0;
     public const int WV_CYLINDER = 1;
     public const int WV_ERR_DISABLED = -1;
@@ -919,6 +922,15 @@ public partial class ScriptBaseClass
     public const int WV_ERR_REGION_FULL = -7;
     public const int WV_ERR_OBJECT_FULL = -8;
     public const int WV_ERR_NOT_FOUND = -9;
+    public const int WV_ERR_DRIFT_TOO_FAST = -10;
+    public const int WV_ERR_THROTTLED = -11;
+    // The results of osSetWeather (OpenSim.Region.Framework.Interfaces.WeatherResult).
+    public const int WEATHER_SET = 1;
+    public const int WEATHER_UNCHANGED = 0;
+    public const int WEATHER_ERR_DISABLED = -1;
+    public const int WEATHER_ERR_NOT_ALLOWED = -2;
+    public const int WEATHER_ERR_INVALID = -3;
+    public const int WEATHER_ERR_THROTTLED = -4;
 
     public const int OS_NPC_FLY = 0;
     public const int OS_NPC_NO_FLY = 1;

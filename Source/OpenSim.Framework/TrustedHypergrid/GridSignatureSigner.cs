@@ -25,6 +25,8 @@
 
 using System;
 using System.Collections;
+using System.Reflection;
+using Microsoft.Extensions.Logging;
 using System.Security.Cryptography;
 using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Crypto.Signers;
@@ -38,6 +40,9 @@ namespace OpenSim.Framework.TrustedHypergrid;
 /// </summary>
 public sealed class GridSignatureSigner
 {
+    private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
+    private static readonly RateLimitedLog s_unsignedLog = new();
+
     private readonly GridKeypair m_keypair;
 
     /// <summary>
@@ -60,18 +65,22 @@ public sealed class GridSignatureSigner
     /// <summary>
     /// Sign a call and return the transport material. <paramref name="parameters"/> are the
     /// method's own parameters (the XML-RPC param Hashtable, or null for a params-less HTTP call);
-    /// the transport signature fields, if already present, are excluded from the digest.
+    /// the transport signature fields, if already present, are left out of the signed bytes. Always signs in the v2
+    /// format and says so (<c>tg_ver</c>). Returns null, signing nothing, when a parameter is of a type the v2 encoding
+    /// does not define: the call then goes out unsigned, which the far side classifies Open.
     /// </summary>
     public SignatureMaterial Sign(string method, IDictionary parameters, DateTime nowUtc)
     {
         string timestamp = HGSignatureEnvelope.FormatTimestamp(nowUtc);
         string nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(HGSignatureEnvelope.NonceByteLength));
-        // HomeUri (tg_uri) is folded into the digest so it cannot be rewritten on the wire (R-2);
-        // null adds nothing and yields the digest without it.
-        string paramsDigest = HGSignatureEnvelope.ParametersDigest(parameters, HomeUri);
-
-        byte[] payload = HGSignatureEnvelope.BuildCanonicalPayload(
-            method, m_keypair.Fingerprint, timestamp, nonce, paramsDigest);
+        // HomeUri (tg_uri) is signed with the parameters so it cannot be rewritten on the wire (R-2);
+        // null adds nothing.
+        if (!HGSignatureEnvelope.TryBuildCanonicalPayloadV2(method, timestamp, nonce, parameters, HomeUri, out byte[] payload))
+        {
+            s_unsignedLog.Log(m_log, LogLevel.Information,
+                "[TRUSTED HG]: {0} carries a parameter type the signature format cannot encode; sending it unsigned.", method);
+            return null;
+        }
 
         var signer = new Ed25519Signer();
         signer.Init(true, new Ed25519PrivateKeyParameters(m_keypair.PrivateKey, 0));
@@ -85,6 +94,7 @@ public sealed class GridSignatureSigner
             Nonce = nonce,
             Signature = Convert.ToBase64String(signature),
             Uri = HomeUri,
+            Version = HGSignatureEnvelope.VersionV2,
         };
     }
 
@@ -94,6 +104,6 @@ public sealed class GridSignatureSigner
     /// </summary>
     public void SignInto(Hashtable parameters, string method, DateTime nowUtc)
     {
-        Sign(method, parameters, nowUtc).WriteTo(parameters);
+        Sign(method, parameters, nowUtc)?.WriteTo(parameters);
     }
 }

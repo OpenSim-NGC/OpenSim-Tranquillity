@@ -94,6 +94,7 @@ public class NoWriteRaceTests : IDisposable
         public bool AdoptKey(UUID id, byte[] publicKey, string keyFingerprint, DateTime lastSeenUtc) => m_inner.AdoptKey(id, publicKey, keyFingerprint, lastSeenUtc);
         public bool FlagKeyChanged(UUID id, DateTime lastSeenUtc) => m_inner.FlagKeyChanged(id, lastSeenUtc);
         public bool SetTier(UUID id, TrustTier tier) => m_inner.SetTier(id, tier);
+        public bool SetNotes(UUID id, string notes) => m_inner.SetNotes(id, notes);
         public bool SetApproved(UUID id, string approvedBy, DateTime approvedAtUtc) => m_inner.SetApproved(id, approvedBy, approvedAtUtc);
     }
 

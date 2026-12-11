@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Same xunit stack as OpenSimNGC.Appearance.Baking.Tests. -->
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="xunit.v3" Version="4.0.3">
+      <PrivateAssets>contentfiles;analyzers;build;buildtransitive</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.157.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Real Second Life textures, from the library the tree ships: three and four components, 8 to 512 pixels. -->
+    <None Include="../OpenSim.Services.InventoryService/AppData/assets/TexturesAssetSet/822ded49-9a6c-f61c-cb89-6df54f42cdf4.j2c;../OpenSim.Services.InventoryService/AppData/assets/TexturesAssetSet/DefaultClouds.j2c;../OpenSim.Services.InventoryService/AppData/assets/TexturesAssetSet/rainbow.j2c;../OpenSim.Services.InventoryService/AppData/assets/TexturesAssetSet/blank.j2c;../OpenSim.Services.InventoryService/AppData/assets/TexturesAssetSet/a85ac674-cb75-4af6-9499-df7c5aaf7a28.j2c;../OpenSim.Services.InventoryService/AppData/assets/TexturesAssetSet/0187babf-6c0d-5891-ebed-4ecab1426683.j2c;../OpenSim.Services.InventoryService/AppData/assets/TexturesAssetSet/rainbow2.j2c"
+          LinkBase="Textures" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../OpenSimNGC.J2k/OpenSimNGC.J2k.csproj" />
+  </ItemGroup>
+
+</Project>

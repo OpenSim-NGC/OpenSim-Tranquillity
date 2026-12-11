@@ -10298,7 +10298,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (!WindVolumeAccess.MayChangeWind(World, m_host.OwnerID)) return WindVolumeError.NotAllowed;
             int bad = WindVolumeRules.TryParse(rules?.Data, out WindVolumeSpec spec);
             if (bad != WindVolumeError.Ok) return bad;
-            return store.Create(m_host.ParentGroup.UUID, m_host.OwnerID, spec);
+            return store.Create(m_host.ParentGroup.UUID, m_host.UUID, m_host.OwnerID, spec);
         }
 
         /// <summary>Removes a volume this object made: 0, or a negative WindVolumeError (not allowed, or no such volume).</summary>
@@ -10647,6 +10647,44 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             }
             if (take) World.DeleteSceneObject(grp, false);
             return TRANSFER_OK;
+        }
+
+        /// <summary>
+        /// Sets the region's weather state: a name (up to 32 bytes), an intensity from 0 to 1, and a transition in seconds
+        /// over which the intensity ramps to it. Returns WEATHER_SET (and every script that handles changed() hears
+        /// CHANGED_WEATHER), WEATHER_UNCHANGED for the weather already in force, or a negative WEATHER_ERR_ code with
+        /// nothing changed: DISABLED when [Weather] is not enabled, NOT_ALLOWED unless the object's owner is the estate
+        /// owner, an estate manager or a god (the iwSetWind rule), INVALID for a value outside its limits (never clamped),
+        /// THROTTLED when the last change was too recent. The owner is checked before the values.
+        /// </summary>
+        public int iwSetWeather(string state, float intensity, float transition)
+        {
+            IWeatherState weather = WeatherFor();
+            if (weather == null) return WeatherResult.Disabled;
+            if (!WindVolumeAccess.MayChangeWind(World, m_host.OwnerID)) return WeatherResult.NotAllowed;
+            return weather.Set(state, intensity, transition, m_host.ParentGroup.UUID, m_host.OwnerID);
+        }
+
+        /// <summary>
+        /// The region's weather state as [state, intensity, since, serial, target, remaining]: the name, the intensity now
+        /// (part way up a ramp, if one is running), when it was set (seconds since 1970, UTC; 0 before any set), the number
+        /// of changes since the region started, the intensity the weather is going to, and the seconds left in the ramp
+        /// (0 once the target is reached). Any script may read it. Empty when [Weather] is not enabled.
+        /// </summary>
+        public LSLList iwGetWeather()
+        {
+            IWeatherState weather = WeatherFor();
+            if (weather == null) return new LSLList(new List<object>());
+            WeatherSnapshot now = weather.Current;
+            return new LSLList(new List<object> { now.State, now.IntensityAt(weather.NowMs), (int)now.SinceUnix, now.Serial,
+                now.TargetIntensity, now.RemainingSecondsAt(weather.NowMs) });
+        }
+
+        // The region's weather state when weather is switched on; otherwise null.
+        private IWeatherState WeatherFor()
+        {
+            IWeatherState weather = m_host == null || World == null ? null : World.RequestModuleInterface<IWindModule>()?.Weather;
+            return weather != null && weather.Enabled ? weather : null;
         }
 
         // The region's store when weather is switched on; otherwise null and the error to return.
@@ -20621,21 +20659,58 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             return new LSLList(result);
         }
 
+        /// <summary>
+        /// What <paramref name="pos"/> names and whether the object's owner may change its environment, by the SL wiki's
+        /// llSetEnvironment and llReplaceEnvironment: x and y of -1 are the whole region, which needs an estate owner or
+        /// manager (or a god); any other position is the parcel there, which needs the right to change that parcel's
+        /// environment. A parcel also needs the estate to allow parcel environments, as for osReplaceParcelEnvironment.
+        /// On ENV_OK, <paramref name="env"/> is a copy to change and <paramref name="parcel"/> is null for the region.
+        /// </summary>
+        private int EnvironmentChangeTarget(IEnvironmentModule envModule, Vector3 pos,
+            out ILandObject parcel, out ViewerEnvironment env)
+        {
+            parcel = null;
+            env = null;
+            UUID owner = m_host.OwnerID;
+            if (pos.X == -1f && pos.Y == -1f)
+            {
+                if (!World.RegionInfo.EstateSettings.IsEstateManagerOrOwner(owner) && !World.Permissions.IsGod(owner))
+                    return ENV_NO_PERMISSIONS;
+                env = envModule.GetRegionEnvironment()?.Clone();
+            }
+            else
+            {
+                parcel = World.LandChannel.GetLandObject(pos.X, pos.Y);
+                if (parcel?.LandData == null) return ENV_NO_ENVIRONMENT;
+                if (!World.RegionInfo.EstateSettings.AllowEnvironmentOverride
+                    || !HasParcelPowers(owner, parcel, (ulong)GroupPowers.AllowEnvironment))
+                    return ENV_NO_PERMISSIONS;
+                // SL wiki: a parcel must have had an environment set before a script can change it.
+                env = parcel.LandData.Environment?.Clone();
+            }
+            return env == null ? ENV_NO_ENVIRONMENT : ENV_OK;
+        }
+
+        private static void StoreEnvironment(IEnvironmentModule envModule, ILandObject parcel, ViewerEnvironment env)
+        {
+            if (parcel == null)
+                envModule.StoreOnRegion(env);
+            else
+                parcel.StoreEnvironment(env);
+            envModule.WindlightRefresh(0, parcel == null);
+        }
+
         public int llSetEnvironment(Vector3 pos, LSLList paramList)
         {
-            // Check permissions - must be estate manager or land owner
             var envModule = World?.RequestModuleInterface<IEnvironmentModule>();
             if (envModule == null) return -1;
 
-            if (!World.Permissions.CanEditParcelProperties(m_host.OwnerID,
-                World.LandChannel.GetLandObject(m_host.AbsolutePosition.X, m_host.AbsolutePosition.Y), 0, false))
+            int check = EnvironmentChangeTarget(envModule, pos, out ILandObject parcel, out ViewerEnvironment env);
+            if (check != ENV_OK)
             {
-                ShoutError("llSetEnvironment: insufficient permissions");
-                return -1;
+                if (check == ENV_NO_PERMISSIONS) ShoutError("llSetEnvironment: insufficient permissions");
+                return check;
             }
-
-            var env = envModule.GetRegionEnvironment();
-            if (env == null) return -1;
 
             bool changed = false;
             for (int i = 0; i < paramList.Length - 1; i += 2)
@@ -20675,27 +20750,22 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
             if (changed)
             {
-                envModule.StoreOnRegion(env);
-                envModule.WindlightRefresh(0);
+                StoreEnvironment(envModule, parcel, env);
             }
             return ENV_OK;
         }
 
         public int llReplaceEnvironment(Vector3 pos, string environment, int track, int day_length, int day_offset)
         {
-            // Check permissions
             var envModule = World?.RequestModuleInterface<IEnvironmentModule>();
             if (envModule == null) return -1;
 
-            if (!World.Permissions.CanEditParcelProperties(m_host.OwnerID,
-                World.LandChannel.GetLandObject(m_host.AbsolutePosition.X, m_host.AbsolutePosition.Y), 0, false))
+            int check = EnvironmentChangeTarget(envModule, pos, out ILandObject parcel, out ViewerEnvironment env);
+            if (check != ENV_OK)
             {
-                ShoutError("llReplaceEnvironment: insufficient permissions");
-                return -1;
+                if (check == ENV_NO_PERMISSIONS) ShoutError("llReplaceEnvironment: insufficient permissions");
+                return check;
             }
-
-            var env = envModule.GetRegionEnvironment();
-            if (env == null) return -1;
 
             // Apply day_length and day_offset if specified (not -1)
             bool changed = false;
@@ -20712,8 +20782,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
             if (changed)
             {
-                envModule.StoreOnRegion(env);
-                envModule.WindlightRefresh(0);
+                StoreEnvironment(envModule, parcel, env);
             }
 
             // Note: the 'environment' parameter would load an EEP asset by name/UUID

@@ -84,6 +84,41 @@ public class TaskInventoryDictionary : Dictionary<UUID, TaskInventoryItem>, IClo
     }
 
     /// <summary>
+    /// Does the calling thread hold the write lock?
+    /// </summary>
+    public bool IsWriteLockedByMe()
+    {
+        return m_itemLock.IsWriteLockHeld;
+    }
+
+    /// <summary>One stack a minute for <see cref="LogWriteLockHeld"/>, across every prim: a path that hits it on each
+    /// event would otherwise fill the log with stacks.</summary>
+    private static readonly RateLimitedLog s_writeLockHeldStacks = new RateLimitedLog();
+
+    /// <summary>
+    /// Log that the calling thread asked for the lock while it already holds the write lock. Either a caller up this
+    /// thread's stack holds it (the stack logged here names that caller) or an earlier holder on this thread never
+    /// released it, as when an exception left a write-locked block (then no holder is on the stack). Either way the
+    /// hold is given up here and taken again, so the earlier holder carries on unprotected: the caller must be fixed.
+    /// </summary>
+    private static void LogWriteLockHeld(string requested)
+    {
+        string thread = Thread.CurrentThread.Name ?? Thread.CurrentThread.ManagedThreadId.ToString();
+        const string message = "[TaskInventoryDictionary]: {Requested} lock requested by thread {Thread}, which already " +
+            "holds the write lock. This should not happen and means something needs to be fixed.";
+        if (s_writeLockHeldStacks.TryAcquire(out _, out _))
+            m_log.LogError(message + " Stack:{NewLine}{Stack}", requested, thread, Environment.NewLine, Environment.StackTrace);
+        else
+            m_log.LogError(message, requested, thread);
+    }
+
+    private string HolderName()
+    {
+        Thread holder = LockedByThread;
+        return holder == null ? "(unknown)" : holder.Name ?? holder.ManagedThreadId.ToString();
+    }
+
+    /// <summary>
     /// Are we readlocked by the calling thread?
     /// </summary>
     public bool IsReadLockedByMe()
@@ -145,23 +180,13 @@ public class TaskInventoryDictionary : Dictionary<UUID, TaskInventoryItem>, IClo
             }
             if (m_itemLock.RecursiveWriteCount > 0)
             {
-                m_log.LogError("[TaskInventoryDictionary] Recursive write lock requested. This should not happen and means something needs to be fixed.");
-//                    try
-//                    {
-//                        System.Console.WriteLine("------------------------------------------");
-//                        System.Console.WriteLine("My call stack:\n" + Environment.StackTrace);
-//                        System.Console.WriteLine("------------------------------------------");
-//                        System.Console.WriteLine("Locker's call stack:\n" + WriterStack);
-//                        System.Console.WriteLine("------------------------------------------");
-//                    }
-//                    catch
-//                    {}
+                LogWriteLockHeld("Read");
                 m_itemLock.ExitWriteLock();
             }
 
             while (!m_itemLock.TryEnterReadLock(60000))
             {
-                m_log.LogError("Thread lock detected while trying to aquire READ lock in TaskInventoryDictionary. Locked by thread " + LockedByThread.Name + ". I'm going to try to solve the thread lock automatically to preserve region stability, but this needs to be fixed.");
+                m_log.LogError("Thread lock detected while trying to aquire READ lock in TaskInventoryDictionary. Locked by thread " + HolderName() + ". I'm going to try to solve the thread lock automatically to preserve region stability, but this needs to be fixed.");
                 //if (m_itemLock.IsWriteLockHeld)
                 //{
                     m_itemLock = new System.Threading.ReaderWriterLockSlim();
@@ -202,15 +227,14 @@ public class TaskInventoryDictionary : Dictionary<UUID, TaskInventoryItem>, IClo
             }
             if (m_itemLock.RecursiveWriteCount > 0)
             {
-                m_log.LogError("[TaskInventoryDictionary] Recursive write lock requested. This should not happen and means something needs to be fixed.");
-
+                LogWriteLockHeld("Write");
                 m_itemLock.ExitWriteLock();
             }
             while (!m_itemLock.TryEnterWriteLock(60000))
             {
                 if (m_itemLock.IsWriteLockHeld)
                 {
-                    m_log.LogError("Thread lock detected while trying to aquire WRITE lock in TaskInventoryDictionary. Locked by thread " + LockedByThread.Name + ". I'm going to try to solve the thread lock automatically to preserve region stability, but this needs to be fixed.");
+                    m_log.LogError("Thread lock detected while trying to aquire WRITE lock in TaskInventoryDictionary. Locked by thread " + HolderName() + ". I'm going to try to solve the thread lock automatically to preserve region stability, but this needs to be fixed.");
 //                        System.Console.WriteLine("------------------------------------------");
 //                        System.Console.WriteLine("My call stack:\n" + Environment.StackTrace);
 //                        System.Console.WriteLine("------------------------------------------");
@@ -240,6 +264,7 @@ public class TaskInventoryDictionary : Dictionary<UUID, TaskInventoryItem>, IClo
         {
             if (m_itemLock.RecursiveWriteCount > 0)
             {
+                LockedByThread = null;
                 m_itemLock.ExitWriteLock();
             }
         }
