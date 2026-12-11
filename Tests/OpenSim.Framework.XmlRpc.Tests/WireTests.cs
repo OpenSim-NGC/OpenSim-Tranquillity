@@ -274,7 +274,8 @@ public class WireTests
         Assert.Equal(Describe(first), Describe(second));
         AssertSameXml(Golden.Requests["verify_agent"], sync.Body);
         Assert.Equal(sync.Body, async.Body);
-        Assert.Contains("Content-Type: text/xml\r\n", sync.Headers);
+        // HttpHeaders.ToString ends each line with the platform's newline.
+        Assert.Contains("Content-Type: text/xml" + Environment.NewLine, sync.Headers);
         Assert.Contains("Connection: Keep-Alive", sync.Headers);
     }
 
