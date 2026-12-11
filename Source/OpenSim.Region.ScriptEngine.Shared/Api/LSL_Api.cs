@@ -6790,7 +6790,7 @@ public void llDetachFromAvatar()
                 return "1";
 
             case "region_idle":
-                return "0";
+                return World.IsIdle ? "1" : "0";
 
             case "region_product_name":
                 if (World.RegionInfo.RegionType != String.Empty)

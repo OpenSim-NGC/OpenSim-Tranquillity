@@ -6939,6 +6939,10 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         else
             envVersion = -1;
 
+        // While a weather overlay is shown it covers parcel environments too.
+        envVersion = Scene.RequestModuleInterface<IEnvironmentModule>()?.ViewerParcelEnvironmentVersion(envVersion)
+            ?? envVersion;
+
         LLSDxmlEncode2.AddArrayAndMap("ParcelEnvironmentBlock", sb);
         LLSDxmlEncode2.AddElem("ParcelEnvironmentVersion", envVersion, sb);
         LLSDxmlEncode2.AddElem("RegionAllowEnvironmentOverride", allowenvovr, sb);

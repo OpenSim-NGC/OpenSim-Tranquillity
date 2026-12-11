@@ -19,10 +19,9 @@
 //   - this assembly's own DllImport("joltc") calls (JoltPhysicsBackend), through SetDllImportResolver.
 // The load happens once per process; every region and every backend shares it.
 //
-// The record also says whether a build is safe for more than one job pool. The stock joltc gives every physics system
-// one process-wide TempAllocator, so two physics updates at once on two pools stop the process; on it the backend runs
-// one pool whatever [Jolt] JobPools asks (JoltPhysicsBackend.ResolveJobPools). More than one pool needs a joltc that
-// gives each system its own allocator; no recorded build does.
+// The record also says whether a build is safe for more than one job pool. The current binding requires an explicit
+// TempAllocator and the backend gives each region its own, but stock natives stay on one pool until concurrent updates
+// have been validated for the recorded build.
 
 using System;
 using System.Collections.Generic;
@@ -70,7 +69,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             TestedByProject = testedByProject;
         }
 
-        /// <summary>Where the file comes from, in words: "stock JoltPhysics.Native 1.0.4".</summary>
+        /// <summary>Where the file comes from, in words: "stock JoltPhysics.Native 1.4.0".</summary>
         public string Source => $"stock {JoltNative.PackageId} {PackageVersion}";
     }
 
@@ -85,8 +84,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         public bool Recorded => Build != null;
 
         /// <summary>
-        /// More than one job pool may step at once on this file. Only a recorded build marked safe is: an unrecorded
-        /// file may share one allocator between systems as the stock one does, so the module does not assume otherwise.
+        /// More than one job pool may step at once on this file. Only a recorded build marked safe is; the module does
+        /// not assume an unrecorded file has been validated for concurrent pool updates.
         /// </summary>
         public bool SafeForMultiplePools => Build?.SafeForMultiplePools ?? false;
 
@@ -123,9 +122,9 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
     public static class JoltNative
     {
         /// <summary>The package the stock native comes from, and the version the projects use (the one JoltPhysicsSharp
-        /// 2.26.0 depends on). A package bump fails JoltNativePackageTests until the record below is checked again.</summary>
+        /// 2.30.0 depends on). A package bump fails JoltNativePackageTests until the record below is checked again.</summary>
         public const string PackageId = "JoltPhysics.Native";
-        public const string PackageVersion = "1.3.0";
+            public const string PackageVersion = "1.4.0";
 
         /// <summary>
         /// The platforms the module has a native for, by runtime identifier: the runtimes/ folder the package puts the
@@ -148,11 +147,11 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// </summary>
         public static readonly IReadOnlyList<JoltNativeBuild> Known = new[]
         {
-            Stock("win-x64", "joltc.dll", "2DF8E823A82FCBA0E5FCF33F0E162760CE88C1BDE481436A36A356C478F17844", tested: true),
-            Stock("linux-x64", "libjoltc.so", "1ACCF71DC32C4125C161C989AF26D1EDAC9C8361AD7B3DA0EF23B55EC5D43232", tested: true),
-            Stock("win-arm64", "joltc.dll", "3B57E253211BAF1A0BDA773A997329AC5C1E9C48AE3B6630457DEDBBDFF94D37", tested: false),
-            Stock("linux-arm64", "libjoltc.so", "EE6BC8BD85B2FAAC0D74094D97443A35E73604D60A1FC203788A831CE9B78E6A", tested: false),
-            Stock("osx", "libjoltc.dylib", "AD00673D2597313468E6B7F521C90BE3084431BAB6DEFD13198A08FD94612739", tested: false),
+            Stock("win-x64", "joltc.dll", "4D91D2E3ED8DEE0A9BF9B57004E546A41EE332A44EB5C07F680F6035D8D9BA60", tested: true),
+            Stock("linux-x64", "libjoltc.so", "5844245F763742C6CE106A4A177976F9BBA10C3A4F401DB1FB38ACCC82763FAD", tested: true),
+            Stock("win-arm64", "joltc.dll", "03096E7DD1F721E05EF875FE81D60E516AD20DDB784D61AB2F8D5885D9BB920B", tested: false),
+            Stock("linux-arm64", "libjoltc.so", "313841565C291923F8327815DDA31BF6E3216170C75956BBE41AE3FFD0C84DF5", tested: false),
+            Stock("osx", "libjoltc.dylib", "6CA66716331264258C86F4EADB8A5675CBA3F0A7D8BD9D4A474F3E992D09AE74", tested: false),
         };
 
         private static JoltNativeBuild Stock(string folder, string file, string sha256, bool tested)

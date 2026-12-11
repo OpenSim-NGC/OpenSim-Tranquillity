@@ -30,6 +30,7 @@ using System.Reflection;
 using OpenMetaverse;
 using OpenMetaverse.StructuredData;
 using OpenSim.Framework;
+using OpenSim.Framework.Console;
 using OpenSim.Framework.Servers.HttpServer;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
@@ -71,6 +72,12 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     private int m_regionEnvVersion = -1;
 
     private double m_framets;
+
+    // The weather overlay: shown to viewers in place of the region and parcel environments while set. Never stored.
+    private volatile ViewerEnvironment m_weather;
+
+    private const string WeatherSaveRefused =
+        "The weather is showing and nothing was saved. Clear the weather first, then save your environment.";
 
     #region INonSharedRegionModule
     public void Initialise(IConfigSource source)
@@ -207,6 +214,9 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         scene.EventManager.OnRegisterCaps += OnRegisterCaps;
         scene.EventManager.OnFrame += UpdateEnvTime;
         scene.EventManager.OnAvatarEnteringNewParcel += OnAvatarEnteringNewParcel;
+
+        scene.AddCommand("Environment", this, "environment weather", "environment weather storm|off",
+            "Show a storm sky over the region without saving it, or take it away", HandleWeatherCommand);
     }
 
     public void RemoveRegion(Scene scene)
@@ -219,6 +229,32 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     #endregion
 
     #region IEnvironmentModule
+    public bool SetWeatherOverlay(UUID setter, ViewerEnvironment sky, int transition)
+    {
+        if (!Enabled || !WindVolumeAccess.MayChangeWind(m_scene, setter))
+            return false;
+
+        ViewerEnvironment shown = sky.Clone();
+        // Above any stored version, so a viewer does not take the overlay for the sky it already holds.
+        shown.version = 0x7000000 | Random.Shared.Next(0x1000000);
+        m_weather = shown;
+        ShowChangedSky(transition);
+        return true;
+    }
+
+    public bool ClearWeatherOverlay(UUID setter, int transition)
+    {
+        if (!Enabled || !WindVolumeAccess.MayChangeWind(m_scene, setter))
+            return false;
+
+        m_weather = null;
+        ShowChangedSky(transition);
+        return true;
+    }
+
+    // A viewer takes -1 as "this parcel has no environment of its own" and uses the region's, which is the weather.
+    public int ViewerParcelEnvironmentVersion(int storedVersion) => m_weather is null ? storedVersion : -1;
+
     public void StoreOnRegion(ViewerEnvironment VEnv)
     {
         try
@@ -348,6 +384,40 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     }
     #endregion
 
+    // Tells every viewer to read its environment again: the region's, and the parcel's where the parcel has one.
+    private void ShowChangedSky(int transition)
+    {
+        m_scene.ForEachRootScenePresence(sp =>
+        {
+            if (!sp.IsInTransit && !sp.IsNPC)
+                WindlightRefreshForced(sp, transition);
+        });
+        m_framets = 0;
+        UpdateEnvTime();
+    }
+
+    private void HandleWeatherCommand(string module, string[] cmd)
+    {
+        if (MainConsole.Instance.ConsoleScene is Scene console && console != m_scene)
+            return;
+
+        UUID owner = m_scene.RegionInfo.EstateSettings.EstateOwner;
+        bool done;
+        if (cmd.Length == 3 && cmd[2] == "storm")
+            done = SetWeatherOverlay(owner, StormSky.From(GetRegionEnvironment()), 5);
+        else if (cmd.Length == 3 && cmd[2] == "off")
+            done = ClearWeatherOverlay(owner, 5);
+        else
+        {
+            MainConsole.Instance.Output("Usage: environment weather storm|off");
+            return;
+        }
+
+        MainConsole.Instance.Output(done
+            ? $"Weather {cmd[2]} in {m_scene.Name}"
+            : $"Weather not changed in {m_scene.Name}");
+    }
+
     #region Events
     private void OnRegisterCaps(UUID agentID, Caps caps)
     {
@@ -369,7 +439,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     }
     #endregion
 
-    private void processEnv(IOSHttpRequest request, IOSHttpResponse response, UUID agentID)
+    internal void processEnv(IOSHttpRequest request, IOSHttpResponse response, UUID agentID)
     {
         switch (request.HttpMethod)
         {
@@ -387,7 +457,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         }
     }
 
-    private void processExtEnv(IOSHttpRequest request, IOSHttpResponse response, UUID agentID, Caps caps)
+    internal void processExtEnv(IOSHttpRequest request, IOSHttpResponse response, UUID agentID, Caps caps)
     {
         switch(request.HttpMethod)
         {
@@ -432,6 +502,11 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             {
                 message = "Insufficient estate permissions, settings has not been reset.";
             }
+            else if (m_weather is not null)
+            {
+                // The rights are checked first, so a caller without them is told that, not about the weather.
+                message = WeatherSaveRefused;
+            }
             else
             {
                 StoreOnRegion(null);
@@ -449,6 +524,10 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             else if (!m_scene.Permissions.CanEditParcelProperties(agentID, land, GroupPowers.AllowEnvironment, true))
             {
                 message = "No permission to change parcel environment";
+            }
+            else if (m_weather is not null)
+            {
+                message = WeatherSaveRefused;
             }
             else
             {
@@ -492,6 +571,8 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         ViewerEnvironment VEnv = null;
         if (sp.Environment is not null)
             VEnv = sp.Environment;
+        else if (m_weather is ViewerEnvironment weather)
+            VEnv = weather.Clone(); // the reply bytes are cached per object and carry the parcel id
         else if (parcelid == -1)
             VEnv = GetRegionEnvironment();
         else
@@ -600,9 +681,16 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             VEnv = lchannel.LandData.Environment;
         }
 
+        if (m_weather is not null)
+        {
+            message = WeatherSaveRefused;
+            goto Error;
+        }
+
         try
         {
             OSD req = OSDParser.Deserialize(httpRequest.InputStream);
+
             if(req is OSDMap map)
             {
                 if(map.TryGetValue("environment", out OSD env))
@@ -720,6 +808,8 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
 
         if (sp.Environment is not null)
             VEnv = sp.Environment;
+        else if (m_weather is ViewerEnvironment weather)
+            VEnv = weather;
         else
         {
             if(m_scene.RegionInfo.EstateSettings.AllowEnvironmentOverride)
@@ -768,6 +858,12 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         {
             response.StatusCode = (int)HttpStatusCode.NotFound;
             return;
+        }
+
+        if (m_weather is not null)
+        {
+            fail_reason = WeatherSaveRefused;
+            goto Error;
         }
 
         if (sp.Environment is not null)
@@ -887,10 +983,11 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
 
     public List<byte[]> MakeLightShareData()
     {
-        if(m_scene.RegionEnvironment == null)
+        ViewerEnvironment weather = m_weather;
+        if(weather is null && m_scene.RegionEnvironment == null)
             return null;
 
-        RegionLightShareData wl = ToLightShare();
+        RegionLightShareData wl = weather?.ToLightShare() ?? ToLightShare();
         byte[] mBlock = new Byte[249];
         int pos = 0;
 
@@ -985,7 +1082,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             if(sp.Environment is not null)
                 VEnv = sp.Environment;
             else
-                VEnv = GetEnvironment(sp.AbsolutePosition.X, sp.AbsolutePosition.Y);
+                VEnv = m_weather ?? GetEnvironment(sp.AbsolutePosition.X, sp.AbsolutePosition.Y);
 
             float dayFrac = GetDayFractionTime(VEnv);
 
