@@ -196,11 +196,12 @@ public class EnvironmentWeatherOverlayTests : OpenSimTestCase
         // The legacy read carries sky values and no names, so the weather here has skies of its own.
         string legacyBefore = Text(Legacy("GET", _owner));
 
-        Assert.True(_env.SetWeatherOverlay(_owner, StormSky.From(Environment(Shown)), 0));
+        Assert.True(WeatherPresets.TryGet("thunderstorm", out ViewerEnvironment storm));
+        Assert.True(_env.SetWeatherOverlay(_owner, storm, 0));
 
         string read = Text(Ext("GET", id, _owner));
         Assert.DoesNotContain(ParcelSky, read);
-        Assert.Contains(">Storm<", read);
+        Assert.Contains(">Weather thunderstorm<", read);
         Assert.NotEqual(legacyBefore, Text(Legacy("GET", _owner)));
         Assert.Equal(-1, _env.ViewerParcelEnvironmentVersion(Parcel().LandData.EnvironmentVersion));
         Assert.Contains(ParcelSky, ParcelStored());
@@ -353,28 +354,5 @@ public class EnvironmentWeatherOverlayTests : OpenSimTestCase
         Assert.True(Ext("PUT", -1, _owner, NewSkySave())["success"].AsBoolean());
 
         Assert.Contains("New day", Stored());
-    }
-
-    [Fact]
-    public void StormSky_DarkensEverySkyAndLeavesTheSourceAsItWas()
-    {
-        ViewerEnvironment source = Environment(OwnerSky);
-        string before = ViewerEnvironment.ToOSDString(source, true);
-
-        ViewerEnvironment storm = StormSky.From(source);
-
-        var frames = (OSDMap)((OSDMap)((OSDMap)storm.ToOSD())["day_cycle"])["frames"];
-        int skies = 0;
-        foreach (KeyValuePair<string, OSD> pair in frames)
-        {
-            var frame = (OSDMap)pair.Value;
-            if (frame["type"].AsString() != "sky")
-                continue;
-            skies++;
-            Assert.Equal(0.9, frame["cloud_shadow"].AsReal(), 3);
-            Assert.True(frame["haze_density"].AsReal() >= 2.0 || ((OSDMap)frame["legacy_haze"])["haze_density"].AsReal() >= 2.0);
-        }
-        Assert.True(skies > 0);
-        Assert.Equal(before, ViewerEnvironment.ToOSDString(source, true));
     }
 }
