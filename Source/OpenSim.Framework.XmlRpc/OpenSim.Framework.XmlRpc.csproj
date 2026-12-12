@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyTitle>OpenSim.Framework.XmlRpc</AssemblyTitle>
+    <Product>OpenSim.Framework.XmlRpc</Product>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="XmlRpcCore" Version="[4.0.0.4]" />
+  </ItemGroup>
+</Project>

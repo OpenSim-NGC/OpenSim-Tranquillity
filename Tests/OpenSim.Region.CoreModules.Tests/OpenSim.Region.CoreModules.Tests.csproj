@@ -9,7 +9,7 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="xmlrpc" HintPath="../../Library/xmlrpc.dll" />
+    <ProjectReference Include="..\..\Source\OpenSim.Framework.XmlRpc\OpenSim.Framework.XmlRpc.csproj" />
   </ItemGroup>
   
   <ItemGroup>

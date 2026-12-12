@@ -9,7 +9,7 @@
   <ItemGroup>
     <Reference Include="NDesk.Options" HintPath="../../Library/NDesk.Options.dll" />
     <Reference Include="netcd" HintPath="../../Library/netcd.dll" />
-    <Reference Include="xmlrpc" HintPath="../../Library/xmlrpc.dll" />
+    <ProjectReference Include="..\OpenSim.Framework.XmlRpc\OpenSim.Framework.XmlRpc.csproj" />
   </ItemGroup>
 
   <ItemGroup>

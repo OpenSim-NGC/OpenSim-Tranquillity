@@ -8,7 +8,7 @@
 
   <ItemGroup>
     <Reference Include="DotNetOpenId" HintPath="../../Library/DotNetOpenId.dll" />
-    <Reference Include="xmlrpc" HintPath="../../Library/xmlrpc.dll" />
+    <ProjectReference Include="..\OpenSim.Framework.XmlRpc\OpenSim.Framework.XmlRpc.csproj" />
   </ItemGroup>
 
   <ItemGroup>

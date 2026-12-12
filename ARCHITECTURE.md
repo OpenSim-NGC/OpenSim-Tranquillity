@@ -28,7 +28,7 @@ services, which hold users, inventory, assets and the region directory.
 | [Source/](Source/) | The 72 projects of the servers and their libraries. |
 | [Addons/](Addons/) | Optional modules built as separate projects: groups, offline IM, search, mute list, Gloebit money, WebRTC voice. |
 | [Tests/](Tests/) | Test projects, shared test helpers, test runners and the CI known-failures list. |
-| [Library/](Library/) | Prebuilt third-party DLLs referenced by `HintPath` (`xmlrpc`, `C5`, `NDesk.Options`, `BulletXNA`, ...). |
+| [Library/](Library/) | Prebuilt third-party DLLs referenced by `HintPath` (`C5`, `NDesk.Options`, `BulletXNA`, ...). |
 | [Docs/](Docs/) | Design notes, setup guides and feature specifications. |
 | [tools/](tools/) | Build, pack and publish scripts, the CI test-result checker, an NUnit-to-xUnit converter. |
 | [ThirdPartyLicenses/](ThirdPartyLicenses/) | Licence texts of bundled third-party code. |
@@ -310,6 +310,7 @@ Every project in `Source/`, grouped. Paths are `Source/<name>/` unless stated.
 | `OpenSim.Framework.Serialization` | Tar archive reader and writer and archive constants used by OAR and IAR files. |
 | `OpenSim.Framework.Servers` | `BaseOpenSimServer`, `ServerBase`, `MainServer` (the process-wide HTTP server registry). |
 | `OpenSim.Framework.Servers.HttpServer` | `BaseHttpServer`, the embedded HTTP server (`OSHttpServer/`) and handler base classes. |
+| `OpenSim.Framework.XmlRpc` | XML-RPC requests, responses and their wire form (namespace `Nwc.XmlRpc`), over the XmlRpcCore package. |
 | `OpenSim.Framework.AssetLoader.Filesystem` | Loads default asset sets from `assets/AssetSets.xml`. |
 | `OpenSim.ConsoleClient` | Executable that connects to a server's REST console. |
 | `OpenSim.Server.Base` | Shared host code (`Hosting/`), `ServerUtils` (`LoadPlugin`, `IServiceConnector`, `IRobustConnector`), `RegisterServices`. |
@@ -474,7 +475,7 @@ Test frameworks, by package references in each project file:
 
 | Framework | Projects |
 | --- | --- |
-| xUnit (in the solution) | `InWorldz.Phlox.Tests`, `OpenSim.Capabilities.Handlers.Tests`, `OpenSim.Framework.PluginMigration.Tests`, `OpenSim.Framework.Tests`, `OpenSim.Permissions.Tests`, `OpenSim.Region.ClientStack.LindenCaps.Tests`, `OpenSim.Region.ClientStack.LindenUDP.Tests`, `OpenSim.Region.CoreModules.Tests`, `OpenSim.Region.Framework.Tests`, `OpenSim.Region.OptionalModules.ServerSideBaking.Tests`, the seven `OpenSim.Region.PhysicsModules.Jolt.*.Tests`, `OpenSim.Region.ScriptEngine.Tests`, `OpenSim.Server.Base.Tests`, `OpenSim.Services.HypergridService.Tests`, `OpenSim.Tests`, `OpenSim.Tests.Common`, `OpenSim.TrustedHypergrid.Tests`, `Warp3D.Tests`, and `Source/OpenSimNGC.Appearance.Baking.Tests` |
+| xUnit (in the solution) | `InWorldz.Phlox.Tests`, `OpenSim.Capabilities.Handlers.Tests`, `OpenSim.Framework.PluginMigration.Tests`, `OpenSim.Framework.Tests`, `OpenSim.Framework.XmlRpc.Tests`, `OpenSim.Permissions.Tests`, `OpenSim.Region.ClientStack.LindenCaps.Tests`, `OpenSim.Region.ClientStack.LindenUDP.Tests`, `OpenSim.Region.CoreModules.Tests`, `OpenSim.Region.Framework.Tests`, `OpenSim.Region.OptionalModules.ServerSideBaking.Tests`, the seven `OpenSim.Region.PhysicsModules.Jolt.*.Tests`, `OpenSim.Region.ScriptEngine.Tests`, `OpenSim.Server.Base.Tests`, `OpenSim.Services.HypergridService.Tests`, `OpenSim.Tests`, `OpenSim.Tests.Common`, `OpenSim.TrustedHypergrid.Tests`, `Warp3D.Tests`, and `Source/OpenSimNGC.Appearance.Baking.Tests` |
 | NUnit (in the solution) | `OpenSim.Clients.Assets.Tests` (no tests yet), `OpenSim.Framework.Servers.Tests`, `OpenSim.Region.ClientStack.LindenCaps.AIS.Tests`, `OpenSim.Server.Handlers.Tests`, `WebRtcJanusService.Tests`, `WebRtcVoiceRegionModule.Tests` |
 | NUnit (not in the solution; do not compile) | `OpenSim.Data.Tests`, `OpenSim.Framework.Serialization.Tests`, `OpenSim.Performance.Tests`, `OpenSim.Region.PhysicsModules.BulletS.Tests`, `OpenSim.Robust.Tests`, `OpenSim.Services.InventoryService.Tests`, `OpenSim.Stress.Tests` (listed in `Tests/README-CI.md`) |
 | Console programs, not test projects | `JoltPhysicsHarness` (Jolt scenario harness), `PhloxCompileProbe` (compiles scripts in a child process, used by `InWorldz.Phlox.Tests`), `SluaProofRunner` (runs SLua on the Phlox VM) |

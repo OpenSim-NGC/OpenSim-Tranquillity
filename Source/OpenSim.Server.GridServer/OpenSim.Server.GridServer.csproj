@@ -9,7 +9,7 @@
   
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <Reference Include="xmlrpc" HintPath="../../Library/xmlrpc.dll" />
+    <ProjectReference Include="..\OpenSim.Framework.XmlRpc\OpenSim.Framework.XmlRpc.csproj" />
   </ItemGroup>
 
   <ItemGroup>

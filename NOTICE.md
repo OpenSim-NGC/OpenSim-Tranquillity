@@ -64,6 +64,7 @@ each text.
 | SmartThreadPool | Microsoft Public License | `SmartThreadPool.txt` |
 | xUnit.net v3 | Apache 2.0; copyright .NET Foundation | `Phlox.txt` (shared Apache 2.0 licence text) |
 | XML-RPC.NET | MIT | `XML-RPC.NET.txt` |
+| XmlRpcCore (NuGet), derived from XmlRpcCS | BSD 3-clause; copyright Nicholas Christopher and Sjofn LLC | `XmlRpcCore.txt` |
 | zlib | zlib | `zlib.txt` |
 
 NuGet packages restored at build time carry their own licences, which are listed in each package.
