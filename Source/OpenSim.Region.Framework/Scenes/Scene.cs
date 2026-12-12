@@ -3257,6 +3257,21 @@ public partial class Scene : SceneBase
     /// <returns>True if the SceneObjectGroup was added, False if it was not</returns>
     public bool AddSceneObject(SceneObjectGroup sceneObject)
     {
+        return AddSceneObject(sceneObject, false);
+    }
+
+    /// <summary>
+    /// As AddSceneObject above.  arrivingAttachment is set only by
+    /// EntityTransferModule.HandleIncomingAttachments, for an attachment arriving with its
+    /// avatar; it skips a region-store delete that cannot match anything here.
+    /// </summary>
+    /// <remarks>
+    /// A separate overload rather than an optional parameter, for the same reason as
+    /// IAttachmentsModule.AttachObject: UploadObjectAssetModule, EntityTransferModule and
+    /// HGEntityTransferModule all call the one-argument form from other assemblies.
+    /// </remarks>
+    public bool AddSceneObject(SceneObjectGroup sceneObject, bool arrivingAttachment)
+    {
         if (sceneObject.OwnerID.IsZero())
         {
             m_log.LogError("[SCENE]: Owner ID for {0} was zero", sceneObject.UUID);
@@ -3308,7 +3323,8 @@ public partial class Scene : SceneBase
                 // We currently do this in Scene.MakeRootAgent() instead.
                 bool attached = false;
                 if (AttachmentsModule is not null)
-                    attached = AttachmentsModule.AttachObject(sp, grp, 0, false, false, true, UUID.Zero);
+                    attached = AttachmentsModule.AttachObject(sp, grp, 0, false, false, true, UUID.Zero,
+                            arrivingAttachment);
 
                 if (attached)
                     RootPrim.RemFlag(PrimFlags.TemporaryOnRez);
