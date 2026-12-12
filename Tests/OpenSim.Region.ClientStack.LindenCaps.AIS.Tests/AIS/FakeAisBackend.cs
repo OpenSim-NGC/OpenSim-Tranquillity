@@ -205,6 +205,12 @@ public sealed class FakeAisBackend : IAisInventoryBackend
     /// <summary>Fault injection: return false to make this DeleteItems fail. Null means every delete succeeds.</summary>
     public Func<IReadOnlyList<UUID>, bool> DeleteItemsGate;
 
+    /// <summary>
+    /// A faulty service: DeleteItems and DeleteFolders answer true and change nothing. Distinct from a refusal
+    /// (<see cref="AllowWrite"/> false or a gate), where the service answers false.
+    /// </summary>
+    public bool DeletesClaimSuccessButDoNothing;
+
     /// <summary>Runs after every successful write, so a test can change the store underneath the handler.</summary>
     public Action OnWrite;
 
@@ -310,6 +316,7 @@ public sealed class FakeAisBackend : IAisInventoryBackend
         Record($"DeleteItems[{itemIds.Count}]");
         if (!AllowWrite || agentId != Owner) return false;
         if (DeleteItemsGate is not null && !DeleteItemsGate(itemIds)) return false;
+        if (DeletesClaimSuccessButDoNothing) return true;
         foreach (var id in itemIds)
             if (Items.TryGetValue(id, out var item)) { Items.Remove(id); Bump(item.Folder); }
         OnWrite?.Invoke();
@@ -322,6 +329,7 @@ public sealed class FakeAisBackend : IAisInventoryBackend
         Record($"DeleteFolders[{folderIds.Count}, onlyIfTrash={onlyIfTrash}]");
         if (!AllowWrite || agentId != Owner) return false;
         if (DeleteFoldersGate is not null && !DeleteFoldersGate(folderIds)) return false;
+        if (DeletesClaimSuccessButDoNothing) return true;
         foreach (var id in folderIds)
         {
             if (!Folders.TryGetValue(id, out var folder)) continue;

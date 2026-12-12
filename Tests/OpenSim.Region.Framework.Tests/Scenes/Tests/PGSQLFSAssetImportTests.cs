@@ -144,6 +144,57 @@ public class PGSQLFSAssetImportTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// The legacy assets table's create_time is nullable on PostgreSQL. A row without one stopped the whole import at
+    /// that row ("Object cannot be cast from DBNull"), so every row after it was left out. It is now imported with
+    /// time 0, and the rows after it are imported too.
+    /// </summary>
+    [PGSQLServerFact]
+    public void PGSQL_ImportRowWithoutCreateTime_ImportsEveryRow()
+    {
+        string conn = NewPGSQLDatabase();
+
+        PGSQLAssetData legacy = new();
+        legacy.Initialise(conn);
+        List<string> ids = new();
+        for (int i = 0; i < 5; i++)
+        {
+            UUID id = UUID.Random();
+            AssetBase asset = new AssetBase(id, "legacy " + i, (sbyte)AssetType.Notecard, UUID.Zero.ToString());
+            asset.Data = new byte[] { (byte)i, 1, 2 };
+            Assert.True(legacy.StoreAsset(asset));
+            ids.Add(id.ToString());
+        }
+        ids.Sort(StringComparer.Ordinal);
+
+        // The second row in id order has no create_time.
+        using (NpgsqlConnection c = new NpgsqlConnection(conn))
+        {
+            c.Open();
+            using NpgsqlCommand cmd = new NpgsqlCommand("update assets set create_time = NULL where \"id\" = :id", c);
+            cmd.Parameters.AddWithValue("id", new Guid(ids[1]));
+            Assert.Equal(1, cmd.ExecuteNonQuery());
+        }
+
+        PGSQLFSAssetData store = new();
+        store.Initialise(conn, "fsassets", 0);
+
+        ICommandConsole savedConsole = MainConsole.Instance;
+        MainConsole.Instance = new MockConsole();
+        try
+        {
+            List<AssetBase> read = new();
+            store.Import(conn, "assets", 0, -1, false, (asset, force) => { read.Add(asset); return asset.ID; });
+
+            Assert.Equal(ids, read.Select(a => a.ID).OrderBy(id => id, StringComparer.Ordinal));
+            Assert.Equal(Util.ToDateTime(0), read.Single(a => a.ID == ids[1]).Metadata.CreationDate);
+        }
+        finally
+        {
+            MainConsole.Instance = savedConsole;
+        }
+    }
+
     /// <summary>Creates a new database on the PostgreSQL server and returns its connection string.</summary>
     private string NewPGSQLDatabase()
     {

@@ -1432,6 +1432,15 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     // only in use as part of completemovement
     // other uses need fix
+    /// <summary>
+    /// Closed, or being closed: a logout, a connection timeout, or the close after a teleport away (Scene.CloseAgent
+    /// sets Removing, then the client's close disposes the presence and clears ControllingClient). A packet the
+    /// viewer queued before that, such as CompleteAgentMovement, can still be worked after it.
+    /// </summary>
+    private bool IsClosedOrClosing =>
+        IsDeleted || ControllingClient is null
+        || LifecycleState == ScenePresenceState.Removing || LifecycleState == ScenePresenceState.Removed;
+
     private bool MakeRootAgent(Vector3 pos, bool isFlying, ref Vector3 lookat)
     {
         //int ts = Util.EnvironmentTickCount();
@@ -2104,6 +2113,11 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     // holds the seed cap for the child agent in that region
     private Dictionary<ulong, string> m_knownChildRegions = new();
 
+    // The lock for m_knownChildRegions and m_knownChildRegionsSizeInfo. Not the dictionary itself: KnownRegions
+    // replaces it, and Dispose set it to null, after which every lock on it threw ArgumentNullException ("Value
+    // cannot be null") on the threads still using the presence (child agent updates, the neighbour checks).
+    private readonly object m_knownChildRegionsLock = new();
+
     struct spRegionSizeInfo
     {
         public int sizeX;
@@ -2120,7 +2134,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void AddNeighbourRegion(GridRegion region, string capsPath)
     {
-        lock (m_knownChildRegions)
+        lock (m_knownChildRegionsLock)
         {
             ulong regionHandle = region.RegionHandle;
             m_knownChildRegions[regionHandle] = capsPath;
@@ -2130,7 +2144,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void AddNeighbourRegionSizeInfo(GridRegion region)
     {
-        lock (m_knownChildRegions)
+        lock (m_knownChildRegionsLock)
         {
             m_knownChildRegionsSizeInfo[region.RegionHandle] = new spRegionSizeInfo(region.RegionSizeX, region.RegionSizeY);
         }
@@ -2138,7 +2152,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void SetNeighbourRegionSizeInfo(List<GridRegion> regionsList)
     {
-        lock (m_knownChildRegions)
+        lock (m_knownChildRegionsLock)
         {
             m_knownChildRegionsSizeInfo.Clear();
             foreach (GridRegion region in regionsList)
@@ -2150,7 +2164,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void RemoveNeighbourRegion(ulong regionHandle)
     {
-        lock (m_knownChildRegions)
+        lock (m_knownChildRegionsLock)
         {
             // Checking ContainsKey is redundant as Remove works either way and returns a bool
             // This is here to allow the Debug output to be conditional on removal
@@ -2163,7 +2177,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public bool knowsNeighbourRegion(ulong regionHandle)
     {
-        lock (m_knownChildRegions)
+        lock (m_knownChildRegionsLock)
             return m_knownChildRegions.ContainsKey(regionHandle);
     }
 
@@ -2187,15 +2201,14 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     {
         get
         {
-            lock (m_knownChildRegions)
+            lock (m_knownChildRegionsLock)
                 return new Dictionary<ulong, string>(m_knownChildRegions);
         }
         set
         {
-            // Replacing the reference is atomic but we still need to lock on
-            // the original dictionary object which may be in use elsewhere
-            lock (m_knownChildRegions)
-                m_knownChildRegions = value;
+            // none (a closed presence, an agent that brings none) is no known region
+            lock (m_knownChildRegionsLock)
+                m_knownChildRegions = value ?? new Dictionary<ulong, string>();
         }
     }
 
@@ -2203,7 +2216,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     {
         get
         {
-            lock (m_knownChildRegions)
+            lock (m_knownChildRegionsLock)
                 return new List<ulong>(m_knownChildRegions.Keys);
         }
     }
@@ -2212,7 +2225,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     {
         get
         {
-            lock (m_knownChildRegions)
+            lock (m_knownChildRegionsLock)
                 return m_knownChildRegions.Count;
         }
     }
@@ -2372,6 +2385,12 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             if (AbsolutePosition.X == 128f && AbsolutePosition.Y == 128f && AbsolutePosition.Z == 22.5f)
                 AbsolutePosition = Scene.RegionInfo.DefaultLandingPoint;
 
+            if (IsClosedOrClosing)
+            {
+                m_log.LogDebug("[SCENE PRESENCE]: {0} was closed in {1} before arriving; not made root", Name, Scene.Name);
+                return;
+            }
+
             if (!MakeRootAgent(AbsolutePosition, flying, ref look))
             {
                 m_log.LogDebug(
@@ -2383,6 +2402,13 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             if(IsChildAgent)
             {
                 return; // how?
+            }
+
+            // closed while it was made root: there is no viewer left to tell
+            if (IsClosedOrClosing)
+            {
+                m_log.LogDebug("[SCENE PRESENCE]: {0} was closed in {1} while arriving", Name, Scene.Name);
+                return;
             }
 
             //m_log.LogDebug("[CompleteMovement] MakeRootAgent: {0}ms", Util.EnvironmentTickCountSubtract(ts));
@@ -4703,7 +4729,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     private void checkRePrioritization()
     {
-        if(IsDeleted || !ControllingClient.IsActive)
+        IClientAPI client = ControllingClient;
+        if(IsDeleted || client is null || !client.IsActive)
             return;
 
         if(m_reprioritizationBusy)
@@ -4740,7 +4767,10 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         Util.FireAndForget(
             o =>
             {
-                ControllingClient.ReprioritizeUpdates();
+                // the presence can close before this runs: Dispose clears ControllingClient
+                IClientAPI client = ControllingClient;
+                if (client is not null && !IsDeleted)
+                    client.ReprioritizeUpdates();
                 m_reprioritizationLastTime = Util.EnvironmentTickCount();
                 m_reprioritizationBusy = false;
             }, null, "ScenePresence.Reprioritization");

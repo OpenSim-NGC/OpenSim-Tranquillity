@@ -41,14 +41,14 @@ using MySqlConnector;
 
 namespace OpenSim.Data.Tests
 {
-    [TestFixture(Description = "Asset store tests (SQLite)")]
-    public class SQLiteAssetTests :  AssetTests<SQLiteConnection, SQLiteAssetData>
+    public sealed class SQLiteAssetTests : DataSuiteTests<AssetTests<SQLiteConnection, SQLiteAssetData>>
     {
+        public SQLiteAssetTests(DataSuite<AssetTests<SQLiteConnection, SQLiteAssetData>> suite) : base(suite) { }
     }
 
-    [TestFixture(Description = "Asset store tests (MySQL)")]
-    public class MySqlAssetTests : AssetTests<MySqlConnection, MySQLAssetData>
+    public sealed class MySqlAssetTests : DataSuiteTests<AssetTests<MySqlConnection, MySQLAssetData>>
     {
+        public MySqlAssetTests(DataSuite<AssetTests<MySqlConnection, MySQLAssetData>> suite) : base(suite) { }
     }
 
     public class AssetTests<TConn, TAssetData> : BasicDataServiceTest<TConn, TAssetData>
@@ -91,7 +91,7 @@ namespace OpenSim.Data.Tests
         }
 
 
-        [Fact]
+        [DataStep]
         public void T001_LoadEmpty()
         {
             TestHelpers.InMethod();
@@ -102,7 +102,7 @@ namespace OpenSim.Data.Tests
             Assert.False(exist[2]);
         }
 
-        [Fact]
+        [DataStep]
         public void T010_StoreReadVerifyAssets()
         {
             TestHelpers.InMethod();
@@ -127,15 +127,15 @@ namespace OpenSim.Data.Tests
 
             AssetBase a1a = m_db.GetAsset(uuid1);
             a1a.UploadAttempts = 0;
-            Assert.That(a1a, Constraints.PropertyCompareConstraint(a1));
+            PropertyCompareConstraint.AssertMatches(a1a, Constraints.PropertyCompareConstraint(a1));
 
             AssetBase a2a = m_db.GetAsset(uuid2);
             a2a.UploadAttempts = 0;
-            Assert.That(a2a, Constraints.PropertyCompareConstraint(a2));
+            PropertyCompareConstraint.AssertMatches(a2a, Constraints.PropertyCompareConstraint(a2));
 
             AssetBase a3a = m_db.GetAsset(uuid3);
             a3a.UploadAttempts = 0;
-            Assert.That(a3a, Constraints.PropertyCompareConstraint(a3));
+            PropertyCompareConstraint.AssertMatches(a3a, Constraints.PropertyCompareConstraint(a3));
 
             scrambler.Scramble(a1a);
             scrambler.Scramble(a2a);
@@ -150,15 +150,15 @@ namespace OpenSim.Data.Tests
 
             AssetBase a1b = m_db.GetAsset(uuid1);
             a1b.UploadAttempts = 0;
-            Assert.That(a1b, Constraints.PropertyCompareConstraint(a1a));
+            PropertyCompareConstraint.AssertMatches(a1b, Constraints.PropertyCompareConstraint(a1a));
 
             AssetBase a2b = m_db.GetAsset(uuid2);
             a2b.UploadAttempts = 0;
-            Assert.That(a2b, Constraints.PropertyCompareConstraint(a2a));
+            PropertyCompareConstraint.AssertMatches(a2b, Constraints.PropertyCompareConstraint(a2a));
 
             AssetBase a3b = m_db.GetAsset(uuid3);
             a3b.UploadAttempts = 0;
-            Assert.That(a3b, Constraints.PropertyCompareConstraint(a3a));
+            PropertyCompareConstraint.AssertMatches(a3b, Constraints.PropertyCompareConstraint(a3a));
 
             bool[] exist = m_db.AssetsExist(new[] { uuid1, uuid2, uuid3 });
             Assert.True(exist[0]);
@@ -167,22 +167,22 @@ namespace OpenSim.Data.Tests
 
             List<AssetMetadata> metadatas = m_db.FetchAssetMetadataSet(0, 1000);
 
-            Assert.That(metadatas.Count >= 3, "FetchAssetMetadataSet() should have returned at least 3 assets!");
+            Assert.True(metadatas.Count >= 3, "FetchAssetMetadataSet() should have returned at least 3 assets!");
 
             // It is possible that the Asset table is filled with data, in which case we don't try to find "our"
             // assets there:
             if (metadatas.Count < 1000)
             {
                 AssetMetadata metadata = metadatas.Find(x => x.FullID == uuid1);
-                Assert.Equal(,);
-                Assert.Equal(,);
-                Assert.Equal(,);
-                Assert.Equal(,);
-                Assert.Equal(,);
+                Assert.Equal(a1b.Name, metadata.Name);
+                Assert.Equal(a1b.Description, metadata.Description);
+                Assert.Equal(a1b.Type, metadata.Type);
+                Assert.Equal(a1b.Temporary, metadata.Temporary);
+                Assert.Equal(a1b.FullID, metadata.FullID);
             }
         }
 
-        [Fact]
+        [DataStep]
         public void T020_CheckForWeirdCreatorID()
         {
             TestHelpers.InMethod();
@@ -206,15 +206,15 @@ namespace OpenSim.Data.Tests
 
             AssetBase a1a = m_db.GetAsset(uuid1);
             a1a.UploadAttempts = 0;
-            Assert.That(a1a, Constraints.PropertyCompareConstraint(a1));
+            PropertyCompareConstraint.AssertMatches(a1a, Constraints.PropertyCompareConstraint(a1));
 
             AssetBase a2a = m_db.GetAsset(uuid2);
             a2a.UploadAttempts = 0;
-            Assert.That(a2a, Constraints.PropertyCompareConstraint(a2));
+            PropertyCompareConstraint.AssertMatches(a2a, Constraints.PropertyCompareConstraint(a2));
 
             AssetBase a3a = m_db.GetAsset(uuid3);
             a3a.UploadAttempts = 0;
-            Assert.That(a3a, Constraints.PropertyCompareConstraint(a3));
+            PropertyCompareConstraint.AssertMatches(a3a, Constraints.PropertyCompareConstraint(a3));
         }
     }
 }

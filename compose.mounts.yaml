@@ -1,5 +1,5 @@
 services:
-  gridserver:
+  gridserver-grid:
     volumes:
       - type: bind
         source: ${GRID_CONFIG_DIR:?Set GRID_CONFIG_DIR}
@@ -27,7 +27,7 @@ services:
         bind:
           create_host_path: false
 
-  regionserver:
+  regionserver-welcome:
     volumes:
       - type: bind
         source: ${REGION_CONFIG_DIR:?Set REGION_CONFIG_DIR}

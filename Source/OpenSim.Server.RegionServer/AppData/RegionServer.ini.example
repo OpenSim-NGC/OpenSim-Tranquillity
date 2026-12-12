@@ -1,9 +1,9 @@
-;; This is the main configuration file for OpenSimulator.
-;; If it's named OpenSim.ini then it will be loaded by OpenSimulator.
-;; If it's named OpenSim.ini.example then you will need to copy it to
-;; OpenSim.ini first (if that file does not already exist)
+;; This is the main configuration file for the region server.
+;; Copy RegionServer.ini.example to RegionServer.ini (if that file does not
+;; already exist) and start the server with --inifile RegionServer.ini.
+;; Without --inifile the region server reads OpenSim.ini instead.
 ;;
-;; Once you have copied OpenSim.ini.example to OpenSim.ini you will at least
+;; Once you have copied RegionServer.ini.example to RegionServer.ini you will at least
 ;; need to set the constants in the [Const] section and pick an architecture
 ;; in the [Architecture] section at the end of this file. The architecture
 ;; will require a suitable .ini file in the config-include directory, either
@@ -41,7 +41,7 @@
 ;;    satisfied.
 ;;
 ;; ;  denotes a commented out option.
-;;    Any options added to OpenSim.ini.example should be initially commented
+;;    Any options added to RegionServer.ini.example should be initially commented
 ;;    out.
 
 
@@ -107,12 +107,12 @@
     ; ConsolePrompt = "Region (\R) "
 
     ;# {ConsoleHistoryFileEnabled} {} {Save console commands to a history file?} {true false} true
-    ;; Console commands can be saved to a file, so the command history persists after a restart. (default is false)
+    ;; Console commands can be saved to a file, so the command history persists after a restart. (default is true)
     ; ConsoleHistoryFileEnabled = true
 
     ;# {ConsoleHistoryFile} {} {Filename in which to save history} {} OpenSimConsoleHistory.txt
-    ;; The history file can be just a filename (relative to OpenSim's bin/ directory
-    ;; or it can be a full path to somewhere else. (default is OpenSimConsoleHistory.txt in bin/)
+    ;; The history file can be just a filename (relative to the server's working directory)
+    ;; or it can be a full path to somewhere else. (default is OpenSimConsoleHistory.txt in the server's working directory)
     ; ConsoleHistoryFile = "OpenSimConsoleHistory.txt"
 
     ;# {ConsoleHistoryFileLines} {} {How many lines of history to save?} {} 100
@@ -164,16 +164,16 @@
 
     ;# {PIDFile} {} {Path to PID file?} {}
     ;; Place to create a PID file
-    ; PIDFile = "/tmp/OpenSim.exe.pid"
+    ; PIDFile = "/tmp/RegionServer.pid"
 
     ;# {RegistryLocation} {} {Plugin Discovery Location} {}
     ; Set path to the directory scanned for plugin assemblies if you want plugins
-    ; outside of bin. The OpenSim.exe process must have R/W access to the location.
+    ; outside the server's folder. The RegionServer process must have R/W access to the location.
     ; RegistryLocation = "."
 
     ;# {ConfigDirectory} {} {Set path to directory for modular ini files} {}
-    ; Used by region module addins. You can set this to outside bin, so that addin
-    ; configurations will survive updates. The OpenSim.exe process must have R/W access
+    ; Used by region module addins. You can set this to outside the server's folder, so that addin
+    ; configurations will survive updates. The RegionServer process must have R/W access
     ; to the location.
     ; ConfigDirectory = "."
 
@@ -187,7 +187,7 @@
     ;# {regionload_regionsdir} {region_info_source} {Location of file?} {} Regions
     ;; Determines where the region XML files are stored if you are loading
     ;; these from the filesystem.
-    ;; Defaults to bin/Regions in your OpenSimulator installation directory
+    ;; Defaults to Regions in the server's working directory
     ; regionload_regionsdir="C:\somewhere\xmlfiles\"
 
     ;# {regionload_webserver_url} {region_info_source} {URL to load region from?} {}
@@ -297,7 +297,7 @@
     ;; With Jolt you must select Meshmerizer: the region server stops at startup otherwise
 
     ;; Choose one of the physics engines below
-    ;# {physics} {} {Select physics engine} {OpenDynamicsEngine BulletSim basicphysics POS Jolt} ubODE
+    ;# {physics} {} {Select physics engine} {ubODE BulletSim basicphysics POS Jolt} ubODE
     ;; Default is ubODE
     ; physics = BulletSim
     ; physics = basicphysics
@@ -355,7 +355,7 @@
     ;; Let's Encrypt and others ".pem" certificates converter settings.
     ;; Enabling this feature will automatically convert the CA .pem certificates to
     ;; OpenSim compatible PKCS12 .p12 and .pfx certificates on every server startup.
-    ;; The resulting certificates are stored in the bin\SSL\ssl folder.
+    ;; The resulting certificates are stored in the SSL/ssl folder in the server's working directory.
     ;# {EnableCertConverter} {} {Enable pem to pkcs12 certificates converter} {true false} false
     EnableCertConverter = false
 
@@ -384,7 +384,7 @@
     EnableSelfsignedCertSupport = false
 
     ;; Renew the selfsigned certificate on every server startup ?
-    ;# {CertRenewOnStartup} {} {renew the selfsigned certificate on the server startup} {true false} true
+    ;# {CertRenewOnStartup} {} {renew the selfsigned certificate on the server startup} {true false} false
     CertRenewOnStartup = false
 
     ;; Certificate options:
@@ -392,7 +392,8 @@
     ;# {CertFileName} {} {set the certificate file name} {} "OpenSim"
     CertFileName = "OpenSim"
 
-    ;; Set the certificate password.
+    ;; Set the certificate password. The value below is a placeholder: set your own before you
+    ;; turn on EnableSelfsignedCertSupport.
     ;# {CertPassword} {} {set the certificate password} {} ""
     CertPassword = "mycertpass"
 
@@ -495,7 +496,7 @@
     ;; Use terrain texture for maptiles if true, use shaded green if false
     ; TextureOnMapTile = true
 
-    ;# {DrawPrimOnMapTile} {} {Draw prim shapes on map tiles?} {true false} false
+    ;# {DrawPrimOnMapTile} {} {Draw prim shapes on map tiles?} {true false} true
     ;; Draw objects on maptile.  This step might take a long time if you've
     ;; got a large number of objects, so you can turn it off here if you'd like.
     ; DrawPrimOnMapTile = true
@@ -568,7 +569,7 @@
     automatic_gods = false
     implicit_gods = false
 	
-	;# {allow_grid_gods} {} {Allow grid gods?} {true false} false
+	;# {allow_grid_gods} {} {Allow grid gods?} {true false} true
     ;; This allows users with a UserLevel of 200 or more to assume god
     ;; powers in the regions in this simulator.
 	;; if you don't trust grid admins, what are you doing there?
@@ -634,25 +635,25 @@
     ;; Enable the email module
     ; enabled = false
 
-    ;# {enabled} {[Startup]emailmodule:DefaultEmailModule} {Enable send to objects to regions not on instance?} {true false} true
+    ;# {enableEmailToExternalObjects} {[Startup]emailmodule:DefaultEmailModule} {Enable send to objects to regions not on instance?} {true false} true
     ;; Enable sending email to regions not on current opensimulator instance. Currently does not work
     ; enableEmailToExternalObjects = true
 
 
-    ;# {enabled} {[Startup]emailmodule:DefaultEmailModule} {maximum number of emails from a object owner per hour} {} 500
+    ;# {MailsFromOwnerPerHour} {[Startup]emailmodule:DefaultEmailModule} {maximum number of emails from a object owner per hour} {} 500
     ; MailsFromOwnerPerHour = 500
 
-    ;# {enabled} {[Startup]emailmodule:DefaultEmailModule} {maximum number of emails to a prim address per hour} {} 50
-    ; MailsToPrimAddressPerHour = 20
+    ;# {MailsToPrimAddressPerHour} {[Startup]emailmodule:DefaultEmailModule} {maximum number of emails to a prim address per hour} {} 50
+    ; MailsToPrimAddressPerHour = 50
 
-    ;# {enabled} {[Startup]emailmodule:DefaultEmailModule} {maximum number of emails via smtp per day} {} 100
-    ; MailsToAddressPerHour = 500
-    ;SMTP_MailsPerDay = 100
+    ;# {SMTP_MailsPerDay} {[Startup]emailmodule:DefaultEmailModule} {maximum number of emails via smtp per day} {} 100
+    ; SMTP_MailsPerDay = 100
 
-    ;# {enabled} {[Startup]emailmodule:DefaultEmailModule} {maximum number of emails to a SMTP address per hour} {} 10
+    ;# {MailsToSMTPAddressPerHour} {[Startup]emailmodule:DefaultEmailModule} {maximum number of emails to a SMTP address per hour} {} 50
+    ;; When not set, the MailsToPrimAddressPerHour value is used.
     ; MailsToSMTPAddressPerHour = 10
 
-    ;# {enabled} {[Startup]emailmodule:DefaultEmailModule} {Enable send to the world?} {true false} true
+    ;# {enableEmailToSMTP} {[Startup]emailmodule:DefaultEmailModule} {Enable send to the world?} {true false} true
     ;; Enable sending email to the world.
     ; enableEmailToSMTP = true
 	
@@ -681,7 +682,7 @@
     ;# {SMTP_SERVER_HOSTNAME} {[Startup]emailmodule:DefaultEmailModule enabled:true} {SMTP server name?} {} 127.0.0.1
     ; SMTP_SERVER_HOSTNAME = "127.0.0.1"
 
-    ;# {SMTP_SERVER_PORT} {[Startup]emailmodule:DefaultEmailModule enabled:true} {SMTP server name?} {SMTP server port?} {} 25
+    ;# {SMTP_SERVER_PORT} {[Startup]emailmodule:DefaultEmailModule enabled:true} {SMTP server port?} {} 25
     ; SMTP_SERVER_PORT = 25
 
     ;# {SMTP_SERVER_LOGIN} {[Startup]emailmodule:DefaultEmailModule enabled:true} {SMTP server user name?} {}
@@ -699,7 +700,7 @@
 [Network]
     ;# {ConsoleUser} {} {User name for console account} {}
     ;; Configure the remote console user here. This will not actually be used
-    ;; unless you use -console=rest at startup.
+    ;; unless you use --console rest at startup.
     ; ConsoleUser = "Test"
     ;# {ConsolePass} {} {Password for console account} {}
     ; ConsolePass = "secret"
@@ -746,7 +747,8 @@
     ;# {http_listener_cn}{} {main server ssl externalHostName} {} ""
     ;http_listener_cn = "myRegionsExternalHostName"
 
-    ; the path for the certificate path
+    ; the path for the certificate path. RegionServerDefaults.ini sets placeholders (mycert.p12, mycertpass)
+    ; for this and http_listener_cert_pass: set both when you set http_listener_ssl = true.
     ;# {http_listener_cert_path}{} {main server ssl certificate file path} {} ""
     ;http_listener_cert_path = "SSL\ssl\OpenSim.p12"
     
@@ -853,7 +855,7 @@
 
 
 [ClientStack.LindenUDP]
-    ;; See OpensSimDefaults.ini for the throttle options. You can copy the
+    ;; See RegionServerDefaults.ini for the throttle options. You can copy the
     ;; relevant sections and override them here.
     ;; DO NOT MODIFY RegionServerDefaults.ini, as your changes would be lost
     ;; with the next update!
@@ -915,7 +917,7 @@
 
 [ViewerAddress]
     ;; Which address a viewer is given for a neighbouring or destination region: when it teleports, crosses a
-    ;; region border, or is told about the regions around it. Robust has the same section (Robust.ini) for the
+    ;; region border, or is told about the regions around it. Robust has the same section (GridServer.ini) for the
     ;; login response; set the same values in both. Regions.ini can override Addresses and LocalAddress for
     ;; one region.
     ;;
@@ -1337,7 +1339,7 @@
     ;; Later, you may want to increase this to 3600 (1 hour) or more
     ; default_snapshot_period = 1200
 
-    ;; This will be created in bin, if it doesn't exist already. It will hold
+    ;; This will be created in the server's working directory, if it doesn't exist already. It will hold
     ;; the data snapshots.
     ; snapshot_cache_directory = "DataSnapshot"
 
@@ -1438,8 +1440,8 @@
     ; on a version mismatch.
     ; StrictStateMigrationVersion = false
 
-    ;; llSetTimerEvent minimum value. Default 0.5s, 0.05s whould be more resonable
-    ; MinTimerInterval = 0.5
+    ;; llSetTimerEvent minimum value in seconds. RegionServerDefaults.ini sets 0.1; without it the default is 0.5.
+    ; MinTimerInterval = 0.1
 
     ;# {ScriptDelayFactor} {} {Multiplier for scripting delays} {} 1.0
     ;; Sets the multiplier for the scripting delays
@@ -1471,7 +1473,7 @@
 
     ;# {ScriptEnginesPath} {} {Path to script assemblies} {} ScriptEngines
     ;; Path to script engine assemblies
-    ;; Default is ./bin/ScriptEngines
+    ;; Default is ScriptEngines in the server's working directory
     ; ScriptEnginesPath = "ScriptEngines"
 
 

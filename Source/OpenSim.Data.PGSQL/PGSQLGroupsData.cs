@@ -458,7 +458,8 @@ public class PGSqlGroupsInvitesHandler : PGSQLGenericTableHandler<InvitationData
 
         using (NpgsqlCommand cmd = new NpgsqlCommand())
         {
-            cmd.CommandText = String.Format("delete from {0} where \"TMStamp\"::abstime::timestamp < now() - INTERVAL '2 week'", m_Realm);
+            // "TMStamp" is a timestamp here
+            cmd.CommandText = String.Format("delete from {0} where \"TMStamp\" < now() - INTERVAL '2 week'", m_Realm);
 
             ExecuteNonQuery(cmd);
         }
@@ -484,7 +485,8 @@ public class PGSqlGroupsNoticesHandler : PGSQLGenericTableHandler<NoticeData>
 
         using (NpgsqlCommand cmd = new NpgsqlCommand())
         {
-            cmd.CommandText = String.Format("delete from {0} where \"TMStamp\"::abstime::timestamp < now() - INTERVAL '2 week'", m_Realm);
+            // "TMStamp" is Unix time in seconds here
+            cmd.CommandText = String.Format("delete from {0} where \"TMStamp\" < extract(epoch from now() - INTERVAL '2 week')", m_Realm);
 
             ExecuteNonQuery(cmd);
         }

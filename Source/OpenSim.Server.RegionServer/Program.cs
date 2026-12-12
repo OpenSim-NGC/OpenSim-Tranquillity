@@ -46,7 +46,7 @@ public static class Program
     {
         var inifileOption = new Option<List<string>>("--inifile")
         {
-            Description = "Specify the location of zero or more .ini file(s) to read."
+            Description = "Specify the location of zero or more .ini file(s) to read. Without it, OpenSim.ini is read."
         };
         var inimasterOption = new Option<string>("--inimaster")
         {
@@ -56,7 +56,7 @@ public static class Program
         var inidirectoryOption = new Option<string>("--inidirectory")
         {
             Description = "The path to folder for config ini files. The RegionServer will read all of *.ini files " +
-                              "in this directory and override OpenSim.ini settings",
+                              "in this directory and override the settings from --inimaster and --inifile",
             DefaultValueFactory = ParseResult => "config",
         };
         var consoleOption = new Option<string>("--console")

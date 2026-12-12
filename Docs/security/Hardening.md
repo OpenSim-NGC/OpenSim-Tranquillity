@@ -119,12 +119,32 @@ Before upgrading a grid that uses Gloebit, back up the database and test the tra
 - `GloebitTransactions`: adds `CallbackKey`.
 - `GloebitUsers`: adds `PendingAuthState`.
 
+## Settings to set before going live
+
+The shipped ini files carry placeholder values for some passwords, keys and host names. They are the same in every copy of Tranquillity, so treat them as public. Most are used only when you turn on the feature they belong to. Before a server can be reached from other machines, check each one you use and set your own value in your own ini file (`RegionServer.ini`, `GridServer.ini`, `MoneyServer.ini` or the addon's ini), not in `RegionServerDefaults.ini`.
+
+| Setting | Shipped value | Used when | What to set |
+|---|---|---|---|
+| `[RemoteAdmin] access_password` (region server) | `unknown` | `[RemoteAdmin] enabled = true` (off by default) | A long random password. An empty value turns the password check off. Also set `access_ip_addresses` to the hosts that may call RemoteAdmin; unset, every address may. |
+| `[Network] ConsoleUser`, `ConsolePass` (region server) | `Test`, `secret` | The server is started with `--console rest` | Your own user name and a long random password. The GridServer examples have the same values commented out; set them there too if you use its REST console. |
+| `[Startup] CertPassword`, `CertHostName` (region server) | `mycertpass`, `myRegionsExternalHostName` | `[Startup] EnableSelfsignedCertSupport = true` | Your own certificate password, and the region's external host name. |
+| `[Network] http_listener_cert_path`, `http_listener_cert_pass`, `http_listener_cn` (region server) | `mycert.p12`, `mycertpass`, `myRegionsExternalHostName` | `[Network] http_listener_ssl = true` | Your certificate's path and password, and its host name. |
+| `[Startup] RobustCertPassword` (GridServer examples) | `mycertpass` | `[Startup] EnableRobustSelfsignedCertSupport = true` | Your own certificate password. |
+| `[Concierge] password` (region server) | `SECRET` | `[Concierge] enabled = true` | A long random password. |
+| `[VivoxVoice] vivox_admin_user`, `vivox_admin_password` (region server) | example values | `[VivoxVoice] enabled = true` | Your Vivox account's values. |
+| `[JanusWebRtcVoice] APIToken`, `AdminAPIToken` (`os-webrtc-janus.ini`) | `APITokenToNeverCheckIn`, `AdminAPITokenToNeverCheckIn` | WebRTC voice is configured | The values set on your Janus Gateway: random, at least 32 characters. |
+| MySQL `password` (`MoneyServer.ini`) | `Database_password` | The money server is used | Your database user's password. |
+| `GLBKey`, `GLBSecret` (`Gloebit.ini`) | all zeros | The Gloebit addon is used | Your Gloebit application's key and secret. |
+
+Also set the estate owner (`[Estates] DefaultEstateOwner*`) and every database connection string to your own values; the examples show placeholders for them.
+
 ## Deployment checklist
 
-1. Inventory region and ROBUST/GridServer source IPs.
-2. Set `ControlPlaneTrustedHosts` on every region host.
-3. Test child-agent creation, neighbouring regions, crossings, object crossings, friends, profiles, and Hypergrid travel between every host pair.
-4. Confirm untrusted requests to protected endpoints receive denial responses.
-5. Keep the service ports behind firewall rules in addition to the application allowlist.
-6. If using Gloebit, test database migrations and an authorization/transaction callback in a non-production environment.
-7. Record that Hypergrid return-home now requires relogin.
+1. Set every placeholder in [Settings to set before going live](#settings-to-set-before-going-live) that applies to your servers.
+2. Inventory region and ROBUST/GridServer source IPs.
+3. Set `ControlPlaneTrustedHosts` on every region host.
+4. Test child-agent creation, neighbouring regions, crossings, object crossings, friends, profiles, and Hypergrid travel between every host pair.
+5. Confirm untrusted requests to protected endpoints receive denial responses.
+6. Keep the service ports behind firewall rules in addition to the application allowlist.
+7. If using Gloebit, test database migrations and an authorization/transaction callback in a non-production environment.
+8. Record that Hypergrid return-home now requires relogin.

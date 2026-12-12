@@ -345,4 +345,32 @@ public class InventoryArchiveLoadPathTests : InventoryArchiveTestCase
             = InventoryArchiveUtils.FindFoldersByPath(scene.InventoryService, folder1PostCandidates[0], "b");
         Assert.Single(folder2PostCandidates);
     }
+
+    /// <summary>
+    /// A merge of an archive path with a folder name that has no __&lt;id&gt; suffix (as other tools write them)
+    /// stopped with "StartIndex cannot be less than zero" while looking for the existing folders.
+    /// </summary>
+    [Fact]
+    public void TestMergeIarPathWithFolderNameWithoutId()
+    {
+        Scene scene = new SceneHelpers().SetupScene();
+        UserAccount ua1 = UserAccountHelpers.CreateUserWithInventory(scene);
+
+        InventoryFolderBase folder1
+            = UserInventoryHelpers.CreateInventoryFolder(scene.InventoryService, ua1.PrincipalID, "a", false);
+
+        string itemArchivePath = InventoryArchiveWriteRequest.CreateArchiveFolderName("a", UUID.Random())
+            + "Plain/" + InventoryArchiveWriteRequest.CreateArchiveFolderName("b", UUID.Random());
+
+        new InventoryArchiveReadRequest(UUID.Random(), null, scene.InventoryService, scene.AssetService, scene.UserAccountService, ua1, "/", (Stream)null!, true)
+            .ReplicateArchivePathToUserInventory(
+                itemArchivePath, scene.InventoryService.GetRootFolder(ua1.PrincipalID),
+                new Dictionary<string, InventoryFolderBase>(), new Dictionary<UUID, InventoryNodeBase>());
+
+        List<InventoryFolderBase> folder1PostCandidates
+            = InventoryArchiveUtils.FindFoldersByPath(scene.InventoryService, ua1.PrincipalID, "a");
+        Assert.Single(folder1PostCandidates);
+        Assert.Equal(folder1.ID, folder1PostCandidates[0].ID);
+        Assert.Single(InventoryArchiveUtils.FindFoldersByPath(scene.InventoryService, folder1, "b"));
+    }
 }

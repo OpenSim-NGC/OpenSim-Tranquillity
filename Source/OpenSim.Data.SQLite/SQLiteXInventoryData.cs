@@ -218,7 +218,7 @@ public class SqliteItemHandler : SqliteInventoryHandler<XInventoryItem>
 
     public int GetAssetPermissions(UUID principalID, UUID assetID)
     {
-        IDataReader reader;
+        int perms = 0;
 
         using (SQLiteCommand cmd = new SQLiteCommand())
         {
@@ -226,18 +226,16 @@ public class SqliteItemHandler : SqliteInventoryHandler<XInventoryItem>
             cmd.Parameters.Add(new SQLiteParameter(":PrincipalID", principalID.ToString()));
             cmd.Parameters.Add(new SQLiteParameter(":AssetID", assetID.ToString()));
 
-            reader = ExecuteReader(cmd, m_Connection);
+            // read under the shared connection's lock, as DoQuery does
+            lock (m_Connection)
+            {
+                using (IDataReader reader = ExecuteReader(cmd, m_Connection))
+                {
+                    while (reader.Read())
+                        perms |= Convert.ToInt32(reader["inventoryCurrentPermissions"]);
+                }
+            }
         }
-
-        int perms = 0;
-
-        while (reader.Read())
-        {
-            perms |= Convert.ToInt32(reader["inventoryCurrentPermissions"]);
-        }
-
-        reader.Close();
-        //CloseCommand(cmd);
 
         return perms;
     }

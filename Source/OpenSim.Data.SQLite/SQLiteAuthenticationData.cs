@@ -60,7 +60,7 @@ public class SQLiteAuthenticationData : SQLiteFramework, IAuthenticationData
         {
             DllmapConfigHelper.RegisterAssembly(typeof(SQLiteConnection).Assembly);
 
-            m_Connection = new SQLiteConnection(connectionString);
+            m_Connection = new SQLiteConnection(SQLiteUtil.WithBusyTimeout(connectionString));
             m_Connection.Open();
 
             Migration m = new Migration(m_Connection, Assembly, "AuthStore");
@@ -74,49 +74,51 @@ public class SQLiteAuthenticationData : SQLiteFramework, IAuthenticationData
     {
         AuthenticationData ret = new AuthenticationData();
         ret.Data = new Dictionary<string, object>();
-        IDataReader result;
 
         using (SQLiteCommand cmd = new SQLiteCommand("select * from `" + m_Realm + "` where UUID = :PrincipalID"))
         {
             cmd.Parameters.Add(new SQLiteParameter(":PrincipalID", principalID.ToString()));
 
-            result = ExecuteReader(cmd, m_Connection);
-        }
-
-        try
-        {
-            if (result.Read())
+            // Read and closed under the connection's lock: the connection is shared by every thread using the store,
+            // and only the first row is read, so a reader left open kept its statement unfinished (with a read lock
+            // on the file) until it was finalized.
+            lock (m_Connection)
             {
-                ret.PrincipalID = principalID;
-
-                if (m_ColumnNames == null)
+                using (IDataReader result = ExecuteReader(cmd, m_Connection))
                 {
-                    // filled, then published whole: a query on another thread uses the list as soon as it is set
-                    List<string> columnNames = new List<string>();
+                    try
+                    {
+                        if (!result.Read())
+                            return null;
 
-                    DataTable schemaTable = result.GetSchemaTable();
-                    foreach (DataRow row in schemaTable.Rows)
-                        columnNames.Add(row["ColumnName"].ToString());
-                    m_ColumnNames = columnNames;
+                        ret.PrincipalID = principalID;
+
+                        if (m_ColumnNames == null)
+                        {
+                            // filled, then published whole: a query on another thread uses the list as soon as it is set
+                            List<string> columnNames = new List<string>();
+
+                            DataTable schemaTable = result.GetSchemaTable();
+                            foreach (DataRow row in schemaTable.Rows)
+                                columnNames.Add(row["ColumnName"].ToString());
+                            m_ColumnNames = columnNames;
+                        }
+
+                        foreach (string s in m_ColumnNames)
+                        {
+                            if (s == "UUID")
+                                continue;
+
+                            ret.Data[s] = result[s].ToString();
+                        }
+
+                        return ret;
+                    }
+                    catch
+                    {
+                    }
                 }
-
-                foreach (string s in m_ColumnNames)
-                {
-                    if (s == "UUID")
-                        continue;
-
-                    ret.Data[s] = result[s].ToString();
-                }
-
-                return ret;
             }
-            else
-            {
-                return null;
-            }
-        }
-        catch
-        {
         }
 
         return null;

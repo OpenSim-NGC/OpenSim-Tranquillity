@@ -13,10 +13,21 @@ COMMIT;
 
 :VERSION 2
 
+-- Copies the rows of the "userfriends" table of a version before 0.7. A database this store created never had
+-- that table: the copy is skipped, instead of failing and being recorded as done on every new database.
+
 BEGIN TRANSACTION;
 
+DO $migration$
+BEGIN
+  IF to_regclass('userfriends') IS NOT NULL THEN
+    EXECUTE $copy$
 INSERT INTO Friends ("PrincipalID", "Friend", "Flags", "Offered") 
-SELECT "ownerID", "friendID", "friendPerms", 0 FROM userfriends;
+SELECT "ownerID", "friendID", "friendPerms", 0 FROM userfriends
+    $copy$;
+  END IF;
+END
+$migration$;
 
 COMMIT;
 
