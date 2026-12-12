@@ -670,7 +670,7 @@ public class Meshmerizer : IMesher, IMesherShapeData, INonSharedRegionModule
         {
             if (primShape.SculptData == null || primShape.SculptData.Length == 0)
             {
-                m_log.LogWarning("[PHYSICS]: Unable to generate a Sculpty physics proxy. SculptData is null/zero length");
+                m_log.LogDebug("[PHYSICS]: Waiting for sculpt texture {Texture} for prim {Prim}", primShape.SculptTexture, primName);
                 return false;
             }
 
