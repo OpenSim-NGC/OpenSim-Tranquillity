@@ -26,7 +26,7 @@
  */
 
 using System.Collections.Concurrent;
-//using System.Reflection;
+using System.Reflection;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
@@ -50,7 +50,7 @@ class DeleteToInventoryHolder
 /// </summary>
 public class AsyncSceneObjectGroupDeleter
 {
-    //private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
+    private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
     /// <value>
     /// Is the deleter currently enabled?
     /// </value>
@@ -127,11 +127,24 @@ public class AsyncSceneObjectGroupDeleter
                 //  left, x.action, x.objectGroups.Count);
                 try
                 {
-                    invAccess.CopyToInventory(x.action, x.folderID, x.objectGroups, x.remoteClient, false);
+                    List<InventoryItemBase> copied =
+                        invAccess.CopyToInventory(x.action, x.folderID, x.objectGroups, x.remoteClient, false);
                     if (x.permissionToDelete)
                     {
+                        // A failed copy returns a null item. Then keep every object that has an
+                        // owner to receive it, rather than delete it with nowhere to go; bundles
+                        // can be coalesced, so a failure is not tied to a single object.
+                        bool copyFailed = copied is null || copied.Count == 0 || copied.Contains(null);
                         foreach (SceneObjectGroup g in x.objectGroups)
+                        {
+                            if (copyFailed && g.OwnerID.IsNotZero())
+                            {
+                                m_log.LogWarning(
+                                    $"[ASYNC DELETER]: Kept {g.Name} {g.UUID} in the region: it could not be stored in inventory ({x.action})");
+                                continue;
+                            }
                             m_scene.DeleteSceneObject(g, true);
+                        }
                     }
 
                     count += x.objectGroups.Count;

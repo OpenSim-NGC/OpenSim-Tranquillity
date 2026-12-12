@@ -3975,35 +3975,8 @@ namespace Phlox.ScriptEngine
         private bool GiveToTempWearer(SceneObjectGroup grp, ScenePresence wearer, TaskInventoryItem item)
         {
             if ((grp.EffectiveOwnerPerms & (uint)OpenSim.Framework.PermissionMask.Transfer) == 0) return false;
-
-            grp.SetOwner(wearer.UUID, wearer.ControllingClient.ActiveGroupId);
-            bool propagate = World.Permissions.PropagatePermissions();
-            foreach (SceneObjectPart part in grp.Parts)
-            {
-                if (propagate)
-                {
-                    part.Inventory.ChangeInventoryOwner(wearer.UUID);
-                    part.ApplyNextOwnerPermissions();
-                }
-                else
-                {
-                    // SL resets every grant on a change of owner; ChangeInventoryOwner does it when propagating.
-                    foreach (TaskInventoryItem inv in part.Inventory.GetInventoryItems())
-                    {
-                        inv.PermsGranter = UUID.Zero;
-                        inv.PermsMask = 0;
-                    }
-                }
-                part.TriggerScriptChangedEvent(Changed.OWNER);
-            }
-            if (propagate) grp.InvalidateDeepEffectivePerms();
-            PermsChange(item, UUID.Zero, 0);
-
-            grp.RootPart.ObjectSaleType = 0;
-            grp.RootPart.SalePrice = 10;
-            grp.HasGroupChanged = true;
-            grp.RootPart.SendPropertiesToClient(wearer.ControllingClient);
-            grp.RootPart.ScheduleFullUpdate();
+            OpenSim.Region.ScriptEngine.Shared.Api.ScriptedOwnershipTransfer.ChangeOwner(World, grp, wearer,
+                () => PermsChange(item, UUID.Zero, 0));
             return true;
         }
 
@@ -10610,44 +10583,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// defined; the reserved flag, an unknown flag and TAKE with COPY are TRANSFER_BAD_OPTS (the wiki is silent on
         /// the last). The object must be transferable (and copyable for COPY), and not an attachment.
         /// </summary>
-        public int llTransferOwnership(string agent, int flags, LSLList options)
-        {
-            if (m_host == null || World == null) return TRANSFER_NO_PERMS;
-            SceneObjectGroup grp = m_host.ParentGroup;
-            if (grp == null) return TRANSFER_NO_PERMS;
-            if (grp.IsAttachment) return TRANSFER_NO_ATTACHMENT;
-            if (options != null && options.Length > 0) return TRANSFER_BAD_OPTS;
-            if ((flags & ~(TRANSFER_FLAG_TAKE | TRANSFER_FLAG_COPY)) != 0 || (flags & TRANSFER_FLAG_TAKE) != 0 && (flags & TRANSFER_FLAG_COPY) != 0)
-                return TRANSFER_BAD_OPTS;
-            if (!UUID.TryParse(agent, out UUID agentId) || agentId == UUID.Zero) return TRANSFER_NO_TARGET;
-            ScenePresence sp = World.GetScenePresence(agentId);
-            if (sp == null || sp.IsChildAgent) return TRANSFER_NO_TARGET;
-
-            uint perms = grp.EffectiveOwnerPerms;
-            if (grp.OwnerID != m_host.OwnerID || (perms & (uint)OpenSim.Framework.PermissionMask.Transfer) == 0) return TRANSFER_NO_PERMS;
-            if ((flags & TRANSFER_FLAG_COPY) != 0 && (perms & (uint)OpenSim.Framework.PermissionMask.Copy) == 0) return TRANSFER_NO_PERMS;
-
-            if ((flags & (TRANSFER_FLAG_TAKE | TRANSFER_FLAG_COPY)) == 0)
-                return GiveToTempWearer(grp, sp, GetInventorySelf()) ? TRANSFER_OK : TRANSFER_NO_PERMS;
-
-            IInventoryAccessModule access = World.RequestModuleInterface<IInventoryAccessModule>();
-            if (access == null)
-            {
-                ShoutError("llTransferOwnership: this region cannot deliver an object to an inventory");
-                return TRANSFER_NO_PERMS;
-            }
-            bool take = (flags & TRANSFER_FLAG_TAKE) != 0;
-            List<InventoryItemBase> items = access.CopyToInventory(take ? DeRezAction.Take : DeRezAction.TakeCopy, UUID.Zero, new List<SceneObjectGroup> { grp }, sp.ControllingClient, false);
-            // The module answers one item per object, null where the copy failed. The object leaves the region only once
-            // the agent has it, so a failed copy keeps it and is not TRANSFER_OK.
-            if (items == null || items.Count == 0 || items.Contains(null))
-            {
-                ShoutError("llTransferOwnership: the object could not be put in the agent's inventory");
-                return TRANSFER_NO_PERMS;
-            }
-            if (take) World.DeleteSceneObject(grp, false);
-            return TRANSFER_OK;
-        }
+        public int llTransferOwnership(string agent, int flags, LSLList options) =>
+            OpenSim.Region.ScriptEngine.Shared.Api.ScriptedOwnershipTransfer.Transfer(World, m_host, agent, flags, options?.Length ?? 0,
+                () => PermsChange(GetInventorySelf(), UUID.Zero, 0), ShoutError);
 
         /// <summary>
         /// Sets the region's weather state: a name (up to 32 bytes), an intensity from 0 to 1, and a transition in seconds
