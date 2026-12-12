@@ -26,6 +26,8 @@
  */
 
 using SkiaSharp;
+using CoreJ2K;
+using OpenSim.Region.CoreModules.Scripting.VectorRender;
 using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Framework;
@@ -548,66 +550,34 @@ public class DynamicTextureModule : ISharedRegionModule, IDynamicTextureManager
             return asset.FullID;
         }
 
+        private static SKBitmap DecodeTexture(byte[] data)
+        {
+            // A viewer texture may be a raw J2C codestream or a JP2 container from older regions.
+            bool jpeg2000 = data.Length >= 2 && data[0] == 0xff && data[1] == 0x4f
+                || data.Length >= 12 && data[4] == 'j' && data[5] == 'P' && data[6] == ' ' && data[7] == ' ';
+            if (!jpeg2000)
+                return SKBitmap.Decode(data);
+            // Materialize the codec bitmap before using it as a Skia drawing source.
+            using var raw = J2kImage.FromBytes(data)?.As<SKBitmap>();
+            using var png = raw?.Encode(SKEncodedImageFormat.Png, 100);
+            return png is null ? null : SKBitmap.Decode(png);
+        }
+
         private byte[] BlendTextures(byte[] frontImage, byte[] backImage, byte newAlpha)
         {
-            // Decode front image using SkiaSharp
-            SKBitmap image1 = SKBitmap.Decode(frontImage);
-            if (image1 == null)
-                return null;
-
-            if(backImage == null)
+            try
             {
-                SKBitmap resultBmp = SetAlpha(image1, newAlpha);
-                byte[] result = Array.Empty<byte>();
-
-                try
-                {
-                    using (var encoded = resultBmp.Encode(SKEncodedImageFormat.Jpeg, 100))
-                    {
-                        result = encoded.ToArray();
-                    }
-                }
-                catch (Exception e)
-                {
-                    m_log.LogError(
-                    "[DYNAMICTEXTUREMODULE]: SkiaSharp Encode Failed.  Exception {0}{1}",
-                        e.Message, e.StackTrace);
-                }
-                image1.Dispose();
-                resultBmp?.Dispose();
-                return result;
+                using var front = DecodeTexture(frontImage);
+                using var back = backImage is null ? null : DecodeTexture(backImage);
+                if (front is null || (backImage is not null && back is null))
+                    return null;
+                using var result = back is null ? SetAlpha(front, newAlpha) : MergeBitMaps(front, back, newAlpha);
+                return J2kImage.ToBytes(result, VectorRenderModule.BuildEncoderConfig(result.Width, result.Height));
             }
-
-            // Decode back image using SkiaSharp
-            SKBitmap image2 = SKBitmap.Decode(backImage);
-            if (image2 == null)
+            catch (Exception e)
             {
-                image1.Dispose();
+                m_log.LogWarning(e, "[DYNAMIC TEXTURE MODULE]: Could not blend the texture");
                 return null;
-            }
-
-            using(SKBitmap joint = MergeBitMaps(image1, image2, newAlpha))
-            {
-                image1.Dispose();
-                image2.Dispose();
-
-                byte[] result = Array.Empty<byte>();
-
-                try
-                {
-                    using (var encoded = joint.Encode(SKEncodedImageFormat.Jpeg, 100))
-                    {
-                        result = encoded.ToArray();
-                    }
-                }
-                catch (Exception e)
-                {
-                    m_log.LogError(
-                    "[DYNAMICTEXTUREMODULE]: SkiaSharp Encode Failed.  Exception {0}{1}",
-                        e.Message, e.StackTrace);
-                }
-
-                return result;
             }
         }
 
