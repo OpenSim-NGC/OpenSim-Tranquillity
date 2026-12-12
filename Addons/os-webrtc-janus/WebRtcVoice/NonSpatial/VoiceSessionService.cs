@@ -66,6 +66,9 @@ namespace osWebRtcVoice.NonSpatial
 
         // ---- operations ------------------------------------------------------------------------
 
+        public SessionReply Redial(UUID sessionId, UUID caller, UUID peer, UUID originRegion)
+            => Reply(_engine.Redial(sessionId, caller, peer, originRegion), caller);
+
         public SessionReply Start(int type, UUID creator, UUID otherOrOwner, UUID tempSessionId, UUID originRegion, int requestedCap)
         {
             if (!IsStartableType(type) || creator == UUID.Zero)
