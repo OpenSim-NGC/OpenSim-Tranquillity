@@ -7,8 +7,9 @@
 
 // The step listener and the per-body force providers (see StepForceProvider.cs).
 //
-// ONE listener per physics system. It is registered with Jolt when the first provider attaches and removed when the
-// last one detaches (or the body of the last one is removed, or the backend is disposed). A registered listener makes
+// ONE listener per physics system. It is registered with Jolt when the first provider attaches, or a body takes the
+// vehicle turn rule (SetBodySharedTurnFriction, which reads the collision step the listener counts), and removed when the
+// last of those goes (or the backend is disposed). A registered listener makes
 // every Update run its full pipeline even with nothing awake (PhysicsSystem.cpp, the early-out tests that no step
 // listener is registered), so a region with no providers must have none registered.
 //
@@ -48,7 +49,38 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             private readonly JoltPhysicsBackend _owner;
             public ForceStepListener(JoltPhysicsBackend owner) => _owner = owner;
 
-            protected override void OnStep(in PhysicsStepListenerContext context) => _owner.RunStepProviders(in context);
+            protected override void OnStep(in PhysicsStepListenerContext context)
+            {
+                long step = Interlocked.Increment(ref _owner._collisionStep);
+                _owner.RunStepProviders(in context);
+                _owner.RecordStepRotations(step);
+            }
+        }
+
+        // The bodies under the vehicle turn rule. Written under _simLock (SetBodySharedTurnFriction, body removal); read by
+        // OnStep with no lock.
+        private JoltBodyRecord[] _sharedTurnRecords = Array.Empty<JoltBodyRecord>();
+
+        // Under _simLock: adds a body to, or takes it off, the list of bodies under the vehicle turn rule.
+        private void ListSharedTurnBodies(JoltBodyRecord rec, bool add)
+        {
+            var next = new List<JoltBodyRecord>(_sharedTurnRecords);
+            next.Remove(rec);
+            if (add)
+                next.Add(rec);
+            Volatile.Write(ref _sharedTurnRecords, next.ToArray());
+        }
+
+        // Inside Jolt's step, after the providers: the rotation each body under the vehicle turn rule has at the start of
+        // collision step `step`, before Jolt turns it (ShareTurnFriction tells a cast's hit by it, FromTheCast).
+        private void RecordStepRotations(long step)
+        {
+            JoltBodyRecord[] list = Volatile.Read(ref _sharedTurnRecords);
+            for (int i = 0; i < list.Length; i++)
+            {
+                list[i].StepRotation = _bodyInterfaceNoLock.GetRotation(new BodyID(list[i].NativeBodyId));
+                list[i].StepRotationStep = step;
+            }
         }
 
         private static readonly ProviderEntry[] s_noProviders = Array.Empty<ProviderEntry>();
@@ -143,7 +175,13 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             if (kept.Count == old.Length)
                 return;
             Volatile.Write(ref _stepProviders, kept.Count == 0 ? s_noProviders : kept.ToArray());
-            if (kept.Count == 0 && !_keepListenerForTest)
+            DropStepListenerIfUnused();
+        }
+
+        // Under _simLock: takes the listener off when no provider and no body under the vehicle turn rule needs it.
+        private void DropStepListenerIfUnused()
+        {
+            if (_stepProviders.Length == 0 && _sharedTurnBodies == 0 && !_keepListenerForTest)
                 DropStepListener();
         }
 

@@ -37,6 +37,10 @@ public class InventoryFolderBase : InventoryNodeBase
     public static readonly string ROOT_FOLDER_NAME = "My Inventory";
     public static readonly string SUITCASE_FOLDER_NAME = "My Suitcase";
 
+    /// <summary>Unprotected folder types from the viewer's LLFolderType dictionary.</summary>
+    public static bool IsUserFolderType(int type)
+        => type is -1 or 47 or >= 26 and <= 45 or >= 53 and <= 55;
+
     /// <summary>
     /// The folder this folder is contained in
     /// </summary>

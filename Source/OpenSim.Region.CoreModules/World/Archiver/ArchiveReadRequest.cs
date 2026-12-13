@@ -472,12 +472,12 @@ public class ArchiveReadRequest
 
                 // Process the file
 
-                if (filePath.StartsWith(ArchiveConstants.OBJECTS_PATH))
+                if (filePath.StartsWith(ArchiveConstants.OBJECTS_PATH, StringComparison.Ordinal))
                 {
                     if(!m_noObjects)
                         sceneContext.SerialisedSceneObjects.Add(Encoding.UTF8.GetString(data));
                 }
-                else if (filePath.StartsWith(ArchiveConstants.ASSETS_PATH))
+                else if (filePath.StartsWith(ArchiveConstants.ASSETS_PATH, StringComparison.Ordinal))
                 {
                     if(!m_skipAssets)
                     {
@@ -495,17 +495,17 @@ public class ArchiveReadRequest
                         }
                     }
                 }
-                else if (filePath.StartsWith(ArchiveConstants.TERRAINS_PATH))
+                else if (filePath.StartsWith(ArchiveConstants.TERRAINS_PATH, StringComparison.Ordinal))
                 {
                     if(!m_merge || m_mergeTerrain)
                         LoadTerrain(scene, filePath, data);
                 }
-                else if (filePath.StartsWith(ArchiveConstants.SETTINGS_PATH))
+                else if (filePath.StartsWith(ArchiveConstants.SETTINGS_PATH, StringComparison.Ordinal))
                 {
                     if(!m_merge)
                         LoadRegionSettings(scene, filePath, data, dearchivedScenes);
                 }
-                else if (filePath.StartsWith(ArchiveConstants.LANDDATA_PATH))
+                else if (filePath.StartsWith(ArchiveConstants.LANDDATA_PATH, StringComparison.Ordinal))
                 {
                     if(!m_merge || m_mergeParcels)
                         sceneContext.SerialisedParcels.Add(Encoding.UTF8.GetString(data));
@@ -919,28 +919,39 @@ public class ArchiveReadRequest
                 LandData = parcel
             };
 
-            bool[,] srcLandBitmap = landObject.ConvertBytesToLandBitmap(overrideRegionSize);
-            if (landObject.IsLandBitmapEmpty(srcLandBitmap))
+            // The LandObject subscribes to the scene's OnFrame in its constructor. Clear it when done, or it stays
+            // subscribed for the life of the region and runs the dwell update on the parcel's data a second time.
+            bool[,] dstLandBitmap;
+            bool isEmptyNow;
+            try
             {
-                m_log.LogInformation($"[ARCHIVER]: Skipping source parcel {parcel.Name} with GlobalID: {parcel.GlobalID} LocalID: {parcel.LocalID} that has no claimed land.");
-                continue;
-            }
-            //m_log.LogDebug("[ARCHIVER]: Showing claimed land for source parcel: {0} with GlobalID: {1} LocalID: {2}.",
-            //   parcel.Name, parcel.GlobalID, parcel.LocalID);
-            //landObject.DebugLandBitmap(srcLandBitmap);
+                bool[,] srcLandBitmap = landObject.ConvertBytesToLandBitmap(overrideRegionSize);
+                if (landObject.IsLandBitmapEmpty(srcLandBitmap))
+                {
+                    m_log.LogInformation($"[ARCHIVER]: Skipping source parcel {parcel.Name} with GlobalID: {parcel.GlobalID} LocalID: {parcel.LocalID} that has no claimed land.");
+                    continue;
+                }
+                //m_log.LogDebug("[ARCHIVER]: Showing claimed land for source parcel: {0} with GlobalID: {1} LocalID: {2}.",
+                //   parcel.Name, parcel.GlobalID, parcel.LocalID);
+                //landObject.DebugLandBitmap(srcLandBitmap);
 
-            bool[,] dstLandBitmap = landObject.RemapLandBitmap(srcLandBitmap, displacement, m_rotation, boundingOrigin, boundingSize, regionSize, out bool isEmptyNow);
-            if (isEmptyNow)
+                dstLandBitmap = landObject.RemapLandBitmap(srcLandBitmap, displacement, m_rotation, boundingOrigin, boundingSize, regionSize, out isEmptyNow);
+                if (isEmptyNow)
+                {
+                    m_log.LogWarning($"[ARCHIVER]: Not adding destination parcel {parcel.Name} with GlobalID: {parcel.GlobalID} LocalID: {parcel.LocalID} because, after applying rotation, bounding and displacement, it has no claimed land.");
+                    continue;
+                }
+                //m_log.LogDebug("[ARCHIVER]: Showing claimed land for destination parcel: {0} with GlobalID: {1} LocalID: {2} after applying rotation, bounding and displacement.",
+                //    parcel.Name, parcel.GlobalID, parcel.LocalID);
+                //landObject.DebugLandBitmap(dstLandBitmap);
+
+                landObject.LandBitmap = dstLandBitmap;
+                parcel.Bitmap = landObject.ConvertLandBitmapToBytes();
+            }
+            finally
             {
-                m_log.LogWarning($"[ARCHIVER]: Not adding destination parcel {parcel.Name} with GlobalID: {parcel.GlobalID} LocalID: {parcel.LocalID} because, after applying rotation, bounding and displacement, it has no claimed land.");
-                continue;
+                landObject.Clear();
             }
-            //m_log.LogDebug("[ARCHIVER]: Showing claimed land for destination parcel: {0} with GlobalID: {1} LocalID: {2} after applying rotation, bounding and displacement.",
-            //    parcel.Name, parcel.GlobalID, parcel.LocalID);
-            //landObject.DebugLandBitmap(dstLandBitmap);
-
-            landObject.LandBitmap = dstLandBitmap;
-            parcel.Bitmap = landObject.ConvertLandBitmapToBytes();
 
             if (domerge)
             {
@@ -1310,8 +1321,13 @@ public class ArchiveReadRequest
 
         bool multiRegion = false;
 
-        while (xtr.Read())
+        // ReadElementContentAsString leaves the reader on the node after the element's end tag. When no
+        // whitespace separates the elements, that node is the next element, so the loop must not Read() again.
+        bool atNextNode = false;
+
+        while (atNextNode || xtr.Read())
         {
+            atNextNode = false;
             if (xtr.NodeType == XmlNodeType.Element)
             {
                 if (xtr.Name.ToString() == "archive")
@@ -1332,6 +1348,7 @@ public class ArchiveReadRequest
                 {
                     if (Int32.TryParse(xtr.ReadElementContentAsString(), out int value))
                         dearchivedScenes.LoadedCreationDateTime = value;
+                    atNextNode = true;
                 }
                 else if (xtr.Name.ToString() == "row")
                 {
@@ -1345,6 +1362,7 @@ public class ArchiveReadRequest
                 else if (xtr.Name.ToString() == "id")
                 {
                     string id = xtr.ReadElementContentAsString();
+                    atNextNode = true;
                     dearchivedScenes.DefaultOriginalID = id;
                     if(multiRegion)
                         dearchivedScenes.SetRegionOriginalID(id);
@@ -1352,10 +1370,12 @@ public class ArchiveReadRequest
                 else if (xtr.Name.ToString() == "dir")
                 {
                     dearchivedScenes.SetRegionDirectory(xtr.ReadElementContentAsString());
+                    atNextNode = true;
                 }
                 else if (xtr.Name.ToString() == "size_in_meters")
                 {
                     string size = $"<{xtr.ReadElementContentAsString()},0>";
+                    atNextNode = true;
                     if (Vector3.TryParse(size, out Vector3 value))
                     {
                         m_incomingRegionSize = value;

@@ -154,7 +154,8 @@ public class UserAccountDisplayNameColumnTests
 
         // PostgreSQL folds unquoted identifiers to lower case, and PGSQLGenericTableHandler quotes the
         // names it writes ("DisplayName"), so the column is created with its quoted name.
-        Xunit.Assert.Matches(new Regex("ALTER TABLE UserAccounts ADD \"" + column + "\" "), migrations);
+        // IF NOT EXISTS: a v1.1.2 database may already have the column, added by hand.
+        Xunit.Assert.Matches(new Regex("ALTER TABLE UserAccounts ADD COLUMN IF NOT EXISTS \"" + column + "\" "), migrations);
         Xunit.Assert.DoesNotContain("`", migrations);
     }
 }

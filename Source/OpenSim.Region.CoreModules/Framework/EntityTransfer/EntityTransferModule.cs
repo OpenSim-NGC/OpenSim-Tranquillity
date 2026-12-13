@@ -758,11 +758,15 @@ public class EntityTransferModule : INonSharedRegionModule, IEntityTransferModul
             lookAt.Y = 0;
         }
 
-        sp.ControllingClient.SendLocalTeleport(position, lookAt, teleportFlags);
         sp.TeleportFlags = (Constants.TeleportFlags)teleportFlags;
         sp.RotateToLookAt(lookAt);
         sp.Velocity = Vector3.Zero;
         sp.Teleport(position);
+
+        // The viewer is told once the avatar is there, and where that is (a landing point may have moved it). Told
+        // before, an update of the avatar built in between, at the old place where it was still falling or walking,
+        // reached the viewer after the TeleportLocal and put the avatar back there until the next one.
+        sp.ControllingClient.SendLocalTeleport(sp.AbsolutePosition, lookAt, teleportFlags);
 
         m_entityTransferStateMachine.UpdateInTransit(spUUID, AgentTransferState.ReceivedAtDestination);
 
@@ -1301,7 +1305,7 @@ public class EntityTransferModule : INonSharedRegionModule, IEntityTransferModul
             // This sleep can be increased if necessary.  However, whilst it's active,
             // an agent cannot teleport back to this region if it has teleported away.
             Thread.Sleep(2000);
-            m_scene.CloseAgent(sp.UUID, false);
+            m_scene.ClosePreClosedAgent(sp);
         }
         sp.IsInTransit = false;
     }
@@ -1453,6 +1457,13 @@ public class EntityTransferModule : INonSharedRegionModule, IEntityTransferModul
             return;
         }
 
+        // A far jump closes this copy of the avatar below, after the destination's release or ReleaseWait. Claimed
+        // now, while the agent still counts as in transit here: an agent that comes back meanwhile (a teleport back
+        // reuses this presence) puts it back to running, and the close then leaves it alone. Coming back before
+        // this point sets DoNotCloseAfterTeleport, and the claim fails.
+        bool closing = NeedsClosing(reg, OutSideViewRange);
+        bool preClosed = closing && m_scene.IncomingPreCloseClient(sp);
+
         //shut this up for now
         m_entityTransferStateMachine.ResetFromTransit(spUUID);
 
@@ -1476,18 +1487,25 @@ public class EntityTransferModule : INonSharedRegionModule, IEntityTransferModul
 
 
         // if far jump we do need to close anyways
-        if (NeedsClosing(reg, OutSideViewRange))
+        if (closing)
         {
-            WaitForRelease(sp, ReleaseWait);
-            if (sp.IsDeleted)
-                return;
-
-            if (!sp.IsDeleted)
+            if (preClosed)
             {
+                WaitForRelease(sp, ReleaseWait);
+                if (sp.IsDeleted)
+                    return;
+
                 m_log.LogDebug(
                     "[ENTITY TRANSFER MODULE]: Closing agent {0} in {1} after teleport {2}", sp.Name, m_sceneName, sp.IsInTransit?"timeout":"");
-                m_scene.CloseAgent(spUUID, false);
+
+                // by this presence, not by the agent's id: the agent may have come back to it, or to a new one
+                if (m_scene.ClosePreClosedAgent(sp))
+                    return;
             }
+
+            // kept: the agent came back, or someone else is closing it
+            if (sp.IsChildAgent && !sp.IsDeleted)
+                sp.IsInTransit = false;
             return;
         }
         // otherwise keep child
@@ -2775,10 +2793,25 @@ public class EntityTransferModule : INonSharedRegionModule, IEntityTransferModul
 
             bool regionAccepted = scene.SimulationService.CreateAgent(reg, reg, agentCircData, (uint)TeleportFlags.Default, null, out string reason);
 
+            // The avatar left while the neighbour was creating its child. The close sent then may have reached the
+            // neighbour before it stored the circuit, and found nothing to close. A failed answer is closed too,
+            // since the connector cannot tell a refusal from a request whose answer was lost.
+            if (ClosedAsRoot(sp))
+            {
+                CloseChildAfterLogout(scene, sp, agentCircData, reg);
+                return;
+            }
+
             if (regionAccepted)
             {
                 // give  time for createAgent to finish, since it is async and does grid services access
                 Thread.Sleep(500);
+
+                if (ClosedAsRoot(sp))
+                {
+                    CloseChildAfterLogout(scene, sp, agentCircData, reg);
+                    return;
+                }
 
                 if (m_eqModule != null)
                 {
@@ -2811,6 +2844,23 @@ public class EntityTransferModule : INonSharedRegionModule, IEntityTransferModul
             }
         }
 
+    }
+
+    /// <summary>
+    /// Whether the presence was closed while it was root here: a logout, or a viewer that timed out. Its removal
+    /// closes the regions it knows (Scene.RemoveClient). A presence that became a child first, by teleporting or
+    /// crossing away, is not one: the region it went to may have renewed the same child agents.
+    /// </summary>
+    private static bool ClosedAsRoot(ScenePresence sp)
+        => !sp.IsChildAgent && (sp.IsDeleted || sp.LifecycleState == ScenePresenceState.Removing);
+
+    private void CloseChildAfterLogout(Scene scene, ScenePresence sp, AgentCircuitData agentCircData, GridRegion reg)
+    {
+        m_log.LogDebug(
+            "[ENTITY TRANSFER MODULE]: {0} {1} left {2} while {3} created its child agent; closing the child there",
+            sp.Name, sp.UUID, scene.RegionInfo.RegionName, reg.RegionName);
+
+        scene.SimulationService.CloseAgent(reg, sp.UUID, agentCircData.SessionID.ToString());
     }
 
     // all this code should be moved to scene replacing the now bad one there

@@ -91,10 +91,11 @@ public sealed class GridServiceConnectorLoader : IServiceConnectorLoader
                 }
             }
 
-            string[] parts = conn.Split(new char[] { ':' });
-            string friendlyName = parts[0];
-            if (parts.Length > 1)
-                friendlyName = parts[1];
+            // The class name when one is given, else the whole name. Split as LoadPlugin splits it: a full Windows
+            // path has a ':' of its own.
+            string library = conn;
+            ServerUtils.SplitPluginName(ref library, out string className);
+            string friendlyName = className.Length > 0 ? className : conn;
 
             IHttpServer server;
 

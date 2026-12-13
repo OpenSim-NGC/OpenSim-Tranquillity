@@ -143,7 +143,7 @@ public class ConcurrentUpdateTests
             Assert.Equal(1, s.JobPools);
             Assert.Equal(asked, s.JobPoolsRequested);
             Assert.Equal(0, s.PoolIndex);
-            Assert.Contains("is not safe for more than one job pool", s.JobPoolsLimitedBy);
+            Assert.Contains("is not enabled for more than one job pool", s.JobPoolsLimitedBy);
         });
     }
 

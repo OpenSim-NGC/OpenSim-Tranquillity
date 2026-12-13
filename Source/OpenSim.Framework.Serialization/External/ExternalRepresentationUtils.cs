@@ -89,7 +89,15 @@ public class ExternalRepresentationUtils
         string nodeName = string.Empty;
         while (xtr.NodeType != XmlNodeType.EndElement)
         {
+            if (xtr.EOF)
+            {
+                m_log.LogDebug("[ExternalRepresentationUtils]: Aborting ExecuteReadProcessors due to unexpected end of XML");
+                errors = true;
+                break;
+            }
+
             nodeName = xtr.Name;
+            int depth = xtr.Depth;
 
             // m_log.LogDebug("[ExternalRepresentationUtils]: Processing node: {0}", nodeName);
 
@@ -119,7 +127,12 @@ public class ExternalRepresentationUtils
                         break;
                     }
 
-                    if (xtr.NodeType == XmlNodeType.EndElement)
+                    // The processor may have failed anywhere: inside the element, on its end tag, or after
+                    // it. Go on with the node after the element, but never past the end tag of the element
+                    // that contains it, which is at a lower depth.
+                    while (!xtr.EOF && xtr.Depth > depth)
+                        xtr.Read();
+                    if (xtr.NodeType == XmlNodeType.EndElement && xtr.Depth == depth)
                         xtr.Read();
                 }
             }

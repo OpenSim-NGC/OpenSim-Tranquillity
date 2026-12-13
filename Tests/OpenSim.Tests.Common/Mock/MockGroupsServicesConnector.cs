@@ -239,7 +239,31 @@ public class MockGroupsServicesConnector : ISharedRegionModule, IGroupsServicesC
 
     public GroupMembershipData GetAgentGroupMembership(UUID requestingAgentID, UUID AgentID, UUID GroupID)
     {
-        return null;
+        XGroup group = GetXGroup(GroupID, null);
+        if (group == null || !group.members.TryGetValue(AgentID, out XGroupMember xgm))
+            return null;
+
+        // The mock keeps one role per member and no role table: the owner role, and the founder (an owner in any
+        // group), have the owners' powers; everyone else has Everyone's. The groups module checks these powers, for
+        // example SendNotices before it sends a notice.
+        bool owner = xgm.roleID == group.ownerRoleID || AgentID == group.founderID;
+
+        return new GroupMembershipData()
+        {
+            GroupID = group.groupID,
+            GroupName = group.name,
+            Charter = group.charter,
+            FounderID = group.founderID,
+            ShowInList = group.showInList,
+            OpenEnrollment = group.openEnrollment,
+            MembershipFee = group.membershipFee,
+            AllowPublish = group.allowPublish,
+            MaturePublish = group.maturePublish,
+            AcceptNotices = xgm.acceptNotices,
+            ListInProfile = xgm.listInProfile,
+            ActiveRole = xgm.roleID,
+            GroupPowers = owner ? group.ownersPowers | group.everyonePowers : group.everyonePowers,
+        };
     }
 
     public GroupMembershipData GetAgentActiveMembership(UUID requestingAgentID, UUID AgentID)

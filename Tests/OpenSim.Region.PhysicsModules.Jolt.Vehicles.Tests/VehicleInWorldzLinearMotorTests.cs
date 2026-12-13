@@ -221,6 +221,34 @@ public class VehicleInWorldzLinearMotorTests
         Assert.True(result.X <= 200f + 1e-3f, $"{result.X}");
     }
 
+    // A car driven at 10 m/s along x, thrown back to -5 m/s by a hit, with 0.3 m/s sideways. Without impactAxes the
+    // target replaces the lower velocity, as Halcyon's rule has it: the car is put straight back to 10 m/s. With x marked as
+    // hit, x keeps the velocity it has and the motor works from there; the target follows the new velocity. The y axis,
+    // not marked, comes out the same either way.
+    [Fact]
+    public void An_axis_marked_as_hit_keeps_its_velocity_and_the_target_follows_it()
+    {
+        Vector3 last = new Vector3(-5f, 0.3f, 0f);
+        Vector3 direction = new Vector3(10f, 0f, 0f);
+
+        float index = 0.5f;
+        Vector3 target = new Vector3(10f, 0f, 0f);
+        Vector3 replaced = HalcyonVehicleLaws.LinearMotor(1f / 45, last, direction, new Vector3(1f), new Vector3(1000f),
+            ref index, ref target, 200f, () => false);
+        float indexHit = 0.5f;
+        Vector3 targetHit = new Vector3(10f, 0f, 0f);
+        Vector3 kept = HalcyonVehicleLaws.LinearMotor(1f / 45, last, direction, new Vector3(1f), new Vector3(1000f),
+            ref indexHit, ref targetHit, 200f, () => false, impactAxes: new Vector3(1f, 0f, 0f));
+
+        Assert.True(Math.Abs(replaced.X - 10f) < 0.01f, $"without impactAxes: {replaced.X}");
+        Assert.True(Math.Abs(target.X - 10f) < 0.01f, $"without impactAxes, the target: {target.X}");
+        Assert.True(kept.X < 0f && kept.X > -5.5f, $"with x marked: {kept.X}");
+        // The target is the motor's new velocity; the result is that blended with the velocity by the grip (e^(-0.5 / 1000)).
+        Assert.True(targetHit.X < 0f && Math.Abs(kept.X - targetHit.X) < 0.01f, $"with x marked, the target: {targetHit.X} against {kept.X}");
+        Assert.Equal(replaced.Y, kept.Y);
+        Assert.Equal(target.Y, targetHit.Y);
+    }
+
     // ---- the angular motor's clamp against the vertical attractor (VehicleDynamics.cs:2809-2856) ----
 
     [Theory]

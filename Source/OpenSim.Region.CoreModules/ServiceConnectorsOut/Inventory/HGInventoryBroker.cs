@@ -288,6 +288,15 @@ public class HGInventoryBroker : ISharedRegionModule, IInventoryService
         return connector.GetInventorySkeleton(userID);
     }
 
+    public List<InventoryItemBase> GetOrphanedItems(UUID userId)
+    {
+        string url = GetInventoryServiceURL(userId);
+        if (url is null)
+            lock (m_Lock)
+                return m_LocalGridInventoryService.GetOrphanedItems(userId);
+        return GetConnector(url).GetOrphanedItems(userId);
+    }
+
     public InventoryFolderBase GetRootFolder(UUID userID)
     {
         //m_log.LogDebug("[HG INVENTORY CONNECTOR]: GetRootFolder for {0}", userID);

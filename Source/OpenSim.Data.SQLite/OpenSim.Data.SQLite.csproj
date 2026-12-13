@@ -37,8 +37,8 @@
   </ItemGroup>
   
   <ItemGroup>
-    <PackageReference Include="System.Configuration.ConfigurationManager" Version="10.0.15" />
-    <PackageReference Include="SQLite" Version="3.54.1" />
-    <PackageReference Include="System.Data.SQLite" Version="2.0.4" />
+    <PackageReference Include="System.Configuration.ConfigurationManager" Version="10.0.16" />
+    <PackageReference Include="SQLite" Version="3.55.0" />
+    <PackageReference Include="System.Data.SQLite" Version="2.0.5" />
   </ItemGroup>
 </Project>

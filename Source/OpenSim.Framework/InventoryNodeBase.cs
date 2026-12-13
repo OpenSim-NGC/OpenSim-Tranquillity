@@ -34,6 +34,12 @@ namespace OpenSim.Framework;
 /// </summary>
 public class InventoryNodeBase
 {
+    /// <summary>Null means an older writer omitted this field; UUID.Zero explicitly clears it.</summary>
+    public UUID? ThumbnailID { get; set; }
+
+    /// <summary>Null preserves the stored value on update; false explicitly clears the favorite.</summary>
+    public bool? IsFavorite { get; set; }
+
     /// <summary>
     /// The name of the node (64 characters or less)
     /// </summary>

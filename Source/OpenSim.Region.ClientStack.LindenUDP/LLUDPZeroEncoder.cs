@@ -25,12 +25,20 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using OpenSim.Framework;
 using OpenMetaverse;
 using System.Runtime.InteropServices;
 
 namespace OpenSim.Region.ClientStack.LindenUDP;
+
+/// <summary>
+/// Thrown when an LLUDPZeroEncoder write does not fit the rest of its buffer. Nothing past the end is written.
+/// </summary>
+public sealed class ZeroEncoderFullException(string message) : InvalidOperationException(message)
+{
+}
 
 public class LLUDPZeroEncoder
 {
@@ -85,16 +93,63 @@ public class LLUDPZeroEncoder
     }
 
     /// <summary>
-    /// Refuse a variable length write that could run past the end of the buffer: the writes are not bounds checked
-    /// (Unsafe.Add), and one past the end corrupts the managed heap. Zero-coding <paramref name="srclen"/> bytes takes
-    /// at most half as much again, plus a zero run left to close.
+    /// Refuse a variable length write that would run past the end of the buffer: the writes are not bounds checked
+    /// (Unsafe.Add), and one past the end corrupts the managed heap. Every write leaves room for the two bytes that
+    /// close a zero run (Finish). Zero-coding <paramref name="src"/> takes at most half as much again plus a run
+    /// closed before it; only when that worst case does not fit are the coded bytes counted, so a write that fits is
+    /// not refused.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void EnsureRoom(int srclen)
+    private void EnsureRoom(ReadOnlySpan<byte> src)
     {
-        if (srclen < 0 || pos + srclen + (srclen >> 1) + 4 > m_dest.Length)
-            throw new InvalidOperationException(
-                $"LLUDPZeroEncoder: {srclen} bytes at position {pos} could run past the {m_dest.Length} byte buffer");
+        int srclen = src.Length;
+        if (pos + srclen + (srclen >> 1) + 4 > m_dest.Length && pos + CodedLength(src) + 2 > m_dest.Length)
+            ThrowNoRoom(srclen);
+    }
+
+    /// <summary>Refuse a fixed size write of <paramref name="count"/> coded bytes that would not leave room for Finish.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void EnsureRoom(int count)
+    {
+        if (pos + count + 2 > m_dest.Length)
+            ThrowNoRoom(count);
+    }
+
+    /// <summary>The bytes written for <paramref name="src"/>, after the zero run pending before it.</summary>
+    private int CodedLength(ReadOnlySpan<byte> src)
+    {
+        int len = 0;
+        int zeros = zerocount;
+        foreach (byte b in src)
+        {
+            if (b == 0x00)
+            {
+                if (zeros != 0xff)
+                    zeros++;
+                else
+                {
+                    len += 2;
+                    zeros = 1;
+                }
+            }
+            else
+            {
+                if (zeros != 0)
+                {
+                    len += 2;
+                    zeros = 0;
+                }
+                len++;
+            }
+        }
+        return len;
+    }
+
+    [DoesNotReturn]
+    private void ThrowNoRoom(int srclen)
+    {
+        throw new ZeroEncoderFullException(
+            $"LLUDPZeroEncoder: {srclen} bytes at position {pos} do not fit the {m_dest.Length} byte buffer");
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -104,6 +159,7 @@ public class LLUDPZeroEncoder
         ref byte dst = ref MemoryMarshal.GetArrayDataReference(m_dest);
         while (zerocount > 0xff)
         {
+            EnsureRoom(2);
             Unsafe.Add(ref dst, pos) = 0x00;
             pos++;
             Unsafe.Add(ref dst, pos) = 0xff;
@@ -128,7 +184,7 @@ public class LLUDPZeroEncoder
 
     public unsafe void AddBytes(byte[] src, int srclen)
     {
-        EnsureRoom(srclen);
+        EnsureRoom(src.AsSpan(0, srclen));
         ref byte dst = ref MemoryMarshal.GetArrayDataReference(m_dest);
         for (int i = 0; i < srclen; ++i)
         {
@@ -164,7 +220,7 @@ public class LLUDPZeroEncoder
 
     public unsafe void AddBytes(byte* src, int srclen)
     {
-        EnsureRoom(srclen);
+        EnsureRoom(new ReadOnlySpan<byte>(src, srclen));
         ref byte dst = ref MemoryMarshal.GetArrayDataReference(m_dest);
         for (int i = 0; i < srclen; ++i)
         {
@@ -205,6 +261,7 @@ public class LLUDPZeroEncoder
                 zerocount++;
             else
             {
+                EnsureRoom(2);
                 ref byte dst = ref MemoryMarshal.GetArrayDataReference(m_dest);
                 Unsafe.Add(ref dst, pos) = 0x00;
                 pos++;
@@ -215,6 +272,7 @@ public class LLUDPZeroEncoder
         }
         else
         {
+            EnsureRoom(zerocount != 0 ? 3 : 1);
             ref byte dst = ref MemoryMarshal.GetArrayDataReference(m_dest);
             if (zerocount != 0)
             {

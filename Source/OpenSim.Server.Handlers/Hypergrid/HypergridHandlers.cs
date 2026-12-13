@@ -52,7 +52,7 @@ public class HypergridHandlers
     private IGatekeeperService m_GatekeeperService;
 
     /// <summary>
-    /// Slice 3b: the ONLY authenticator these XML-RPC handlers consult, and only when the
+    /// The ONLY authenticator these XML-RPC handlers consult, and only when the
     /// operator configured <c>AuthType = TrustedGridAuthentication</c> for the gatekeeper
     /// (null otherwise, in which case nothing is ever refused here). It refuses solely a caller
     /// whose published <see cref="GridTrustContext"/> is Blocked (ADR-011); the general
@@ -77,7 +77,7 @@ public class HypergridHandlers
     /// <summary>
     /// True when the configured trust authenticator refuses the caller classified for the
     /// current request. With no authenticator configured, or no Blocked classification, this is
-    /// always false and the request proceeds exactly as before Slice 3b.
+    /// always false and the request proceeds exactly as it would without this feature.
     /// </summary>
     private bool Refused(string method, IPEndPoint remoteClient)
     {
@@ -113,8 +113,8 @@ public class HypergridHandlers
         Hashtable requestData = (Hashtable)request.Params[0];
         // Trusted Hypergrid: classify the caller (verify + log tier) and publish the context for
         // this request only; the scope clears it on every exit path. Only a Blocked caller, and
-        // only with TrustedGridAuthentication configured, is refused (Slice 3b, ADR-011).
-        using (TrustedHypergridHooks.Classify(requestData, "link_region"))
+        // only with TrustedGridAuthentication configured, is refused (ADR-011).
+        using (InboundScope trust = TrustedHypergridHooks.Classify(requestData, "link_region"))
         {
             if (Refused("link_region", remoteClient))
                 return Refusal();
@@ -128,6 +128,10 @@ public class HypergridHandlers
             m_log.LogDebug("[HG Handler]: XMLRequest to link to {0} from {1}", (name.Length == 0) ? "default region" : name, remoteClient.Address.ToString());
             bool success = m_GatekeeperService.LinkLocalRegion(name, out UUID regionID, out ulong regionHandle, out string externalName,
                 out string imageURL, out string reason, out int sizeX, out int sizeY);
+
+            // First contact is remembered only for a call the gatekeeper satisfied.
+            if (success)
+                trust.RecordContact();
 
             Hashtable hash = new Hashtable();
             hash["result"] = success.ToString();
@@ -148,16 +152,19 @@ public class HypergridHandlers
     {
         Hashtable requestData = (Hashtable)request.Params[0];
         // Trusted Hypergrid: classify and publish for this request only (see LinkRegionRequest).
-        using (TrustedHypergridHooks.Classify(requestData, "get_region"))
+        using (InboundScope trust = TrustedHypergridHooks.Classify(requestData, "get_region"))
         {
             if (Refused("get_region", remoteClient))
                 return Refusal();
 
-            return GetRegionCore(requestData);
+            XmlRpcResponse response = GetRegionCore(requestData, out bool found);
+            if (found)
+                trust.RecordContact();
+            return response;
         }
     }
 
-    private XmlRpcResponse GetRegionCore(Hashtable requestData)
+    private XmlRpcResponse GetRegionCore(Hashtable requestData, out bool found)
     {
         //string host = (string)requestData["host"];
         //string portstr = (string)requestData["port"];
@@ -174,6 +181,7 @@ public class HypergridHandlers
 
         string message;
         GridRegion regInfo = m_GatekeeperService.GetHyperlinkRegion(regionID, agentID, agentHomeURI, out message);
+        found = regInfo != null;
 
         Hashtable hash = new Hashtable();
         if (regInfo == null)

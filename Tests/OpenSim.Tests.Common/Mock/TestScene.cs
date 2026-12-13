@@ -60,9 +60,18 @@ public class TestScene : Scene
     /// <returns></returns>
     public override bool VerifyUserPresence(AgentCircuitData agent, out string reason)
     {
+        if (CheckUserPresence)
+            return base.VerifyUserPresence(agent, out reason);
+
         reason = String.Empty;
         return true;
     }
+
+    /// <summary>
+    /// Ask the presence service, as a region does, whether an incoming session is logged in. Off by default: most
+    /// tests connect agents that never logged in.
+    /// </summary>
+    public bool CheckUserPresence { get; set; }
 
     public AsyncSceneObjectGroupDeleter SceneObjectGroupDeleter
     {

@@ -47,10 +47,12 @@ public sealed class RegionCertificateProvisioner : IRegionCertificateProvisioner
         // Must always be called before (all) / the HTTP servers starting for the Certs creation or renewals.
         if (startupConfig.GetBoolean("EnableSelfsignedCertSupport", false))
         {
-            if (!FileExists("SSL\\ssl\\" + startupConfig.GetString("CertFileName") + ".p12") || startupConfig.GetBoolean("CertRenewOnStartup"))
+            // Look for the file under the name it is created with, in the folder Util writes it to.
+            string certFileName = string.IsNullOrEmpty(startupConfig.GetString("CertFileName")) ? "OpenSim" : startupConfig.GetString("CertFileName");
+            if (!FileExists(Path.Combine("SSL", "ssl", certFileName + ".p12")) || startupConfig.GetBoolean("CertRenewOnStartup", false))
             {
                 CreateOrUpdateSelfsignedCert(
-                    string.IsNullOrEmpty(startupConfig.GetString("CertFileName")) ? "OpenSim" : startupConfig.GetString("CertFileName"),
+                    certFileName,
                     string.IsNullOrEmpty(startupConfig.GetString("CertHostName")) ? "localhost" : startupConfig.GetString("CertHostName"),
                     string.IsNullOrEmpty(startupConfig.GetString("CertHostIp")) ? "127.0.0.1" : startupConfig.GetString("CertHostIp"),
                     string.IsNullOrEmpty(startupConfig.GetString("CertPassword")) ? string.Empty : startupConfig.GetString("CertPassword")

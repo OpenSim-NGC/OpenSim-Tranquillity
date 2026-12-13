@@ -451,6 +451,8 @@ public class UuidGatherer
                 {
                     TaskInventoryItem tii = items[j];
                     AddForInspection(tii.AssetID, (sbyte)tii.Type);
+                    if (tii.ThumbnailID is { } thumbnail && thumbnail.IsNotZero())
+                        AddForInspection(thumbnail, (sbyte)AssetType.Texture);
                 }
 
                 if(part.Animations is not null && part.Animations.Count > 0)
@@ -1026,6 +1028,7 @@ public class UuidGatherer
     private static readonly byte[] TaskInventoryB = osUTF8.GetASCIIBytes("TaskInventory");
     private static readonly byte[] endTaskInventoryB = osUTF8.GetASCIIBytes("/TaskInventory");
     private static readonly byte[] AssetIDB = osUTF8.GetASCIIBytes("AssetID");
+    private static readonly byte[] ThumbnailIDB = osUTF8.GetASCIIBytes("ThumbnailID");
     private static readonly byte[] texturesB = osUTF8.GetASCIIBytes("textures");
     private static readonly byte[] parametersB = osUTF8.GetASCIIBytes("parameters");
     private static readonly byte[] MatOvrdB = osUTF8.GetASCIIBytes("MatOvrd");
@@ -1205,6 +1208,12 @@ public class UuidGatherer
                     {
                         if (TryGetxmlUUIDValue(data, out UUID id) && id.IsNotZero())
                             AddForInspection(id);
+                    }
+                    else if (nodeName.StartsWith(ThumbnailIDB))
+                    {
+                        // a task item's thumbnail texture, as the live-object overload gathers it
+                        if (TryGetxmlUUIDValue(data, out UUID id) && id.IsNotZero())
+                            AddForInspection(id, (sbyte)AssetType.Texture);
                     }
                     else if (nodeName.StartsWith(endTaskInventoryB))
                         break;

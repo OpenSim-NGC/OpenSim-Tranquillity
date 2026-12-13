@@ -296,7 +296,7 @@ public class XMLRPCModule : ISharedRegionModule, IXMLRPC
 
         if (rpcInfo != null)
         {
-            rpcInfo.SetStrRetval(sdata);
+            rpcInfo.SetStrRetval(sdata ?? string.Empty);
             rpcInfo.SetIntRetval(idata);
             rpcInfo.SetProcessed(true);
             m_rpcPendingResponses.Remove(message_key);
@@ -468,7 +468,7 @@ public class XMLRPCModule : ISharedRegionModule, IXMLRPC
             if (m_openChannels.TryGetValue(channel, out rpcChanInfo))
             {
                 string intVal = Convert.ToInt32(requestData["IntValue"]).ToString();
-                string strVal = (string) requestData["StringValue"];
+                string strVal = (string) requestData["StringValue"] ?? string.Empty;
 
                 RPCRequestInfo rpcInfo;
 
@@ -678,7 +678,7 @@ public class SendRemoteDataRequest: IServiceRequest
         this.Channel = channel;
         DestURL = dest;
         this.Idata = idata;
-        this.Sdata = sdata;
+        this.Sdata = sdata ?? string.Empty;
         ItemID = itemID;
         LocalID = localID;
 
@@ -763,7 +763,7 @@ public class SendRemoteDataRequest: IServiceRequest
                 {
                     if (respParms.Contains("StringValue"))
                     {
-                        Sdata = (string) respParms["StringValue"];
+                        Sdata = (string) respParms["StringValue"] ?? string.Empty;
                     }
                     if (respParms.Contains("IntValue"))
                     {
@@ -771,7 +771,7 @@ public class SendRemoteDataRequest: IServiceRequest
                     }
                     if (respParms.Contains("faultString"))
                     {
-                        Sdata = (string) respParms["faultString"];
+                        Sdata = (string) respParms["faultString"] ?? string.Empty;
                     }
                     if (respParms.Contains("faultCode"))
                     {

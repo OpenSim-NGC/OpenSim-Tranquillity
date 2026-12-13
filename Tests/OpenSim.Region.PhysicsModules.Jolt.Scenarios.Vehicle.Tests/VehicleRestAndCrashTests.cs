@@ -12,14 +12,25 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Tests;
 
 /// <summary>
 /// Parked vehicles sleep, and vehicles that crash stay physical: the harness's park-* and crash-* scenarios at 11 and
-/// 45 Hz. Serial with the other native tests: every run steps a real backend on the shared job pool.
+/// 45 Hz. The crashes are checked under both <c>[Jolt] VehicleBehaviour</c> values (InWorldz is the shipped one) with the
+/// same limits: under either behaviour a crash adds no speed and nothing passes through what it hit. Serial with the other
+/// native tests: every run steps a real backend on the shared job pool.
 /// </summary>
 [Collection(JoltNativeSerial.Name)]
 public class VehicleRestAndCrashTests
 {
-    private static RunResult Run(string scenario, double rate, string presets = null)
+    private readonly ITestOutputHelper _out;
+    public VehicleRestAndCrashTests(ITestOutputHelper output) => _out = output;
+
+    private static HarnessOptions Under(string behaviour, HarnessOptions o)
     {
-        var o = new HarnessOptions { RateHz = rate }.SecondLife();
+        o.Jolt["VehicleBehaviour"] = behaviour;
+        return o;
+    }
+
+    private static RunResult Run(string scenario, double rate, string presets = null, string behaviour = "SecondLife")
+    {
+        var o = Under(behaviour, new HarnessOptions { RateHz = rate });
         if (presets != null)
             o.Jolt["VehiclePresets"] = presets;
         return Harness.Harness.Run(Harness.Harness.Find(scenario), o);
@@ -71,23 +82,42 @@ public class VehicleRestAndCrashTests
     private const float MaxPenetration = 0.5f;
 
     [Theory]
-    [InlineData("crash-wall", 11.0)]
-    [InlineData("crash-wall", 45.0)]
-    [InlineData("crash-box", 11.0)]
-    [InlineData("crash-box", 45.0)]
-    [InlineData("crash-headon", 11.0)]
-    [InlineData("crash-headon", 45.0)]
-    [InlineData("crash-drop", 11.0)]
-    [InlineData("crash-drop", 45.0)]
-    public void A_crash_stays_finite_and_adds_no_speed(string scenario, double rate)
+    [InlineData("crash-wall", 11.0, "SecondLife")]
+    [InlineData("crash-wall", 45.0, "SecondLife")]
+    [InlineData("crash-box", 11.0, "SecondLife")]
+    [InlineData("crash-box", 45.0, "SecondLife")]
+    [InlineData("crash-headon", 11.0, "SecondLife")]
+    [InlineData("crash-headon", 45.0, "SecondLife")]
+    [InlineData("crash-drop", 11.0, "SecondLife")]
+    [InlineData("crash-drop", 45.0, "SecondLife")]
+    [InlineData("crash-wall", 11.0, "InWorldz")]
+    [InlineData("crash-wall", 45.0, "InWorldz")]
+    [InlineData("crash-box", 11.0, "InWorldz")]
+    [InlineData("crash-box", 45.0, "InWorldz")]
+    [InlineData("crash-headon", 11.0, "InWorldz")]
+    [InlineData("crash-headon", 45.0, "InWorldz")]
+    [InlineData("crash-drop", 11.0, "InWorldz")]
+    [InlineData("crash-drop", 45.0, "InWorldz")]
+    public void A_crash_stays_finite_and_adds_no_speed(string scenario, double rate, string behaviour)
     {
-        RunResult r = Run(scenario, rate);
+        RunResult r = Run(scenario, rate, behaviour: behaviour);
         Summary m = r.Summary;
+        _out.WriteLine($"{behaviour} {scenario} {rate} Hz: penetration {m.Penetration:0.000} (limit {MaxPenetration}), leaving {m.LeavingSpeed:0.000} of arrival {m.ArrivalSpeed:0.000} (limit {m.ArrivalSpeed * (1f + LeavingMargin):0.000}), passed through {m.Tunneled}, impact axes {m.ImpactAxes}");
         Assert.Equal(0, m.NonFinite);
         Assert.False(double.IsNaN(m.ImpactT), $"{r.Name}: no impact");
-        Assert.Equal(0, m.Tunneled);
-        Assert.InRange(m.Penetration, 0f, MaxPenetration);
-        Assert.InRange(m.LeavingSpeed, 0f, m.ArrivalSpeed * (1f + LeavingMargin));
+        // Every limit is checked and every one broken is named, so a crash that both passes through and adds speed shows both.
+        var broken = new List<string>();
+        if (m.Tunneled != 0)
+            broken.Add("passed through what it hit");
+        if (!(m.Penetration >= 0f && m.Penetration <= MaxPenetration))
+            broken.Add($"{m.Penetration:0.000} m into what it hit");
+        if (!(m.LeavingSpeed >= 0f && m.LeavingSpeed <= m.ArrivalSpeed * (1f + LeavingMargin)))
+            broken.Add($"left at {m.LeavingSpeed:0.000} m/s, arrived at {m.ArrivalSpeed:0.000}");
+        // Under InWorldz the cars come out of a head-on crash within the limits because the linear motor finds them hit and
+        // bounced and leaves their speed alone (VehicleController.ImpactAxesTaken): that path ran.
+        if (behaviour == "InWorldz" && scenario == "crash-headon" && m.ImpactAxes <= 0)
+            broken.Add("the linear motor never found the cars hit and bounced (ImpactAxes 0)");
+        Assert.True(broken.Count == 0, $"{r.Name}: {string.Join("; ", broken)}");
     }
 
     // Small changes to each crash (arrival speed 0.9 and 1.1 of the scenario's, the car 0.2 m to either side, turned
@@ -101,28 +131,39 @@ public class VehicleRestAndCrashTests
     {
         foreach (string scenario in new[] { "crash-wall", "crash-box", "crash-headon", "crash-drop" })
             foreach (double rate in new[] { 11.0, 45.0 })
-                yield return new object[] { scenario, rate };
+                yield return new object[] { scenario, rate, "SecondLife" };
+        foreach (double rate in new[] { 11.0, 45.0 })
+            yield return new object[] { "crash-headon", rate, "InWorldz" };
     }
 
     [Theory]
     [MemberData(nameof(CrashVariants))]
-    public void Small_changes_to_a_crash_give_no_violent_outcome(string scenario, double rate)
+    public void Small_changes_to_a_crash_give_no_violent_outcome(string scenario, double rate, string behaviour)
     {
+        // Every start is run and every limit it breaks is named, so the message shows each way the sweep fails.
+        var broken = new List<string>();
         foreach (float speed in new[] { 0.9f, 1.1f })
             foreach (float offset in new[] { -0.2f, 0.2f })
                 foreach (float angle in new[] { -1f, 1f })
                 {
-                    var o = new HarnessOptions { RateHz = rate, CrashSpeed = speed, CrashOffset = offset, CrashAngle = angle }.SecondLife();
+                    var o = Under(behaviour, new HarnessOptions { RateHz = rate, CrashSpeed = speed, CrashOffset = offset, CrashAngle = angle });
                     RunResult r = Harness.Harness.Run(Harness.Harness.Find(scenario), o);
                     Summary m = r.Summary;
                     Assert.Equal(0, m.NonFinite);
                     Assert.False(double.IsNaN(m.ImpactT), $"{r.Name}: no impact");
-                    Assert.Equal(0, m.Tunneled);
-                    Assert.True(m.Penetration <= 0.25f, $"{r.Name}: {m.Penetration:0.000} m into the other");
                     float motor = scenario == "crash-drop" ? 0f : 20f * speed * 100f / 101f;
                     float limit = MathF.Max(m.ArrivalSpeed, motor) * (1f + LeavingMargin);
-                    Assert.True(m.LeavingSpeed <= limit, $"{r.Name}: left at {m.LeavingSpeed:0.000} m/s, arrived at {m.ArrivalSpeed:0.000}");
+                    _out.WriteLine($"{behaviour} {r.Name}: penetration {m.Penetration:0.000}, leaving {m.LeavingSpeed:0.000} (limit {limit:0.000}), arrival {m.ArrivalSpeed:0.000}, passed through {m.Tunneled}, impact axes {m.ImpactAxes}");
+                    if (m.Tunneled != 0)
+                        broken.Add($"{r.Name}: passed through the other");
+                    if (!(m.Penetration <= 0.25f))
+                        broken.Add($"{r.Name}: {m.Penetration:0.000} m into the other");
+                    if (!(m.LeavingSpeed <= limit))
+                        broken.Add($"{r.Name}: left at {m.LeavingSpeed:0.000} m/s, arrived at {m.ArrivalSpeed:0.000}");
+                    if (behaviour == "InWorldz" && scenario == "crash-headon" && m.ImpactAxes <= 0)
+                        broken.Add($"{r.Name}: the linear motor never found the cars hit and bounced (ImpactAxes 0)");
                 }
+        Assert.True(broken.Count == 0, string.Join("; ", broken));
     }
 
     // The two rates tell the same story: the impact at the same time (within one and a half 11 Hz samples, the

@@ -26,6 +26,7 @@
  */
 
 using System.Reflection;
+using Microsoft.Extensions.Logging;
 using OpenSim.Framework;
 using OpenMetaverse;
 using MySqlConnector;
@@ -34,6 +35,9 @@ namespace OpenSim.Data.MySQL;
 
 public class MySQLGroupsData : IGroupsData
 {
+    private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
+    private static int s_charsetChecked;
+
     private MySqlGroupsGroupsHandler m_Groups;
     private MySqlGroupsMembershipHandler m_Membership;
     private MySqlGroupsRolesHandler m_Roles;
@@ -53,6 +57,49 @@ public class MySQLGroupsData : IGroupsData
         m_Notices = new MySqlGroupsNoticesHandler(connectionString, realm + "_notices");
         m_Principals = new MySqlGroupsPrincipalsHandler(connectionString, realm + "_principals");
         m_Bans = new MySqlGroupsBansHandler(connectionString, realm + "_bans");
+
+        if (Interlocked.Exchange(ref s_charsetChecked, 1) == 0)
+            WarnIfNotUtf8mb4(connectionString, realm);
+    }
+
+    /// <summary>
+    /// os_groups_Store version 6 converts the groups tables to utf8mb4. A failed migration step is recorded as done
+    /// (Migration.Update), so if the conversion failed (for example on a server without large index prefixes) it
+    /// is never tried again: say so at start, with what to run.
+    /// </summary>
+    private static void WarnIfNotUtf8mb4(string connectionString, string realm)
+    {
+        try
+        {
+            IReadOnlyList<string> tables = TablesNotUtf8mb4(connectionString, realm);
+            if (tables.Count == 0)
+                return;
+            m_log.LogWarning("[MYSQL GROUPS]: {0} are not utf8mb4 (os_groups_Store version 6 did not apply; see its migration " +
+                "warning), so group names, notices and members with an emoji or a non-Latin name cannot be stored. On " +
+                "MySQL 5.7 or MariaDB 10.2 or later with large index prefixes, run for each: ALTER TABLE `<table>` " +
+                "ROW_FORMAT=DYNAMIC, CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;",
+                string.Join(", ", tables));
+        }
+        catch (Exception e)
+        {
+            m_log.LogDebug("[MYSQL GROUPS]: could not check the groups tables' character set: {0}", e.Message);
+        }
+    }
+
+    /// <summary>The groups tables (<paramref name="realm"/>_*) of the connection's database with a column that is not utf8mb4.</summary>
+    public static IReadOnlyList<string> TablesNotUtf8mb4(string connectionString, string realm)
+    {
+        using var c = new MySqlConnection(connectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT DISTINCT TABLE_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() " +
+            "AND TABLE_NAME LIKE ?prefix AND CHARACTER_SET_NAME IS NOT NULL AND CHARACTER_SET_NAME <> 'utf8mb4' ORDER BY TABLE_NAME";
+        cmd.Parameters.AddWithValue("?prefix", realm.Replace("_", "\\_") + "\\_%");
+        var tables = new List<string>();
+        using (var r = cmd.ExecuteReader())
+            while (r.Read())
+                tables.Add(r.GetString(0));
+        return tables;
     }
 
     #region groups table

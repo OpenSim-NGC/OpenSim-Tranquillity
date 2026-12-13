@@ -87,6 +87,39 @@ public class TestCommandGateTests
         Assert.Equal(expected, JoltScene.TestCommandsEnabled(src));
     }
 
+    [Theory]
+    [InlineData("yes")]
+    [InlineData("1")]
+    [InlineData("on")]
+    [InlineData("")]
+    public void TestCommandsEnabled_ValueNotABoolean_WarnsAndStaysOff(string value)
+    {
+        var src = new IniConfigSource();
+        src.AddConfig("Jolt").Set("TestCommands", value);
+        var warnings = new List<string>();
+
+        bool enabled = JoltScene.TestCommandsEnabled(src, warnings);
+
+        Assert.False(enabled);
+        string warning = Assert.Single(warnings);
+        Assert.Contains("TestCommands", warning);
+    }
+
+    [Theory]
+    [InlineData(" TRUE ", true)]
+    [InlineData("False", false)]
+    public void TestCommandsEnabled_BooleanAnyCaseOrPadded_IsReadWithoutWarning(string value, bool expected)
+    {
+        var src = new IniConfigSource();
+        src.AddConfig("Jolt").Set("TestCommands", value);
+        var warnings = new List<string>();
+
+        bool enabled = JoltScene.TestCommandsEnabled(src, warnings);
+
+        Assert.Equal(expected, enabled);
+        Assert.Empty(warnings);
+    }
+
     [Fact]
     public void TestCommands_defaults_to_off()
     {

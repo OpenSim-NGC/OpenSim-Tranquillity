@@ -50,13 +50,18 @@ public sealed class SignatureMaterial
     public const string XmlRpcNonce = "tg_nonce";
     public const string XmlRpcSignature = "tg_sig";
     /// <summary>
-    /// Fifth key (Slice 3, LEDGER D-5): the sender's own gatekeeper URI, so first contact can be
+    /// Fifth key: the sender's own gatekeeper URI, so first contact can be
     /// recorded against a URI (§3). It is a label the sender claims, not an identity (identity is
     /// the key, ADR-003) — but it IS signed: signer and verifier both fold it into the parameter
     /// digest as <c>tg_uri=&lt;uri&gt;</c>, so a value rewritten on the wire fails verification
-    /// (R-2). Absent → nothing is digested and the Slice 2 form is unchanged.
+    /// (R-2). Absent → nothing is digested and the form without it is unchanged.
     /// </summary>
     public const string XmlRpcUri = "tg_uri";
+    /// <summary>
+    /// Sixth key: the signature format version. A signer that uses the v2 encoding sends <c>"2"</c>; a call with no
+    /// <c>tg_ver</c> was signed in the v1 format (HGSignatureEnvelope).
+    /// </summary>
+    public const string XmlRpcVersion = "tg_ver";
 
     // HTTP header names.
     public const string HeaderKey = "X-TG-Key";
@@ -64,6 +69,7 @@ public sealed class SignatureMaterial
     public const string HeaderNonce = "X-TG-Nonce";
     public const string HeaderSignature = "X-TG-Signature";
     public const string HeaderUri = "X-TG-Uri";
+    public const string HeaderVersion = "X-TG-Version";
 
     /// <summary>Base64 Ed25519 public key (32 bytes) of the sender.</summary>
     public string Key { get; set; }
@@ -73,6 +79,12 @@ public sealed class SignatureMaterial
     /// required: <see cref="HasAll"/> ignores it.
     /// </summary>
     public string Uri { get; set; }
+
+    /// <summary>
+    /// Signature format version as sent; null when the call carries none (a v1 signer). Any value other than
+    /// <see cref="HGSignatureEnvelope.VersionV2"/> is a format this code does not know.
+    /// </summary>
+    public string Version { get; set; }
 
     /// <summary>UTC timestamp, ISO-8601 seconds.</summary>
     public string Timestamp { get; set; }
@@ -103,6 +115,7 @@ public sealed class SignatureMaterial
             Nonce = h[XmlRpcNonce] as string,
             Signature = h[XmlRpcSignature] as string,
             Uri = h[XmlRpcUri] as string,
+            Version = h.ContainsKey(XmlRpcVersion) ? (h[XmlRpcVersion]?.ToString() ?? string.Empty) : null,
         };
     }
 
@@ -113,7 +126,9 @@ public sealed class SignatureMaterial
         h[XmlRpcNonce] = Nonce;
         h[XmlRpcSignature] = Signature;
         if (!string.IsNullOrEmpty(Uri))
-            h[XmlRpcUri] = Uri;        // absent when unknown, so the request stays byte-identical to Slice 2
+            h[XmlRpcUri] = Uri;        // absent when unknown, so the request stays byte-identical to a request without it
+        if (!string.IsNullOrEmpty(Version))
+            h[XmlRpcVersion] = Version;
     }
 
     // ---- HTTP transport (headers) ------------------------------------------
@@ -129,6 +144,7 @@ public sealed class SignatureMaterial
             Nonce = headers[HeaderNonce],
             Signature = headers[HeaderSignature],
             Uri = headers[HeaderUri],
+            Version = headers[HeaderVersion],
         };
     }
 
@@ -140,5 +156,7 @@ public sealed class SignatureMaterial
         headers[HeaderSignature] = Signature;
         if (!string.IsNullOrEmpty(Uri))
             headers[HeaderUri] = Uri;
+        if (!string.IsNullOrEmpty(Version))
+            headers[HeaderVersion] = Version;
     }
 }

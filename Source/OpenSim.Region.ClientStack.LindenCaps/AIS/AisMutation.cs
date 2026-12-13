@@ -23,7 +23,7 @@ public static class AisMutation
     /// Fields of an item PATCH this tree can store. The viewer sends the item's **whole** <c>asLLSD()</c> map with
     /// <c>asset_id</c>/<c>shadow_id</c> swapped for <c>hash_id</c> (<c>llviewerinventory.cpp:435-454</c> and
     /// <c>:1399-1422</c>), so most keys in a body are just the item as the viewer already had it.
-    /// <c>parent_id</c>, <c>item_id</c>, <c>thumbnail</c> and <c>favorite</c> are refused when they ask for a
+    /// <c>parent_id</c> and <c>item_id</c> are refused when they ask for a
     /// change (<see cref="RefusedItemChanges"/>); the other keys not listed here (<c>type</c>, <c>inv_type</c>,
     /// <c>created_at</c>) are ignored.
     ///
@@ -40,16 +40,15 @@ public static class AisMutation
     /// <c>:1414-1421</c>), so no PATCH this tree can receive from a stock viewer carries one.
     /// </para>
     /// </summary>
-    public static readonly string[] ItemFields = { "name", "desc", "sale_info", "flags", "asset_id", "hash_id", "permissions" };
+    public static readonly string[] ItemFields = { "name", "desc", "sale_info", "flags", "asset_id", "hash_id", "permissions", "thumbnail", "thumbnail_id", "favorite" };
 
     /// <summary>
     /// Fields of a category PATCH this tree can store. The viewer sends the category's whole <c>asLLSD()</c> for a
     /// rename or a type change, or a single-key <c>{thumbnail}</c> / <c>{favorite}</c> map for a protected folder
     /// (<c>llviewerinventory.cpp:651-665</c>, <c>:866-884</c>, <c>:1436-1457</c>). <c>thumbnail</c> and
-    /// <c>favorite</c> have no column in this tree's inventory: a body asking to set one is refused
-    /// (<see cref="RefusedFolderChanges"/>).
+    /// <c>favorite</c> are persisted for ordinary and protected folders.
     /// </summary>
-    public static readonly string[] CategoryFields = { "name" };
+    public static readonly string[] CategoryFields = { "name", "thumbnail", "thumbnail_id", "favorite" };
 
     /// <summary>What a patch actually changed, for the log and for deciding whether to write at all.</summary>
     /// <param name="Transaction">
@@ -110,10 +109,8 @@ public static class AisMutation
     /// same parent is no change and a different one is a move this route does not do.
     /// </para>
     /// <para>
-    /// <c>item_id</c> other than the item addressed by the URL; and a <c>thumbnail</c> or <c>favorite</c> that
-    /// asks for a value. The viewer sets both through this PATCH (<c>favorite_send</c>,
-    /// <c>llinventoryfunctions.cpp:2516-2539</c>), and this inventory has no column for either, so the stored
-    /// state is always "none": clearing one is no change, setting one cannot be stored.
+    /// <c>item_id</c> must name the item addressed by the URL. Metadata accepts the viewer's
+    /// thumbnail UUID/map and favorite boolean/map formats, including undefined values to clear them.
     /// </para>
     /// </summary>
     public static IReadOnlyList<string> RefusedItemChanges(OSDMap body, InventoryItemBase item)
@@ -121,7 +118,7 @@ public static class AisMutation
         var refused = new List<string>();
         if (body.ContainsKey("parent_id") && body["parent_id"].AsUUID() != item.Folder) refused.Add("parent_id");
         if (body.ContainsKey("item_id") && body["item_id"].AsUUID() != item.ID) refused.Add("item_id");
-        AddUnstorable(body, refused);
+        AddInvalidMetadata(body, refused);
         return refused;
     }
 
@@ -130,9 +127,8 @@ public static class AisMutation
     /// <c>modifyCategory</c> schema is <c>name</c> alone and moving is Category-MOVE (same page). The viewer's
     /// body is <c>LLInventoryCategory::asLLSD</c> (<c>llinventory.cpp:1236-1256</c>): the folder's id under
     /// <c>item_id</c>, <c>parent_id</c>, its type under <c>type</c>, <c>name</c>, and a thumbnail or favorite when
-    /// set. A different parent is a move; a different <c>type</c> is <c>changeType</c>
-    /// (<c>llviewerinventory.cpp:866-881</c>), which this route does not apply (a type change can turn a folder
-    /// into, or out of, a system folder); <c>type_default</c> is the same field as AIS writes it on a create.
+    /// set. Parent moves use the viewer's UDP path. LLViewerInventoryCategory::changeType may change
+    /// unprotected types; system folders keep their type. type_default is the create-map spelling.
     /// </summary>
     public static IReadOnlyList<string> RefusedFolderChanges(OSDMap body, InventoryFolderBase folder)
     {
@@ -141,25 +137,52 @@ public static class AisMutation
         foreach (var idKey in new[] { "item_id", "category_id" })
             if (body.ContainsKey(idKey) && body[idKey].AsUUID() != folder.ID) refused.Add(idKey);
         foreach (var typeKey in new[] { "type", "type_default" })
-            if (body.ContainsKey(typeKey) && body[typeKey].AsInteger() != folder.Type) refused.Add(typeKey);
-        AddUnstorable(body, refused);
+            if (body.ContainsKey(typeKey) && (body[typeKey].Type != OSDType.Integer
+                || (body[typeKey].AsInteger() != folder.Type && (!InventoryFolderBase.IsUserFolderType(folder.Type)
+                    || !InventoryFolderBase.IsUserFolderType(body[typeKey].AsInteger()))))) refused.Add(typeKey);
+        if (body.ContainsKey("type") && body.ContainsKey("type_default")
+            && body["type"].AsInteger() != body["type_default"].AsInteger()) refused.Add("type_default");
+        AddInvalidMetadata(body, refused);
         return refused;
     }
 
     /// <summary>
-    /// <c>thumbnail</c> ({<c>asset_id</c>}, or the flat <c>thumbnail_id</c>) and <c>favorite</c> ({<c>toggled</c>})
-    /// with a value set. The viewer clears a favorite by sending an undefined value
-    /// (<c>llinventoryfunctions.cpp:2525</c>) and a thumbnail with a null id, and neither is ever stored here, so
-    /// only a request to set one is a change.
+    /// Validate metadata before applying any part of a PATCH. The viewer sends a UUID string inside
+    /// thumbnail.asset_id, and sends an undefined thumbnail or favorite to clear it.
     /// </summary>
-    private static void AddUnstorable(OSDMap body, List<string> refused)
+    public static void AddInvalidMetadata(OSDMap body, List<string> refused)
     {
-        if (body.TryGetValue("thumbnail", out var thumb) && thumb is OSDMap t && t["asset_id"].AsUUID().IsNotZero())
+        static bool IsId(OSD value) => value.Type == OSDType.UUID
+            || value.Type == OSDType.String && UUID.TryParse(value.AsString(), out _);
+
+        if (body.TryGetValue("thumbnail", out var thumbnail) && thumbnail.Type != OSDType.Unknown
+            && (thumbnail is not OSDMap map || !map.TryGetValue("asset_id", out var id) || !IsId(id)))
             refused.Add("thumbnail");
-        if (body.TryGetValue("thumbnail_id", out var thumbId) && thumbId.AsUUID().IsNotZero())
+        if (body.TryGetValue("thumbnail_id", out var flatId) && !IsId(flatId))
             refused.Add("thumbnail_id");
-        if (body.TryGetValue("favorite", out var fav) && fav is OSDMap f && f["toggled"].AsBoolean())
+        if (body.TryGetValue("favorite", out var favorite) && favorite.Type != OSDType.Unknown
+            && (favorite is not OSDMap map2 || !map2.TryGetValue("toggled", out var toggled) || toggled.Type != OSDType.Boolean))
             refused.Add("favorite");
+    }
+
+    public static bool ApplyMetadata(OSDMap body, InventoryNodeBase node)
+    {
+        bool changed = false;
+        if (body.ContainsKey("thumbnail") || body.ContainsKey("thumbnail_id"))
+        {
+            UUID id = body.TryGetValue("thumbnail", out var thumbnail)
+                ? thumbnail is OSDMap map ? map["asset_id"].AsUUID() : UUID.Zero
+                : body["thumbnail_id"].AsUUID();
+            changed |= node.ThumbnailID.GetValueOrDefault() != id;
+            node.ThumbnailID = id;
+        }
+        if (body.TryGetValue("favorite", out var favorite))
+        {
+            bool value = favorite is OSDMap map && map["toggled"].AsBoolean();
+            changed |= node.IsFavorite.GetValueOrDefault() != value;
+            node.IsFavorite = value;
+        }
+        return changed;
     }
 
     /// <summary>
@@ -172,6 +195,7 @@ public static class AisMutation
         var changed = new List<string>();
         var ignored = new List<string>();
         var transaction = UUID.Zero;
+        if (ApplyMetadata(body, item)) changed.Add("metadata");
         foreach (var key in body.Keys)
         {
             switch (key)
@@ -209,7 +233,16 @@ public static class AisMutation
                     if (body["sale_info"] is OSDMap sale)
                     {
                         var price = sale.ContainsKey("sale_price") ? sale["sale_price"].AsInteger() : item.SalePrice;
-                        var type = sale.ContainsKey("sale_type") ? (byte)sale["sale_type"].AsInteger() : item.SaleType;
+                        // LLSaleInfo::asLLSD emits names; its reader also accepts the legacy integers.
+                        var type = item.SaleType;
+                        if (sale.TryGetValue("sale_type", out var saleType))
+                            type = saleType.Type == OSDType.String ? saleType.AsString() switch
+                            {
+                                "orig" => (byte)1,
+                                "copy" => (byte)2,
+                                "cntn" => (byte)3,
+                                _ => (byte)0,
+                            } : (byte)saleType.AsInteger();
                         if (price != item.SalePrice || type != item.SaleType)
                         {
                             item.SalePrice = price;
@@ -217,6 +250,10 @@ public static class AisMutation
                             changed.Add(key);
                         }
                     }
+                    break;
+                case "thumbnail":
+                case "thumbnail_id":
+                case "favorite":
                     break;
                 default:
                     ignored.Add(key);
@@ -228,12 +265,13 @@ public static class AisMutation
 
     /// <summary>
     /// Applies the storable fields of a category PATCH. Call <see cref="RefusedFolderChanges"/> first: by the time a
-    /// body reaches this its <c>parent_id</c>, ids and type repeat the folder's own.
+    /// body reaches this its parent and ids repeat the folder's own, and any type change is unprotected.
     /// </summary>
     public static Applied ApplyToFolder(OSDMap body, InventoryFolderBase folder)
     {
         var changed = new List<string>();
         var ignored = new List<string>();
+        if (ApplyMetadata(body, folder)) changed.Add("metadata");
         foreach (var key in body.Keys)
         {
             if (key == "name")
@@ -241,7 +279,12 @@ public static class AisMutation
                 var name = body["name"].AsString() ?? "";
                 if (name != folder.Name) { folder.Name = name; changed.Add(key); }
             }
-            else ignored.Add(key);
+            else if (key is "type" or "type_default")
+            {
+                var type = (short)body[key].AsInteger();
+                if (type != folder.Type) { folder.Type = type; changed.Add(key); }
+            }
+            else if (key is not ("thumbnail" or "thumbnail_id" or "favorite")) ignored.Add(key);
         }
         return new Applied(changed, ignored);
     }

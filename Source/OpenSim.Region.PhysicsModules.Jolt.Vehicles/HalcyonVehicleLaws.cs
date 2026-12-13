@@ -222,7 +222,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
         /// </summary>
         public static Vector3 LinearMotor(float step, Vector3 lastvel, Vector3 direction, Vector3 motorTimescale,
             Vector3 decayTimescale, ref float decayIndex, ref Vector3 targetVelocity, float maxSpeed, Func<bool> stalled,
-            bool targetOnUndrivenAxes = true, Vector3 drivenAxes = default)
+            bool targetOnUndrivenAxes = true, Vector3 drivenAxes = default, Vector3 impactAxes = default)
         {
             float[] last = { lastvel.X, lastvel.Y, lastvel.Z };
             float[] dir = { direction.X, direction.Y, direction.Z };
@@ -232,6 +232,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
                               MovementExpDecay(decayIndex, decayTimescale.Z) };
             float[] target = { targetVelocity.X, targetVelocity.Y, targetVelocity.Z };
             float[] driven = { drivenAxes.X, drivenAxes.Y, drivenAxes.Z };
+            float[] impact = { impactAxes.X, impactAxes.Y, impactAxes.Z };
 
             // If the decay hits maximum entropy no further computations are required.
             if (decay[0] == 0 && decay[1] == 0 && decay[2] == 0)
@@ -254,8 +255,14 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Vehicles
                 // drops the vertical part of the push that closes the gap, and on a tilted car the part left over points along
                 // its path. There a shorter step takes its share of the gap (a longer one the whole), so the push over a
                 // second does not grow with the number of steps.
+                //
+                // Halcyon gives the rule for velocity "lost" to "high friction during low speeds". An axis on which the engine's
+                // contacts took more than friction can since the motor's last step and turned the vehicle back (impactAxes, 1 on
+                // such an axis: the vehicle hit something and bounced) keeps the velocity it has, and the motor works from
+                // there: replacing it would put the speed the impact took straight back, into what the vehicle hit, in every
+                // step of the contact.
                 float adjvel = last[i];
-                if (dirsign * (target[i] - adjvel) >= 0 && (dir[i] != 0 || targetOnUndrivenAxes || driven[i] != 0))
+                if (impact[i] == 0 && dirsign * (target[i] - adjvel) >= 0 && (dir[i] != 0 || targetOnUndrivenAxes || driven[i] != 0))
                     adjvel = dir[i] != 0 || share >= 1f ? target[i] : adjvel + (target[i] - adjvel) * share;
 
                 ramp[i] = GrowthRate(adjvel, dir[i], Math.Max(ts[i] / step, 1f));

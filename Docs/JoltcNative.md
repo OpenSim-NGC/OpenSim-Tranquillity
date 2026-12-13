@@ -10,17 +10,14 @@
 
 The Jolt physics module (`Source/OpenSim.Region.PhysicsModules.Jolt`) runs on joltc, the C API over
 Jolt Physics that JoltPhysicsSharp binds to. It uses the stock joltc of the `JoltPhysics.Native`
-package that JoltPhysicsSharp 2.26.0 depends on, on Windows x64 and Linux x64. A build puts the
+package that JoltPhysicsSharp 2.30.0 depends on, on Windows x64 and Linux x64. A build puts the
 package's files in the output under `runtimes/<rid>/native/`, and the module checks the file's hash
 against its record (`JoltNative.Known`) before loading it.
 
-All regions in a process share one job pool on this native, and `[Jolt] JobPools` above 1 is
-reduced to one pool at start with a warning. Joltc gives every physics system the same
-process-wide `TempAllocatorImpl`, a LIFO stack that is not thread-safe: two physics updates at once
-on two pools would interleave their frames on it and Jolt would stop the process with
-`TempAllocator: Freeing in the wrong order`. On one pool that cannot happen, because every use of
-the allocator is inside a physics update, under the pool's gate (`ShapeAndAllocatorRuleTests`
-checks this). More pools need a change in joltc itself.
+All regions in a process share one job pool on this recorded native, and `[Jolt] JobPools` above
+1 is reduced to one pool at start with a warning. JoltPhysicsSharp 2.30 requires a caller-owned
+`TempAllocator`; the backend creates one per region and serializes all uses of that allocator.
+The stock native remains on one pool until concurrent updates across pools have been validated.
 
 ## Files
 
@@ -49,11 +46,11 @@ before the new hashes are recorded.
 
 | Package | File | SHA-256 |
 |---|---|---|
-| `JoltPhysics.Native 1.3.0` | `win-x64/joltc.dll` | `2df8e823a82fcba0e5fcf33f0e162760ce88c1bde481436a36a356c478f17844` |
-| `JoltPhysics.Native 1.3.0` | `linux-x64/libjoltc.so` | `1accf71dc32c4125c161c989af26d1edac9c8361ad7b3da0ef23b55ec5d43232` |
-| `JoltPhysics.Native 1.3.0` | `win-arm64/joltc.dll` | `3b57e253211baf1a0bda773a997329ac5c1e9c48ae3b6630457dedbbdff94d37` |
-| `JoltPhysics.Native 1.3.0` | `linux-arm64/libjoltc.so` | `ee6bc8bd85b2faac0d74094d97443a35e73604d60a1fc203788a831ce9b78e6a` |
-| `JoltPhysics.Native 1.3.0` | `osx/libjoltc.dylib` | `ad00673d2597313468e6b7f521c90be3084431bab6defd13198a08fd94612739` |
+| `JoltPhysics.Native 1.4.0` | `win-x64/joltc.dll` | `4d91d2e3ed8dee0a9bf9b57004e546a41ee332a44eb5c07f680f6035d8d9ba60` |
+| `JoltPhysics.Native 1.4.0` | `linux-x64/libjoltc.so` | `5844245f763742c6ce106a4a177976f9bba10c3a4f401db1fb38accc82763fad` |
+| `JoltPhysics.Native 1.4.0` | `win-arm64/joltc.dll` | `03096e7dd1f721e05ef875fe81d60e516ad20ddb784d61ab2f8d5885d9bb920b` |
+| `JoltPhysics.Native 1.4.0` | `linux-arm64/libjoltc.so` | `313841565c291923f8327815dda31bf6e3216170c75956bbe41ae3ffd0c84df5` |
+| `JoltPhysics.Native 1.4.0` | `osx/libjoltc.dylib` | `6ca66716331264258c86f4eadb8a5675cba3f0a7d8bd9d4a474f3e992d09ae74` |
 
 ## Check a file
 

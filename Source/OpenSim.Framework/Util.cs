@@ -3411,7 +3411,10 @@ public static class Util
                 }
                 catch (Exception e)
                 {
-                    m_log.LogError($"[UTIL]: Util STP threadfunc {threadFuncNum} terminated with error {e.Message}");
+                    // with the exception, so the log has its stack: the message alone ("Value cannot be null.")
+                    // does not say which of the queued calls failed
+                    m_log.LogError(e, "[UTIL]: Util STP threadfunc {0} ({1}) terminated with error {2}",
+                        threadFuncNum, context ?? callback.Method.Name, e.Message);
                 }
                 finally
                 {
