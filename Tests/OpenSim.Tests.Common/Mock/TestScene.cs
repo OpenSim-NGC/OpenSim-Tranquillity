@@ -42,7 +42,13 @@ public class TestScene : Scene
         : base(regInfo, authen, simDataService, estateDataService,
                config, simulatorVersion)
     {
+        // Manual frames can be minutes apart. The production timer sees a
+        // stalled scene after five seconds and starts a foreground heartbeat.
+        m_timerWatchdog.Stop();
+        m_timerWatchdog.Elapsed -= TimerWatchdog;
     }
+
+    internal bool WatchdogEnabled => m_timerWatchdog.Enabled;
 
     ~TestScene()
     {
