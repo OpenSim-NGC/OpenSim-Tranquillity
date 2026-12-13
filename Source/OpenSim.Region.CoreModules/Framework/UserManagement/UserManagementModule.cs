@@ -478,7 +478,7 @@ public class UserManagementModule : ISharedRegionModule, IUserManagement, IPeopl
             }
         }
 
-        foreach (UserData ud in TakeResidentsAwaitingAccount(untried, missing))
+        foreach (UserData ud in TakeLocalNamesAfterMiss(untried, missing))
             ret[ud.Id] = ud.FirstName + " " + ud.LastName;
 
         if (missing.Count == 0 || m_gridUserService == null)
@@ -614,7 +614,7 @@ public class UserManagementModule : ISharedRegionModule, IUserManagement, IPeopl
             }
         }
 
-        foreach (UserData ud in TakeResidentsAwaitingAccount(untried, missing))
+        foreach (UserData ud in TakeLocalNamesAfterMiss(untried, missing))
             ret[ud.Id] = ud.FirstName + " " + ud.LastName;
 
         if (missing.Count == 0 || m_gridUserService == null)
@@ -736,7 +736,7 @@ public class UserManagementModule : ISharedRegionModule, IUserManagement, IPeopl
             }
         }
 
-        foreach (UserData ud in TakeResidentsAwaitingAccount(untried, missing))
+        foreach (UserData ud in TakeLocalNamesAfterMiss(untried, missing))
             ret.Add(ud);
 
         if (missing.Count == 0 || m_gridUserService == null)
@@ -1036,7 +1036,7 @@ public class UserManagementModule : ISharedRegionModule, IUserManagement, IPeopl
                 userdata.DisplayName = account.DisplayName;
                 userdata.NameChanged = Utils.UnixTimeToDateTime(account.NameChanged);
             }
-            else if (IsResidentAwaitingAccount(userdata))
+            else if (UseKnownLocalNameAfterMiss(userdata))
                 return true;
         }
 
@@ -1102,27 +1102,28 @@ public class UserManagementModule : ISharedRegionModule, IUserManagement, IPeopl
         m_userCacheByID.Add(id, user, local ? LOCALEXPIRE : HGEXPIRE);
     }
 
-    /// <summary>
-    /// A resident of this grid whose names came with their arrival and whose account has not been
-    /// read yet, so their display name is not known.
-    /// </summary>
-    private static bool IsResidentAwaitingAccount(UserData ud)
+    // A creator imported with an object may have no account at all.
+    private sealed class CreatorHint : UserData { }
+
+    /// <summary>Use the known name after an account lookup misses.</summary>
+    private static bool UseKnownLocalNameAfterMiss(UserData ud)
     {
-        return ud.IsLocal && !ud.IsUnknownUser && !ud.HasGridUserTried;
+        if (!ud.IsLocal || ud.IsUnknownUser || ud.HasGridUserTried)
+            return false;
+
+        // A real arrival should retry after a service outage. For an imported
+        // creator, remember the miss until expiry or an actual arrival.
+        if (ud is CreatorHint)
+            ud.HasGridUserTried = true;
+        return true;
     }
 
-    /// <summary>
-    /// Takes out of a batch lookup the residents of this grid whose account it did not return.
-    /// Every resident here has an account, so the lookup failed for them: they are answered with
-    /// the names from their arrival and left to be asked again, instead of being settled for half
-    /// an hour without their display name or looked up in the grid user service, which has none.
-    /// </summary>
-    private static List<UserData> TakeResidentsAwaitingAccount(Dictionary<UUID, UserData> untried, List<string> missing)
+    private static List<UserData> TakeLocalNamesAfterMiss(Dictionary<UUID, UserData> untried, List<string> missing)
     {
         List<UserData> residents = new List<UserData>();
         foreach (UserData ud in untried.Values)
         {
-            if (IsResidentAwaitingAccount(ud))
+            if (UseKnownLocalNameAfterMiss(ud))
                 residents.Add(ud);
         }
 
@@ -1172,7 +1173,7 @@ public class UserManagementModule : ISharedRegionModule, IUserManagement, IPeopl
         UserData oldUser;
         if (m_userCacheByID.TryGetValue(uuid, out oldUser))
         {
-            if (!oldUser.IsUnknownUser)
+            if (!oldUser.IsUnknownUser && oldUser is not CreatorHint)
             {
                 if (!homeURL.Equals(oldUser.HomeURL) && m_DisplayChangingHomeURI)
                 {
@@ -1258,7 +1259,7 @@ public class UserManagementModule : ISharedRegionModule, IUserManagement, IPeopl
 
         homeURL = parts[0];
 
-        var oldUser = new UserData();
+        var oldUser = new CreatorHint();
         oldUser.Id = id;
         oldUser.HasGridUserTried = false;
         oldUser.IsUnknownUser = false;
@@ -1300,7 +1301,7 @@ public class UserManagementModule : ISharedRegionModule, IUserManagement, IPeopl
                 oldUser.IsUnknownUser = true;
             }
         }
-        m_userCacheByID.Add(id, oldUser, NOEXPIRE);
+        m_userCacheByID.Add(id, oldUser, oldUser.IsLocal ? LOCALEXPIRE : NOEXPIRE);
     }
 
     public bool RemoveUser(UUID uuid)
@@ -1326,7 +1327,7 @@ public class UserManagementModule : ISharedRegionModule, IUserManagement, IPeopl
 
         UserAccount account = m_userAccountService.GetUserAccount(m_Scenes[0].RegionInfo.ScopeID, uuid);
         if (account == null)
-            return u != null && IsResidentAwaitingAccount(u);
+            return u != null && UseKnownLocalNameAfterMiss(u);
 
         if(u == null || u.IsLocal)
             AddUser(account);

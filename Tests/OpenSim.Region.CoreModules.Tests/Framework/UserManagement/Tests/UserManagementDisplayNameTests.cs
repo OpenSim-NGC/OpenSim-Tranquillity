@@ -30,9 +30,12 @@ public class UserManagementDisplayNameTests : OpenSimTestCase
     {
         public readonly Dictionary<UUID, UserAccount> Stored = new();
         public bool Down;
+        public int Lookups;
 
         public IUserAccountService Service => StubProxy.Create<IUserAccountService>((method, args) =>
         {
+            if (method.Name is nameof(IUserAccountService.GetUserAccount) or nameof(IUserAccountService.GetUserAccounts))
+                Lookups++;
             if (method.Name == nameof(IUserAccountService.GetUserAccount) && args.Length == 2 && args[1] is UUID id)
                 return (true, !Down && Stored.TryGetValue(id, out var account) ? account : null);
 
@@ -122,6 +125,27 @@ public class UserManagementDisplayNameTests : OpenSimTestCase
     {
         m_umm.AddCreatorUser(ResidentID, ";Kanika Resident");
 
+        Assert.Equal("Kitty", DisplayNamesLookup().DisplayName);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MissingCreatorAccount_IsQueriedOnceUntilTheResidentArrives(bool batchFirst)
+    {
+        m_umm.AddCreatorUser(ResidentID, ";Kanika Resident");
+        m_accounts.Down = true;
+        int before = m_accounts.Lookups;
+
+        if (batchFirst)
+            DisplayNamesLookup();
+        Assert.Equal("Kanika Resident", m_umm.GetUserName(ResidentID));
+        Assert.True(m_umm.IsLocalGridUser(ResidentID));
+        Assert.Equal("Kanika", DisplayNamesLookup().FirstName);
+        Assert.Equal(before + 1, m_accounts.Lookups);
+
+        m_accounts.Down = false;
+        ResidentArrives();
         Assert.Equal("Kitty", DisplayNamesLookup().DisplayName);
     }
 
