@@ -147,7 +147,7 @@ public class GridInstantMessageSendTests : OpenSimTestCase
     {
         public int TimeoutMilliseconds = 10000;
         public int SendLimit = 32;
-        public IPresenceService Presence;
+        public IPresenceService? Presence;
         protected override int SendTimeoutMilliseconds => TimeoutMilliseconds;
         protected override int MaxSendsInFlight => SendLimit;
         protected override IPresenceService PresenceService => Presence ?? base.PresenceService;
@@ -198,7 +198,7 @@ public class GridInstantMessageSendTests : OpenSimTestCase
         public bool LogoutAgent(UUID sessionID) => false;
         public bool LogoutRegionAgents(UUID regionID) => false;
         public bool ReportAgent(UUID sessionID, UUID regionID) => false;
-        public PresenceInfo GetAgent(UUID sessionID) => null;
+        public PresenceInfo GetAgent(UUID sessionID) => null!;
     }
 
     private readonly List<bool> m_results = new();
