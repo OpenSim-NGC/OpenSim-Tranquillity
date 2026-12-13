@@ -40,14 +40,14 @@ using MySqlConnector;
 
 namespace OpenSim.Data.Tests
 {
-    [TestFixture(Description = "Estate store tests (SQLite)")]
-    public class SQLiteEstateTests : EstateTests<SQLiteConnection, SQLiteEstateStore>
+    public sealed class SQLiteEstateTests : DataSuiteTests<EstateTests<SQLiteConnection, SQLiteEstateStore>>
     {
+        public SQLiteEstateTests(DataSuite<EstateTests<SQLiteConnection, SQLiteEstateStore>> suite) : base(suite) { }
     }
 
-    [TestFixture(Description = "Estate store tests (MySQL)")]
-    public class MySqlEstateTests : EstateTests<MySqlConnection, MySQLEstateStore>
+    public sealed class MySqlEstateTests : DataSuiteTests<EstateTests<MySqlConnection, MySQLEstateStore>>
     {
+        public MySqlEstateTests(DataSuite<EstateTests<MySqlConnection, MySQLEstateStore>> suite) : base(suite) { }
     }
 
     public class EstateTests<TConn, TEstateStore> : BasicDataServiceTest<TConn, TEstateStore>
@@ -90,7 +90,7 @@ namespace OpenSim.Data.Tests
 
         #region 0Tests
 
-        [Fact]
+        [DataStep]
         public void T010_EstateSettingsSimpleStorage_MinimumParameterSet()
         {
             TestHelpers.InMethod();
@@ -123,7 +123,7 @@ namespace OpenSim.Data.Tests
                 );
         }
 
-        [Fact]
+        [DataStep]
         public void T011_EstateSettingsSimpleStorage_MaximumParameterSet()
         {
             TestHelpers.InMethod();
@@ -156,7 +156,7 @@ namespace OpenSim.Data.Tests
                 );
         }
 
-        [Fact]
+        [DataStep]
         public void T012_EstateSettingsSimpleStorage_AccurateParameterSet()
         {
             TestHelpers.InMethod();
@@ -189,7 +189,7 @@ namespace OpenSim.Data.Tests
                 );
         }
 
-        [Fact]
+        [DataStep]
         public void T012_EstateSettingsRandomStorage()
         {
             TestHelpers.InMethod();
@@ -207,10 +207,10 @@ namespace OpenSim.Data.Tests
             EstateSettings loadedSettings = db.LoadEstateSettings(REGION_ID, true);
 
             // Checking that loaded values are correct.
-            Assert.That(loadedSettings, Constraints.PropertyCompareConstraint(originalSettings));
+            PropertyCompareConstraint.AssertMatches(loadedSettings, Constraints.PropertyCompareConstraint(originalSettings));
         }
 
-        [Fact]
+        [DataStep]
         public void T020_EstateSettingsManagerList()
         {
             TestHelpers.InMethod();
@@ -231,7 +231,7 @@ namespace OpenSim.Data.Tests
             Assert.Equal(MANAGER_ID_2, loadedSettings.EstateManagers[1]);
         }
 
-        [Fact]
+        [DataStep]
         public void T021_EstateSettingsUserList()
         {
             TestHelpers.InMethod();
@@ -252,7 +252,7 @@ namespace OpenSim.Data.Tests
             Assert.Equal(USER_ID_2, loadedSettings.EstateAccess[1]);
         }
 
-        [Fact]
+        [DataStep]
         public void T022_EstateSettingsGroupList()
         {
             TestHelpers.InMethod();
@@ -273,7 +273,7 @@ namespace OpenSim.Data.Tests
             Assert.Equal(GROUP_ID_2, loadedSettings.EstateGroups[1]);
         }
 
-        [Fact]
+        [DataStep]
         public void T022_EstateSettingsBanList()
         {
             TestHelpers.InMethod();

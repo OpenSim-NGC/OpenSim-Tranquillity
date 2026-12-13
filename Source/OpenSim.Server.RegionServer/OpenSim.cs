@@ -54,6 +54,9 @@ public class OpenSim : OpenSimBase
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
+    /// <summary>[Startup] MinWorkerThreads when not set: the .NET thread pool's minimum of worker threads.</summary>
+    public const int DefaultMinWorkerThreads = 128;
+
     protected string m_startupCommandsFile;
     protected string m_shutdownCommandsFile;
     protected bool m_gui = false;
@@ -134,14 +137,10 @@ public class OpenSim : OpenSimBase
                     "[OPENSIM MAIN]: MinPoolThreads/MaxPoolThreads are obsolete SmartThreadPool settings and are ignored. "
                     + "Use MinWorkerThreads/MinIOThreads to raise the .NET thread pool floor.");
 
-            // The floor itself. 100 is chosen against the fan-out caps, not plucked: the friends
-            // status notifications can hold 16 local plus 8 foreign workers blocked at once, and
-            // the floor has to leave the rest of the region room to breathe above that. Raise it
-            // on a busy hub; there is no reason to lower it.
-            Util.SetThreadPoolFloor(
-                startupConfig.GetInt("MinWorkerThreads", 0),
-                startupConfig.GetInt("MinIOThreads", 0));
-
+            // the .NET pool (async calls, each client's packet queue) gets a thread at once up to this many busy ones
+            global::OpenSim.Server.Base.Hosting.ProcessSetupService.RaiseMinWorkerThreads(
+                startupConfig.GetInt("MinWorkerThreads", DefaultMinWorkerThreads), m_log);
+            Util.SetThreadPoolFloor(0, startupConfig.GetInt("MinIOThreads", 100));
             m_consolePrompt = startupConfig.GetString("ConsolePrompt", @"Region (\R) ");
 
             int dnsTimeout = startupConfig.GetInt("DnsTimeout", 180000);
@@ -393,6 +392,11 @@ public class OpenSim : OpenSimBase
         m_console.Commands.AddCommand("Regions", false, "show regions",
                                       "show regions",
                                       "Show region data",
+                                      HandleShow);
+
+        m_console.Commands.AddCommand("Regions", false, "show idle",
+                                      "show idle",
+                                      "Show whether each region is idle ([RegionIdle])",
                                       HandleShow);
 
         m_console.Commands.AddCommand("Regions", false, "show ratings",
@@ -996,6 +1000,16 @@ public class OpenSim : OpenSimBase
                 );
 
                 MainConsole.Instance.Output("");
+                break;
+
+            case "idle":
+                ConsoleDisplayTable idleTable = new ConsoleDisplayTable();
+                idleTable.AddColumn("Region", ConsoleDisplayUtil.RegionNameSize);
+                idleTable.AddColumn("State", 24);
+                SceneManager.ForEachScene(
+                    scene => idleTable.AddRow(scene.Name,
+                        !scene.IdleModeEnabled ? "idle mode off" : scene.IsIdle ? "idle" : "active"));
+                MainConsole.Instance.Output(idleTable.ToString());
                 break;
 
             case "regions":

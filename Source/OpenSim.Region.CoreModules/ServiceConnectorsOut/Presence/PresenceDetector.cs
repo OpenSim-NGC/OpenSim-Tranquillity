@@ -66,7 +66,12 @@ public class PresenceDetector
         if (sp.IsNPC)
             return;
 
-        sp.ControllingClient.OnConnectionClosed += OnConnectionClose;
+        // null once the presence is closed (a close while it arrives): its logout is reported by the close
+        IClientAPI client = sp.ControllingClient;
+        if (client is null)
+            return;
+
+        client.OnConnectionClosed += OnConnectionClose;
 
         if (sp.m_gotCrossUpdate)
         {

@@ -82,7 +82,7 @@ public class SQLiteAssetData : AssetDataBase
         {
             dbconnect = "URI=file:Asset.db";
         }
-        m_conn = new SQLiteConnection(dbconnect);
+        m_conn = new SQLiteConnection(SQLiteUtil.WithBusyTimeout(dbconnect));
         m_conn.Open();
 
         Migration m = new Migration(m_conn, Assembly, "AssetStore");

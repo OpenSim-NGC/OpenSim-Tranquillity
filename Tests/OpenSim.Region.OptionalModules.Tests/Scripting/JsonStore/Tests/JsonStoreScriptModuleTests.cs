@@ -52,25 +52,26 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
         private ScriptModuleCommsModule m_smcm;
         private JsonStoreScriptModule m_jssm;
 
-        [TestFixtureSetUp]
-        public void FixtureInit()
+        // Was [TestFixtureSetUp]: run before each test (SetUp), undone in Dispose.
+        private void FixtureInit()
         {
             // Don't allow tests to be bamboozled by asynchronous events.  Execute everything on the same thread.
             Util.FireAndForgetMethod = FireAndForgetMethod.RegressionTest;
         }
 
-        [TestFixtureTearDown]
-        public void TearDown()
+        public override void Dispose()
         {
             // We must set this back afterwards, otherwise later tests will fail since they're expecting multiple
             // threads.  Possibly, later tests should be rewritten so none of them require async stuff (which regression
             // tests really shouldn't).
             Util.FireAndForgetMethod = Util.DefaultFireAndForgetMethod;
+            base.Dispose();
         }
 
         public override void SetUp()
         {
             base.SetUp();
+            FixtureInit();
 
             IConfigSource configSource = new IniConfigSource();
             IConfig jsonStoreConfig = configSource.AddConfig("JsonStore");
@@ -90,7 +91,7 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
             }
             catch (ArgumentException)
             {
-                Assert.Ignore("Ignoring test since running on .NET 3.5 or earlier.");
+                Assert.Skip("Ignoring test since running on .NET 3.5 or earlier.");
             }
 
             // XXX: Unfortunately, ICommsModule currently has no way of deregistering methods.
@@ -115,31 +116,31 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
             // Test blank store
             {
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{}");
-                Assert.True(storeId));
+                Assert.NotEqual(UUID.Zero, storeId);
             }
 
             // Test single element store
             {
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{ 'Hello' : 'World' }");
-                Assert.True(storeId));
+                Assert.NotEqual(UUID.Zero, storeId);
             }
 
             // Test with an integer value
             {
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{ 'Hello' : 42.15 }");
-                Assert.True(storeId));
+                Assert.NotEqual(UUID.Zero, storeId);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal("42.15", value);
             }
 
             // Test with an array as the root node
             {
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "[ 'one', 'two', 'three' ]");
-                Assert.True(storeId));
+                Assert.NotEqual(UUID.Zero, storeId);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "[1]");
-                Assert.Equal(,);
+                Assert.Equal("two", value);
             }
         }
 
@@ -152,10 +153,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
             UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{ 'Hello' : 'World' }");
             int dsrv = (int)InvokeOp("JsonDestroyStore", storeId);
 
-            Assert.Equal(,);
+            Assert.Equal(1, dsrv);
 
             int tprv = (int)InvokeOp("JsonGetNodeType", storeId, "Hello");
-            Assert.Equal(,);
+            Assert.Equal(JsonStoreScriptModule.JSON_NODETYPE_UNDEF, tprv);
         }
 
         [Fact]
@@ -168,7 +169,7 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
 
             int dsrv = (int)InvokeOp("JsonDestroyStore", fakeStoreId);
 
-            Assert.Equal(,);
+            Assert.Equal(0, dsrv);
         }
 
         [Fact]
@@ -181,26 +182,26 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
 
             {
                 string value = (string)InvokeOp("JsonGetValue", storeId, "Hello.World");
-                Assert.Equal(,);
+                Assert.Equal("Two", value);
             }
 
             // Test get of path section instead of leaf
             {
                 string value = (string)InvokeOp("JsonGetValue", storeId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal("", value);
             }
 
             // Test get of non-existing value
             {
                 string fakeValueGet = (string)InvokeOp("JsonGetValue", storeId, "foo");
-                Assert.Equal(,);
+                Assert.Equal("", fakeValueGet);
             }
 
             // Test get from non-existing store
             {
                 UUID fakeStoreId = TestHelpers.ParseTail(0x500);
                 string fakeStoreValueGet = (string)InvokeOp("JsonGetValue", fakeStoreId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal("", fakeStoreValueGet);
             }
         }
 
@@ -214,26 +215,26 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
 
             {
                 string value = (string)InvokeOp("JsonGetJson", storeId, "Hello.World");
-                Assert.Equal(,);
+                Assert.Equal("'Two'", value);
             }
 
             // Test get of path section instead of leaf
             {
                 string value = (string)InvokeOp("JsonGetJson", storeId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal("{\"World\":\"Two\"}", value);
             }
 
             // Test get of non-existing value
             {
                 string fakeValueGet = (string)InvokeOp("JsonGetJson", storeId, "foo");
-                Assert.Equal(,);
+                Assert.Equal("", fakeValueGet);
             }
 
             // Test get from non-existing store
             {
                 UUID fakeStoreId = TestHelpers.ParseTail(0x500);
                 string fakeStoreValueGet = (string)InvokeOp("JsonGetJson", fakeStoreId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal("", fakeStoreValueGet);
             }
         }
 
@@ -251,13 +252,13 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
 //                = (string)m_smcm.InvokeOperation(
 //                    UUID.Zero, UUID.Zero, "JsonTakeValue", new object[] { storeId, "Hello" });
 //
-//            Assert.Equal(,);
+//            Assert.That(value, Is.EqualTo("World"));
 //
 //            string value2
 //                = (string)m_smcm.InvokeOperation(
 //                    UUID.Zero, UUID.Zero, "JsonGetValue", new object[] { storeId, "Hello" });
 //
-//            // TODO: Fix this assertion
+//            Assert.That(value, Is.Null);
 //        }
 
         [Fact]
@@ -271,13 +272,13 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{ 'Hello' : 'World' }");
 
                 int returnValue = (int)InvokeOp( "JsonRemoveValue", storeId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal(1, returnValue);
 
                 int result = (int)InvokeOp("JsonGetNodeType", storeId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal(JsonStoreScriptModule.JSON_NODETYPE_UNDEF, result);
 
                 string returnValue2 = (string)InvokeOp("JsonGetValue", storeId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal("", returnValue2);
             }
 
             // Test remove of node in object pointing to another object
@@ -285,13 +286,13 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{ 'Hello' : { 'World' : 'Wally' } }");
 
                 int returnValue = (int)InvokeOp( "JsonRemoveValue", storeId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal(1, returnValue);
 
                 int result = (int)InvokeOp("JsonGetNodeType", storeId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal(JsonStoreScriptModule.JSON_NODETYPE_UNDEF, result);
 
                 string returnValue2 = (string)InvokeOp("JsonGetJson", storeId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal("", returnValue2);
             }
 
             // Test remove of node in an array
@@ -300,19 +301,19 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                     = (UUID)InvokeOp("JsonCreateStore", "{ 'Hello' : [ 'value1', 'value2' ] }");
 
                 int returnValue = (int)InvokeOp( "JsonRemoveValue", storeId, "Hello[0]");
-                Assert.Equal(,);
+                Assert.Equal(1, returnValue);
 
                 int result = (int)InvokeOp("JsonGetNodeType", storeId, "Hello[0]");
-                Assert.Equal(,);
+                Assert.Equal(JsonStoreScriptModule.JSON_NODETYPE_VALUE, result);
 
                 result = (int)InvokeOp("JsonGetNodeType", storeId, "Hello[1]");
-                Assert.Equal(,);
+                Assert.Equal(JsonStoreScriptModule.JSON_NODETYPE_UNDEF, result);
 
                 string stringReturnValue = (string)InvokeOp("JsonGetValue", storeId, "Hello[0]");
-                Assert.Equal(,);
+                Assert.Equal("value2", stringReturnValue);
 
                 stringReturnValue = (string)InvokeOp("JsonGetJson", storeId, "Hello[1]");
-                Assert.Equal(,);
+                Assert.Equal("", stringReturnValue);
             }
 
             // Test remove of non-existing value
@@ -320,14 +321,14 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{ 'Hello' : 'World' }");
 
                 int fakeValueRemove = (int)InvokeOp("JsonRemoveValue", storeId, "Cheese");
-                Assert.Equal(,);
+                Assert.Equal(0, fakeValueRemove);
             }
 
             {
                 // Test get from non-existing store
                 UUID fakeStoreId = TestHelpers.ParseTail(0x500);
                 int fakeStoreValueRemove = (int)InvokeOp("JsonRemoveValue", fakeStoreId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal(0, fakeStoreValueRemove);
             }
         }
 
@@ -341,25 +342,25 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
 //
 //            {
 //                int result = (int)InvokeOp("JsonTestPath", storeId, "Hello.World");
-//                Assert.Equal(,);
+//                Assert.That(result, Is.EqualTo(1));
 //            }
 //
 //            // Test for path which does not resolve to a value.
 //            {
 //                int result = (int)InvokeOp("JsonTestPath", storeId, "Hello");
-//                Assert.Equal(,);
+//                Assert.That(result, Is.EqualTo(0));
 //            }
 //
 //            {
 //                int result2 = (int)InvokeOp("JsonTestPath", storeId, "foo");
-//                Assert.Equal(,);
+//                Assert.That(result2, Is.EqualTo(0));
 //            }
 //
 //            // Test with fake store
 //            {
 //                UUID fakeStoreId = TestHelpers.ParseTail(0x500);
 //                int fakeStoreValueRemove = (int)InvokeOp("JsonTestPath", fakeStoreId, "Hello");
-//                Assert.Equal(,);
+//                Assert.That(fakeStoreValueRemove, Is.EqualTo(0));
 //            }
 //        }
 
@@ -373,25 +374,25 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
 //
 //            {
 //                int result = (int)InvokeOp("JsonTestPathJson", storeId, "Hello.World");
-//                Assert.Equal(,);
+//                Assert.That(result, Is.EqualTo(1));
 //            }
 //
 //            // Test for path which does not resolve to a value.
 //            {
 //                int result = (int)InvokeOp("JsonTestPathJson", storeId, "Hello");
-//                Assert.Equal(,);
+//                Assert.That(result, Is.EqualTo(1));
 //            }
 //
 //            {
 //                int result2 = (int)InvokeOp("JsonTestPathJson", storeId, "foo");
-//                Assert.Equal(,);
+//                Assert.That(result2, Is.EqualTo(0));
 //            }
 //
 //            // Test with fake store
 //            {
 //                UUID fakeStoreId = TestHelpers.ParseTail(0x500);
 //                int fakeStoreValueRemove = (int)InvokeOp("JsonTestPathJson", fakeStoreId, "Hello");
-//                Assert.Equal(,);
+//                Assert.That(fakeStoreValueRemove, Is.EqualTo(0));
 //            }
 //        }
 
@@ -405,26 +406,26 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
 
             {
                 int result = (int)InvokeOp("JsonGetArrayLength", storeId, "Hello.World");
-                Assert.Equal(,);
+                Assert.Equal(2, result);
             }
 
             // Test path which is not an array
             {
                 int result = (int)InvokeOp("JsonGetArrayLength", storeId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal(-1, result);
             }
 
             // Test fake path
             {
                 int result = (int)InvokeOp("JsonGetArrayLength", storeId, "foo");
-                Assert.Equal(,);
+                Assert.Equal(-1, result);
             }
 
             // Test fake store
             {
                 UUID fakeStoreId = TestHelpers.ParseTail(0x500);
                 int result = (int)InvokeOp("JsonGetArrayLength", fakeStoreId, "Hello.World");
-                Assert.Equal(,);
+                Assert.Equal(-1, result);
             }
         }
 
@@ -438,40 +439,40 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
 
             {
                 int result = (int)InvokeOp("JsonGetNodeType", storeId, ".");
-                Assert.Equal(,);
+                Assert.Equal(JsonStoreScriptModule.JSON_NODETYPE_OBJECT, result);
             }
 
             {
                 int result = (int)InvokeOp("JsonGetNodeType", storeId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal(JsonStoreScriptModule.JSON_NODETYPE_OBJECT, result);
             }
 
             {
                 int result = (int)InvokeOp("JsonGetNodeType", storeId, "Hello.World");
-                Assert.Equal(,);
+                Assert.Equal(JsonStoreScriptModule.JSON_NODETYPE_ARRAY, result);
             }
 
             {
                 int result = (int)InvokeOp("JsonGetNodeType", storeId, "Hello.World[0]");
-                Assert.Equal(,);
+                Assert.Equal(JsonStoreScriptModule.JSON_NODETYPE_VALUE, result);
             }
 
             {
                 int result = (int)InvokeOp("JsonGetNodeType", storeId, "Hello.World[1]");
-                Assert.Equal(,);
+                Assert.Equal(JsonStoreScriptModule.JSON_NODETYPE_VALUE, result);
             }
 
             // Test for non-existent path
             {
                 int result = (int)InvokeOp("JsonGetNodeType", storeId, "foo");
-                Assert.Equal(,);
+                Assert.Equal(JsonStoreScriptModule.JSON_NODETYPE_UNDEF, result);
             }
 
             // Test for non-existent store
             {
                 UUID fakeStoreId = TestHelpers.ParseTail(0x500);
                 int result = (int)InvokeOp("JsonGetNodeType", fakeStoreId, ".");
-                Assert.Equal(,);
+                Assert.Equal(JsonStoreScriptModule.JSON_NODETYPE_UNDEF, result);
             }
         }
 
@@ -485,17 +486,17 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
             // - some confusion with the methods that take a params object[] invocation.
             {
                 string result = m_jssm.JsonList2Path(UUID.Zero, UUID.Zero, new object[] { "foo" });
-                Assert.Equal(,);
+                Assert.Equal("{foo}", result);
             }
 
             {
                 string result = m_jssm.JsonList2Path(UUID.Zero, UUID.Zero, new object[] { "foo", "bar" });
-                Assert.Equal(,);
+                Assert.Equal("{foo}.{bar}", result);
             }
 
             {
                 string result = m_jssm.JsonList2Path(UUID.Zero, UUID.Zero, new object[] { "foo", 1, "bar" });
-                Assert.Equal(,);
+                Assert.Equal("{foo}.[1].{bar}", result);
             }
         }
 
@@ -509,10 +510,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{}");
 
                 int result = (int)InvokeOp("JsonSetValue", storeId, "Fun", "Times");
-                Assert.Equal(,);
+                Assert.Equal(1, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "Fun");
-                Assert.Equal(,);
+                Assert.Equal("Times", value);
             }
 
             // Test setting a key containing periods with delineation
@@ -520,10 +521,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{}");
 
                 int result = (int)InvokeOp("JsonSetValue", storeId, "{Fun.Circus}", "Times");
-                Assert.Equal(,);
+                Assert.Equal(1, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "{Fun.Circus}");
-                Assert.Equal(,);
+                Assert.Equal("Times", value);
             }
 
             // *** Test [] ***
@@ -533,10 +534,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{}");
 
                 int result = (int)InvokeOp("JsonSetValue", storeId, "Fun]Circus", "Times");
-                Assert.Equal(,);
+                Assert.Equal(0, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "Fun]Circus");
-                Assert.Equal(,);
+                Assert.Equal("", value);
             }
 
             // Test setting a key containing unbalanced [ without delineation.  Expecting failure
@@ -544,10 +545,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{}");
 
                 int result = (int)InvokeOp("JsonSetValue", storeId, "Fun[Circus", "Times");
-                Assert.Equal(,);
+                Assert.Equal(0, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "Fun[Circus");
-                Assert.Equal(,);
+                Assert.Equal("", value);
             }
 
             // Test setting a key containing unbalanced [] without delineation.  Expecting failure
@@ -555,10 +556,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{}");
 
                 int result = (int)InvokeOp("JsonSetValue", storeId, "Fun[]Circus", "Times");
-                Assert.Equal(,);
+                Assert.Equal(0, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "Fun[]Circus");
-                Assert.Equal(,);
+                Assert.Equal("", value);
             }
 
             // Test setting a key containing unbalanced ] with delineation
@@ -566,10 +567,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{}");
 
                 int result = (int)InvokeOp("JsonSetValue", storeId, "{Fun]Circus}", "Times");
-                Assert.Equal(,);
+                Assert.Equal(1, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "{Fun]Circus}");
-                Assert.Equal(,);
+                Assert.Equal("Times", value);
             }
 
             // Test setting a key containing unbalanced [ with delineation
@@ -577,10 +578,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{}");
 
                 int result = (int)InvokeOp("JsonSetValue", storeId, "{Fun[Circus}", "Times");
-                Assert.Equal(,);
+                Assert.Equal(1, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "{Fun[Circus}");
-                Assert.Equal(,);
+                Assert.Equal("Times", value);
             }
 
             // Test setting a key containing empty balanced [] with delineation
@@ -588,10 +589,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{}");
 
                 int result = (int)InvokeOp("JsonSetValue", storeId, "{Fun[]Circus}", "Times");
-                Assert.Equal(,);
+                Assert.Equal(1, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "{Fun[]Circus}");
-                Assert.Equal(,);
+                Assert.Equal("Times", value);
             }
 
 //            // Commented out as this currently unexpectedly fails.
@@ -600,10 +601,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
 //                UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{}");
 //
 //                int result = (int)InvokeOp("JsonSetValue", storeId, "{Fun[0]Circus}", "Times");
-//                Assert.Equal(,);
+//                Assert.That(result, Is.EqualTo(1));
 //
 //                string value = (string)InvokeOp("JsonGetValue", storeId, "{Fun[0]Circus}");
-//                Assert.Equal(,);
+//                Assert.That(value, Is.EqualTo("Times"));
 //            }
 
             // *** Test {} ***
@@ -613,10 +614,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{}");
 
                 int result = (int)InvokeOp("JsonSetValue", storeId, "Fun}Circus", "Times");
-                Assert.Equal(,);
+                Assert.Equal(0, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "Fun}Circus");
-                Assert.Equal(,);
+                Assert.Equal("", value);
             }
 
             // Test setting a key containing unbalanced { without delineation.  Expecting failure (?)
@@ -624,10 +625,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{}");
 
                 int result = (int)InvokeOp("JsonSetValue", storeId, "Fun{Circus", "Times");
-                Assert.Equal(,);
+                Assert.Equal(0, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "Fun}Circus");
-                Assert.Equal(,);
+                Assert.Equal("", value);
             }
 
 //            // Commented out as this currently unexpectedly fails.
@@ -636,7 +637,7 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
 //                UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{}");
 //
 //                int result = (int)InvokeOp("JsonSetValue", storeId, "{Fun}Circus}", "Times");
-//                Assert.Equal(,);
+//                Assert.That(result, Is.EqualTo(0));
 //            }
 
             // Test setting a key containing unbalanced { with delineation
@@ -644,10 +645,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{}");
 
                 int result = (int)InvokeOp("JsonSetValue", storeId, "{Fun{Circus}", "Times");
-                Assert.Equal(,);
+                Assert.Equal(1, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "{Fun{Circus}");
-                Assert.Equal(,);
+                Assert.Equal("Times", value);
             }
 
             // Test setting a key containing balanced {} with delineation.  This should fail.
@@ -655,10 +656,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{}");
 
                 int result = (int)InvokeOp("JsonSetValue", storeId, "{Fun{Filled}Circus}", "Times");
-                Assert.Equal(,);
+                Assert.Equal(0, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "{Fun{Filled}Circus}");
-                Assert.Equal(,);
+                Assert.Equal("", value);
             }
 
             // Test setting to location that does not exist.  This should fail.
@@ -666,17 +667,17 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{}");
 
                 int result = (int)InvokeOp("JsonSetValue", storeId, "Fun.Circus", "Times");
-                Assert.Equal(,);
+                Assert.Equal(0, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "Fun.Circus");
-                Assert.Equal(,);
+                Assert.Equal("", value);
             }
 
             // Test with fake store
             {
                 UUID fakeStoreId = TestHelpers.ParseTail(0x500);
                 int fakeStoreValueSet = (int)InvokeOp("JsonSetValue", fakeStoreId, "Hello", "World");
-                Assert.Equal(,);
+                Assert.Equal(0, fakeStoreValueSet);
             }
         }
 
@@ -691,10 +692,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{ }");
 
                 int result = (int)InvokeOp("JsonSetJson", storeId, "Fun", "'Times'");
-                Assert.Equal(,);
+                Assert.Equal(1, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "Fun");
-                Assert.Equal(,);
+                Assert.Equal("Times", value);
             }
 
             // Sub-tree case
@@ -702,10 +703,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{ }");
 
                 int result = (int)InvokeOp("JsonSetJson", storeId, "Fun", "{ 'Filled' : 'Times' }");
-                Assert.Equal(,);
+                Assert.Equal(1, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "Fun.Filled");
-                Assert.Equal(,);
+                Assert.Equal("Times", value);
             }
 
             // If setting single strings in JsonSetValueJson, these must be single quoted tokens, not bare strings.
@@ -713,10 +714,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{ }");
 
                 int result = (int)InvokeOp("JsonSetJson", storeId, "Fun", "Times");
-                Assert.Equal(,);
+                Assert.Equal(0, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "Fun");
-                Assert.Equal(,);
+                Assert.Equal("", value);
             }
 
             // Test setting to location that does not exist.  This should fail.
@@ -724,17 +725,17 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID storeId = (UUID)InvokeOp("JsonCreateStore", "{ }");
 
                 int result = (int)InvokeOp("JsonSetJson", storeId, "Fun.Circus", "'Times'");
-                Assert.Equal(,);
+                Assert.Equal(0, result);
 
                 string value = (string)InvokeOp("JsonGetValue", storeId, "Fun.Circus");
-                Assert.Equal(,);
+                Assert.Equal("", value);
             }
 
             // Test with fake store
             {
                 UUID fakeStoreId = TestHelpers.ParseTail(0x500);
                 int fakeStoreValueSet = (int)InvokeOp("JsonSetJson", fakeStoreId, "Hello", "'World'");
-                Assert.Equal(,);
+                Assert.Equal(0, fakeStoreValueSet);
             }
         }
 
@@ -761,10 +762,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
 
                 // Write notecard
                 UUID writeNotecardRequestId = (UUID)InvokeOpOnHost("JsonWriteNotecard", so.UUID, storeId, "", notecardName);
-                Assert.True(writeNotecardRequestId));
+                Assert.NotEqual(UUID.Zero, writeNotecardRequestId);
 
                 TaskInventoryItem nc1Item = so.RootPart.Inventory.GetInventoryItem(notecardName);
-                // TODO: Fix this assertion
+                Assert.NotNull(nc1Item);
 
                 // TODO: Should independently check the contents.
             }
@@ -778,10 +779,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
 
                 UUID writeNotecardBadPathRequestId
                     = (UUID)InvokeOpOnHost("JsonWriteNotecard", so.UUID, storeId, "flibble", badPathNotecardName);
-                Assert.True(writeNotecardBadPathRequestId));
+                Assert.NotEqual(UUID.Zero, writeNotecardBadPathRequestId);
 
                 TaskInventoryItem badPathItem = so.RootPart.Inventory.GetInventoryItem(badPathNotecardName);
-                // TODO: Fix this assertion
+                Assert.Null(badPathItem);
             }
 
             {
@@ -792,10 +793,10 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 UUID fakeStoreId = TestHelpers.ParseTail(0x500);
                 UUID fakeStoreWriteNotecardValue
                     = (UUID)InvokeOpOnHost("JsonWriteNotecard", so.UUID, fakeStoreId, "", fakeStoreNotecardName);
-                Assert.True(fakeStoreWriteNotecardValue));
+                Assert.NotEqual(UUID.Zero, fakeStoreWriteNotecardValue);
 
                 TaskInventoryItem fakeStoreItem = so.RootPart.Inventory.GetInventoryItem(fakeStoreNotecardName);
-                // TODO: Fix this assertion
+                Assert.Null(fakeStoreItem);
             }
         }
 
@@ -826,69 +827,69 @@ namespace OpenSim.Region.OptionalModules.Scripting.JsonStore.Tests
                 // Read notecard
                 UUID receivingStoreId = (UUID)InvokeOp("JsonCreateStore", "{}");
                 UUID readNotecardRequestId = (UUID)InvokeOpOnHost("JsonReadNotecard", so.UUID, receivingStoreId, "", notecardName);
-                Assert.True(readNotecardRequestId));
+                Assert.NotEqual(UUID.Zero, readNotecardRequestId);
 
                 string value = (string)InvokeOp("JsonGetValue", receivingStoreId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal("World", value);
             }
 
             {
                 // Read notecard to new single component path
                 UUID receivingStoreId = (UUID)InvokeOp("JsonCreateStore", "{}");
                 UUID readNotecardRequestId = (UUID)InvokeOpOnHost("JsonReadNotecard", so.UUID, receivingStoreId, "make", notecardName);
-                Assert.True(readNotecardRequestId));
+                Assert.NotEqual(UUID.Zero, readNotecardRequestId);
 
                 string value = (string)InvokeOp("JsonGetValue", receivingStoreId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal("", value);
 
                 value = (string)InvokeOp("JsonGetValue", receivingStoreId, "make.Hello");
-                Assert.Equal(,);
+                Assert.Equal("World", value);
             }
 
             {
                 // Read notecard to new multi-component path.  This should not work.
                 UUID receivingStoreId = (UUID)InvokeOp("JsonCreateStore", "{}");
                 UUID readNotecardRequestId = (UUID)InvokeOpOnHost("JsonReadNotecard", so.UUID, receivingStoreId, "make.it", notecardName);
-                Assert.True(readNotecardRequestId));
+                Assert.NotEqual(UUID.Zero, readNotecardRequestId);
 
                 string value = (string)InvokeOp("JsonGetValue", receivingStoreId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal("", value);
 
                 value = (string)InvokeOp("JsonGetValue", receivingStoreId, "make.it.Hello");
-                Assert.Equal(,);
+                Assert.Equal("", value);
             }
 
             {
                 // Read notecard to existing multi-component path.  This should work
                 UUID receivingStoreId = (UUID)InvokeOp("JsonCreateStore", "{ 'make' : { 'it' : 'so' } }");
                 UUID readNotecardRequestId = (UUID)InvokeOpOnHost("JsonReadNotecard", so.UUID, receivingStoreId, "make.it", notecardName);
-                Assert.True(readNotecardRequestId));
+                Assert.NotEqual(UUID.Zero, readNotecardRequestId);
 
                 string value = (string)InvokeOp("JsonGetValue", receivingStoreId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal("", value);
 
                 value = (string)InvokeOp("JsonGetValue", receivingStoreId, "make.it.Hello");
-                Assert.Equal(,);
+                Assert.Equal("World", value);
             }
 
             {
                 // Read notecard to invalid path.  This should not work.
                 UUID receivingStoreId = (UUID)InvokeOp("JsonCreateStore", "{ 'make' : { 'it' : 'so' } }");
                 UUID readNotecardRequestId = (UUID)InvokeOpOnHost("JsonReadNotecard", so.UUID, receivingStoreId, "/", notecardName);
-                Assert.True(readNotecardRequestId));
+                Assert.NotEqual(UUID.Zero, readNotecardRequestId);
 
                 string value = (string)InvokeOp("JsonGetValue", receivingStoreId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal("", value);
             }
 
             {
                 // Try read notecard to fake store.
                 UUID fakeStoreId = TestHelpers.ParseTail(0x500);
                 UUID readNotecardRequestId = (UUID)InvokeOpOnHost("JsonReadNotecard", so.UUID, fakeStoreId, "", notecardName);
-                Assert.True(readNotecardRequestId));
+                Assert.NotEqual(UUID.Zero, readNotecardRequestId);
 
                 string value = (string)InvokeOp("JsonGetValue", fakeStoreId, "Hello");
-                Assert.Equal(,);
+                Assert.Equal("", value);
             }
         }
 

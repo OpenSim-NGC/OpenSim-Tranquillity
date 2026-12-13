@@ -158,7 +158,8 @@ public partial class SceneObjectGroup : EntityBase
             Type = item.AssetType,
             InvType = item.InvType,
             Flags = item.Flags,
-            ExperienceID = item.ExperienceID
+            ExperienceID = item.ExperienceID,
+            ThumbnailID = item.ThumbnailID
         };
 
         if (agentID.NotEqual(part.OwnerID) && m_scene.Permissions.PropagatePermissions())

@@ -505,12 +505,23 @@ public class FSAssetConnector : ServiceBase, IAssetService
     /// </summary>
     public virtual bool[] AssetsExist(string[] ids)
     {
-        UUID[] uuid = Array.ConvertAll(ids, id => UUID.Parse(id));
-        (string Hash, sbyte Type)[] rows = m_DataConnector.GetHashes(uuid);
+        // An id that is not a UUID names no asset: it answers false, and the other ids keep their answers.
+        List<int> index = new List<int>(ids.Length);
+        List<UUID> uuid = new List<UUID>(ids.Length);
+        for (int i = 0; i < ids.Length; i++)
+        {
+            if (UUID.TryParse(ids[i], out UUID id))
+            {
+                index.Add(i);
+                uuid.Add(id);
+            }
+        }
+
+        (string Hash, sbyte Type)[] rows = m_DataConnector.GetHashes(uuid.ToArray());
 
         bool[] exist = new bool[ids.Length];
-        for (int i = 0; i < ids.Length; i++)
-            exist[i] = rows[i].Hash != null && GetCheckedFsData(rows[i].Hash, rows[i].Type) != null;
+        for (int j = 0; j < uuid.Count; j++)
+            exist[index[j]] = rows[j].Hash != null && GetCheckedFsData(rows[j].Hash, rows[j].Type) != null;
         return exist;
     }
 

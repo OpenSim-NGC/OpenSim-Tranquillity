@@ -34,13 +34,11 @@ namespace OpenSim.Region.ClientStack.LindenCaps.AIS;
 /// uses (<c>Source/OpenSim.Capabilities/LLSDInventoryItem.cs:33-68</c>), which the LL viewer consumes today over
 /// FetchInventoryDescendents2, so they are both authority-legal and already proven on the wire.</para>
 ///
-/// <para><b>UNVERIFIED.</b> The inner key names of <c>permissions</c> and <c>sale_info</c> are read by
-/// <c>LLPermissions::importLLSD</c> and <c>LLSaleInfo::fromLLSD</c> in <c>llpermissions.cpp</c> /
-/// <c>llsaleinfo.cpp</c>, which are not permitted reads. This file emits the key set of
-/// <c>LLSDInventoryItem.cs</c> for the same reason as above: it is what the region already sends and the viewer
-/// already accepts. That <c>LLViewerInventoryItem::unpackMessage(const LLSD&amp;)</c> (called at
-/// <c>llaisapi.cpp:1223</c>) delegates to <c>fromLLSD</c> is likewise UNVERIFIED — <c>llviewerinventory.cpp</c>
-/// was not read.</para>
+/// <para>The permission keys follow <c>LLPermissions::importLLSD</c> and
+/// <c>ll_fill_sd_from_permissions</c> in <c>llpermissions.cpp</c>; sale keys follow
+/// <c>LLSaleInfo::fromLLSD</c> in <c>llsaleinfo.cpp</c>. The viewer item and category
+/// <c>unpackMessage(const LLSD&amp;)</c> implementations delegate to their inventory base
+/// <c>fromLLSD</c> readers in <c>llviewerinventory.cpp</c>.</para>
 /// </summary>
 public static class AisEnvelope
 {
@@ -82,6 +80,8 @@ public static class AisEnvelope
         var map = new OSDMap
         {
             ["item_id"] = item.ID,
+            ["thumbnail"] = new OSDMap { ["asset_id"] = item.ThumbnailID.GetValueOrDefault() },
+            ["favorite"] = new OSDMap { ["toggled"] = item.IsFavorite.GetValueOrDefault() },
             ["parent_id"] = item.Folder,
             ["agent_id"] = agentId,
             ["asset_id"] = item.AssetID,
@@ -111,6 +111,8 @@ public static class AisEnvelope
     public static OSDMap Link(InventoryItemBase link, UUID agentId) => new()
     {
         ["item_id"] = link.ID,
+        ["thumbnail"] = new OSDMap { ["asset_id"] = link.ThumbnailID.GetValueOrDefault() },
+        ["favorite"] = new OSDMap { ["toggled"] = link.IsFavorite.GetValueOrDefault() },
         ["parent_id"] = link.Folder,
         ["agent_id"] = agentId,
         ["linked_id"] = link.AssetID,
@@ -133,6 +135,8 @@ public static class AisEnvelope
         var map = new OSDMap
         {
             ["category_id"] = folder.ID,
+            ["thumbnail"] = new OSDMap { ["asset_id"] = folder.ThumbnailID.GetValueOrDefault() },
+            ["favorite"] = new OSDMap { ["toggled"] = folder.IsFavorite.GetValueOrDefault() },
             ["parent_id"] = folder.ParentID,
             ["agent_id"] = agentId,
             ["name"] = folder.Name ?? "",

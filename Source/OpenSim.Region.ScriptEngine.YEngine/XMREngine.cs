@@ -1836,7 +1836,6 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
                     inst.m_IState = XMRInstState.IDLE;
                     Monitor.Exit(inst.m_QueueLock);
                 }
-                m_Scene.AddScriptEvents(1);
                 break;
 
             // Its m_SuspendCount > 0.

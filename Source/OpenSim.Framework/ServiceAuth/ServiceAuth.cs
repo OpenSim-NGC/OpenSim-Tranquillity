@@ -46,6 +46,8 @@ public class ServiceAuth
         if (!allowLlHttpRequestIn)
             compoundAuth.AddAuthenticator(new DisallowLlHttpRequest());
 
+        TrustedGridAuthentication.WarnIfNetworkAuthTypeIsShared(config, section);
+
         string authType = Util.GetConfigVarFromSections<string>(config, "AuthType", new string[] { "Network", section }, "None");
 
         switch (authType)
@@ -55,9 +57,8 @@ public class ServiceAuth
                 break;
 
             case "TrustedGridAuthentication":
-                // Design Brief §6 / ADR-005: rejects only Blocked-tier callers. In Slice 2 no grid
-                // can be Blocked, so this is inert. Verification is done separately by
-                // GridSignatureVerifier and never rejects.
+                // Rejects only callers whose grid the operator has blocked. Signature verification is
+                // done separately by GridSignatureVerifier and never rejects.
                 compoundAuth.AddAuthenticator(new TrustedGridAuthentication());
                 break;
         }

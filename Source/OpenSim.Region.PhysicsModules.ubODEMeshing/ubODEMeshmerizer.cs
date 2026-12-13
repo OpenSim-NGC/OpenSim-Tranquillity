@@ -708,7 +708,10 @@ public class ubODEMeshmerizer : IMesher, INonSharedRegionModule
         SKBitmap idata = null;
 
         if (primShape.SculptData == null || primShape.SculptData.Length == 0)
+        {
+            m_log.LogDebug("[PHYSICS]: Waiting for sculpt texture {Texture} for prim {Prim}", primShape.SculptTexture, primName);
             return false;
+        }
 
         try
         {               

@@ -369,6 +369,14 @@ public sealed class LLUDPClient
 
     public void SetThrottles(byte[] throttleData, float factor)
     {
+        // The block holds seven floats (Firestorm LLViewerThrottleGroup::sendToSim);
+        // keep the current rates when it is shorter.
+        if (throttleData is null || throttleData.Length < 7 * 4)
+        {
+            m_log.LogDebug("[LLUDPCLIENT]: ignoring a throttle block of {0} bytes from {1}", throttleData?.Length ?? 0, AgentID);
+            return;
+        }
+
         byte[] adjData;
 
         if (!BitConverter.IsLittleEndian)
@@ -705,7 +713,11 @@ public sealed class LLUDPClient
     /// <param name="categories">Throttle categories to fire the callback for</param>
     private void BeginFireQueueEmpty(ThrottleOutPacketTypeFlags categories)
     {
-        if (!QueueEmptyRunning && HasUpdates(categories) && OnQueueEmpty is not null)
+        // The outgoing thread can be here for a client its close is taking apart: the close unhooks HasUpdates and
+        // OnQueueEmpty (LLClientView.Close) after the thread checked IsConnected. Read the handler once; a client
+        // that is closed or has none has nothing to refill.
+        Func<ThrottleOutPacketTypeFlags, bool> hasUpdates = HasUpdates;
+        if (!QueueEmptyRunning && IsConnected && hasUpdates is not null && hasUpdates(categories) && OnQueueEmpty is not null)
         {
             double start = Util.GetTimeStampMS();
             if (start < m_nextOnQueueEmpty)

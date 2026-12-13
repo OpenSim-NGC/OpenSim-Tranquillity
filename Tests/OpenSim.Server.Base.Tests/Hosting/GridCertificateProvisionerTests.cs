@@ -9,6 +9,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using Nini.Config;
 using OpenSim.Server.GridServer;
 using Xunit;
@@ -119,5 +120,49 @@ public sealed class GridCertificateProvisionerTests
         }));
 
         Assert.Equal(new[] { "MyCert", "example.org", "10.0.0.1", "secret" }, rec.SelfSignedArgs);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="act"/> with <see cref="GridCertificateProvisioner.FileExists"/> looking in a temporary folder that
+    /// holds SSL/ssl/<paramref name="certFile"/>, as the server's working folder would after an earlier start.
+    /// </summary>
+    private static void WithCertOnDisk(string certFile, GridCertificateProvisioner sut, Action act)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "certprov-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "SSL", "ssl"));
+            File.WriteAllBytes(Path.Combine(root, "SSL", "ssl", certFile), new byte[] { 1 });
+            sut.FileExists = p => File.Exists(Path.Combine(root, p));
+            act();
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public void Provision_SelfSigned_WhenCertOnDisk_FindsItAndDoesNotCreate()
+    {
+        var (sut, rec) = MakeSut(fileExists: false);
+
+        WithCertOnDisk("MyCert.p12", sut, () => sut.Provision(MakeConfig(c =>
+        {
+            c.Set("EnableRobustSelfsignedCertSupport", "true");
+            c.Set("RobustCertFileName", "MyCert");
+        })));
+
+        Assert.Equal(0, rec.SelfSignedCalls);
+    }
+
+    [Fact]
+    public void Provision_SelfSigned_WhenNoNameAndDefaultCertOnDisk_DoesNotCreate()
+    {
+        var (sut, rec) = MakeSut(fileExists: false);
+
+        WithCertOnDisk("Robust.p12", sut, () => sut.Provision(MakeConfig(c => c.Set("EnableRobustSelfsignedCertSupport", "true"))));
+
+        Assert.Equal(0, rec.SelfSignedCalls);
     }
 }

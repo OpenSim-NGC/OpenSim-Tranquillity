@@ -27,6 +27,7 @@
 
 using System;
 using Xunit;
+using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Server.Base;
@@ -90,14 +91,14 @@ namespace OpenSim.Services.InventoryService.Tests
 
             InventoryItemBase itemRetrieved = xis.GetItem(UUID.Zero, itemId);
 
-            // TODO: Fix this assertion
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
+            Assert.NotNull(itemRetrieved);
+            Assert.Equal(creatorId, itemRetrieved.CreatorId);
+            Assert.Equal(ownerId, itemRetrieved.Owner);
+            Assert.Equal(assetId, itemRetrieved.AssetID);
+            Assert.Equal(folderId, itemRetrieved.Folder);
+            Assert.Equal(invType, itemRetrieved.InvType);
+            Assert.Equal(assetType, itemRetrieved.AssetType);
+            Assert.Equal(itemName, itemRetrieved.Name);
         }
 
         [Fact]
@@ -138,8 +139,8 @@ namespace OpenSim.Services.InventoryService.Tests
 
             InventoryItemBase itemRetrieved = xis.GetItem(UUID.Zero, itemId);
 
-            // TODO: Fix this assertion
-            Assert.Equal(,);
+            Assert.NotNull(itemRetrieved);
+            Assert.Equal(itemName2, itemRetrieved.Name);
 
             // Attempt to update properties that should never change
             string creatorId2 = TestHelpers.ParseTail(0x7).ToString();
@@ -160,14 +161,14 @@ namespace OpenSim.Services.InventoryService.Tests
 
             itemRetrieved = xis.GetItem(itemRetrieved.Owner, itemRetrieved.ID);
 
-            // TODO: Fix this assertion
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
+            Assert.NotNull(itemRetrieved);
+            Assert.Equal(creatorId, itemRetrieved.CreatorId);
+            Assert.Equal(ownerId, itemRetrieved.Owner);
+            Assert.Equal(assetId, itemRetrieved.AssetID);
+            Assert.Equal(folderId, itemRetrieved.Folder);
+            Assert.Equal(invType, itemRetrieved.InvType);
+            Assert.Equal(assetType, itemRetrieved.AssetType);
+            Assert.Equal(itemName3, itemRetrieved.Name);
         }
     }
 }

@@ -171,9 +171,7 @@ public class PGSQLItemHandler : PGSQLInventoryHandler<XInventoryItem>
         {
             using (NpgsqlCommand cmd = new NpgsqlCommand())
             {
-                // cmd.CommandText = String.Format(@"select * from inventoryitems where ""avatarID"" = :uuid and ""assetType"" = :type and ""flags"" = 1", m_Realm);
-
-                cmd.CommandText = "select * from inventoryitems where avatarID = :uuid and assetType = :type and flags = 1";
+                cmd.CommandText = "select * from inventoryitems where \"avatarID\" = :uuid and \"assetType\" = :type and flags = 1";
 
                 cmd.Parameters.Add(m_database.CreateParameter("uuid", principalID));
                 cmd.Parameters.Add(m_database.CreateParameter("type", (int)AssetType.Gesture));
@@ -190,18 +188,11 @@ public class PGSQLItemHandler : PGSQLInventoryHandler<XInventoryItem>
         {
             using (NpgsqlCommand cmd = new NpgsqlCommand())
             {
-/*
-                cmd.CommandText = String.Format(@"select bit_or(""inventoryCurrentPermissions"") as ""inventoryCurrentPermissions""
-                             from inventoryitems
-                             where ""avatarID"" = :PrincipalID
-                               and ""assetID"" = :AssetID
-                             group by ""assetID"" ", m_Realm);
-*/
-                cmd.CommandText = @"select bit_or(inventoryCurrentPermissions) as inventoryCurrentPermissions
+                cmd.CommandText = @"select bit_or(""inventoryCurrentPermissions"") as ""inventoryCurrentPermissions""
                                  from inventoryitems
-                                 where avatarID::uuid = :PrincipalID
-                                   and assetID::uuid = :AssetID
-                                 group by assetID";
+                                 where ""avatarID""::uuid = :PrincipalID
+                                   and ""assetID""::uuid = :AssetID
+                                 group by ""assetID""";
 
                 cmd.Parameters.Add(m_database.CreateParameter("PrincipalID", principalID));
                 cmd.Parameters.Add(m_database.CreateParameter("AssetID", assetID));
@@ -262,7 +253,7 @@ public class PGSQLFolderHandler : PGSQLInventoryHandler<XInventoryFolder>
             using (NpgsqlCommand cmd = new NpgsqlCommand())
             {
 
-                cmd.CommandText = $"update {m_Realm} set parentFolderID = :ParentFolderID where folderID = :folderID";
+                cmd.CommandText = $"update {m_Realm} set \"parentFolderID\" = :ParentFolderID where \"folderID\" = :folderID";
                 cmd.Parameters.Add(m_database.CreateParameter("ParentFolderID", newPar));
                 cmd.Parameters.Add(m_database.CreateParameter("folderID", foldID));
                 cmd.Connection = conn;
@@ -292,6 +283,8 @@ public class PGSQLFolderHandler : PGSQLInventoryHandler<XInventoryFolder>
 
 public class PGSQLInventoryHandler<T> : PGSQLGenericTableHandler<T> where T: class, new()
 {
+    private static readonly ILogger m_log = LoggerProvider.CreateLogger(typeof(PGSQLInventoryHandler<T>));
+
     public PGSQLInventoryHandler(string c, string t, string m) : base(c, t, m) {}
 
     protected bool IncrementFolderVersion(UUID folderID)
@@ -307,7 +300,7 @@ public class PGSQLInventoryHandler<T> : PGSQLGenericTableHandler<T> where T: cla
         if(!UUID.TryParse(folderID, out UUID foldID))
             return false;
 
-        string sql = @"update inventoryfolders set version=version+1 where folderID = :folderID";
+        string sql = @"update inventoryfolders set version=version+1 where ""folderID"" = :folderID";
 
         using (NpgsqlConnection conn = new NpgsqlConnection(m_ConnectionString))
         {
@@ -320,8 +313,9 @@ public class PGSQLInventoryHandler<T> : PGSQLGenericTableHandler<T> where T: cla
                 {
                     cmd.ExecuteNonQuery();
                 }
-                catch (Exception)
+                catch (Exception e)
                 {
+                    m_log.LogError(e, "[PGSQL INVENTORY]: Could not increment the version of folder {0}", foldID);
                     return false;
                 }
             }

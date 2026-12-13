@@ -30,6 +30,7 @@ using System.Reflection;
 using System.Text;
 using System.Xml.Linq;
 using OpenMetaverse;
+using OpenMetaverse.StructuredData;
 using OpenSim.Framework;
 using OpenSim.Framework.Serialization;
 using OpenSim.Framework.Serialization.External;
@@ -210,13 +211,17 @@ public class InventoryArchiveReadRequest
                 {
                     LoadControlFile(filePath, data);
                 }
-                else if (filePath.StartsWith(ArchiveConstants.ASSETS_PATH))
+                else if (filePath.StartsWith(ArchiveConstants.ASSETS_PATH, StringComparison.Ordinal))
                 {
                     LoadAssetFile(filePath, data);
                 }
-                else if (filePath.StartsWith(ArchiveConstants.INVENTORY_PATH))
+                else if (filePath.StartsWith(ArchiveConstants.INVENTORY_PATH, StringComparison.Ordinal))
                 {
                     LoadInventoryFile(filePath, entryType, data);
+                }
+                else if (filePath.StartsWith(ArchiveConstants.INVENTORY_METADATA_PATH, StringComparison.Ordinal))
+                {
+                    LoadFolderMetadata(filePath, data);
                 }
             }
 
@@ -285,9 +290,7 @@ public class InventoryArchiveReadRequest
 //                iarPath, iarPathExisting);
 
         string iarPathToCreate = iarPath.Substring(iarPathExisting.Length);
-        CreateFoldersForPath(destFolder, iarPathExisting, iarPathToCreate, resolvedFolders, loadedNodes);
-
-        return destFolder;
+        return CreateFoldersForPath(destFolder, iarPathExisting, iarPathToCreate, resolvedFolders, loadedNodes);
     }
 
     /// <summary>
@@ -386,7 +389,8 @@ public class InventoryArchiveReadRequest
     /// <param name="loadedNodes">
     /// Track the inventory nodes created.
     /// </param>
-    protected void CreateFoldersForPath(
+    /// <returns>The last folder created, or destFolder if nothing was created</returns>
+    protected InventoryFolderBase CreateFoldersForPath(
         InventoryFolderBase destFolder,
         string iarPathExisting,
         string iarPathToReplicate,
@@ -394,13 +398,23 @@ public class InventoryArchiveReadRequest
         Dictionary<UUID, InventoryNodeBase> loadedNodes)
     {
         string[] rawDirsToCreate = iarPathToReplicate.Split(new char[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+        bool createdAny = false;
 
         for (int i = 0; i < rawDirsToCreate.Length; i++)
         {
 //                m_log.LogDebug("[INVENTORY ARCHIVER]: Creating folder {0} from IAR", rawDirsToCreate[i]);
 
             if (!rawDirsToCreate[i].Contains(ArchiveConstants.INVENTORY_NODE_NAME_COMPONENT_SEPARATOR))
+            {
+                // Not an IAR folder name (name__id). Its contents go in the folder above it. Record that, so the
+                // rest of the path resolves the same way for every entry and this is reported once.
+                iarPathExisting += rawDirsToCreate[i] + "/";
+                m_log.LogWarning(
+                    "[INVENTORY ARCHIVER]: Archive folder {0} has no {1}<id> suffix and is not recreated; its contents go in {2}",
+                    iarPathExisting, ArchiveConstants.INVENTORY_NODE_NAME_COMPONENT_SEPARATOR, destFolder?.Name);
+                resolvedFolders[iarPathExisting] = destFolder;
                 continue;
+            }
 
             int identicalNameIdentifierIndex
                 = rawDirsToCreate[i].LastIndexOf(
@@ -422,9 +436,12 @@ public class InventoryArchiveReadRequest
             m_log.LogDebug("[INVENTORY ARCHIVER]: Created folder {0} from IAR", iarPathExisting);
             resolvedFolders[iarPathExisting] = destFolder;
 
-            if (0 == i)
+            if (!createdAny)
                 loadedNodes[destFolder.ID] = destFolder;
+            createdAny = true;
         }
+
+        return destFolder;
     }
 
     /// <summary>
@@ -637,6 +654,26 @@ public class InventoryArchiveReadRequest
         }
 
         m_inventoryNodesLoaded = true;
+    }
+
+    private void LoadFolderMetadata(string path, byte[] data)
+    {
+        if (!ControlFileLoaded || m_assetsLoaded || data.Length > 4096 || !path.EndsWith("/folder.xml", StringComparison.Ordinal))
+            throw new InvalidDataException("Invalid inventory folder metadata entry");
+        var folderPath = path[ArchiveConstants.INVENTORY_METADATA_PATH.Length..^"folder.xml".Length];
+        // Only folders already declared by this archive can receive metadata. Never address a user's folder by UUID.
+        if (!m_resolvedFolders.TryGetValue(folderPath, out var folder))
+            throw new InvalidDataException("Inventory metadata precedes its folder");
+        if (OSDParser.Deserialize(data) is not OSDMap metadata
+            || !UUID.TryParse(metadata["thumbnail_id"].AsString(), out var thumbnail)
+            || metadata["favorite"].Type != OSDType.Boolean)
+            throw new InvalidDataException("Invalid inventory folder metadata");
+        folder.ThumbnailID = thumbnail;
+        folder.IsFavorite = metadata["favorite"].AsBoolean();
+        if (metadata["type"].Type == OSDType.Integer && InventoryFolderBase.IsUserFolderType(folder.Type)
+            && InventoryFolderBase.IsUserFolderType(metadata["type"].AsInteger()))
+            folder.Type = (short)metadata["type"].AsInteger();
+        if (!m_InventoryService.UpdateFolder(folder)) throw new InvalidDataException("Unable to restore folder metadata");
     }
 
     private void LoadInventoryLinks()
