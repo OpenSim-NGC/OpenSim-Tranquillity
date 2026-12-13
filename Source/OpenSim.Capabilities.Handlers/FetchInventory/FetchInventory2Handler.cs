@@ -94,19 +94,13 @@ public class FetchInventory2Handler
         }
         else
         {
-            Dictionary<UUID, UUID> thumbnails = InventoryThumbnails.ForItems(itemIDs);
+            var thumbnails = InventoryThumbnails.ForItems(items);
 
             LLSDxmlEncode2.AddArray("items", lsl);
             foreach (InventoryItemBase item in items)
             {
                 if (item is not null)
-                {
-                    // One question for the whole reply, asked above: a provider
-                    // looks these up over the network.
-                    UUID thumbnail = UUID.Zero;
-                    thumbnails?.TryGetValue(item.ID, out thumbnail);
-                    item.ToLLSDxml(lsl, 0xff, thumbnail);
-                }
+                    item.ToLLSDxml(lsl, 0xff, thumbnails?.GetValueOrDefault(item.ID) ?? UUID.Zero);
             }
             LLSDxmlEncode2.AddEndArray(lsl);
         }            
@@ -155,19 +149,13 @@ public class FetchInventory2Handler
         }
         else
         {
-            Dictionary<UUID, UUID> thumbnails = InventoryThumbnails.ForItems(itemIDs);
+            var thumbnails = InventoryThumbnails.ForItems(items);
 
             LLSDxmlEncode2.AddArray("items", lsl);
             foreach (InventoryItemBase item in items)
             {
                 if (item != null)
-                {
-                    // One question for the whole reply, asked above: a provider
-                    // looks these up over the network.
-                    UUID thumbnail = UUID.Zero;
-                    thumbnails?.TryGetValue(item.ID, out thumbnail);
-                    item.ToLLSDxml(lsl, 0xff, thumbnail);
-                }
+                    item.ToLLSDxml(lsl, 0xff, thumbnails?.GetValueOrDefault(item.ID) ?? UUID.Zero);
             }
             LLSDxmlEncode2.AddEndArray(lsl);
         }

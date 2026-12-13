@@ -437,7 +437,7 @@ public class InventoryItemBase : InventoryNodeBase, ICloneable
             LLSDxmlEncode2.AddElem_parent_id(Folder, lsl);
             LLSDxmlEncode2.AddElem_asset_id( AssetID, lsl);
             LLSDxmlEncode2.AddElem_item_id( ID, lsl);
-            InventoryMetadata.WriteViewerXml(this, lsl);
+            InventoryMetadata.WriteViewerXml(this, lsl, thumbnailId);
 
             LLSDxmlEncode2.AddMap("permissions",lsl);
                 LLSDxmlEncode2.AddElem_creator_id(CreatorIdAsUuid, lsl);
@@ -469,11 +469,6 @@ public class InventoryItemBase : InventoryNodeBase, ICloneable
                     LLSDxmlEncode2.AddElem("runtime", runtime, lsl);
                 LLSDxmlEncode2.AddEndMap(lsl);
             }
-            // Viewers read the picture on an item from this one field
-            // (Firestorm llinventory.cpp, LLInventoryItem::fromLLSD). Written
-            // only when something supplied one - see InventoryThumbnails.
-            if (thumbnailId.IsNotZero())
-                LLSDxmlEncode2.AddElem("thumbnail_id", thumbnailId, lsl);
 
         LLSDxmlEncode2.AddEndMap(lsl);
     }

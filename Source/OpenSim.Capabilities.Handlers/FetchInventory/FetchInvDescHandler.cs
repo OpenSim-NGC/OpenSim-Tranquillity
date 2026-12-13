@@ -154,12 +154,7 @@ public class FetchInvDescHandler
                     LLSDxmlEncode2.AddEmptyArray("categories", lastresponse);
                 else
                 {
-                    // One lookup for every folder in this reply - see
-                    // InventoryThumbnails. Null with no provider installed.
-                    UUID[] folderIds = new UUID[thiscoll.Folders.Count];
-                    for (int fi = 0; fi < thiscoll.Folders.Count; fi++)
-                        folderIds[fi] = thiscoll.Folders[fi].ID;
-                    Dictionary<UUID, UUID> folderThumbnails = InventoryThumbnails.ForFolders(folderIds);
+                    var folderThumbnails = InventoryThumbnails.ForFolders(thiscoll.Folders);
 
                     LLSDxmlEncode2.AddArray("categories", lastresponse);
                     foreach (InventoryFolderBase invFolder in thiscoll.Folders)
@@ -167,19 +162,12 @@ public class FetchInvDescHandler
                         LLSDxmlEncode2.AddMap(lastresponse);
 
                         LLSDxmlEncode2.AddElem_category_id(invFolder.ID, lastresponse);
-                        InventoryMetadata.WriteViewerXml(invFolder, lastresponse);
+                        InventoryMetadata.WriteViewerXml(invFolder, lastresponse,
+                            folderThumbnails?.GetValueOrDefault(invFolder.ID) ?? UUID.Zero);
                         LLSDxmlEncode2.AddElem_parent_id(invFolder.ParentID, lastresponse);
                         LLSDxmlEncode2.AddElem_name(invFolder.Name, lastresponse);
                         LLSDxmlEncode2.AddElem("type_default", invFolder.Type, lastresponse);
                         LLSDxmlEncode2.AddElem_version( invFolder.Version, lastresponse);
-
-                        // The picture on a folder - what the Outfit Gallery draws.
-                        if (folderThumbnails is not null
-                            && folderThumbnails.TryGetValue(invFolder.ID, out UUID folderThumbnail)
-                            && folderThumbnail.IsNotZero())
-                        {
-                            LLSDxmlEncode2.AddElem("thumbnail_id", folderThumbnail, lastresponse);
-                        }
 
                         LLSDxmlEncode2.AddEndMap(lastresponse);
                     }
@@ -190,17 +178,13 @@ public class FetchInvDescHandler
                     LLSDxmlEncode2.AddEmptyArray("items", lastresponse);
                 else
                 {
-                    UUID[] itemIds = new UUID[thiscoll.Items.Count];
-                    for (int ii = 0; ii < thiscoll.Items.Count; ii++)
-                        itemIds[ii] = thiscoll.Items[ii].ID;
-                    Dictionary<UUID, UUID> itemThumbnails = InventoryThumbnails.ForItems(itemIds);
+                    var itemThumbnails = InventoryThumbnails.ForItems(thiscoll.Items);
 
                     LLSDxmlEncode2.AddArray("items", lastresponse);
                     foreach (InventoryItemBase invItem in thiscoll.Items)
                     {
-                        UUID itemThumbnail = UUID.Zero;
-                        itemThumbnails?.TryGetValue(invItem.ID, out itemThumbnail);
-                        invItem.ToLLSDxml(lastresponse, ~ScriptCompileTargets.LslOnLuauFlag, itemThumbnail);
+                        invItem.ToLLSDxml(lastresponse, ~ScriptCompileTargets.LslOnLuauFlag,
+                            itemThumbnails?.GetValueOrDefault(invItem.ID) ?? UUID.Zero);
                     }
 
                     LLSDxmlEncode2.AddEndArray(lastresponse);
