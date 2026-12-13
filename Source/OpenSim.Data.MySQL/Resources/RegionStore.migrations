@@ -601,3 +601,39 @@ COMMIT;
 BEGIN;
 ALTER TABLE primitems ADD COLUMN `thumbnailID` char(36) NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
 COMMIT;
+
+:VERSION 73         #----- supply columns that databases stamped 69 to 72 by another history may lack
+SET @mig_ddl = IF(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'primitems' AND column_name = 'experienceID'), 'SELECT 1', 'ALTER TABLE primitems ADD COLUMN experienceID char(36) NOT NULL DEFAULT ''00000000-0000-0000-0000-000000000000''');
+PREPARE mig_step FROM @mig_ddl;
+EXECUTE mig_step;
+DEALLOCATE PREPARE mig_step;
+SET @mig_ddl = IF(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'prims' AND column_name = 'SitTargetActive'), 'SELECT 1', 'ALTER TABLE prims ADD COLUMN SitTargetActive TINYINT(3) NULL DEFAULT NULL');
+PREPARE mig_step FROM @mig_ddl;
+EXECUTE mig_step;
+DEALLOCATE PREPARE mig_step;
+SET @mig_ddl = IF(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'primitems' AND column_name = 'thumbnailID'), 'SELECT 1', 'ALTER TABLE primitems ADD COLUMN thumbnailID char(36) NOT NULL DEFAULT ''00000000-0000-0000-0000-000000000000''');
+PREPARE mig_step FROM @mig_ddl;
+EXECUTE mig_step;
+DEALLOCATE PREPARE mig_step;
+
+:VERSION 74         #----- four-byte characters in prim text and names, keyframe motion over 64 KiB, parcel indexes
+SET @mig_ddl = IF(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'primitems' AND column_name = 'thumbnailID'), 'SELECT 1', 'ALTER TABLE primitems ADD COLUMN thumbnailID char(36) NOT NULL DEFAULT ''00000000-0000-0000-0000-000000000000''');
+PREPARE mig_step FROM @mig_ddl;
+EXECUTE mig_step;
+DEALLOCATE PREPARE mig_step;
+SET @mig_ddl = IF((SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'prims' AND column_name IN ('Name','Text','Description','SitName','TouchName') AND character_set_name = 'utf8mb4') = 5, 'SELECT 1', 'ALTER TABLE prims MODIFY Name varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL, MODIFY Text varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL, MODIFY Description varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL, MODIFY SitName varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL, MODIFY TouchName varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL');
+PREPARE mig_step FROM @mig_ddl;
+EXECUTE mig_step;
+DEALLOCATE PREPARE mig_step;
+SET @mig_ddl = IF(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'prims' AND column_name = 'KeyframeMotion' AND data_type IN ('mediumblob','longblob')), 'SELECT 1', 'ALTER TABLE prims MODIFY KeyframeMotion mediumblob');
+PREPARE mig_step FROM @mig_ddl;
+EXECUTE mig_step;
+DEALLOCATE PREPARE mig_step;
+SET @mig_ddl = IF(EXISTS (SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'landaccesslist' AND column_name = 'LandUUID' AND seq_in_index = 1), 'SELECT 1', 'CREATE INDEX landaccesslist_landuuid ON landaccesslist (LandUUID)');
+PREPARE mig_step FROM @mig_ddl;
+EXECUTE mig_step;
+DEALLOCATE PREPARE mig_step;
+SET @mig_ddl = IF(EXISTS (SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'land' AND column_name = 'RegionUUID' AND seq_in_index = 1), 'SELECT 1', 'CREATE INDEX land_regionuuid ON land (RegionUUID)');
+PREPARE mig_step FROM @mig_ddl;
+EXECUTE mig_step;
+DEALLOCATE PREPARE mig_step;
