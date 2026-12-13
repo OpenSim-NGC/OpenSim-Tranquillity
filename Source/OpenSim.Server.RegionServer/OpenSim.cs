@@ -54,6 +54,9 @@ public class OpenSim : OpenSimBase
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
+    /// <summary>[Startup] MinWorkerThreads when not set: the .NET thread pool's minimum of worker threads.</summary>
+    public const int DefaultMinWorkerThreads = 128;
+
     protected string m_startupCommandsFile;
     protected string m_shutdownCommandsFile;
     protected bool m_gui = false;
@@ -128,6 +131,10 @@ public class OpenSim : OpenSimBase
 
             stpMinThreads = startupConfig.GetInt("MinPoolThreads", 2 );
             stpMaxThreads = startupConfig.GetInt("MaxPoolThreads", 25);
+
+            // the .NET pool (async calls, each client's packet queue) gets a thread at once up to this many busy ones
+            global::OpenSim.Server.Base.Hosting.ProcessSetupService.RaiseMinWorkerThreads(
+                startupConfig.GetInt("MinWorkerThreads", DefaultMinWorkerThreads), m_log);
             m_consolePrompt = startupConfig.GetString("ConsolePrompt", @"Region (\R) ");
 
             int dnsTimeout = startupConfig.GetInt("DnsTimeout", 180000);
@@ -379,6 +386,11 @@ public class OpenSim : OpenSimBase
         m_console.Commands.AddCommand("Regions", false, "show regions",
                                       "show regions",
                                       "Show region data",
+                                      HandleShow);
+
+        m_console.Commands.AddCommand("Regions", false, "show idle",
+                                      "show idle",
+                                      "Show whether each region is idle ([RegionIdle])",
                                       HandleShow);
 
         m_console.Commands.AddCommand("Regions", false, "show ratings",
@@ -982,6 +994,16 @@ public class OpenSim : OpenSimBase
                 );
 
                 MainConsole.Instance.Output("");
+                break;
+
+            case "idle":
+                ConsoleDisplayTable idleTable = new ConsoleDisplayTable();
+                idleTable.AddColumn("Region", ConsoleDisplayUtil.RegionNameSize);
+                idleTable.AddColumn("State", 24);
+                SceneManager.ForEachScene(
+                    scene => idleTable.AddRow(scene.Name,
+                        !scene.IdleModeEnabled ? "idle mode off" : scene.IsIdle ? "idle" : "active"));
+                MainConsole.Instance.Output(idleTable.ToString());
                 break;
 
             case "regions":

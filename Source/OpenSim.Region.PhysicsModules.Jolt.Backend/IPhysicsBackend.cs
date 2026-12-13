@@ -769,6 +769,12 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// the world's rule is, so a part whose friction is 0 stays frictionless on any surface. false (the default of a new
         /// body): the world's rule.</summary>
         void SetBodyFrictionMin(BodyId body, bool min);
+        /// <summary>true: when this body slides and turns on a contact at once, its turn is braked as Jolt 5.5 braked it, by
+        /// each contact point's one friction budget shared between the slide and the turn, instead of 5.6's separate whole
+        /// budget for the turn (for vehicles, whose scripts were tuned against the old rule). Only the turn is changed: the
+        /// slide is braked by Jolt's rule. Only its ground contacts take part: those with a static body whose normal is within
+        /// 60 degrees of up. false (the default of a new body): Jolt's rule.</summary>
+        void SetBodySharedTurnFriction(BodyId body, bool shared);
         /// <summary>A live shape's geometric volume (m^3); 0 for an unknown handle.</summary>
         float GetShapeVolume(ShapeId shape);
         /// <summary>A live shape's centre of mass in the shape's own frame (m), as Jolt computes it from the geometry at a

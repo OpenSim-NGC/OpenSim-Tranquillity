@@ -46,6 +46,8 @@ public class UserInventoryItemSerializer
     private static FrozenDictionary<string, Action<InventoryItemBase, XmlReader>> m_InventoryItemXmlProcessors
         = new Dictionary<string, Action<InventoryItemBase, XmlReader>>()
         {
+            { "ThumbnailID", (item, reader) => item.ThumbnailID = UUID.Parse(reader.ReadElementContentAsString()) },
+            { "IsFavorite", (item, reader) => item.IsFavorite = bool.Parse(reader.ReadElementContentAsString()) },
             { "Name", ProcessName },
             { "ID", ProcessID },
             { "InvType", ProcessInvType },
@@ -277,6 +279,10 @@ public class UserInventoryItemSerializer
         writer.WriteStartElement("GroupOwned");
         writer.WriteString(inventoryItem.GroupOwned.ToString());
         writer.WriteEndElement();
+        if (inventoryItem.ThumbnailID.HasValue)
+            writer.WriteElementString("ThumbnailID", inventoryItem.ThumbnailID.Value.ToString());
+        if (inventoryItem.IsFavorite.HasValue)
+            writer.WriteElementString("IsFavorite", inventoryItem.IsFavorite.Value.ToString());
         if (options.ContainsKey("creators") && !string.IsNullOrEmpty(inventoryItem.CreatorData))
             writer.WriteElementString("CreatorData", inventoryItem.CreatorData);
         else if (options.ContainsKey("home"))

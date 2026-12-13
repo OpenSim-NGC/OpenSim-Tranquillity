@@ -44,7 +44,8 @@ public class Updater_distributor : IStatsController
         Hashtable pResult = new Hashtable();
         if (updaterjs.Length == 0)
         {
-            StreamReader fs = new StreamReader(new FileStream(Util.dataDir() + "/data/updater.js", FileMode.Open));
+            StreamReader fs = new StreamReader(new FileStream(
+                Path.Combine(Util.dataDir(), "wwwroot", "updater.js"), FileMode.Open));
             updaterjs = fs.ReadToEnd();
             fs.Close();
             fs.Dispose();

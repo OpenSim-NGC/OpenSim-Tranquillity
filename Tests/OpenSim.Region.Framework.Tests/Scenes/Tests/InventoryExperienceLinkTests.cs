@@ -136,6 +136,12 @@ public class InventoryExperienceLinkTests : OpenSimTestCase
         UUID itemID = UUID.Random();
         using (SQLiteCommand cmd = c.CreateCommand())
         {
+            foreach (string table in new[] { "inventoryitems", "inventoryfolders" })
+                foreach (string column in new[] { "thumbnailID", "isFavorite" })
+                {
+                    cmd.CommandText = $"ALTER TABLE {table} DROP COLUMN {column}";
+                    cmd.ExecuteNonQuery();
+                }
             cmd.CommandText = "ALTER TABLE inventoryitems DROP COLUMN experienceID";
             cmd.ExecuteNonQuery();
             cmd.CommandText = "UPDATE migrations SET version = 2 WHERE name = 'XInventoryStore'";
@@ -158,7 +164,7 @@ public class InventoryExperienceLinkTests : OpenSimTestCase
         using (SQLiteCommand cmd = c.CreateCommand())
         {
             cmd.CommandText = "SELECT version FROM migrations WHERE name = 'XInventoryStore'";
-            Assert.Equal(3L, Convert.ToInt64(cmd.ExecuteScalar()));
+            Assert.Equal(4L, Convert.ToInt64(cmd.ExecuteScalar()));
             cmd.CommandText = "SELECT inventoryName, experienceID FROM inventoryitems WHERE inventoryID = :itemID";
             cmd.Parameters.AddWithValue(":itemID", itemID.ToString());
             using SQLiteDataReader r = cmd.ExecuteReader();

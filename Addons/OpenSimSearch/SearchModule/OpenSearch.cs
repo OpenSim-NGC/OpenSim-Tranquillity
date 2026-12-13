@@ -128,6 +128,12 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
         client.OnMapItemRequest += HandleMapItemRequest;
     }
 
+    /// <summary>
+    /// A reply member as text. The XML-RPC parser reads an empty string member as null, so a null member is an
+    /// empty string here rather than a NullReferenceException that fails the whole reply.
+    /// </summary>
+    private static string Text(object value) => value?.ToString() ?? string.Empty;
+
     //
     // Make external XMLRPC request
     //
@@ -221,7 +227,7 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
         if (!Convert.ToBoolean(result["success"]))
         {
             remoteClient.SendAgentAlertMessage(
-                    result["errorMessage"].ToString(), false);
+                    Text(result["errorMessage"]), false);
             return;
         }
 
@@ -240,8 +246,8 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
             Hashtable d = (Hashtable)o;
 
             data[i] = new DirPlacesReplyData();
-            data[i].parcelID = new UUID(d["parcel_id"].ToString());
-            data[i].name = d["name"].ToString();
+            data[i].parcelID = new UUID(Text(d["parcel_id"]));
+            data[i].name = Text(d["name"]);
             data[i].forSale = Convert.ToBoolean(d["for_sale"]);
             data[i].auction = Convert.ToBoolean(d["auction"]);
             data[i].dwell = Convert.ToSingle(d["dwell"]);
@@ -264,7 +270,7 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
         if (!Convert.ToBoolean(result["success"]))
         {
             remoteClient.SendAgentAlertMessage(
-                    result["errorMessage"].ToString(), false);
+                    Text(result["errorMessage"]), false);
             return;
         }
 
@@ -283,8 +289,8 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
             Hashtable d = (Hashtable)o;
 
             data[i] = new DirPopularReplyData();
-            data[i].parcelID = new UUID(d["parcel_id"].ToString());
-            data[i].name = d["name"].ToString();
+            data[i].parcelID = new UUID(Text(d["parcel_id"]));
+            data[i].name = Text(d["name"]);
             data[i].dwell = Convert.ToSingle(d["dwell"]);
 
             if (++i >= count)
@@ -311,7 +317,7 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
         if (!Convert.ToBoolean(result["success"]))
         {
             remoteClient.SendAgentAlertMessage(
-                    result["errorMessage"].ToString(), false);
+                    Text(result["errorMessage"]), false);
             return;
         }
 
@@ -343,8 +349,8 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
                 continue;
 
             data[i] = new DirLandReplyData();
-            data[i].parcelID = new UUID(d["parcel_id"].ToString());
-            data[i].name = d["name"].ToString();
+            data[i].parcelID = new UUID(Text(d["parcel_id"]));
+            data[i].name = Text(d["name"]);
             data[i].auction = Convert.ToBoolean(d["auction"]);
             data[i].forSale = Convert.ToBoolean(d["for_sale"]);
             data[i].salePrice = Convert.ToInt32(d["sale_price"]);
@@ -382,7 +388,7 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
         if (!Convert.ToBoolean(result["success"]))
         {
             remoteClient.SendAgentAlertMessage(
-                    result["errorMessage"].ToString(), false);
+                    Text(result["errorMessage"]), false);
             return;
         }
 
@@ -401,10 +407,10 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
             Hashtable d = (Hashtable)o;
 
             data[i] = new DirEventsReplyData();
-            data[i].ownerID = new UUID(d["owner_id"].ToString());
-            data[i].name = d["name"].ToString();
+            data[i].ownerID = new UUID(Text(d["owner_id"]));
+            data[i].name = Text(d["name"]);
             data[i].eventID = Convert.ToUInt32(d["event_id"]);
-            data[i].date = d["date"].ToString();
+            data[i].date = Text(d["date"]);
             data[i].unixTime = Convert.ToUInt32(d["unix_time"]);
             data[i].eventFlags = Convert.ToUInt32(d["event_flags"]);
 
@@ -431,7 +437,7 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
         if (!Convert.ToBoolean(result["success"]))
         {
             remoteClient.SendAgentAlertMessage(
-                    result["errorMessage"].ToString(), false);
+                    Text(result["errorMessage"]), false);
             return;
         }
 
@@ -450,8 +456,8 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
             Hashtable d = (Hashtable)o;
 
             data[i] = new DirClassifiedReplyData();
-            data[i].classifiedID = new UUID(d["classifiedid"].ToString());
-            data[i].name = d["name"].ToString();
+            data[i].classifiedID = new UUID(Text(d["classifiedid"]));
+            data[i].name = Text(d["name"]);
             data[i].classifiedFlags = Convert.ToByte(d["classifiedflags"]);
             data[i].creationDate = Convert.ToUInt32(d["creation_date"]);
             data[i].expirationDate = Convert.ToUInt32(d["expiration_date"]);
@@ -475,7 +481,7 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
         if (!Convert.ToBoolean(result["success"]))
         {
             remoteClient.SendAgentAlertMessage(
-                    result["errorMessage"].ToString(), false);
+                    Text(result["errorMessage"]), false);
             return;
         }
 
@@ -494,17 +500,17 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
         Hashtable d = (Hashtable)dataArray[0];
         EventData data = new EventData();
         data.eventID = Convert.ToUInt32(d["event_id"]);
-        data.creator = d["creator"].ToString();
-        data.name = d["name"].ToString();
-        data.category = d["category"].ToString();
-        data.description = d["description"].ToString();
-        data.date = d["date"].ToString();
+        data.creator = Text(d["creator"]);
+        data.name = Text(d["name"]);
+        data.category = Text(d["category"]);
+        data.description = Text(d["description"]);
+        data.date = Text(d["date"]);
         data.dateUTC = Convert.ToUInt32(d["dateUTC"]);
         data.duration = Convert.ToUInt32(d["duration"]);
         data.cover = Convert.ToUInt32(d["covercharge"]);
         data.amount = Convert.ToUInt32(d["coveramount"]);
-        data.simName = d["simname"].ToString();
-        Vector3.TryParse(d["globalposition"].ToString(), out data.globalPos);
+        data.simName = Text(d["simname"]);
+        Vector3.TryParse(Text(d["globalposition"]), out data.globalPos);
         data.eventFlags = Convert.ToUInt32(d["eventflags"]);
 
         remoteClient.SendEventInfoReply(data);
@@ -521,7 +527,7 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
         if (!Convert.ToBoolean(result["success"]))
         {
             remoteClient.SendAgentAlertMessage(
-                    result["errorMessage"].ToString(), false);
+                    Text(result["errorMessage"]), false);
             return;
         }
 
@@ -542,22 +548,22 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
         Hashtable d = (Hashtable)dataArray[0];
 
         Vector3 globalPos = new Vector3();
-        Vector3.TryParse(d["posglobal"].ToString(), out globalPos);
+        Vector3.TryParse(Text(d["posglobal"]), out globalPos);
 
         remoteClient.SendClassifiedInfoReply(
-                new UUID(d["classifieduuid"].ToString()),
-                new UUID(d["creatoruuid"].ToString()),
+                new UUID(Text(d["classifieduuid"])),
+                new UUID(Text(d["creatoruuid"])),
                 Convert.ToUInt32(d["creationdate"]),
                 Convert.ToUInt32(d["expirationdate"]),
                 Convert.ToUInt32(d["category"]),
-                d["name"].ToString(),
-                d["description"].ToString(),
-                new UUID(d["parceluuid"].ToString()),
+                Text(d["name"]),
+                Text(d["description"]),
+                new UUID(Text(d["parceluuid"])),
                 Convert.ToUInt32(d["parentestate"]),
-                new UUID(d["snapshotuuid"].ToString()),
-                d["simname"].ToString(),
+                new UUID(Text(d["snapshotuuid"])),
+                Text(d["simname"]),
                 globalPos,
-                d["parcelname"].ToString(),
+                Text(d["parcelname"]),
                 Convert.ToByte(d["classifiedflags"]),
                 Convert.ToInt32(d["priceforlisting"]));
     }
@@ -585,7 +591,7 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
             if (!Convert.ToBoolean(result["success"]))
             {
                 remoteClient.SendAgentAlertMessage(
-                    result["errorMessage"].ToString(), false);
+                    Text(result["errorMessage"]), false);
                 return;
             }
 
@@ -634,10 +640,10 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
                 if (!located)
                     continue;
 
-                mapitem.id = new UUID(d["parcel_id"].ToString());
+                mapitem.id = new UUID(Text(d["parcel_id"]));
                 mapitem.Extra = Convert.ToInt32(d["area"]);
                 mapitem.Extra2 = Convert.ToInt32(d["sale_price"]);
-                mapitem.name = d["name"].ToString();
+                mapitem.name = Text(d["name"]);
 
                 mapitems.Add(mapitem);
             }
@@ -679,7 +685,7 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
             if (!Convert.ToBoolean(result["success"]))
             {
                 remoteClient.SendAgentAlertMessage(
-                    result["errorMessage"].ToString(), false);
+                    Text(result["errorMessage"]), false);
                 return;
             }
 
@@ -713,7 +719,7 @@ public class OpenSearchModule : ISearchModule, ISharedRegionModule
 
                 mapitem.Extra = Convert.ToInt32(d["unix_time"]);
                 mapitem.Extra2 = 0; //FIXME: No idea what to do here
-                mapitem.name = d["name"].ToString();
+                mapitem.name = Text(d["name"]);
 
                 mapitems.Add(mapitem);
             }

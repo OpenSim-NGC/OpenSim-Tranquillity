@@ -238,16 +238,21 @@ public class GroupsModule : ISharedRegionModule, IGroupsModule
     {
         if (m_debugEnabled) m_log.LogDebug("[Groups]: {0} called", System.Reflection.MethodBase.GetCurrentMethod().Name);
 
-        sp.ControllingClient.OnUUIDGroupNameRequest += HandleUUIDGroupNameRequest;
+        // the presence can be closed by now (a logout or a close while it arrives): Dispose clears its client
+        IClientAPI client = sp.ControllingClient;
+        if (client is null)
+            return;
+
+        client.OnUUIDGroupNameRequest += HandleUUIDGroupNameRequest;
         // Used for Notices and Group Invites/Accept/Reject
-        sp.ControllingClient.OnInstantMessage += OnInstantMessage;
+        client.OnInstantMessage += OnInstantMessage;
 
         // Send out group data update for compatibility.
         // There might be some problem with the thread we're generating this on but not
         //   doing the update at this time causes problems (Mantis #7920 and #7915)
         // TODO: move sending this update to a later time in the rootification of the client.
         if(!sp.m_haveGroupInformation)
-            SendAgentGroupDataUpdate(sp.ControllingClient, false);
+            SendAgentGroupDataUpdate(client, false);
     }
 
     private void OnMakeChild(ScenePresence sp)
@@ -511,24 +516,27 @@ public class GroupsModule : ISharedRegionModule, IGroupsModule
 
                 // Send notice out to everyone that wants notices: at once to those in this process, and through the
                 // notice sender, a few at a time, to the others (see GroupNoticeSender).
-                List<GridInstantMessage> away = new List<GridInstantMessage>();
-                foreach (GroupMembersData member in m_groupData.GetGroupMembers(remoteAgentIDstr, GroupID))
+                Util.FireAndForget(_ =>
                 {
-                    // to the members who take notices and whose roles give "Receive notices"
-                    if (!member.AcceptNotices || (member.AgentPowers & (ulong)GroupPowers.ReceiveNotices) == 0)
-                        continue;
+                    List<GridInstantMessage> away = new List<GridInstantMessage>();
+                    foreach (GroupMembersData member in m_groupData.GetGroupMembers(remoteAgentIDstr, GroupID))
+                    {
+                        // to the members who take notices and whose roles give "Receive notices"
+                        if (!member.AcceptNotices || (member.AgentPowers & (ulong)GroupPowers.ReceiveNotices) == 0)
+                            continue;
 
-                    // Build notice IIM, one of reach, because the sending may be async
-                    GridInstantMessage msg = CreateGroupNoticeIM(UUID.Zero, NoticeID, (byte)InstantMessageDialog.GroupNotice);
-                    msg.toAgentID = member.AgentID.Guid;
-                    IClientAPI local = GetActiveRootClient(member.AgentID);
-                    if (local != null)
-                        local.SendInstantMessage(msg);
-                    else
-                        away.Add(msg);
-                }
-                if (away.Count > 0)
-                    m_noticeSender.Send(away);
+                        // Build notice IIM, one of reach, because the sending may be async
+                        GridInstantMessage msg = CreateGroupNoticeIM(UUID.Zero, NoticeID, (byte)InstantMessageDialog.GroupNotice);
+                        msg.toAgentID = member.AgentID.Guid;
+                        IClientAPI local = GetActiveRootClient(member.AgentID);
+                        if (local != null)
+                            local.SendInstantMessage(msg);
+                        else
+                            away.Add(msg);
+                    }
+                    if (away.Count > 0)
+                        m_noticeSender.Send(away);
+                }, null, "Groups.SendNotice");
             }
         }
 
@@ -1540,7 +1548,9 @@ public class GroupsModule : ISharedRegionModule, IGroupsModule
 
         // NPCs currently don't have a CAPs structure or event queues.  There is a strong argument for conveying this information
         // to them anyway since it makes writing server-side bots a lot easier, but for now we don't do anything.
-        if (remoteClient.SceneAgent.PresenceType == PresenceType.Npc)
+        // A client that is closing (or closed) has no agent any more: there is no one to tell.
+        ISceneAgent agent = remoteClient.SceneAgent;
+        if (agent is null || agent.PresenceType == PresenceType.Npc)
             return;
 
         // TODO: All the client update functions need to be reexamined because most do too much and send too much stuff

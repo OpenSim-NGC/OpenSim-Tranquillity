@@ -99,6 +99,13 @@ public class AvatarWearable
     public static readonly UUID DEFAULT_TATTOO_ITEM = new UUID("c47e22bd-3021-4ba4-82aa-2b5cb34d35e1");
     public static readonly UUID DEFAULT_TATTOO_ASSET = new UUID("00000000-0000-2222-3333-100000001007");
 
+    /// <summary>
+    /// The most clothing items a viewer wears at once, across all clothing types (<c>LLWearableData::MAX_CLOTHING_LAYERS</c>,
+    /// llwearabledata.h:69). The viewer has no limit per type (<c>LLWearableData::canAddWearable</c>, llwearabledata.cpp:256-270),
+    /// so one type can hold all of them: this is the most items <see cref="Add"/> keeps for one type.
+    /// </summary>
+    public const int MAX_CLOTHING_LAYERS = 60;
+
     protected Dictionary<UUID, UUID> m_items = new Dictionary<UUID, UUID>();
     protected List<UUID> m_ids = new List<UUID>();
 
@@ -157,7 +164,7 @@ public class AvatarWearable
             m_items[itemID] = assetID;
             return;
         }
-        if (m_ids.Count >= 5)
+        if (m_ids.Count >= MAX_CLOTHING_LAYERS)
             return;
 
         m_ids.Add(itemID);

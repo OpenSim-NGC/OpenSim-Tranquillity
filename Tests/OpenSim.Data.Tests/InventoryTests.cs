@@ -37,9 +37,9 @@ using MySqlConnector;
 
 namespace OpenSim.Data.Tests
 {
-    [TestFixture(Description = "Inventory store tests (MySQL)")]
-    public class MySqlInventoryTests : InventoryTests<MySqlConnection, MySQLInventoryData>
+    public sealed class MySqlInventoryTests : DataSuiteTests<InventoryTests<MySqlConnection, MySQLInventoryData>>
     {
+        public MySqlInventoryTests(DataSuite<InventoryTests<MySqlConnection, MySQLInventoryData>> suite) : base(suite) { }
     }
 
     public class InventoryTests<TConn, TInvStore> : BasicDataServiceTest<TConn, TInvStore>
@@ -91,27 +91,27 @@ namespace OpenSim.Data.Tests
             ResetMigrations("InventoryStore");
         }
 
-        [Fact]
+        [DataStep]
         public void T001_LoadEmpty()
         {
             TestHelpers.InMethod();
 
-            Assert.True(db.getInventoryFolder(zero));
-            Assert.True(db.getInventoryFolder(folder1));
-            Assert.True(db.getInventoryFolder(folder2));
-            Assert.True(db.getInventoryFolder(folder3));
+            Assert.Null(db.getInventoryFolder(zero));
+            Assert.Null(db.getInventoryFolder(folder1));
+            Assert.Null(db.getInventoryFolder(folder2));
+            Assert.Null(db.getInventoryFolder(folder3));
 
-            Assert.True(db.getInventoryItem(zero));
-            Assert.True(db.getInventoryItem(item1));
-            Assert.True(db.getInventoryItem(item2));
-            Assert.True(db.getInventoryItem(item3));
+            Assert.Null(db.getInventoryItem(zero));
+            Assert.Null(db.getInventoryItem(item1));
+            Assert.Null(db.getInventoryItem(item2));
+            Assert.Null(db.getInventoryItem(item3));
 
-            Assert.True(db.getUserRootFolder(zero));
-            Assert.True(db.getUserRootFolder(owner1));
+            Assert.Null(db.getUserRootFolder(zero));
+            Assert.Null(db.getUserRootFolder(owner1));
         }
 
         // 01x - folder tests
-        [Fact]
+        [DataStep]
         public void T010_FolderNonParent()
         {
             TestHelpers.InMethod();
@@ -120,10 +120,10 @@ namespace OpenSim.Data.Tests
             // the folder will go in
             db.addInventoryFolder(f1);
             InventoryFolderBase f1a = db.getUserRootFolder(owner1);
-            // TODO: Fix this assertion
+            Assert.Null(f1a);
         }
 
-        [Fact]
+        [DataStep]
         public void T011_FolderCreate()
         {
             TestHelpers.InMethod();
@@ -132,15 +132,15 @@ namespace OpenSim.Data.Tests
             // TODO: this is probably wrong behavior, but is what we have
             // db.updateInventoryFolder(f1);
             // InventoryFolderBase f1a = db.getUserRootFolder(owner1);
-            // Assert.Equal(,)
+            // Assert.That(uuid1, Is.EqualTo(f1a.ID))
             // Assert.That(name1, Text.Matches(f1a.Name), "Assert.That(name1, Text.Matches(f1a.Name))");
-            // Assert.True(db.getUserRootFolder(owner1));
+            // Assert.That(db.getUserRootFolder(owner1), Is.Null);
 
             // succeed with true
             db.addInventoryFolder(f1);
             InventoryFolderBase f1a = db.getUserRootFolder(owner1);
-            Assert.That(folder1, Is.EqualTo(f1a.ID), "Assert.Equal(,)");
-            Assert.That(name1, Does.Match(f1a.Name), "Assert.That(name1, Text.Matches(f1a.Name))");
+            Assert.Equal(f1a.ID, folder1); // "Assert.That(folder1, Is.EqualTo(f1a.ID))"
+            Assert.Matches(f1a.Name, name1);
         }
 
         // we now have the following tree
@@ -148,7 +148,7 @@ namespace OpenSim.Data.Tests
         //   +--- folder2
         //   +--- folder3
 
-        [Fact]
+        [DataStep]
         public void T012_FolderList()
         {
             TestHelpers.InMethod();
@@ -156,30 +156,30 @@ namespace OpenSim.Data.Tests
             InventoryFolderBase f2 = NewFolder(folder3, folder1, owner1, name3);
             db.addInventoryFolder(f2);
 
-            Assert.True(db.getInventoryFolders(zero).Count), "Assert.True(db.getInventoryFolders(zero).Count))");
-            Assert.True(db.getInventoryFolders(folder1).Count), "Assert.True(db.getInventoryFolders(folder1).Count))");
-            Assert.True(db.getInventoryFolders(folder2).Count), "Assert.True(db.getInventoryFolders(folder2).Count))");
-            Assert.True(db.getInventoryFolders(folder3).Count), "Assert.True(db.getInventoryFolders(folder3).Count))");
-            Assert.True(db.getInventoryFolders(UUID.Random()).Count), "Assert.True(db.getInventoryFolders(UUID.Random()).Count))");
+            Assert.Single(db.getInventoryFolders(zero)); // "Assert.That(db.getInventoryFolders(zero).Count, Is.EqualTo(1))"
+            Assert.Equal(2, db.getInventoryFolders(folder1).Count); // "Assert.That(db.getInventoryFolders(folder1).Count, Is.EqualTo(2))"
+            Assert.Empty(db.getInventoryFolders(folder2)); // "Assert.That(db.getInventoryFolders(folder2).Count, Is.EqualTo(0))"
+            Assert.Empty(db.getInventoryFolders(folder3)); // "Assert.That(db.getInventoryFolders(folder3).Count, Is.EqualTo(0))"
+            Assert.Empty(db.getInventoryFolders(UUID.Random())); // "Assert.That(db.getInventoryFolders(UUID.Random()).Count, Is.EqualTo(0))"
 
         }
 
-        [Fact]
+        [DataStep]
         public void T013_FolderHierarchy()
         {
             TestHelpers.InMethod();
 
             int n = db.getFolderHierarchy(zero).Count;  // (for dbg - easier to see what's returned)
-            Assert.True(n), "Assert.True(n))");
+            Assert.Equal(0, n); // "Assert.That(db.getFolderHierarchy(zero).Count, Is.EqualTo(0))"
             n = db.getFolderHierarchy(folder1).Count;
-            Assert.True(n), "Assert.True(n))");
-            Assert.True(db.getFolderHierarchy(folder2).Count), "Assert.True(db.getFolderHierarchy(folder2).Count))");
-            Assert.True(db.getFolderHierarchy(folder3).Count), "Assert.True(db.getFolderHierarchy(folder3).Count))");
-            Assert.True(db.getFolderHierarchy(UUID.Random()).Count), "Assert.True(db.getFolderHierarchy(UUID.Random()).Count))");
+            Assert.Equal(2, n); // "Assert.That(db.getFolderHierarchy(folder1).Count, Is.EqualTo(2))"
+            Assert.Empty(db.getFolderHierarchy(folder2)); // "Assert.That(db.getFolderHierarchy(folder2).Count, Is.EqualTo(0))"
+            Assert.Empty(db.getFolderHierarchy(folder3)); // "Assert.That(db.getFolderHierarchy(folder3).Count, Is.EqualTo(0))"
+            Assert.Empty(db.getFolderHierarchy(UUID.Random())); // "Assert.That(db.getFolderHierarchy(UUID.Random()).Count, Is.EqualTo(0))"
         }
 
 
-        [Fact]
+        [DataStep]
         public void T014_MoveFolder()
         {
             TestHelpers.InMethod();
@@ -188,41 +188,41 @@ namespace OpenSim.Data.Tests
             f2.ParentID = folder3;
             db.moveInventoryFolder(f2);
 
-            Assert.True(db.getInventoryFolders(zero).Count), "Assert.True(db.getInventoryFolders(zero).Count))");
-            Assert.True(db.getInventoryFolders(folder1).Count), "Assert.True(db.getInventoryFolders(folder1).Count))");
-            Assert.True(db.getInventoryFolders(folder2).Count), "Assert.True(db.getInventoryFolders(folder2).Count))");
-            Assert.True(db.getInventoryFolders(folder3).Count), "Assert.True(db.getInventoryFolders(folder3).Count))");
-            Assert.True(db.getInventoryFolders(UUID.Random()).Count), "Assert.True(db.getInventoryFolders(UUID.Random()).Count))");
+            Assert.Single(db.getInventoryFolders(zero)); // "Assert.That(db.getInventoryFolders(zero).Count, Is.EqualTo(1))"
+            Assert.Single(db.getInventoryFolders(folder1)); // "Assert.That(db.getInventoryFolders(folder1).Count, Is.EqualTo(1))"
+            Assert.Empty(db.getInventoryFolders(folder2)); // "Assert.That(db.getInventoryFolders(folder2).Count, Is.EqualTo(0))"
+            Assert.Single(db.getInventoryFolders(folder3)); // "Assert.That(db.getInventoryFolders(folder3).Count, Is.EqualTo(1))"
+            Assert.Empty(db.getInventoryFolders(UUID.Random())); // "Assert.That(db.getInventoryFolders(UUID.Random()).Count, Is.EqualTo(0))"
         }
 
-        [Fact]
+        [DataStep]
         public void T015_FolderHierarchy()
         {
             TestHelpers.InMethod();
 
-            Assert.True(db.getFolderHierarchy(zero).Count), "Assert.True(db.getFolderHierarchy(zero).Count))");
-            Assert.True(db.getFolderHierarchy(folder1).Count), "Assert.True(db.getFolderHierarchy(folder1).Count))");
-            Assert.True(db.getFolderHierarchy(folder2).Count), "Assert.True(db.getFolderHierarchy(folder2).Count))");
-            Assert.True(db.getFolderHierarchy(folder3).Count), "Assert.True(db.getFolderHierarchy(folder3).Count))");
-            Assert.True(db.getFolderHierarchy(UUID.Random()).Count), "Assert.True(db.getFolderHierarchy(UUID.Random()).Count))");
+            Assert.Empty(db.getFolderHierarchy(zero)); // "Assert.That(db.getFolderHierarchy(zero).Count, Is.EqualTo(0))"
+            Assert.Equal(2, db.getFolderHierarchy(folder1).Count); // "Assert.That(db.getFolderHierarchy(folder1).Count, Is.EqualTo(2))"
+            Assert.Empty(db.getFolderHierarchy(folder2)); // "Assert.That(db.getFolderHierarchy(folder2).Count, Is.EqualTo(0))"
+            Assert.Single(db.getFolderHierarchy(folder3)); // "Assert.That(db.getFolderHierarchy(folder3).Count, Is.EqualTo(1))"
+            Assert.Empty(db.getFolderHierarchy(UUID.Random())); // "Assert.That(db.getFolderHierarchy(UUID.Random()).Count, Is.EqualTo(0))"
         }
 
         // Item tests
-        [Fact]
+        [DataStep]
         public void T100_NoItems()
         {
             TestHelpers.InMethod();
 
-            Assert.True(db.getInventoryInFolder(zero).Count), "Assert.True(db.getInventoryInFolder(zero).Count))");
-            Assert.True(db.getInventoryInFolder(folder1).Count), "Assert.True(db.getInventoryInFolder(folder1).Count))");
-            Assert.True(db.getInventoryInFolder(folder2).Count), "Assert.True(db.getInventoryInFolder(folder2).Count))");
-            Assert.True(db.getInventoryInFolder(folder3).Count), "Assert.True(db.getInventoryInFolder(folder3).Count))");
+            Assert.Empty(db.getInventoryInFolder(zero)); // "Assert.That(db.getInventoryInFolder(zero).Count, Is.EqualTo(0))"
+            Assert.Empty(db.getInventoryInFolder(folder1)); // "Assert.That(db.getInventoryInFolder(folder1).Count, Is.EqualTo(0))"
+            Assert.Empty(db.getInventoryInFolder(folder2)); // "Assert.That(db.getInventoryInFolder(folder2).Count, Is.EqualTo(0))"
+            Assert.Empty(db.getInventoryInFolder(folder3)); // "Assert.That(db.getInventoryInFolder(folder3).Count, Is.EqualTo(0))"
         }
 
         // TODO: Feeding a bad inventory item down the data path will
         // crash the system.  This is largely due to the builder
         // routines.  That should be fixed and tested for.
-        [Fact]
+        [DataStep]
         public void T101_CreatItems()
         {
             TestHelpers.InMethod();
@@ -230,10 +230,10 @@ namespace OpenSim.Data.Tests
             db.addInventoryItem(NewItem(item1, folder3, owner1, iname1, asset1));
             db.addInventoryItem(NewItem(item2, folder3, owner1, iname2, asset2));
             db.addInventoryItem(NewItem(item3, folder3, owner1, iname3, asset3));
-            Assert.True(db.getInventoryInFolder(folder3).Count), "Assert.True(db.getInventoryInFolder(folder3).Count))");
+            Assert.Equal(3, db.getInventoryInFolder(folder3).Count); // "Assert.That(db.getInventoryInFolder(folder3).Count, Is.EqualTo(3))"
         }
 
-        [Fact]
+        [DataStep]
         public void T102_CompareItems()
         {
             TestHelpers.InMethod();
@@ -241,18 +241,18 @@ namespace OpenSim.Data.Tests
             InventoryItemBase i1 = db.getInventoryItem(item1);
             InventoryItemBase i2 = db.getInventoryItem(item2);
             InventoryItemBase i3 = db.getInventoryItem(item3);
-            Assert.That(i1.Name, Is.EqualTo(iname1), "Assert.Equal(,)");
-            Assert.That(i2.Name, Is.EqualTo(iname2), "Assert.Equal(,)");
-            Assert.That(i3.Name, Is.EqualTo(iname3), "Assert.Equal(,)");
-            Assert.That(i1.Owner, Is.EqualTo(owner1), "Assert.Equal(,)");
-            Assert.That(i2.Owner, Is.EqualTo(owner1), "Assert.Equal(,)");
-            Assert.That(i3.Owner, Is.EqualTo(owner1), "Assert.Equal(,)");
-            Assert.That(i1.AssetID, Is.EqualTo(asset1), "Assert.Equal(,)");
-            Assert.That(i2.AssetID, Is.EqualTo(asset2), "Assert.Equal(,)");
-            Assert.That(i3.AssetID, Is.EqualTo(asset3), "Assert.Equal(,)");
+            Assert.Equal(iname1, i1.Name); // "Assert.That(i1.Name, Is.EqualTo(iname1))"
+            Assert.Equal(iname2, i2.Name); // "Assert.That(i2.Name, Is.EqualTo(iname2))"
+            Assert.Equal(iname3, i3.Name); // "Assert.That(i3.Name, Is.EqualTo(iname3))"
+            Assert.Equal(owner1, i1.Owner); // "Assert.That(i1.Owner, Is.EqualTo(owner1))"
+            Assert.Equal(owner1, i2.Owner); // "Assert.That(i2.Owner, Is.EqualTo(owner1))"
+            Assert.Equal(owner1, i3.Owner); // "Assert.That(i3.Owner, Is.EqualTo(owner1))"
+            Assert.Equal(asset1, i1.AssetID); // "Assert.That(i1.AssetID, Is.EqualTo(asset1))"
+            Assert.Equal(asset2, i2.AssetID); // "Assert.That(i2.AssetID, Is.EqualTo(asset2))"
+            Assert.Equal(asset3, i3.AssetID); // "Assert.That(i3.AssetID, Is.EqualTo(asset3))"
         }
 
-        [Fact]
+        [DataStep]
         public void T103_UpdateItem()
         {
             TestHelpers.InMethod();
@@ -267,12 +267,12 @@ namespace OpenSim.Data.Tests
             db.updateInventoryItem(i1);
 
             i1 = db.getInventoryItem(item1);
-            Assert.That(i1.Name, Is.EqualTo(niname1), "Assert.Equal(,)");
-            Assert.That(i1.Description, Is.EqualTo(niname1), "Assert.Equal(,)");
-            Assert.That(i1.Owner, Is.EqualTo(owner2), "Assert.Equal(,)");
+            Assert.Equal(niname1, i1.Name); // "Assert.That(i1.Name, Is.EqualTo(niname1))"
+            Assert.Equal(niname1, i1.Description); // "Assert.That(i1.Description, Is.EqualTo(niname1))"
+            Assert.Equal(owner2, i1.Owner); // "Assert.That(i1.Owner, Is.EqualTo(owner2))"
         }
 
-        [Fact]
+        [DataStep]
         public void T104_RandomUpdateItem()
         {
             TestHelpers.InMethod();
@@ -291,14 +291,14 @@ namespace OpenSim.Data.Tests
 
             db.addInventoryFolder(f1);
             InventoryFolderBase f1a = db.getUserRootFolder(owner);
-            Assert.That(f1a, Constraints.PropertyCompareConstraint(f1));
+            PropertyCompareConstraint.AssertMatches(f1a, Constraints.PropertyCompareConstraint(f1));
 
             folderScrambler.Scramble(f1a);
 
             db.updateInventoryFolder(f1a);
 
             InventoryFolderBase f1b = db.getUserRootFolder(owner);
-            Assert.That(f1b, Constraints.PropertyCompareConstraint(f1a));
+            PropertyCompareConstraint.AssertMatches(f1b, Constraints.PropertyCompareConstraint(f1a));
 
             //Now we have a valid folder to insert into, we can insert the item.
             PropertyScrambler<InventoryItemBase> inventoryScrambler =
@@ -312,35 +312,41 @@ namespace OpenSim.Data.Tests
             db.addInventoryItem(root);
 
             InventoryItemBase expected = db.getInventoryItem(rootId);
-            Assert.That(expected, Constraints.PropertyCompareConstraint(root)
+            PropertyCompareConstraint.AssertMatches(expected, Constraints.PropertyCompareConstraint(root)
                                     .IgnoreProperty(x => x.InvType)
                                     .IgnoreProperty(x => x.CreatorIdAsUuid)
                                     .IgnoreProperty(x => x.Description)
                                     .IgnoreProperty(x => x.CreatorIdentification)
-                                    .IgnoreProperty(x => x.CreatorData));
+                                    .IgnoreProperty(x => x.CreatorData)
+                                    // added for XInventory (InventoryStore migration 8); this legacy
+                                    // IInventoryDataPlugin, which nothing loads any more, doesn't carry it
+                                    .IgnoreProperty(x => x.ExperienceID));
 
             inventoryScrambler.Scramble(expected);
             db.updateInventoryItem(expected);
 
             InventoryItemBase actual = db.getInventoryItem(rootId);
-            Assert.That(actual, Constraints.PropertyCompareConstraint(expected)
+            PropertyCompareConstraint.AssertMatches(actual, Constraints.PropertyCompareConstraint(expected)
                                     .IgnoreProperty(x => x.InvType)
                                     .IgnoreProperty(x => x.CreatorIdAsUuid)
                                     .IgnoreProperty(x => x.Description)
                                     .IgnoreProperty(x => x.CreatorIdentification)
-                                    .IgnoreProperty(x => x.CreatorData));
+                                    .IgnoreProperty(x => x.CreatorData)
+                                    // added for XInventory (InventoryStore migration 8); this legacy
+                                    // IInventoryDataPlugin, which nothing loads any more, doesn't carry it
+                                    .IgnoreProperty(x => x.ExperienceID));
         }
 
-        [Fact]
+        [DataStep]
         public void T999_StillNull()
         {
             TestHelpers.InMethod();
 
             // After all tests are run, these should still return no results
-            Assert.True(db.getInventoryFolder(zero));
-            Assert.True(db.getInventoryItem(zero));
-            Assert.True(db.getUserRootFolder(zero));
-            Assert.True(db.getInventoryInFolder(zero).Count), "Assert.True(db.getInventoryInFolder(zero).Count))");
+            Assert.Null(db.getInventoryFolder(zero));
+            Assert.Null(db.getInventoryItem(zero));
+            Assert.Null(db.getUserRootFolder(zero));
+            Assert.Empty(db.getInventoryInFolder(zero)); // "Assert.That(db.getInventoryInFolder(zero).Count, Is.EqualTo(0))"
         }
 
         private InventoryItemBase NewItem(UUID id, UUID parent, UUID owner, string name, UUID asset)

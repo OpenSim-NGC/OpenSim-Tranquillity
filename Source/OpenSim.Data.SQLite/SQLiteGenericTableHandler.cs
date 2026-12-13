@@ -62,7 +62,7 @@ public class SQLiteGenericTableHandler<T> : SQLiteFramework where T: class, new(
 
         if (!m_initialized)
         {
-            m_Connection = new SQLiteConnection(connectionString);
+            m_Connection = new SQLiteConnection(SQLiteUtil.WithBusyTimeout(connectionString));
             //Console.WriteLine(string.Format("OPENING CONNECTION FOR {0} USING {1}", storeName, connectionString));
             m_Connection.Open();
 
@@ -172,10 +172,22 @@ public class SQLiteGenericTableHandler<T> : SQLiteFramework where T: class, new(
 
     protected T[] DoQuery(SQLiteCommand cmd)
     {
-        IDataReader reader = ExecuteReader(cmd, m_Connection);
-        if (reader == null)
-            return new T[0];
+        // The connection is shared by every thread using this table type: the rows are read, and the reader closed,
+        // under its lock, as the statement is run. Left open, a reader keeps its statement (and its read lock on the
+        // file) until it is finalized.
+        lock (m_Connection)
+        {
+            using (IDataReader reader = ExecuteReader(cmd, m_Connection))
+            {
+                if (reader == null)
+                    return new T[0];
+                return ReadRows(reader);
+            }
+        }
+    }
 
+    private T[] ReadRows(IDataReader reader)
+    {
         CheckColumnNames(reader);
 
         List<T> result = new List<T>();
@@ -226,8 +238,6 @@ public class SQLiteGenericTableHandler<T> : SQLiteFramework where T: class, new(
 
             result.Add(row);
         }
-
-        //CloseCommand(cmd);
 
         return result.ToArray();
     }

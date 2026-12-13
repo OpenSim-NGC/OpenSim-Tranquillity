@@ -21,8 +21,8 @@ the platforms it runs on today.
 
 ## Platforms
 
-The module runs on joltc, the native library of the `JoltPhysics.Native` package (version 1.0.4,
-the one JoltPhysicsSharp 2.19.1 depends on). The build puts the package's file for each platform
+The module runs on joltc, the native library of the `JoltPhysics.Native` package (version 1.4.0,
+the one JoltPhysicsSharp 2.30.0 depends on). The build puts the package's file for each platform
 in the output:
 
 | Platform | File in the build output | Tested by this project |
@@ -36,9 +36,9 @@ in the output:
 On a platform this project does not test, the module starts and logs a notice saying so.
 musl-based Linux (Alpine) has no native: there, keep another physics engine.
 
-All regions in a process share one job pool on this native (`JobPools`, below): its physics systems
-share one scratch allocator, so two physics updates at once would stop the process. More pools need a
-change in joltc itself. The recorded files and their hashes are in
+All regions in a process share one job pool on this recorded native (`JobPools`, below). The backend
+gives each region its own scratch allocator, but the stock build remains on one pool until concurrent
+updates across pools have been validated. The recorded files and their hashes are in
 [JoltcNative.md](JoltcNative.md).
 
 A build with no runtime identifier carries every platform's file, so the same output runs on each.
@@ -81,13 +81,13 @@ and compares it with the builds it has a record of. With a good file it logs one
 process, naming the build:
 
 ```
-[JOLT SCENE] joltc for linux-x64: /opt/opensim/bin/runtimes/linux-x64/native/libjoltc.so sha256 5FC05170... (stock JoltPhysics.Native 1.0.4; one job pool)
+[JOLT SCENE] joltc for linux-x64: /opt/opensim/bin/runtimes/linux-x64/native/libjoltc.so sha256 5844245F... (stock JoltPhysics.Native 1.4.0; one job pool)
 ```
 
 With `JobPools` above 1 it also logs one warning, and runs one pool:
 
 ```
-[JOLT SCENE] [Jolt] JobPools = 3, but the module runs ONE job pool: the loaded joltc (stock JoltPhysics.Native 1.0.4) is not safe for more than one job pool: its physics systems share one scratch allocator, and two physics updates at once would stop the process. Regions take turns on that pool. More than one pool needs a change in joltc itself; set [Jolt] JobPools = 1.
+[JOLT SCENE] [Jolt] JobPools = 3, but the module runs ONE job pool: the loaded joltc (stock JoltPhysics.Native 1.4.0) is not enabled for more than one job pool: concurrent updates have not been validated for this native. Regions take turns on that pool. More than one pool requires concurrency validation for this native; set [Jolt] JobPools = 1.
 ```
 
 In the cases below the module logs one error line and throws from its `Initialise`, before any
@@ -625,6 +625,7 @@ mesher decodes, unless it has already decoded and cached that map.
 - A prim removed before the asset arrives is not touched when it arrives, and a prim whose shape has
   changed to another mesh meanwhile is left alone.
 - A sculpt map stores vertex coordinates in RGB even at zero alpha. The mesher rebuilds the decoded PNG cache under the `smap2_` prefix as sculpts are used. Existing object assets need no conversion. The separate ubODE cooked-mesh cache can be pointed at a fresh cache directory when an affected object already has a cached shape.
+- A valid three-vertex surface keeps its triangular footprint. A static part uses the triangle itself. When a physical part needs a convex hull and has no authored hull, Jolt gives the triangle 2 mm of thickness on each side for inertia.
 - An asset that is missing, empty or unreadable leaves its prims bounding boxes and is logged once per
   asset. Another prim that needs it asks again only after ten minutes, in case the asset service was down.
 - A non-physical mesh under 0.05 m on every side is a box and asks for no asset. Second Life says nothing

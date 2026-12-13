@@ -137,4 +137,68 @@ public sealed class ProcessSetupServiceTests
         Assert.Throws<ArgumentOutOfRangeException>(() => WebUtil.ConfigureHTTPDefaults(null, -2, null, null));
         Assert.Throws<ArgumentOutOfRangeException>(() => WebUtil.ConfigureHTTPDefaults(null, null, -2, null));
     }
+
+    /// <summary>Runs with the pool's minimum as it was, and puts it back after.</summary>
+    private static void WithPoolMinimum(Action test)
+    {
+        ThreadPool.GetMinThreads(out int worker, out int iocp);
+        try
+        {
+            test();
+        }
+        finally
+        {
+            ThreadPool.SetMinThreads(worker, iocp);
+        }
+    }
+
+    [Fact]
+    public void RaiseMinWorkerThreads_RaisesTheMinimumABusyRegionServerNeeds()
+    {
+        WithPoolMinimum(() =>
+        {
+            ThreadPool.GetMinThreads(out int before, out int iocpBefore);
+            int wanted = before + 64;
+
+            Assert.Equal(wanted, ProcessSetupService.RaiseMinWorkerThreads(wanted));
+
+            ThreadPool.GetMinThreads(out int after, out int iocpAfter);
+            Assert.Equal(wanted, after);
+            Assert.Equal(iocpBefore, iocpAfter);   // the I/O threads are left alone
+        });
+    }
+
+    [Fact]
+    public void RaiseMinWorkerThreads_NeverLowersIt()
+    {
+        WithPoolMinimum(() =>
+        {
+            ThreadPool.GetMinThreads(out int worker, out int iocp);
+            ThreadPool.SetMinThreads(worker + 32, iocp);
+
+            Assert.Equal(worker + 32, ProcessSetupService.RaiseMinWorkerThreads(worker));
+            Assert.Equal(worker + 32, ProcessSetupService.RaiseMinWorkerThreads(0));
+
+            ThreadPool.GetMinThreads(out int after, out _);
+            Assert.Equal(worker + 32, after);
+        });
+    }
+
+    [Fact]
+    public void RaiseMinWorkerThreads_StaysWithinTheMaximum()
+    {
+        WithPoolMinimum(() =>
+        {
+            ThreadPool.GetMaxThreads(out int max, out _);
+
+            Assert.Equal(max, ProcessSetupService.RaiseMinWorkerThreads(max + 1000));
+        });
+    }
+
+    [Fact]
+    public void ARegionServerStartsWithAMinimumAboveTheRuntimesDefault()
+    {
+        // the runtime's default is the number of cores: 16 on the machine where 32 avatars waited ~10 s per teleport
+        Assert.True(global::OpenSim.Server.RegionServer.OpenSim.DefaultMinWorkerThreads >= 128);
+    }
 }

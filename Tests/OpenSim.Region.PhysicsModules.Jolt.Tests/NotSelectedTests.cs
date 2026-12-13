@@ -443,6 +443,23 @@ public class NotSelectedTests
         Assert.Contains(w.JoltLines, l => l.Level == LogLevel.Warning && l.Message.Contains("PhysicsStepRate"));
     }
 
+    [Fact]
+    public void Initialise_TestCommandsNotABoolean_WarnsAndStartsWithoutTestCommands()
+    {
+        // A typo in [Jolt] TestCommands used to throw out of Initialise, and the region server did not start.
+        using var w = new Watch(JoltNative.EnsureLoaded);
+        IConfigSource src = Config("Jolt", joltSection: false);
+        src.AddConfig("Jolt").Set("TestCommands", "yes");
+        var scene = new JoltScene();
+
+        scene.Initialise(src);
+
+        Assert.Equal(1, w.NativeCalls);
+        Assert.Null(scene.Diagnostics);
+        Assert.Contains(w.JoltLines, l => l.Level == LogLevel.Warning && l.Message.Contains("TestCommands"));
+        Assert.Contains(w.JoltLines, l => l.Level == LogLevel.Information && l.Message.Contains("enabled (physics = Jolt)"));
+    }
+
     // ------------------------------------------------------------------ A7: a native the module cannot use
 
     private static string NewTempDir() => Path.Combine(Path.GetTempPath(), "jolt-not-selected-" + Guid.NewGuid().ToString("N"));

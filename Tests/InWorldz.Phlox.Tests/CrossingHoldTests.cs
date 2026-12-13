@@ -66,7 +66,8 @@ public class CrossingHoldTests
         public void HttpContentType(UUID request, string type) { }
         public string GetHttpHeader(UUID request, string header) => string.Empty;
         public int GetFreeUrls() => 100000;
-        public void ScriptRemoved(UUID itemID) { ReleasedFor.Add(itemID); HeldBy.TryRemove(itemID, out _); }
+        // ReleasedFor last: a test that waits for it from another thread then also sees the URLs gone from HeldBy.
+        public void ScriptRemoved(UUID itemID) { HeldBy.TryRemove(itemID, out _); ReleasedFor.Add(itemID); }
         public void ObjectRemoved(UUID objectID) { }
         public int GetUrlCount(UUID groupID) => 0;
     }

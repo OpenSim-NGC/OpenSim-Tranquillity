@@ -41,7 +41,7 @@ namespace OpenSim.Services.HypergridService;
 /// override either. Mirrors <c>GridServiceBase</c> / <c>UserAgentServiceBase</c>.
 /// </summary>
 /// <remarks>
-/// The Slice 1 backends (<c>MySQLTrustedGridData</c>, <c>SQLiteTrustedGridData</c>) take only a
+/// The backends (<c>MySQLTrustedGridData</c>, <c>SQLiteTrustedGridData</c>) take only a
 /// connection string and fix their own table names, so no <c>Realm</c> is read or passed; the
 /// plugin is constructed with <c>[connString]</c>. Constructing it runs the <c>TrustedGrid</c>
 /// migration.

@@ -179,7 +179,7 @@ when it fails early, as SL documents; InWorldz returned at once from an early fa
   from YEngine's, which follows SL).
 - `llGetEnv` ([LlGetEnv](https://wiki.secondlife.com/wiki/LlGetEnv)):
   - `dynamic_pathfinding` is always `"disabled"`;
-  - `region_cpu_ratio` is always `"1"` and `region_idle` always `"0"`.
+  - `region_cpu_ratio` is always `"1"`.
   - These keys return `""`: `agent_limit_max`, `agent_reserved`, `agent_unreserved`,
     `region_rating`, and the damage-system keys.
 - `llSetRegionPos` follows SL ([LlSetRegionPos](https://wiki.secondlife.com/wiki/LlSetRegionPos)), with one

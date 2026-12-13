@@ -37,7 +37,7 @@ public class DefaultAvatarAnimations
 {
 //        private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
-    public static readonly string DefaultAnimationsPath = "data/avataranimations.xml";
+    public static readonly string DefaultAnimationsPath = "wwwroot/avataranimations.xml";
 
     public static Dictionary<string, UUID> AnimsUUIDbyName = new Dictionary<string, UUID>();
     public static Dictionary<UUID, string> AnimsNamesbyUUID = new Dictionary<UUID, string>();

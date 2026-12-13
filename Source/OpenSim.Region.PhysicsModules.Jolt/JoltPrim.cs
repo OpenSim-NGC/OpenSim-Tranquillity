@@ -966,6 +966,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             {
                 if (_away != Away.None || !_body.IsValid)
                     return;
+                _vehicle?.NoteHostMotionWrite();
                 _backend.SetBodyTransform(_body, ToS(_position), BodyOrientationOf(_orientation), activate: true);
                 _backend.SetBodyLinearVelocity(_body, ToS(_velocity));
                 _module.MoveCharactersStandingOn(_body, before, _position);
@@ -1246,6 +1247,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 if (_position == value) return;   // the drain writes _position directly; only a real move recreates
                 Vector3 was = _position;
                 _position = value;
+                _vehicle?.NoteHostMotionWrite();
                 // Moved by hand or by a script after it crossed in (llSetRegionPos in changed(), an edit): it is where it
                 // was put, and no cut or arrival correction is added to that place
                 lock (_awayLock)
@@ -1804,6 +1806,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 }
                 if (_selected) return;   // held still while selected, as ubODE's changevelocity
                 _velocity = v;
+                _vehicle?.NoteHostMotionWrite();
                 if (_body.IsValid && _isPhysical) _backend.SetBodyLinearVelocity(_body, ToS(v));
             }
         }
@@ -2472,6 +2475,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             if (_linkRoot != null) { _linkRoot.AddForce(force, pushforce); return; }
             if (!_body.IsValid || !_isPhysical || _selected || !force.IsFinite())
                 return;
+            _vehicle?.NoteHostMotionWrite();
             Vector3 f = pushforce ? force * _module.PushForceScale : force / _module.LastTimeStep;
             if (!HoldForRebuild(ToS(f), false))
                 _backend.ApplyForce(_body, ToS(f));   // wakes a sleeping body
@@ -2860,16 +2864,28 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         // Per-frame drive, called by JoltScene.Simulate BEFORE the physics step (the Jolt
         // equivalent of BulletSim's BeforeStep event): snapshot the live body, run the controller,
         // which pushes velocity changes/forces/torques back through the backend for this step.
+        // Set while the vehicle is selected or dragged and StepVehicle leaves its controller alone; read and cleared on the same thread.
+        private bool _vehicleSteppingPaused;
+
         internal void StepVehicle(float timeStep)
         {
             _vehicleStepProvider?.Disarm();   // armed for one Update at a time, and only by the branch below that steps the vehicle
-            if (_vehicle == null || !_vehicle.IsActive || !_isPhysical || !_body.IsValid || _selected)
+            if (_vehicle == null || !_vehicle.IsActive || !_isPhysical || !_body.IsValid)
                 return;
             // InWorldz: a drag overrides the vehicle, "otherwise severe squirming and tossing will happen" (VehicleDynamics.Simulate,
             // GrabTargetTau != 0 returns before anything else). The controller's clock does not run, so a drag of more than a second
             // ends with the motors reset, as a vehicle that has not been stepped for that long always is (CheckResetMotors).
-            if (GrabOverridesVehicle)
+            if (_selected || GrabOverridesVehicle)
+            {
+                _vehicleSteppingPaused = true;
                 return;
+            }
+            // Stepped again after a selection or a drag: what the host did to the body meanwhile is not an impact.
+            if (_vehicleSteppingPaused)
+            {
+                _vehicleSteppingPaused = false;
+                _vehicle.NoteSteppingResumed();
+            }
             // Assert buoyancy on restart: re-assert the vehicle body params on the step-thread steps
             // of the first ReassertVehicleSeconds after (re)activation, so the gravity-cancellation that the load-path restore
             // set (but that the deferred body activation clobbered back to GravityFactor=1) actually takes -
@@ -3074,6 +3090,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             // land. Halcyon sets the sled's friction to 0 without choosing a combine rule; Jolt's average would turn it into
             // half of what it slides on, which holds a sled still on a 15 degree ramp.
             _backend.SetBodyFrictionMin(_body, sled && _vehicle.Settings.Behaviour == Vehicles.VehicleBehaviour.InWorldz);
+            // A vehicle that turns while it slides is braked in its turn by the rule Jolt used up to 5.5, which vehicle
+            // scripts were tuned against (JoltPhysicsBackend.ShareTurnFriction); other bodies keep Jolt's. Only a physical
+            // vehicle drives: the rule needs the region's step listener, which a static body must not keep registered.
+            _backend.SetBodySharedTurnFriction(_body, _isPhysical);
         }
 
         private void RestoreVehicleBodyParams()
@@ -3084,6 +3104,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             // Back to the prims' own physics material, and a prim's damping.
             _backend.SetBodyFriction(_body, _friction);
             _backend.SetBodyFrictionMin(_body, false);
+            _backend.SetBodySharedTurnFriction(_body, false);
             _backend.SetBodyRestitution(_body, _restitution);
             if (_compoundShape.IsValid && _linkChildren != null)
                 foreach (JoltPrim c in _linkChildren)

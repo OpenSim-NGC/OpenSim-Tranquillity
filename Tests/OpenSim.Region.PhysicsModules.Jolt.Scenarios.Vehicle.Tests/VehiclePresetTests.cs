@@ -15,8 +15,11 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Tests;
 /// <summary>
 /// The values llSetVehicleType gives each type under each preset set: the documented set against Second Life's wiki
 /// page of each type (VEHICLE_TYPE_SLED, _CAR, _BOAT, _AIRPLANE, _BALLOON), the legacy set against the values the
-/// module had before. The tables here are written out independently of the controller's. Pure, parallel.
+/// module had before. The tables here are written out independently of the controller's. One case runs the real engine
+/// through the harness, so the class is serial with the other native tests (a test that watches the engine's contacts
+/// process-wide, VehicleTurnDeterminismTests, must not see this run's).
 /// </summary>
+[Collection(JoltNativeSerial.Name)]
 public class VehiclePresetTests
 {
     private sealed record Preset(

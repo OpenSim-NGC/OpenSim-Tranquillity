@@ -40,7 +40,12 @@ namespace OpenSim.Groups;
 /// osgroupmembership, osgrouprolemembership, osgroupinvite, osgroupnotice, osagent) into Groups V2's store, so a grid
 /// moving off XmlRpcGroups keeps its groups. Columns are read by name, as text. Nothing in V2 is overwritten: a group
 /// already there (by id) is left as it is, and a group whose name another V2 group has is not copied; both are
-/// counted. Running it again copies only what is new. A dry run counts without writing.
+/// counted. A group the store refuses (StoreGroup returns false) is reported, and none of its rows are copied.
+/// Running it again copies the groups that are new. With <c>update</c>, it also copies into the groups V2 already has
+/// the roles, memberships, role memberships, invitations and notices they lack; that is for catching up before the
+/// regions use V2, since it would put back anyone who has left a group in V2 since. It only adds: a change or removal
+/// made on XmlRpcGroups after the first import (a member ejected, an officer demoted, a role's powers cut) is not
+/// carried over. A dry run counts without writing.
 /// </summary>
 public sealed class FlotsamGroupsImport
 {
@@ -50,13 +55,14 @@ public sealed class FlotsamGroupsImport
     public sealed class Report
     {
         public int Groups, Roles, Members, RoleMembers, Invites, Notices, Principals;
-        public int GroupsAlreadyThere, NameTaken, RowsWithoutGroup, EveryoneRolesAdded;
+        public int GroupsAlreadyThere, GroupsUpdated, GroupsNotStored, NameTaken, RowsWithoutGroup, EveryoneRolesAdded;
         public readonly List<string> Skipped = new();
 
         public override string ToString() =>
             $"{Groups} groups, {Roles} roles, {Members} memberships, {RoleMembers} role memberships, {Invites} invitations, " +
-            $"{Notices} notices, {Principals} active groups; {GroupsAlreadyThere} groups already in V2, {NameTaken} with a " +
-            $"name taken in V2, {RowsWithoutGroup} rows of groups not copied, {EveryoneRolesAdded} Everyone roles added";
+            $"{Notices} notices, {Principals} active groups; {GroupsAlreadyThere} groups already in V2 ({GroupsUpdated} " +
+            $"updated), {GroupsNotStored} groups the store refused, {NameTaken} with a name taken in V2, " +
+            $"{RowsWithoutGroup} rows of groups not copied, {EveryoneRolesAdded} Everyone roles added";
     }
 
     private readonly Func<DbConnection> m_source;
@@ -97,8 +103,14 @@ public sealed class FlotsamGroupsImport
 
     private static bool TryId(string s, out UUID id) => UUID.TryParse(s?.Trim(), out id);
 
-    /// <summary>Copy the groups (or, with <paramref name="dryRun"/>, only count what would be copied).</summary>
-    public Report Run(bool dryRun)
+    /// <summary>Copy the groups that are new (or, with <paramref name="dryRun"/>, only count what would be copied).</summary>
+    public Report Run(bool dryRun) => Run(dryRun, update: false);
+
+    /// <summary>
+    /// Copy the groups that are new and, with <paramref name="update"/>, what the groups V2 already has lack (or, with
+    /// <paramref name="dryRun"/>, only count what would be copied).
+    /// </summary>
+    public Report Run(bool dryRun, bool update)
     {
         var report = new Report();
         using DbConnection c = m_source();
@@ -106,7 +118,8 @@ public sealed class FlotsamGroupsImport
             c.Open();
 
         // groups: those V2 has (by id, or by name) are left as they are
-        var copied = new HashSet<UUID>();
+        var copied = new HashSet<UUID>();    // groups this run adds
+        var inV2 = new HashSet<UUID>();      // groups V2 already has, by id
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in Rows(c, "osgroup"))
         {
@@ -118,7 +131,10 @@ public sealed class FlotsamGroupsImport
             string name = Get(row, "Name").Trim();
             if (m_target.RetrieveGroup(id) != null)
             {
+                inV2.Add(id);
                 report.GroupsAlreadyThere++;
+                if (update)
+                    report.GroupsUpdated++;
                 continue;
             }
             if (name.Length == 0 || !names.Add(name) || m_target.RetrieveGroup(name) != null)
@@ -128,10 +144,7 @@ public sealed class FlotsamGroupsImport
                 continue;
             }
 
-            copied.Add(id);
-            report.Groups++;
-            if (!dryRun)
-                m_target.StoreGroup(new GroupData
+            if (!dryRun && !m_target.StoreGroup(new GroupData
                 {
                     GroupID = id,
                     Data = new Dictionary<string, string>
@@ -148,20 +161,37 @@ public sealed class FlotsamGroupsImport
                         ["MaturePublish"] = Flag(row, "MaturePublish"),
                         ["OwnerRoleID"] = TryId(Get(row, "OwnerRoleID"), out UUID o) ? o.ToString() : UUID.Zero.ToString(),
                     },
-                });
+                }))
+            {
+                // the store logged why (on MySQL, typically a character its table cannot hold)
+                report.GroupsNotStored++;
+                report.Skipped.Add($"group {id} \"{name}\": the store refused it (see the log); its roles, members, " +
+                    "invitations and notices were not copied");
+                continue;
+            }
+            copied.Add(id);
+            report.Groups++;
         }
 
-        // roles, and an Everyone role for a group without one
+        // a row is copied when its group is new, or (update) is in V2 and V2 lacks the row
+        bool New(UUID g) => copied.Contains(g);
+        bool Filled(UUID g) => update && inV2.Contains(g);
+
+        // roles, and an Everyone role for a new group without one
         var everyone = new HashSet<UUID>();
+        var roles = new HashSet<(UUID, UUID)>();   // roles copied
         foreach (var row in Rows(c, "osrole"))
         {
-            if (!TryId(Get(row, "GroupID"), out UUID g) || !copied.Contains(g) || !TryId(Get(row, "RoleID"), out UUID role))
+            if (!TryId(Get(row, "GroupID"), out UUID g) || !(New(g) || Filled(g)) || !TryId(Get(row, "RoleID"), out UUID role))
             {
                 report.RowsWithoutGroup++;
                 continue;
             }
             if (role.IsZero())
                 everyone.Add(g);
+            if (!New(g) && m_target.RetrieveRole(g, role) != null)
+                continue;
+            roles.Add((g, role));
             report.Roles++;
             if (!dryRun)
                 m_target.StoreRole(new RoleData
@@ -192,16 +222,31 @@ public sealed class FlotsamGroupsImport
                     },
                 });
         }
+        bool RoleExists(UUID g, UUID role) => New(g) || roles.Contains((g, role)) || m_target.RetrieveRole(g, role) != null;
 
-        // memberships, each with a new access token, and each member in the Everyone role
-        var members = new HashSet<(UUID, string)>();
+        // memberships, each with a new access token, and each new member in the Everyone role
+        var members = new HashSet<(UUID, string)>();      // members copied
+        var v2Members = new HashSet<(UUID, string)>();    // members V2 already has, in a group filled
         foreach (var row in Rows(c, "osgroupmembership"))
         {
             string agent = Get(row, "AgentID").Trim();
-            if (!TryId(Get(row, "GroupID"), out UUID g) || !copied.Contains(g) || agent.Length == 0)
+            if (!TryId(Get(row, "GroupID"), out UUID g) || !(New(g) || Filled(g)) || agent.Length == 0)
             {
                 report.RowsWithoutGroup++;
                 continue;
+            }
+            if (!New(g))
+            {
+                if (m_target.RetrieveMember(g, agent) != null)
+                {
+                    v2Members.Add((g, agent.ToLowerInvariant()));
+                    continue;
+                }
+                if (m_target.RetrieveBan(g, agent) != null)
+                {
+                    report.Skipped.Add($"group {g}: {agent} is banned from it in V2, so is not added");
+                    continue;
+                }
             }
             members.Add((g, agent.ToLowerInvariant()));
             report.Members++;
@@ -225,14 +270,17 @@ public sealed class FlotsamGroupsImport
         foreach (var row in Rows(c, "osgrouprolemembership"))
         {
             string agent = Get(row, "AgentID").Trim();
+            string key = agent.ToLowerInvariant();
             if (!TryId(Get(row, "GroupID"), out UUID g) || !TryId(Get(row, "RoleID"), out UUID role)
-                || !members.Contains((g, agent.ToLowerInvariant())))
+                || !(members.Contains((g, key)) || v2Members.Contains((g, key))))
             {
                 report.RowsWithoutGroup++;
                 continue;
             }
             if (role.IsZero())
-                inEveryone.Add((g, agent.ToLowerInvariant()));
+                inEveryone.Add((g, key));
+            if (!New(g) && (!RoleExists(g, role) || m_target.RetrieveRoleMember(g, role, agent) != null))
+                continue;
             report.RoleMembers++;
             if (!dryRun)
                 m_target.StoreRoleMember(new RoleMembershipData { GroupID = g, RoleID = role, PrincipalID = agent });
@@ -248,12 +296,15 @@ public sealed class FlotsamGroupsImport
         foreach (var row in Rows(c, "osgroupinvite"))
         {
             string agent = Get(row, "AgentID").Trim();
-            if (!TryId(Get(row, "GroupID"), out UUID g) || !copied.Contains(g) || !TryId(Get(row, "InviteID"), out UUID invite)
+            if (!TryId(Get(row, "GroupID"), out UUID g) || !(New(g) || Filled(g)) || !TryId(Get(row, "InviteID"), out UUID invite)
                 || agent.Length == 0)
             {
                 report.RowsWithoutGroup++;
                 continue;
             }
+            // V2 keeps one invitation per member of a group (and stores with replace): one it has is kept
+            if (!New(g) && (m_target.RetrieveInvitation(invite) != null || m_target.RetrieveInvitation(g, agent) != null))
+                continue;
             report.Invites++;
             if (!dryRun)
                 m_target.StoreInvitation(new InvitationData
@@ -269,11 +320,13 @@ public sealed class FlotsamGroupsImport
         // notices, with what their binary bucket says of an attachment
         foreach (var row in Rows(c, "osgroupnotice"))
         {
-            if (!TryId(Get(row, "GroupID"), out UUID g) || !copied.Contains(g) || !TryId(Get(row, "NoticeID"), out UUID notice))
+            if (!TryId(Get(row, "GroupID"), out UUID g) || !(New(g) || Filled(g)) || !TryId(Get(row, "NoticeID"), out UUID notice))
             {
                 report.RowsWithoutGroup++;
                 continue;
             }
+            if (!New(g) && m_target.RetrieveNotice(notice) != null)
+                continue;
             Attachment a = AttachmentOf(Get(row, "BinaryBucket"));
             report.Notices++;
             if (!dryRun)
@@ -296,20 +349,28 @@ public sealed class FlotsamGroupsImport
                 });
         }
 
-        // the active group of each avatar, for a group copied
+        // the active group of each avatar: set when V2 has none for them, and they are a member of it (copied, or in V2)
         foreach (var row in Rows(c, "osagent"))
         {
             string agent = Get(row, "AgentID").Trim();
-            if (agent.Length == 0 || !TryId(Get(row, "ActiveGroupID"), out UUID active) || (active.IsNotZero() && !copied.Contains(active)))
+            if (agent.Length == 0 || !TryId(Get(row, "ActiveGroupID"), out UUID active))
                 continue;
-            if (m_target.RetrievePrincipal(agent) != null)
-                continue;   // V2 already knows their active group
+            PrincipalData known = m_target.RetrievePrincipal(agent);
+            if (known != null && (known.ActiveGroupID.IsNotZero() || active.IsZero()))
+                continue;   // V2 already has their active group, or there is none to give
+            if (active.IsNotZero()
+                && !members.Contains((active, agent.ToLowerInvariant()))
+                && !(inV2.Contains(active) && m_target.RetrieveMember(active, agent) != null))
+                continue;   // not a member of a group V2 has or this run copies
             report.Principals++;
             if (!dryRun)
                 m_target.StorePrincipal(new PrincipalData { PrincipalID = agent, ActiveGroupID = active });
         }
 
-        m_log.LogInformation("[Groups]: Flotsam import{0}: {1}", dryRun ? " (dry run)" : string.Empty, report);
+        m_log.LogInformation("[Groups]: Flotsam import{0}{1}: {2}", dryRun ? " (dry run)" : string.Empty,
+            update ? " with update" : string.Empty, report);
+        foreach (string skipped in report.Skipped)
+            m_log.LogInformation("[Groups]: Flotsam import, not copied: {0}", skipped);
         return report;
     }
 

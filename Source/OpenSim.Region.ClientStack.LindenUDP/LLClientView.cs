@@ -552,7 +552,10 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
 
         RegisterLocalPacketHandlers();
         string name = $"AsyncInUDP-{m_agentId}";
-        m_asyncPacketProcess = new JobEngine(name, name, 5000);
+        // No linger: the worker gives its pool thread back as soon as the queue is empty. Waiting 5 s for another
+        // packet parked a thread-pool thread per active client, and with a few dozen avatars the pool ran out: every
+        // queued packet (map search, teleport, CompleteAgentMovement) and every timer waited seconds for a thread.
+        m_asyncPacketProcess = new JobEngine(name, name, 0);
         IsActive = true;
 
         m_supportViewerCache = m_udpServer.SupportViewerObjectsCache;
@@ -4781,8 +4784,8 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
 
         if (ent is ScenePresence sp)
             CreateAvatarUpdateBlock(sp, zc);
-        else
-            CreatePrimUpdateBlock(ent as SceneObjectPart, (ScenePresence)SceneAgent, zc);
+        else if (!CreatePrimUpdateBlock(ent as SceneObjectPart, (ScenePresence)SceneAgent, zc))
+            return;
 
         buf.DataLength = zc.Finish();
         m_udpServer.SendUDPPacket(m_udpClient, buf, ThrottleOutPacketType.Task);
@@ -5367,19 +5370,24 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
                 eu = objectUpdates[indx];
                 lastpos = zc.Position;
                 lastzc = zc.ZeroCount;
-                if (eu.Entity is ScenePresence sp)
-                    CreateAvatarUpdateBlock(sp, zc);
-                else
+                shouldCreateSelected = eu.Entity is SceneObjectPart part && part.CreateSelected;
+
+                bool added = TryAddUpdateBlock(eu.Entity, mysp, zc, false, out bool refused);
+                if (refused)
                 {
-                    SceneObjectPart part = (SceneObjectPart)eu.Entity;
-                    shouldCreateSelected = part.CreateSelected;
-                    CreatePrimUpdateBlock(part, mysp, zc);
+                    eu.Free();
+                    continue;
                 }
 
-                if (zc.Position < LLUDPServer.MAXPAYLOAD - 300)
+                // the first block stays in this packet when it fits: one with no blocks is not sent
+                if (added && (count == 0 || zc.Position < LLUDPServer.MAXPAYLOAD - 300))
                 {
                     //tau.Add(eu);
                     ++count;
+                }
+                else if (count == 0)
+                {
+                    LogBlockTooLarge(eu.Entity);
                 }
                 else
                 {
@@ -5405,18 +5413,18 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
                     zc.ZeroCount = 0;
                     zc.Position = countposition + 1;
                     // im lazy now, just do last again
-                    if (eu.Entity is ScenePresence eusp)
-                        CreateAvatarUpdateBlock(eusp, zc);
-                    else
-                    {
-                        if(shouldCreateSelected) //mantis 8639 recover selected state
-                            ((SceneObjectPart)eu.Entity).CreateSelected = true;
-                        CreatePrimUpdateBlock((SceneObjectPart)eu.Entity, mysp, zc);
-                    }
+                    if(shouldCreateSelected) //mantis 8639 recover selected state
+                        ((SceneObjectPart)eu.Entity).CreateSelected = true;
 
                     //tau = new List<EntityUpdate>(30);
                     //tau.Add(eu);
-                    count = 1;
+                    if (TryAddUpdateBlock(eu.Entity, mysp, zc, false, out _))
+                        count = 1;
+                    else
+                    {
+                        count = 0;
+                        LogBlockTooLarge(eu.Entity);
+                    }
                 }
                 eu.Free(); //remove if using resend
             }
@@ -5469,12 +5477,22 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
                 lastpos = zc.Position;
                 lastzc = zc.ZeroCount;
 
-                CreateCompressedUpdateBlockZC(sop, mysp, zc);
+                bool added = TryAddUpdateBlock(sop, mysp, zc, true, out bool refused);
+                if (refused)
+                {
+                    eu.Free();
+                    continue;
+                }
 
-                if (zc.Position < LLUDPServer.MAXPAYLOAD - 200)
+                // the first block stays in this packet when it fits: one with no blocks is not sent
+                if (added && (count == 0 || zc.Position < LLUDPServer.MAXPAYLOAD - 200))
                 {
                     //tau.Add(eu);
                     ++count;
+                }
+                else if (count == 0)
+                {
+                    LogBlockTooLarge(sop);
                 }
                 else
                 {
@@ -5507,10 +5525,15 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
                         sop.CreateSelected = true;
 
                     // im lazy now, just do last again
-                    CreateCompressedUpdateBlockZC(sop, mysp, zc);
                     //tau = new List<EntityUpdate>(30);
                     //tau.Add(eu);
-                    count = 1;
+                    if (TryAddUpdateBlock(sop, mysp, zc, true, out _))
+                        count = 1;
+                    else
+                    {
+                        count = 0;
+                        LogBlockTooLarge(sop);
+                    }
                 }
                 eu.Free(); //remove if using resend
             }
@@ -5809,6 +5832,44 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         #endregion
     }
 
+    /// <summary>
+    /// Writes the ObjectUpdate block of an avatar or a part, or the part's ObjectUpdateCompressed block. Returns
+    /// false, with the encoder where it was, when the block does not fit in the rest of the packet buffer (the
+    /// encoder refuses a write past its end), or when the part cannot be sent in this message at all; then
+    /// <paramref name="refused"/> is true.
+    /// </summary>
+    private bool TryAddUpdateBlock(ISceneEntity entity, ScenePresence mysp, LLUDPZeroEncoder zc, bool compressed, out bool refused)
+    {
+        int startpos = zc.Position;
+        int startzc = zc.ZeroCount;
+        refused = false;
+        try
+        {
+            if (entity is ScenePresence sp)
+            {
+                CreateAvatarUpdateBlock(sp, zc);
+                return true;
+            }
+
+            SceneObjectPart part = (SceneObjectPart)entity;
+            if (compressed ? CreateCompressedUpdateBlockZC(part, mysp, zc) : CreatePrimUpdateBlock(part, mysp, zc))
+                return true;
+            refused = true;
+        }
+        catch (ZeroEncoderFullException)
+        {
+            // LLUDPZeroEncoder refused a write past the end of the buffer
+        }
+        zc.Position = startpos;
+        zc.ZeroCount = startzc;
+        return false;
+    }
+
+    private void LogBlockTooLarge(ISceneEntity entity)
+    {
+        m_log.LogDebug($"[LLCLIENTVIEW]: Not sending {entity.UUID} to {Name}: its update block does not fit in a packet");
+    }
+
     static private readonly byte[] GenericStreamingMessageHeader = new byte[] {
             Helpers.MSG_RELIABLE,
             0, 0, 0, 0, // sequence number
@@ -6011,8 +6072,9 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
                 ProcessEntityPropertyRequests(maxUpdateBytes);
         }
 
+        // null once the client is closed: a refill queued before the close can run after it
         if ((categories & ThrottleOutPacketTypeFlags.Texture) != 0)
-            ImageManager.ProcessImageQueue(m_udpServer.TextureSendLimit);
+            ImageManager?.ProcessImageQueue(m_udpServer.TextureSendLimit);
 }
 
     internal bool HandleHasUpdates(ThrottleOutPacketTypeFlags categories)
@@ -6027,7 +6089,8 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
 
         if ((categories & ThrottleOutPacketTypeFlags.Texture) != 0)
         {
-            if (ImageManager.HasUpdates())
+            // null once the client is closed (see HandleQueueEmpty)
+            if (ImageManager?.HasUpdates() == true)
                 return true;
         }
 
@@ -6879,6 +6942,10 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         else
             envVersion = -1;
 
+        // While a weather overlay is shown it covers parcel environments too.
+        envVersion = Scene.RequestModuleInterface<IEnvironmentModule>()?.ViewerParcelEnvironmentVersion(envVersion)
+            ?? envVersion;
+
         LLSDxmlEncode2.AddArrayAndMap("ParcelEnvironmentBlock", sb);
         LLSDxmlEncode2.AddElem("ParcelEnvironmentVersion", envVersion, sb);
         LLSDxmlEncode2.AddElem("RegionAllowEnvironmentOverride", allowenvovr, sb);
@@ -7568,7 +7635,13 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         zc.AddZeros(lastzeros);
     }
 
-    protected void CreatePrimUpdateBlock(SceneObjectPart part, ScenePresence sp, LLUDPZeroEncoder zc)
+    /// <summary>
+    /// Writes the part's ObjectUpdate block. Returns false, having written nothing, when a field is longer than the
+    /// length the block gives it: one byte for the texture animation, particles and extra parameters, two for the
+    /// texture entry (message_template.msg). The viewer would read the wrapped length and misread the rest of the
+    /// packet.
+    /// </summary>
+    protected bool CreatePrimUpdateBlock(SceneObjectPart part, ScenePresence sp, LLUDPZeroEncoder zc)
     {
         // prepare data
 
@@ -7671,8 +7744,18 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
             // joint offset 12
             zc.AddZeros(5 + 1 + 1 + 1 + 16 + 16 + 4 + 1 + 4 + 1 + 12 + 12);
 
-            return;
+            return true;
         }
+
+        byte[] tentry = part.Shape.TextureEntry;
+        byte[] tanim = part.TextureAnimation;
+        byte[] ps = part.ParticleSystem;
+        byte[] ep = part.Shape.ExtraParams;
+        if (!FitsLength(part, "texture entry", tentry, ushort.MaxValue) ||
+                !FitsLength(part, "texture animation", tanim, byte.MaxValue) ||
+                !FitsLength(part, "particle system", ps, byte.MaxValue) ||
+                !FitsLength(part, "extra parameters", ep, byte.MaxValue))
+            return false;
 
         //NameValue and state
         byte[] nv = null;
@@ -7752,7 +7835,6 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         zc.AddUInt16(profileHollow);
 
         // texture
-        byte[] tentry = part.Shape.TextureEntry;
         if (tentry is null)
             zc.AddZeros(2);
         else
@@ -7764,7 +7846,6 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         }
 
         // texture animation
-        byte[] tanim = part.TextureAnimation;
         if (tanim is null)
             zc.AddZeros(1);
         else
@@ -7813,7 +7894,6 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
 
         bool hasps = false;
         //particle system
-        byte[] ps = part.ParticleSystem;
         if (ps is null || ps.Length < 1)
             zc.AddZeros(1);
         else
@@ -7825,7 +7905,6 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         }
 
         //Extraparams
-        byte[] ep = part.Shape.ExtraParams;
         if (ep is null || ep.Length < 2)
             zc.AddZeros(1);
         else
@@ -7858,6 +7937,17 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         //  jointtype(1) joint pivot(12) joint offset(12)
         const int lastzeros = 1 + 12 + 12;
         zc.AddZeros(lastzeros);
+        return true;
+    }
+
+    private bool FitsLength(SceneObjectPart part, string field, byte[] value, int maxLength)
+    {
+        if (value is null || value.Length <= maxLength)
+            return true;
+
+        m_log.LogDebug(
+            $"[LLCLIENTVIEW]: Not sending {part.Name} {part.UUID} to {Name}: its {field} is {value.Length} bytes, more than the {maxLength} its update block can carry");
+        return false;
     }
 
     [Flags]
@@ -8130,7 +8220,11 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
     }
     */
 
-    protected void CreateCompressedUpdateBlockZC(SceneObjectPart part, ScenePresence sp, LLUDPZeroEncoder zc)
+    /// <summary>
+    /// Writes the part's ObjectUpdateCompressed block. Returns false, having written nothing, when its data is longer
+    /// than its two byte length can say.
+    /// </summary>
+    protected bool CreateCompressedUpdateBlockZC(SceneObjectPart part, ScenePresence sp, LLUDPZeroEncoder zc)
     {
         // prepare data
         CompressedFlags cflags = CompressedFlags.None;
@@ -8188,7 +8282,7 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
 
             zc.AddZeros(28); //extraparameters 1, pbs 23, texture 4
 
-            return;
+            return true;
         }
 
         //NameValue and state
@@ -8298,6 +8392,14 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         byte[] textureEntry = part.Shape.TextureEntry;
         if(textureEntry != null)
             BlockLengh += textureEntry.Length;
+
+        // the texture entry and animation lengths are written in two bytes too, and are part of this length
+        if (BlockLengh > ushort.MaxValue)
+        {
+            m_log.LogDebug(
+                $"[LLCLIENTVIEW]: Not sending {part.Name} {part.UUID} to {Name}: its compressed update is {BlockLengh} bytes, more than its block can carry");
+            return false;
+        }
 
         // filter out mesh faces hack
         ushort profileBegin = part.Shape.ProfileBegin;
@@ -8437,6 +8539,7 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
             byte[] ps = part.ParticleSystem;
             zc.AddBytes(ps, ps.Length);
         }
+        return true;
     }
 
     public void SendNameReply(UUID profileId, string firstname, string lastname)
@@ -12646,6 +12749,16 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
                 else
                 {
                     ClientChangeObject updatehandler = c.onClientChangeObject;
+
+                    // Each of position (0x01), rotation (0x02) and scale (0x04) takes 12 bytes,
+                    // in that order (Firestorm LLSelectMgr::packMultipleUpdate).
+                    int needed = 12 * System.Numerics.BitOperations.PopCount((uint)(block.Type & 0x07));
+                    if (block.Data.Length < needed)
+                    {
+                        m_log.LogDebug("[CLIENT]: MultipleObjUpdate type {0} for {1} has {2} bytes of data, ignoring",
+                            block.Type, localId, block.Data.Length);
+                        continue;
+                    }
 
                     if (updatehandler != null)
                     {

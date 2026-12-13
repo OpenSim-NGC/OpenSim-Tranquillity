@@ -568,7 +568,8 @@ public class SceneObjectSerializer
         {"PermsMask", ProcessTIPermsMask },
         {"Type", ProcessTIType },
         {"OwnerChanged", ProcessTIOwnerChanged },
-        {"ExperienceID", ProcessTIExperienceID }
+        {"ExperienceID", ProcessTIExperienceID },
+        {"ThumbnailID", (item, reader) => item.ThumbnailID = Util.ReadUUID(reader, "ThumbnailID") }
     }.ToFrozenDictionary();
 
     private static readonly FrozenDictionary<string, Action<PrimitiveBaseShape, XmlReader>> m_ShapeXmlProcessors = new Dictionary<string, Action<PrimitiveBaseShape, XmlReader>>()
@@ -1946,6 +1947,8 @@ public class SceneObjectSerializer
 
                 if (item.ExperienceID.IsNotZero())
                     WriteUUID(writer, "ExperienceID", item.ExperienceID, options);
+                if (item.ThumbnailID is { } thumbnail && thumbnail.IsNotZero())
+                    WriteUUID(writer, "ThumbnailID", thumbnail, options);
 
                 writer.WriteEndElement(); // TaskInventoryItem
             }
@@ -2064,6 +2067,10 @@ public class SceneObjectSerializer
             throw new XmlException(string.Format("Error parsing object {0} {1}", obj.Name, obj.UUID));
 
         reader.ReadEndElement(); // SceneObjectPart
+
+        // A part with no Shape element gets the shape an empty Shape element reads as, so that the
+        // object can be measured and written again.
+        obj.Shape ??= new PrimitiveBaseShape();
 
         obj.AggregateInnerPerms();
         // m_log.LogDebug("[SceneObjectSerializer]: parsed SOP {0} {1}", obj.Name, obj.UUID);

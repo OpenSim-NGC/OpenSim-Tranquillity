@@ -162,6 +162,38 @@ public sealed class FriendsStringLookupTests : IDisposable
         Assert.Single(s.GetFriends(me));
     }
 
+    /// <summary>
+    /// The converse row of a Hypergrid friendship is stored under the friend's "uuid;url;name;secret" id. Ending the
+    /// friendship reads and deletes it by that id; PostgreSQL parsed the id as a uuid, found nothing and deleted
+    /// nothing, so the row stayed after the friendship ended.
+    /// </summary>
+    private static void FindsAndDeletesAHypergridRowByItsTextId(FriendsService s)
+    {
+        string local = UUID.Random().ToString();
+        string visitorId = UUID.Random() + ";" + GridUrl + ";Visiting User;5ecre7";
+        Assert.True(s.StoreFriend(visitorId, local, 1));
+        Assert.True(s.StoreFriend(local, visitorId, 1));
+
+        FriendInfo found = Assert.Single(s.GetFriends(visitorId));
+        Assert.Equal(local, found.Friend);
+        Assert.Equal(1, found.TheirFlags);
+
+        Assert.True(s.Delete(visitorId, local));
+        Assert.True(s.Delete(new UUID(local), visitorId));
+
+        Assert.Empty(s.GetFriends(visitorId));
+        Assert.Empty(s.GetFriends(new UUID(local)));
+    }
+
+    [Fact]
+    public void SQLiteFindsAndDeletesAHypergridRowByItsTextId() => FindsAndDeletesAHypergridRowByItsTextId(SQLite());
+
+    [MySQLServerFact]
+    public void MySQLFindsAndDeletesAHypergridRowByItsTextId() => FindsAndDeletesAHypergridRowByItsTextId(MySQL());
+
+    [PGSQLServerFact]
+    public void PGSQLFindsAndDeletesAHypergridRowByItsTextId() => FindsAndDeletesAHypergridRowByItsTextId(PGSQL());
+
     [Fact]
     public void SQLiteFindsTheFriendsOfALocalUser() => FindsTheFriendsOfALocalUser(SQLite());
 
