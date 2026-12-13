@@ -56,6 +56,12 @@ public class AsyncPacketEngineIdleTests : OpenSimTestCase
     }
 
     [Fact]
+    public void IdleReceiveLoop_AllowsAMissedHeartbeatWithinTheWatchdogDeadline()
+    {
+        Assert.InRange(LLUDPServer.InboundIdleWaitMs, 1, (Watchdog.DEFAULT_WATCHDOG_TIMEOUT_MS - 1) / 2);
+    }
+
+    [Fact]
     public void AClientsPacketWorkerGivesItsThreadBackOnceTheQueueIsEmpty()
     {
         TestHelpers.InMethod();
