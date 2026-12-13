@@ -86,6 +86,49 @@ namespace OpenSim.Region.Framework.Scenes.Tests
 //        }
 
         [Fact]
+        public void AttachmentUpdates_SkipClosedRecipientsAndContinueFanout()
+        {
+            TestScene scene = new SceneHelpers().SetupScene();
+            ScenePresence owner = SceneHelpers.AddScenePresence(scene, UUID.Random());
+            ScenePresence stale = SceneHelpers.AddScenePresence(scene, UUID.Random());
+            ScenePresence live = SceneHelpers.AddScenePresence(scene, UUID.Random());
+            SceneObjectGroup accessory = SceneHelpers.CreateSceneObject(2, owner.UUID);
+            owner.AddAttachment(accessory);
+            List<ISceneEntity> received = [];
+            ((TestClient)live.ControllingClient).OnReceivedEntityUpdate += (entity, _) => received.Add(entity);
+
+            stale.Dispose();
+            owner.SendTerseUpdateToAgent(stale);
+            owner.SendTerseUpdateToAgentNF(stale);
+            owner.SendAttachmentFullUpdateToAgentNF(accessory, stale);
+            owner.SendAttachmentsToAgentNF(stale);
+            owner.SendAttachmentsToAgentNF(live);
+
+            Assert.Equal(3, received.Count);
+            Assert.Same(owner, received[0]);
+            Assert.Same(accessory.RootPart, received[1]);
+        }
+
+        [Fact]
+        public void AttachmentUpdates_StopWhenRecipientClosesDuringRootUpdate()
+        {
+            TestScene scene = new SceneHelpers().SetupScene();
+            ScenePresence owner = SceneHelpers.AddScenePresence(scene, UUID.Random());
+            ScenePresence target = SceneHelpers.AddScenePresence(scene, UUID.Random());
+            SceneObjectGroup accessory = SceneHelpers.CreateSceneObject(2, owner.UUID);
+            List<ISceneEntity> received = [];
+            ((TestClient)target.ControllingClient).OnReceivedEntityUpdate += (entity, _) =>
+            {
+                received.Add(entity);
+                target.Dispose();
+            };
+
+            owner.SendAttachmentFullUpdateToAgentNF(accessory, target);
+
+            Assert.Same(accessory.RootPart, Assert.Single(received));
+        }
+
+        [Fact]
         public void TestCreateRootScenePresence()
         {
             TestHelpers.InMethod();
