@@ -466,4 +466,37 @@ public class GridInstantMessageSendTests : OpenSimTestCase
         Assert.Equal(unknown.Count, m_undelivered);
         Assert.Equal(count - unknown.Count, far.Requests);
     }
+
+    [Fact]
+    public void FiveHundredMessagesWithSlowLookupsAreMeasured()
+    {
+        // Same shape as the burst test, with the module's own limit. The lookups block for 50 ms, the far side
+        // answers after 50 ms; the figures are printed, not asserted.
+        const int count = 500;
+        using FarSide far = new(SuccessReply, delayMilliseconds: 50);
+        TestModule module = Setup(far.Url);
+        SlowPresence presence = new(m_regionId, 50, new HashSet<string>());
+        module.Presence = presence;
+        List<GridInstantMessage> messages = new();
+        for (int i = 0; i < count; i++)
+        {
+            GridInstantMessage im = Message($"message {i}");
+            im.toAgentID = UUID.Random().Guid;
+            messages.Add(im);
+        }
+
+        var measured = Sampled(() =>
+        {
+            foreach (GridInstantMessage im in messages)
+                Send(module, im);
+            WaitForResults(count);
+        });
+        m_output.WriteLine(
+            $"BURST sends={count} lookupMs=50 farDelayMs=50 elapsedMs={measured.ElapsedMs} lookupsMaxOpen={presence.MaxOpen} " +
+            $"farMaxOpen={far.MaxInFlight} poolThreadsBefore={measured.PoolBefore} poolThreadsPeak={measured.PoolPeak} " +
+            $"processThreadsBefore={measured.ProcessBefore} processThreadsPeak={measured.ProcessPeak}");
+
+        Assert.Equal(count, far.Requests);
+        Assert.All(m_results, ok => Assert.True(ok));
+    }
 }

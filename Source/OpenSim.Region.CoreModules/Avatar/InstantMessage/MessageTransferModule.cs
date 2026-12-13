@@ -56,9 +56,10 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
     public event UndeliveredMessage OnUndeliveredMessage;
 
     /// <summary>
-    /// How many messages to other regions may be waiting for an answer at once. It matches the default limit of
-    /// open connections to one server, so a message waits here, not inside the HTTP client where its timeout
-    /// would already be running.
+    /// How many messages to other regions may be inside the send path at once. A message holds one slot for the
+    /// whole path: the presence and grid lookups, the wait for the far region's answer, and a retry through a fresh
+    /// lookup. The number matches the default limit of open connections to one server. A message that has no slot
+    /// yet waits without holding a thread and without its timeout running.
     /// </summary>
     protected virtual int MaxSendsInFlight => 32;
     private SemaphoreSlim m_sendSlots;
@@ -498,11 +499,27 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
 
     private void SendGridInstantMessageViaXMLRPC(GridInstantMessage im, MessageResultNotification result)
     {
-        // The presence and grid lookups at the start of the send can wait on another service, so the send starts
-        // on the thread pool, not on the caller's thread. Once it reaches the far region it waits without a thread.
-        _ = Task.Run(() => SendGridInstantMessageViaXMLRPCAsync(im, result, UUID.Zero)).ContinueWith(
+        _ = SendInSlotAsync(im, result).ContinueWith(
             t => m_log.LogError("[SendGridInstantMessageViaXMLRPC]: exception " + t.Exception?.GetBaseException().Message),
             TaskContinuationOptions.OnlyOnFaulted);
+    }
+
+    /// <summary>
+    /// Takes a slot, runs the whole send in it and gives the slot back. The presence and grid lookups at the start
+    /// can wait on another service, so the send runs on the thread pool, not on the caller's thread. Waiting for a
+    /// slot holds no thread.
+    /// </summary>
+    private async Task SendInSlotAsync(GridInstantMessage im, MessageResultNotification result)
+    {
+        await SendSlots.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await Task.Run(() => SendGridInstantMessageViaXMLRPCAsync(im, result, UUID.Zero)).ConfigureAwait(false);
+        }
+        finally
+        {
+            SendSlots.Release();
+        }
     }
 
     /// <summary>
@@ -640,11 +657,8 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
         SendParams.Add(xmlrpcdata);
         XmlRpcRequest GridReq = new XmlRpcRequest("grid_instant_message", SendParams);
         HttpClient hclient = null;
-        bool slotTaken = false;
         try
         {
-            await SendSlots.WaitAsync().ConfigureAwait(false);
-            slotTaken = true;
             hclient = WebUtil.GetNewGlobalHttpClient(SendTimeoutMilliseconds);
             XmlRpcResponse GridResp = await GridReq.SendAsync(reginfo.ServerURI, hclient).ConfigureAwait(false);
             Hashtable responseData = (Hashtable)GridResp.Value;
@@ -671,8 +685,6 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
         finally
         {
             hclient?.Dispose();
-            if (slotTaken)
-                SendSlots.Release();
         }
 
         return false;
