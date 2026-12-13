@@ -26,7 +26,7 @@
  */
 
 using SkiaSharp;
-using CoreJ2K;
+using OpenSimNGC.J2k;
 using OpenSim.Region.CoreModules.Scripting.VectorRender;
 using Nini.Config;
 using OpenMetaverse;
@@ -557,10 +557,7 @@ public class DynamicTextureModule : ISharedRegionModule, IDynamicTextureManager
                 || data.Length >= 12 && data[4] == 'j' && data[5] == 'P' && data[6] == ' ' && data[7] == ' ';
             if (!jpeg2000)
                 return SKBitmap.Decode(data);
-            // Materialize the codec bitmap before using it as a Skia drawing source.
-            using var raw = J2kImage.FromBytes(data)?.As<SKBitmap>();
-            using var png = raw?.Encode(SKEncodedImageFormat.Png, 100);
-            return png is null ? null : SKBitmap.Decode(png);
+            return Jpeg2000.DecodeBitmap(data);
         }
 
         private byte[] BlendTextures(byte[] frontImage, byte[] backImage, byte newAlpha)
@@ -572,7 +569,7 @@ public class DynamicTextureModule : ISharedRegionModule, IDynamicTextureManager
                 if (front is null || (backImage is not null && back is null))
                     return null;
                 using var result = back is null ? SetAlpha(front, newAlpha) : MergeBitMaps(front, back, newAlpha);
-                return J2kImage.ToBytes(result, VectorRenderModule.BuildEncoderConfig(result.Width, result.Height));
+                return Jpeg2000.EncodeBitmap(result, VectorRenderModule.TextureEncoding);
             }
             catch (Exception e)
             {
@@ -597,7 +594,7 @@ public class DynamicTextureModule : ISharedRegionModule, IDynamicTextureManager
                 // Draw foreground with alpha blending
                 if (alpha >= 255)
                 {
-                    canvas.DrawBitmap(front, 0, 0, SKSamplingOptions.Default);
+                    canvas.DrawBitmap(front, new SKRect(0, 0, Width, Height), SKSamplingOptions.Default);
                 }
                 else if (alpha > 0)
                 {
@@ -605,7 +602,7 @@ public class DynamicTextureModule : ISharedRegionModule, IDynamicTextureManager
                     {
                         paint.Color = new SKColor(255, 255, 255, alpha);
                         paint.BlendMode = SKBlendMode.SrcOver;
-                        canvas.DrawBitmap(front, 0, 0, SKSamplingOptions.Default, paint);
+                        canvas.DrawBitmap(front, new SKRect(0, 0, Width, Height), SKSamplingOptions.Default, paint);
                     }
                 }
             }
@@ -632,7 +629,6 @@ public class DynamicTextureModule : ISharedRegionModule, IDynamicTextureManager
                 }
             }
             
-            b.Dispose();
             return joint;
         }
     }

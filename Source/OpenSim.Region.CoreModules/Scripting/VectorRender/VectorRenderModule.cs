@@ -32,8 +32,7 @@ using OpenMetaverse;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using System.Reflection;
-using CoreJ2K;
-using CoreJ2K.Configuration;
+using OpenSimNGC.J2k;
 
 using Microsoft.Extensions.Logging;
 using OpenSim.Framework;
@@ -52,46 +51,9 @@ public class VectorRenderModule : ISharedRegionModule, IDynamicTextureRender
     private static object thisLock = new object();
     private static SKTypeface m_typeface = null; // SkiaSharp typeface for measurements
 
-    /// <summary>
-    /// Build the J2K encoder configuration for an image of the given size.
-    /// </summary>
-    /// <remarks>
-    /// The tile size is pinned to the image dimensions so the codestream is always a
-    /// SINGLE TILE. Second Life viewers cannot render multi-tile JPEG2000: the decoder
-    /// derives geometry from the tile grid and consumes a discard level per grid halving
-    /// (indra/llimagej2coj/llimagej2coj.cpp), so a tiled texture arrives as a blank grey
-    /// prim with no error anywhere in the pipeline. A fixed 256x256 tile size did this to
-    /// every dynamic texture larger than 256 in either dimension, while smaller ones came
-    /// out single-tile by accident and worked - which made it read as an intermittent
-    /// delivery fault rather than an encoding one.
-    ///
-    /// Pinned explicitly rather than relying on the library default, so an upstream
-    /// change to that default cannot silently reintroduce the fault.
-    ///
-    /// Decomposition levels are 5, not the 4 this shipped with. That is alignment
-    /// rather than a proven fix: of 130 single-tile textures measured in this grid's
-    /// asset cache, 126 use 5 levels and every one at 512px or larger does, while no
-    /// large texture known to render uses 4. The viewer clamps requested discard to
-    /// MAX_DISCARD_LEVEL = 5 (indra/llimage/llimage.h:41), so 5 levels keeps every
-    /// discard the viewer may ask for available in the codestream. It costs nothing --
-    /// at 1024x1024 the output is smaller at 5 levels than at 4.
-    ///
-    /// The output must be the RAW CODESTREAM, not a JP2 file. CoreJ2K's default wraps the
-    /// codestream in JP2 boxes (jP, ftyp, jp2h, jp2c - the codestream itself started at byte 77 of every
-    /// dynamic texture this shipped), and the viewer's decoder is created for bare codestreams only
-    /// (opj_create_decompress(OPJ_CODEC_J2K), indra/llimagej2coj/llimagej2coj.cpp:311 and :385), so
-    /// opj_read_header failed on the signature box and every dynamic texture rendered as a flat grey prim
-    /// with a valid image on disk. WithFileFormat(false) is the same setting the server-side bake codec
-    /// uses (OpenSimNGC.Appearance.Baking/J2kCodec.cs, EncoderConfig), whose bakes the viewer renders.
-    /// </remarks>
-    internal static J2KEncoderConfiguration BuildEncoderConfig(int width, int height)
-    {
-        return new J2KEncoderConfiguration()
-            .WithTiles(t => t.SetSize(width, height))
-            .WithWavelet(w => w.UseIrreversible97().WithDecompositionLevels(5))
-            .WithProgression(p => p.WithOrder(ProgressionOrder.LRCP).WithQualityLayers(0.1f, 0.5f, 1.0f))
-            .WithFileFormat(false);
-    }
+    // The viewer requires a bare, single-tile codestream. The shared encoder
+    // also unpremultiplies Skia's colour channels before storing them.
+    internal static readonly J2kEncodeOptions TextureEncoding = new() { Levels = 5 };
 
     private Scene m_scene;
     private IDynamicTextureManager m_textureManager;
@@ -466,7 +428,7 @@ public class VectorRenderModule : ISharedRegionModule, IDynamicTextureRender
 
             try
             {
-                imageJ2000 = J2kImage.ToBytes(bitmap, BuildEncoderConfig(bitmap.Width, bitmap.Height));
+                imageJ2000 = Jpeg2000.EncodeBitmap(bitmap, TextureEncoding);
             }
             catch (Exception e)
             {

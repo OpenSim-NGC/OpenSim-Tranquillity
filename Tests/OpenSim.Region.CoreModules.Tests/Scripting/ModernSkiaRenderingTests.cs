@@ -91,4 +91,35 @@ public class ModernSkiaRenderingTests
             module.Close();
         }
     }
+    [Fact]
+    public void TranslucentTexture_StoresStraightRgbInTheCodestream()
+    {
+        using var red = new SKBitmap(64, 64, SKColorType.Rgba8888, SKAlphaType.Premul);
+        red.Erase(SKColors.Red);
+        using var png = red.Encode(SKEncodedImageFormat.Png, 100);
+        var updater = new DynamicTextureModule.DynamicTextureUpdater();
+        var blend = updater.GetType().GetMethod("BlendTextures",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+        byte[] result = Assert.IsType<byte[]>(blend!.Invoke(updater, [png.ToArray(), null, (byte)128]));
+        var image = OpenSimNGC.J2k.Jpeg2000.DecodePlanes(result);
+
+        Assert.InRange((int)image.Components[0][0], 245, 255);
+        Assert.InRange((int)image.Components[3][0], 120, 136);
+    }
+
+    [Theory]
+    [InlineData(128)]
+    [InlineData(255)]
+    public void Overlay_CoversTheBackgroundDimensions(byte alpha)
+    {
+        using var small = new SKBitmap(4, 4);
+        using var large = new SKBitmap(8, 8);
+        small.Erase(SKColors.Red);
+        large.Erase(SKColors.Blue);
+
+        using var result = new DynamicTextureModule.DynamicTextureUpdater().MergeBitMaps(small, large, alpha);
+
+        Assert.InRange((int)result.GetPixel(7, 7).Red, alpha - 1, alpha + 1);
+    }
 }
