@@ -750,7 +750,7 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
         // Add the new attachment to inventory if we don't already have it.
         UUID newAttachmentItemID = group.FromItemID;
         if (newAttachmentItemID.IsZero())
-            newAttachmentItemID = AddSceneObjectAsNewAttachmentInInv(sp, group).ID;
+            newAttachmentItemID = AddSceneObjectAsNewAttachmentInInv(sp, group)?.ID ?? UUID.Zero;
 
         ShowAttachInUserInventory(sp, attachmentPt, newAttachmentItemID, group, append);
     }
@@ -1199,7 +1199,15 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
                 DeRezAction.TakeCopy,
                 m_scene.InventoryService.GetFolderForType(sp.UUID, FolderType.Object).ID,
                 new List<SceneObjectGroup> { grp },
-                sp.ControllingClient, true)[0];
+                sp.ControllingClient, true)?.FirstOrDefault();
+        if (newItem is null)
+        {
+            // The asset or inventory store refused the copy. The object stays attached
+            // without an inventory item, as when there is no inventory access module.
+            m_log.LogWarning(
+                $"[ATTACHMENTS MODULE]: Could not add attachment {grp.Name} {grp.UUID} to the inventory of {sp.Name}");
+            return null;
+        }
 
         // sets itemID so client can show item as 'attached' in inventory
         grp.FromItemID = newItem.ID;
