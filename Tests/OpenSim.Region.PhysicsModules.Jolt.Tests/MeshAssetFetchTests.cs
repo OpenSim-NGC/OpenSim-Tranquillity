@@ -648,6 +648,31 @@ public class MeshAssetFetchTests
     }
 
     [Fact]
+    public void DecodedSculptCache_ReplacesIncompleteEntryWithoutModifyingAnOpenReader()
+    {
+        var assets = new FakeAssets();
+        string scratch = Scratch();
+        JoltScene scene = SceneWith(assets, scratch);
+        try
+        {
+            UUID id = UUID.Random();
+            string path = Path.Combine(scratch, "smap2_" + id);
+            File.WriteAllBytes(path, [0]);
+            using var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            PhysicsActor actor = AddSculpt(scene, UnloadedSculpt(id), false);
+
+            assets.Answer(id, SculptMapJ2k());
+
+            Assert.Equal("mesh(mesher)", KindOf(actor));
+            Assert.Equal(1L, reader.Length);
+            using var cached = SkiaSharp.SKBitmap.Decode(path);
+            Assert.NotNull(cached);
+            Assert.Empty(Directory.GetFiles(scratch, "smap2_" + id + ".*.tmp"));
+        }
+        finally { scene.Dispose(); }
+    }
+
+    [Fact]
     public void A_sculpted_prim_whose_map_is_already_decoded_on_disk_asks_for_nothing()
     {
         var assets = new FakeAssets();

@@ -684,14 +684,25 @@ public class Meshmerizer : IMesher, IMesherShapeData, INonSharedRegionModule
                      return false;
                 }
                 
-                if (cacheSculptMaps && idata != null)
+                if (decodedSculptFileName.Length != 0)
                 {
                     try
                     {
                         using var image = SKImage.FromBitmap(idata);
                         using var dataEncoded = image.Encode(SKEncodedImageFormat.Png, 100);
-                        using var fs = File.OpenWrite(decodedSculptFileName);
-                        dataEncoded.SaveTo(fs);
+                        // Multiple parts can decode the same texture concurrently. Readers
+                        // must always see a complete PNG, including on a shared cache.
+                        string temporary = decodedSculptFileName + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        try
+                        {
+                            using (var fs = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+                                dataEncoded.SaveTo(fs);
+                            File.Move(temporary, decodedSculptFileName, overwrite: true);
+                        }
+                        finally
+                        {
+                            File.Delete(temporary);
+                        }
                     }
                     catch (Exception e) 
                     { 
