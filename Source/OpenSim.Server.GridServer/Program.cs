@@ -194,6 +194,8 @@ class Program
             services.AddSingleton<IMainServerAccessor, MainServerAccessor>();
             services.AddSingleton<IRuntimeMonitoringController, RuntimeMonitoringController>();
             services.AddSingleton<IStartupFailureCoordinator, StartupFailureCoordinator>();
+            services.AddSingleton(sp => new ServiceReadiness(
+                message => sp.GetRequiredService<ILogger<GridServiceConnectorLoader>>().LogInformation("[SERVER]: {Message}", message)));
             services.AddSingleton<IServiceConnectorLoader, GridServiceConnectorLoader>();
             services.AddSingleton<IGridHttpServerFactory, GridHttpServerFactory>();
             services.AddSingleton<IGridCertificateProvisioner, GridCertificateProvisioner>();

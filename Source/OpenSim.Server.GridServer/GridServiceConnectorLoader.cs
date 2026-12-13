@@ -25,12 +25,16 @@ public sealed class GridServiceConnectorLoader : IServiceConnectorLoader
     private readonly ILogger<GridServiceConnectorLoader> _logger;
     private readonly IMainServerAccessor _mainServerAccessor;
 
+    private readonly ServiceReadiness _readiness;
+
     public GridServiceConnectorLoader(
         ILogger<GridServiceConnectorLoader> logger,
-        IMainServerAccessor mainServerAccessor)
+        IMainServerAccessor mainServerAccessor,
+        ServiceReadiness readiness = null)
     {
         _logger = logger;
         _mainServerAccessor = mainServerAccessor;
+        _readiness = readiness;
     }
 
     /// <inheritdoc/>
@@ -64,6 +68,11 @@ public sealed class GridServiceConnectorLoader : IServiceConnectorLoader
         }
 
         string[] conns = connList.Split(new char[] { ',', ' ', '\n', '\r', '\t' });
+
+        // The HTTP listeners are already running, so a connector's own paths answer while later connectors
+        // are still loading. /ready answers 503 until every configured connector has loaded and 200 after.
+        _readiness?.Register(_mainServerAccessor.DefaultServer);
+        _readiness?.Expect(conns.Where(c => !string.IsNullOrEmpty(c)));
 
         foreach (string c in conns)
         {
@@ -122,10 +131,12 @@ public sealed class GridServiceConnectorLoader : IServiceConnectorLoader
             {
                 connectors.Add(connector);
                 _logger.LogInformation("[SERVER]: {FriendlyName} loaded successfully", friendlyName);
+                _readiness?.MarkLoaded(c);
             }
             else
             {
                 _logger.LogError("[SERVER]: Failed to load {Conn}", conn);
+                _readiness?.MarkFailed(c);
             }
         }
 

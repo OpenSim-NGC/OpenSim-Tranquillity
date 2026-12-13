@@ -728,6 +728,11 @@
     ; http REST handler /get_grid_stats may output some grid statistics This can be turned off here
     ;DisableStatsEndpoint = true
 
+    ; The grid server's default port also answers /ready: 503 "not ready" until every configured
+    ; service connector has loaded, then 200 "ready". A connector that fails to load keeps it at 503.
+    ; The log line "All N configured service connectors loaded" is written at the same moment.
+    ; Start scripts should wait for this, not for /get_grid_info, which answers before the services load.
+
 
 [Messaging]
     ; OfflineIM
