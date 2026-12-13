@@ -637,6 +637,11 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
     }
 
     /// <summary>
+    /// How long a message to another region may take to be answered before it counts as not delivered.
+    /// </summary>
+    protected virtual int SendTimeoutMilliseconds => 10000;
+
+    /// <summary>
     /// This actually does the XMLRPC Request
     /// </summary>
     /// <param name="reginfo">RegionInfo we pull the data out of to send the request to</param>
@@ -650,7 +655,7 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
         HttpClient hclient = null;
         try
         {
-            hclient = WebUtil.GetNewGlobalHttpClient(10000);
+            hclient = WebUtil.GetNewGlobalHttpClient(SendTimeoutMilliseconds);
             XmlRpcResponse GridResp = GridReq.Send(reginfo.ServerURI, hclient);
             Hashtable responseData = (Hashtable)GridResp.Value;
             if (responseData.ContainsKey("success"))
