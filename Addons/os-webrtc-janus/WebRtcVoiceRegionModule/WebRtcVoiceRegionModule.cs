@@ -57,7 +57,7 @@ namespace osWebRtcVoice;
 /// The capabilities then pass the user request information to the IWebRtcVoiceService interface
 /// that has been registered for the reqion.
 /// </summary>
-public partial class WebRtcVoiceRegionModule : ISharedRegionModule
+public partial class WebRtcVoiceRegionModule : ISharedRegionModule, IVoiceChatSessionHandler
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
     private static readonly string logHeader = "[REGION WEBRTC VOICE]";
@@ -69,6 +69,7 @@ public partial class WebRtcVoiceRegionModule : ISharedRegionModule
     private static bool m_Enabled = false;
 
     private IConfig m_Config;
+
 
     // ISharedRegionModule.Initialize
     public void Initialise(IConfigSource config)
@@ -104,11 +105,14 @@ public partial class WebRtcVoiceRegionModule : ISharedRegionModule
     {
         // todo register module to get parcels changes etc
         RegisterSceneForVoiceSessions(scene);
+        if (m_Enabled)
+            scene.RegisterModuleInterface<IVoiceChatSessionHandler>(this);
     }
 
     // ISharedRegionModule.RemoveRegion
     public void RemoveRegion(Scene scene)
     {
+        scene.UnregisterModuleInterface<IVoiceChatSessionHandler>(this);
         UnregisterSceneForVoiceSessions(scene);
         StopVisibilityService(scene);
     }
@@ -189,11 +193,14 @@ public partial class WebRtcVoiceRegionModule : ISharedRegionModule
                     VoiceSignalingRequest(httpRequest, httpResponse, agentID, scene);
                 }));
 
-        caps.RegisterSimpleHandler("ChatSessionRequest",
-                new SimpleStreamHandler("/" + UUID.Random(), (IOSHttpRequest httpRequest, IOSHttpResponse httpResponse) =>
-                {
-                    ChatSessionRequest(httpRequest, httpResponse, agentID, scene);
-                }));
+        if (scene.RequestModuleInterface<IChatSessionRequestOwner>() is null)
+        {
+            caps.RegisterSimpleHandler("ChatSessionRequest",
+                    new SimpleStreamHandler("/" + UUID.Random(), (IOSHttpRequest httpRequest, IOSHttpResponse httpResponse) =>
+                    {
+                        ChatSessionRequest(httpRequest, httpResponse, agentID, scene);
+                    }));
+        }
 
         RegisterModerationCapability(scene, agentID, caps);
     }
@@ -507,6 +514,39 @@ public partial class WebRtcVoiceRegionModule : ISharedRegionModule
             return;
         }
 
+        ServeChatSessionBody(reqmap, response, agentID, sp, scene);
+    }
+
+    /// <summary>
+    /// IVoiceChatSessionHandler: the voice requests the conference module hands over when it owns
+    /// ChatSessionRequest. The same checks and answers as this module's own handler.
+    /// </summary>
+    public void ServeVoiceChatSession(UUID agentID, Scene scene, OSDMap body, IOSHttpResponse response)
+    {
+        if (!scene.TryGetScenePresence(agentID, out ScenePresence sp) || sp.IsDeleted)
+        {
+            m_log.LogWarning($"{logHeader} ChatSessionRequest: scene presence not found or deleted for agent {agentID}");
+            response.StatusCode = (int)HttpStatusCode.NotFound;
+            return;
+        }
+
+        if (RefuseChildChatSession(sp, agentID, scene, response))
+            return;
+
+        if (body is null)
+        {
+            response.StatusCode = (int)HttpStatusCode.NoContent;
+            return;
+        }
+
+        if (_MessageDetails)
+            m_log.LogDebug($"[ChatSessionRequest] from OSConference: Request: {body}");
+
+        ServeChatSessionBody(body, response, agentID, sp, scene);
+    }
+
+    private void ServeChatSessionBody(OSDMap reqmap, IOSHttpResponse response, UUID agentID, ScenePresence sp, Scene scene)
+    {
         m_log.LogDebug($"{logHeader} ChatSessionRequest");
 
         if (TryHandleNonSpatialChatSession(reqmap, agentID, sp, scene, response))
