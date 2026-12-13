@@ -549,8 +549,10 @@
     ; OnlyGenerateIfMissing = false
 
 [PrimLimitsModule]
-    ;; Minimum prim allowance per parcel, pooled across an owner's parcels in the region.
-    ;; Zero uses the standard area-based calculation. The region capacity still applies.
+    ;; Zero keeps area-based allowances. A positive minimum applies once per owner
+    ;; across the region, even when the PrimLimitsModule is disabled. It also
+    ;; raises the per-parcel display limit. Other owners' current use can reduce
+    ;; the available region capacity below an owner's area share or minimum.
     ; MinimumParcelPrims = 0
 
 [Permissions]

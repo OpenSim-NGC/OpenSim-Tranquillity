@@ -39,7 +39,7 @@ public class LandManagementModuleTests : OpenSimTestCase
     [InlineData(0)]
     [InlineData(100)]
     [InlineData(1000000)]
-    public void ParcelFloorIsPooledAcrossTheOwnersParcelsAndCappedByRegionCapacity(int minimum)
+    public void ParcelFloorAppliesOncePerOwnerAndRespectsRegionCapacity(int minimum)
     {
         var config = new Nini.Config.IniConfigSource();
         config.AddConfig("PrimLimitsModule").Set("MinimumParcelPrims", minimum);
@@ -63,14 +63,14 @@ public class LandManagementModuleTests : OpenSimTestCase
         int PerArea(int area) => (int)(area * (double)capacity / (256 * 256) + 0.5);
         int parcelLimit = Math.Min(capacity, Math.Max(minimum, PerArea(16)));
         Assert.Equal(parcelLimit, first.GetParcelMaxPrimCount());
-        Assert.Equal(minimum == 0 ? PerArea(32) : Math.Min(capacity, 2 * parcelLimit), first.GetSimulatorMaxPrimCount());
+        Assert.Equal(minimum == 0 ? PerArea(32) : Math.Min(capacity, Math.Max(minimum, PerArea(32))), first.GetSimulatorMaxPrimCount());
 
         var existing = SceneHelpers.CreateSceneObject(2, neighboring.LandData.OwnerID);
         existing.AbsolutePosition = new OpenMetaverse.Vector3(10, 2, 25);
         scene.AddNewSceneObject(existing, false);
         land.EventManagerOnParcelPrimCountUpdate();
         Assert.Equal(2, neighboring.PrimCounts.Total);
-        Assert.Equal(minimum == 0 ? PerArea(32) : Math.Min(capacity - 2, 2 * parcelLimit), first.GetSimulatorMaxPrimCount());
+        Assert.Equal(minimum == 0 ? PerArea(32) : Math.Min(capacity - 2, Math.Max(minimum, PerArea(32))), first.GetSimulatorMaxPrimCount());
     }
 
     [Fact]

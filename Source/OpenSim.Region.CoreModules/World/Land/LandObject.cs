@@ -469,36 +469,22 @@ public class LandObject : ILandObject
         {
             return overrideSimulatorMaxPrimCount(this);
         }
-        if (MinimumParcelPrims > 0)
-        {
-            // Parcel allowances are pooled by owner. When floors overcommit the
-            // region, land held by other owners still consumes physical capacity.
-            long ownerAllowance = 0;
-            long remainingCapacity = m_regionInfo.ObjectCapacity;
-            foreach (var parcel in m_scene.LandChannel.AllParcels())
-            {
-                if (parcel.LandData.OwnerID == LandData.OwnerID)
-                    ownerAllowance += parcel.GetParcelMaxPrimCount();
-                else
-                    remainingCapacity -= parcel.PrimCounts?.Total ?? 0;
-            }
-            return (int)Math.Max(0, Math.Min(ownerAllowance, remainingCapacity));
-        }
-        else
-        {
-            //Normal Calculations
-            int simMax = (int)(   (double)LandData.SimwideArea
-                                * (double)m_regionInfo.ObjectCapacity
-                                * (double)m_regionSettings.ObjectBonus
-                                / (long)(m_regionSizeX * m_regionSizeY)
-                                +0.5 );
-            // sanity check
-            if(simMax > m_regionInfo.ObjectCapacity)
-                simMax = m_regionInfo.ObjectCapacity;
-             //m_log.LogDebug("Simwide Area: {0}, Capacity {1}, SimMax {2}, SimWidePrims {3}",
-             //    LandData.SimwideArea, m_regionInfo.ObjectCapacity, simMax, LandData.SimwidePrims);
+        int simMax = (int)((double)LandData.SimwideArea
+                        * m_regionInfo.ObjectCapacity * m_regionSettings.ObjectBonus
+                        / ((long)m_regionSizeX * m_regionSizeY) + 0.5);
+        simMax = Math.Min(simMax, m_regionInfo.ObjectCapacity);
+        if (MinimumParcelPrims <= 0)
             return simMax;
+
+        // Divide and join must leave the owner's region allowance unchanged.
+        // Floor the combined area share once, then account for other owners' use.
+        long remaining = m_regionInfo.ObjectCapacity;
+        foreach (var parcel in m_scene.LandChannel.AllParcels())
+        {
+            if (parcel.LandData.OwnerID != LandData.OwnerID)
+                remaining -= parcel.PrimCounts?.Total ?? 0;
         }
+        return (int)Math.Max(0, Math.Min(Math.Max(simMax, MinimumParcelPrims), remaining));
     }
 
     #endregion
