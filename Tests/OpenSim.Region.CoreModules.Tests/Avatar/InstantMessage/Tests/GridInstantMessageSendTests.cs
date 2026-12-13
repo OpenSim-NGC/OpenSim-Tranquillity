@@ -19,6 +19,8 @@ using OpenSim.Framework;
 using OpenSim.Region.CoreModules.Avatar.InstantMessage;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Services.Interfaces;
+using PresenceInfo = OpenSim.Services.Interfaces.PresenceInfo;
 using OpenSim.Tests.Common;
 
 namespace OpenSim.Region.CoreModules.Avatar.InstantMessage.Tests;
@@ -144,12 +146,64 @@ public class GridInstantMessageSendTests : OpenSimTestCase
     private sealed class TestModule : MessageTransferModule
     {
         public int TimeoutMilliseconds = 10000;
+        public int SendLimit = 32;
+        public IPresenceService Presence;
         protected override int SendTimeoutMilliseconds => TimeoutMilliseconds;
+        protected override int MaxSendsInFlight => SendLimit;
+        protected override IPresenceService PresenceService => Presence ?? base.PresenceService;
         public Hashtable ToXmlRpc(GridInstantMessage im) => ConvertGridInstantMessageToXMLRPC(im);
+    }
+
+    /// <summary>
+    /// A presence service whose lookups are slow and block the calling thread, as a lookup over the network does.
+    /// It counts how many lookups are open at once. Agents in the unknown set are not online.
+    /// </summary>
+    private sealed class SlowPresence : IPresenceService
+    {
+        private readonly UUID m_region;
+        private readonly int m_delayMilliseconds;
+        private readonly HashSet<string> m_unknown;
+        private int m_open;
+        private int m_maxOpen;
+
+        public int MaxOpen => Volatile.Read(ref m_maxOpen);
+
+        public SlowPresence(UUID region, int delayMilliseconds, HashSet<string> unknown)
+        {
+            m_region = region;
+            m_delayMilliseconds = delayMilliseconds;
+            m_unknown = unknown;
+        }
+
+        public PresenceInfo[] GetAgents(string[] userIDs)
+        {
+            int open = Interlocked.Increment(ref m_open);
+            int seen;
+            while (open > (seen = Volatile.Read(ref m_maxOpen)))
+                Interlocked.CompareExchange(ref m_maxOpen, open, seen);
+            try
+            {
+                Thread.Sleep(m_delayMilliseconds);
+                if (m_unknown.Contains(userIDs[0]))
+                    return Array.Empty<PresenceInfo>();
+                return new[] { new PresenceInfo { UserID = userIDs[0], RegionID = m_region } };
+            }
+            finally
+            {
+                Interlocked.Decrement(ref m_open);
+            }
+        }
+
+        public bool LoginAgent(string userID, UUID sessionID, UUID secureSessionID) => false;
+        public bool LogoutAgent(UUID sessionID) => false;
+        public bool LogoutRegionAgents(UUID regionID) => false;
+        public bool ReportAgent(UUID sessionID, UUID regionID) => false;
+        public PresenceInfo GetAgent(UUID sessionID) => null;
     }
 
     private readonly List<bool> m_results = new();
     private int m_undelivered;
+    private UUID m_regionId;
     private readonly Xunit.ITestOutputHelper m_output;
 
     public GridInstantMessageSendTests(Xunit.ITestOutputHelper output)
@@ -164,6 +218,7 @@ public class GridInstantMessageSendTests : OpenSimTestCase
         TestModule module = new();
         // Not PostInitialise: it registers an XML-RPC handler on the process-wide HTTP server.
         module.Initialise(new IniConfigSource());
+        m_regionId = scene.RegionInfo.RegionID;
         module.AddRegion(scene);
         module.RegionLoaded(scene);
         module.OnUndeliveredMessage += _ => Interlocked.Increment(ref m_undelivered);
@@ -373,5 +428,42 @@ public class GridInstantMessageSendTests : OpenSimTestCase
 
         Assert.Equal(count, far.Requests);
         Assert.All(m_results, ok => Assert.True(ok));
+    }
+
+    [Fact]
+    public void ABurstOfMessagesNeverHasMoreThanTheLimitInTheLookupsOrTheSendAtOnce()
+    {
+        // 500 messages for 500 different recipients, so every one does its own presence lookup. A fifth of the
+        // recipients are not online. The lookups block for 20 ms and the far side answers after 20 ms.
+        const int count = 500;
+        const int limit = 4;
+        using FarSide far = new(SuccessReply, delayMilliseconds: 20);
+        TestModule module = Setup(far.Url);
+        module.SendLimit = limit;
+
+        HashSet<string> unknown = new();
+        List<GridInstantMessage> messages = new();
+        for (int i = 0; i < count; i++)
+        {
+            GridInstantMessage im = Message($"message {i}");
+            im.toAgentID = UUID.Random().Guid;
+            if (i % 5 == 0)
+                unknown.Add(im.toAgentID.ToString());
+            messages.Add(im);
+        }
+        SlowPresence presence = new(m_regionId, 20, unknown);
+        module.Presence = presence;
+
+        foreach (GridInstantMessage im in messages)
+            Send(module, im);
+        WaitForResults(count);
+
+        Assert.True(presence.MaxOpen <= limit, $"{presence.MaxOpen} lookups were open at once; the limit is {limit}.");
+        Assert.True(far.MaxInFlight <= limit, $"{far.MaxInFlight} sends were open at once; the limit is {limit}.");
+        // every message ends delivered or undeliverable, and the sender is told it was handled either way
+        Assert.Equal(count, m_results.Count);
+        Assert.All(m_results, ok => Assert.True(ok));
+        Assert.Equal(unknown.Count, m_undelivered);
+        Assert.Equal(count - unknown.Count, far.Requests);
     }
 }

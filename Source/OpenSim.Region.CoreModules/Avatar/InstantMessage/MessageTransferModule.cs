@@ -60,11 +60,21 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
     /// open connections to one server, so a message waits here, not inside the HTTP client where its timeout
     /// would already be running.
     /// </summary>
-    private const int MaxSendsInFlight = 32;
-    private readonly SemaphoreSlim m_sendSlots = new(MaxSendsInFlight, MaxSendsInFlight);
+    protected virtual int MaxSendsInFlight => 32;
+    private SemaphoreSlim m_sendSlots;
+    private readonly object m_sendSlotsLock = new();
+
+    private SemaphoreSlim SendSlots
+    {
+        get
+        {
+            lock (m_sendSlotsLock)
+                return m_sendSlots ??= new SemaphoreSlim(MaxSendsInFlight, MaxSendsInFlight);
+        }
+    }
 
     private IPresenceService m_PresenceService;
-    protected IPresenceService PresenceService
+    protected virtual IPresenceService PresenceService
     {
         get
         {
@@ -633,7 +643,7 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
         bool slotTaken = false;
         try
         {
-            await m_sendSlots.WaitAsync().ConfigureAwait(false);
+            await SendSlots.WaitAsync().ConfigureAwait(false);
             slotTaken = true;
             hclient = WebUtil.GetNewGlobalHttpClient(SendTimeoutMilliseconds);
             XmlRpcResponse GridResp = await GridReq.SendAsync(reginfo.ServerURI, hclient).ConfigureAwait(false);
@@ -662,7 +672,7 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
         {
             hclient?.Dispose();
             if (slotTaken)
-                m_sendSlots.Release();
+                SendSlots.Release();
         }
 
         return false;
