@@ -78,6 +78,24 @@ public class GridServiceConnectorLoaderReadinessTests
     }
 
     [Fact]
+    public void LoadConnectors_WithConnectorsOnAnotherPort_AnswersReadyOnThatPortToo()
+    {
+        var defaultServer = new BaseHttpServer(9003);
+        var loginServer = new BaseHttpServer(9004);
+        var readiness = new ServiceReadiness();
+        ReadinessProbeConnector.Readiness = readiness;
+        var loader = new GridServiceConnectorLoader(
+            NullLogger<GridServiceConnectorLoader>.Instance,
+            new TwoServers(defaultServer, 9004, loginServer), readiness);
+
+        loader.LoadConnectors(ConfigWith(Probe, "9004/" + Probe));
+
+        Assert.Contains("/ready", defaultServer.GetSimpleStreamHandlerKeys());
+        Assert.Contains("/ready", loginServer.GetSimpleStreamHandlerKeys());
+        Assert.True(readiness.IsReady);
+    }
+
+    [Fact]
     public void LoadConnectors_WithoutReadinessTracker_LoadsAsBefore()
     {
         var server = new BaseHttpServer(9002);
@@ -89,6 +107,17 @@ public class GridServiceConnectorLoaderReadinessTests
 
         Assert.Single(connectors);
         Assert.DoesNotContain("/ready", server.GetSimpleStreamHandlerKeys());
+    }
+
+    private sealed class TwoServers(IHttpServer defaultServer, uint port, IHttpServer other) : IMainServerAccessor
+    {
+        public IHttpServer DefaultServer => defaultServer;
+
+        public IHttpServer GetHttpServer(uint p) => p == port ? other : defaultServer;
+
+        public void Stop()
+        {
+        }
     }
 
     private sealed class OneServer(IHttpServer server) : IMainServerAccessor

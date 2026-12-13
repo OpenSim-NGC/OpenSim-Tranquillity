@@ -71,8 +71,29 @@ public sealed class GridServiceConnectorLoader : IServiceConnectorLoader
 
         // The HTTP listeners are already running, so a connector's own paths answer while later connectors
         // are still loading. /ready answers 503 until every configured connector has loaded and 200 after.
-        _readiness?.Register(_mainServerAccessor.DefaultServer);
-        _readiness?.Expect(conns.Where(c => !string.IsNullOrEmpty(c)));
+        // It is registered on every listener a connector is bound to, so an operator finds it on the same
+        // port as /get_grid_info or any other connector path.
+        if (_readiness != null)
+        {
+            var registered = new HashSet<IHttpServer>();
+            void RegisterOn(IHttpServer s)
+            {
+                if (registered.Add(s))
+                    _readiness.Register(s);
+            }
+
+            RegisterOn(_mainServerAccessor.DefaultServer);
+            foreach (string c in conns)
+            {
+                string[] listenerPart = c.Split('/');
+                if (listenerPart.Length < 2)
+                    continue;
+                string[] atParts = listenerPart[0].Split('@');
+                RegisterOn(_mainServerAccessor.GetHttpServer(Convert.ToUInt32(atParts[^1])));
+            }
+
+            _readiness.Expect(conns.Where(c => !string.IsNullOrEmpty(c)));
+        }
 
         foreach (string c in conns)
         {
