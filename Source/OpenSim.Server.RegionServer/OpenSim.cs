@@ -127,11 +127,7 @@ public class OpenSim : OpenSimBase
                     Utils.EnumTryParse<FireAndForgetMethod>(asyncCallMethodStr, out FireAndForgetMethod asyncCallMethod))
                 Util.FireAndForgetMethod = asyncCallMethod;
 
-            // MinPoolThreads and MaxPoolThreads used to be read into two locals here and then
-            // never looked at again - they configured the SmartThreadPool, which went away when
-            // FireAndForget moved to the .NET pool, and the keys outlived it. OpenSimDefaults.ini
-            // still ships MaxPoolThreads = 300 and it has had no effect for years. Say so, once,
-            // rather than leave the next person tuning a dead number while a region freezes.
+            // Older configurations may still specify the retired SmartThreadPool settings.
             if (startupConfig.Contains("MinPoolThreads") || startupConfig.Contains("MaxPoolThreads"))
                 m_log.LogWarning(
                     "[OPENSIM MAIN]: MinPoolThreads/MaxPoolThreads are obsolete SmartThreadPool settings and are ignored. "
