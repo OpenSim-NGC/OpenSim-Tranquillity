@@ -299,6 +299,7 @@ namespace Phlox.ScriptEngine
                 m_LatestSerial.Remove(itemID);
                 m_Outcomes.Remove(itemID);
                 m_EarlierOutcomes.Remove(itemID);
+                m_CompileResults.Remove(itemID);
                 m_UnclaimedFailures.Remove(itemID);
                 System.Threading.Monitor.PulseAll(m_Outcomes);
             }
@@ -777,6 +778,7 @@ namespace Phlox.ScriptEngine
                     if (m_Stopped) break;
                     RunCompile(job);
                     if (m_Stopped) break;
+                    PublishCompileResults(job);
                     m_FinishedCompiles.Enqueue(job);
                     m_WorkArrived();
                 }
@@ -784,9 +786,38 @@ namespace Phlox.ScriptEngine
             catch (Exception e) { m_log.LogError(e, "[PhloxLoader]: compile thread stopped by an exception"); }
         }
 
+        /// <summary>
+        /// A compile has ended (compile thread): tell the editors waiting on its requests now. The editor needs the
+        /// compile's errors, not the script's start, and the start happens on the scheduler thread, which runs at the
+        /// lowest priority and on a busy machine can take longer than the region's 15 s wait to reach a compile that
+        /// finished long before (FinishJob, then FinishedLoading). A request that joins the job after this point is
+        /// answered by FinishJob as before. The load's own outcome (PublishOutcome) is still published only when the
+        /// script has started or failed, because IsLoading and the pending state changes depend on that.
+        /// </summary>
+        private void PublishCompileResults(CompileJob job)
+        {
+            PhloxLoadRequest[] requests;
+            lock (job.Requests) requests = job.Requests.ToArray();
+            if (requests.Length == 0) return;
+            var errors = job.Compiled != null ? new List<string>() : CompileErrors(job);
+            lock (m_Outcomes)
+            {
+                foreach (var req in requests)
+                {
+                    if (!m_LatestSerial.ContainsKey(req.ItemID)) continue;   // disowned: another engine answers
+                    if (!m_CompileResults.TryGetValue(req.ItemID, out var list)) m_CompileResults[req.ItemID] = list = new();
+                    list.Add(new CompileResult { Serial = req.Serial, Errors = errors });
+                    if (list.Count > EarlierOutcomesKept) list.RemoveAt(0);
+                }
+                System.Threading.Monitor.PulseAll(m_Outcomes);
+            }
+        }
+
         private void RunCompile(CompileJob job)
         {
-            var listener = new LogOutputListener(job.Requests.Count > 0 ? job.Requests[0].ItemID : UUID.Zero);
+            UUID firstItem;
+            lock (job.Requests) firstItem = job.Requests.Count > 0 ? job.Requests[0].ItemID : UUID.Zero;
+            var listener = new LogOutputListener(firstItem);
             var frontend = new CompilerFrontend(listener, ".");
             var sw = Stopwatch.StartNew();
             try
@@ -813,7 +844,7 @@ namespace Phlox.ScriptEngine
             BlockPrim(req);
             if (m_InFlight.TryGetValue(assetId, out CompileJob job))
             {
-                job.Requests.Add(req);
+                lock (job.Requests) job.Requests.Add(req);   // PublishCompileResults reads the list on the compile thread
                 return;
             }
             job = new CompileJob { AssetId = assetId, ScriptText = req.ScriptText };
@@ -1000,6 +1031,19 @@ namespace Phlox.ScriptEngine
         // editor gets its own compile's result. A few per item; guarded by m_Outcomes.
         private readonly Dictionary<UUID, List<(long Serial, List<string> Errors)>> m_EarlierOutcomes = new();
         private const int EarlierOutcomesKept = 4;
+
+        /// <summary>
+        /// What each load's compile reported, posted by the compile thread when the compile ends (see
+        /// PublishCompileResults), for the editor only. Claimed is set when an editor took it, so the owner is not also
+        /// sent the same failure as a pop-up. A few per item; guarded by m_Outcomes.
+        /// </summary>
+        private sealed class CompileResult
+        {
+            public long Serial;
+            public List<string> Errors;
+            public bool Claimed;
+        }
+        private readonly Dictionary<UUID, List<CompileResult>> m_CompileResults = new();
         // The item and serial of the load this thread posted last (see PostLoadRequest).
         [ThreadStatic] private static (UUID Item, long Serial) t_PostedOnThisThread;
         private readonly Dictionary<UUID, long> m_LatestSerial = new();
@@ -1023,7 +1067,12 @@ namespace Phlox.ScriptEngine
         /// </summary>
         private void ReportUnlessClaimed(PhloxLoadRequest req, List<string> errors)
         {
-            lock (m_Outcomes) m_UnclaimedFailures[req.ItemID] = req.Serial;
+            lock (m_Outcomes)
+            {
+                // An editor that already took this failure from the compile thread's result has shown it.
+                if (m_CompileResults.TryGetValue(req.ItemID, out var results) && results.Any(r => r.Serial == req.Serial && r.Claimed)) return;
+                m_UnclaimedFailures[req.ItemID] = req.Serial;
+            }
             Task.Delay(OwnerAlertGrace).ContinueWith(_ =>
             {
                 lock (m_Outcomes)
@@ -1108,6 +1157,10 @@ namespace Phlox.ScriptEngine
             if (m_EarlierOutcomes.TryGetValue(itemId, out var earlier))
                 foreach (var e in earlier)
                     if (e.Serial == wanted) return e;
+            // The compile thread's answer for this very load, before the load has started or failed.
+            if (m_CompileResults.TryGetValue(itemId, out var compiled))
+                foreach (var c in compiled)
+                    if (c.Serial == wanted) { c.Claimed = true; return (c.Serial, c.Errors); }
             if (have && o.Serial > wanted) return o;
             return null;
         }
