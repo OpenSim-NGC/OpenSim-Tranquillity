@@ -55,7 +55,13 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
 
     public event UndeliveredMessage OnUndeliveredMessage;
 
-    public static ObjectJobEngine IMXMLRPCSendWorkers;
+    /// <summary>
+    /// How many messages to other regions may be waiting for an answer at once. It matches the default limit of
+    /// open connections to one server, so a message waits here, not inside the HTTP client where its timeout
+    /// would already be running.
+    /// </summary>
+    private const int MaxSendsInFlight = 32;
+    private readonly SemaphoreSlim m_sendSlots = new(MaxSendsInFlight, MaxSendsInFlight);
 
     private IPresenceService m_PresenceService;
     protected IPresenceService PresenceService
@@ -83,8 +89,6 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
         }
         m_log.LogDebug("[MESSAGE TRANSFER]: Module enabled");
         m_Enabled = true;
-
-        IMXMLRPCSendWorkers = new ObjectJobEngine(DoSendIMviaXMLRPC, "IMXMLRPCSendWorkers", 1000, 3);
     }
 
     public virtual void AddRegion(Scene scene)
@@ -482,35 +486,13 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
         return resp;
     }
 
-    private class GIMData {
-        public GridInstantMessage im;
-        public MessageResultNotification result;
-    };
-
     private void SendGridInstantMessageViaXMLRPC(GridInstantMessage im, MessageResultNotification result)
     {
-        GIMData gim = new GIMData()
-        {
-            im = im,
-            result = result
-        };
-
-        IMXMLRPCSendWorkers.Enqueue(gim);
-    }
-
-    private void DoSendIMviaXMLRPC(object o)
-    {
-        try
-        {
-            GIMData data = o as GIMData;
-            if (o == null)
-                return;
-            SendGridInstantMessageViaXMLRPCAsync(data.im, data.result, UUID.Zero);
-        }
-        catch (Exception e)
-        {
-            m_log.LogError("[SendGridInstantMessageViaXMLRPC]: exception " + e.Message);
-        }
+        // The presence and grid lookups at the start of the send can wait on another service, so the send starts
+        // on the thread pool, not on the caller's thread. Once it reaches the far region it waits without a thread.
+        _ = Task.Run(() => SendGridInstantMessageViaXMLRPCAsync(im, result, UUID.Zero)).ContinueWith(
+            t => m_log.LogError("[SendGridInstantMessageViaXMLRPC]: exception " + t.Exception?.GetBaseException().Message),
+            TaskContinuationOptions.OnlyOnFaulted);
     }
 
     /// <summary>
@@ -521,7 +503,7 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
     /// Pass in 0 the first time this method is called.  It will be called recursively with the last
     /// regionhandle tried
     /// </param>
-     private void SendGridInstantMessageViaXMLRPCAsync(GridInstantMessage im, MessageResultNotification result, UUID prevRegionID)
+    private async Task SendGridInstantMessageViaXMLRPCAsync(GridInstantMessage im, MessageResultNotification result, UUID prevRegionID)
     {
         UUID toAgentID = new UUID(im.toAgentID);
         PresenceInfo upd = null;
@@ -595,7 +577,7 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
                 // Remove at next interface change
                 //
                 msgdata["region_handle"] = 0;
-                bool imresult = doIMSending(reginfo, msgdata);
+                bool imresult = await doIMSendingAsync(reginfo, msgdata).ConfigureAwait(false);
                 if (imresult)
                 {
                     // IM delivery successful, so store the Agent's location in our local cache.
@@ -615,13 +597,8 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
                 else
                 {
                     // try again, but lookup user this time.
-                    // Warning, this must call the Async version
-                    // of this method or we'll be making thousands of threads
-                    // The version within the spawned thread is SendGridInstantMessageViaXMLRPCAsync
-                    // The version that spawns the thread is SendGridInstantMessageViaXMLRPC
-
-                    // This is recursive!!!!!
-                    SendGridInstantMessageViaXMLRPCAsync(im, result, upd.RegionID);
+                    // This is recursive: it ends when the lookup gives the region that was just tried.
+                    await SendGridInstantMessageViaXMLRPCAsync(im, result, upd.RegionID).ConfigureAwait(false);
                 }
             }
             else
@@ -647,16 +624,19 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
     /// <param name="reginfo">RegionInfo we pull the data out of to send the request to</param>
     /// <param name="xmlrpcdata">The Instant Message data Hashtable</param>
     /// <returns>Bool if the message was successfully delivered at the other side.</returns>
-    protected virtual bool doIMSending(GridRegion reginfo, Hashtable xmlrpcdata)
+    protected virtual async Task<bool> doIMSendingAsync(GridRegion reginfo, Hashtable xmlrpcdata)
     {
         ArrayList SendParams = new ArrayList();
         SendParams.Add(xmlrpcdata);
         XmlRpcRequest GridReq = new XmlRpcRequest("grid_instant_message", SendParams);
         HttpClient hclient = null;
+        bool slotTaken = false;
         try
         {
+            await m_sendSlots.WaitAsync().ConfigureAwait(false);
+            slotTaken = true;
             hclient = WebUtil.GetNewGlobalHttpClient(SendTimeoutMilliseconds);
-            XmlRpcResponse GridResp = GridReq.Send(reginfo.ServerURI, hclient);
+            XmlRpcResponse GridResp = await GridReq.SendAsync(reginfo.ServerURI, hclient).ConfigureAwait(false);
             Hashtable responseData = (Hashtable)GridResp.Value;
             if (responseData.ContainsKey("success"))
             {
@@ -681,6 +661,8 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
         finally
         {
             hclient?.Dispose();
+            if (slotTaken)
+                m_sendSlots.Release();
         }
 
         return false;

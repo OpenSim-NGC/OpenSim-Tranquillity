@@ -310,41 +310,66 @@ public class GridInstantMessageSendTests : OpenSimTestCase
         Assert.True(far.MaxInFlight >= 16, $"At most {far.MaxInFlight} messages were open at the far side at once.");
     }
 
-    [Fact]
-    public void TwoHundredMessagesToASlowFarSideAreMeasured()
+    /// <summary>Runs the work while sampling the thread pool's size and the process's thread count.</summary>
+    private static (long ElapsedMs, int PoolBefore, int PoolPeak, int ProcessBefore, int ProcessPeak) Sampled(Action work)
     {
-        const int count = 200;
-        using FarSide far = new(SuccessReply, delayMilliseconds: 200);
-        TestModule module = Setup(far.Url);
-
-        int baselinePool = ThreadPool.ThreadCount;
-        int baselineProcess = Process.GetCurrentProcess().Threads.Count;
-        int peakPool = baselinePool;
-        int peakProcess = baselineProcess;
+        int poolBefore = ThreadPool.ThreadCount;
+        int processBefore = Process.GetCurrentProcess().Threads.Count;
+        int poolPeak = poolBefore;
+        int processPeak = processBefore;
         using CancellationTokenSource stop = new();
         Thread sampler = new(() =>
         {
             while (!stop.IsCancellationRequested)
             {
-                peakPool = Math.Max(peakPool, ThreadPool.ThreadCount);
-                peakProcess = Math.Max(peakProcess, Process.GetCurrentProcess().Threads.Count);
+                poolPeak = Math.Max(poolPeak, ThreadPool.ThreadCount);
+                processPeak = Math.Max(processPeak, Process.GetCurrentProcess().Threads.Count);
                 Thread.Sleep(10);
             }
         }) { IsBackground = true };
         sampler.Start();
-
         Stopwatch watch = Stopwatch.StartNew();
-        for (int i = 0; i < count; i++)
-            Send(module, Message($"message {i}"));
-        WaitForResults(count);
+        work();
         watch.Stop();
         stop.Cancel();
         sampler.Join();
+        return (watch.ElapsedMilliseconds, poolBefore, poolPeak, processBefore, processPeak);
+    }
 
+    [Fact]
+    public void TwoHundredMessagesToASlowFarSideAreMeasured()
+    {
+        // The stand-in runs in this process, so its own threads are in every figure. The control drives the same
+        // stand-in with plain async posts and no module, to show how much of the figure is the stand-in.
+        const int count = 200;
+
+        using FarSide controlFar = new(SuccessReply, delayMilliseconds: 200);
+        using HttpClient controlClient = WebUtil.GetNewGlobalHttpClient(30000);
+        var control = Sampled(() =>
+        {
+            Task[] posts = new Task[count];
+            for (int i = 0; i < count; i++)
+                posts[i] = new XmlRpcRequest("grid_instant_message", new ArrayList { new Hashtable { ["a"] = "b" } })
+                    .SendAsync(controlFar.Url, controlClient);
+            Task.WaitAll(posts);
+        });
         m_output.WriteLine(
-            $"MEASURE sends={count} farDelayMs=200 elapsedMs={watch.ElapsedMilliseconds} " +
-            $"farMaxOpen={far.MaxInFlight} poolThreadsBefore={baselinePool} poolThreadsPeak={peakPool} " +
-            $"processThreadsBefore={baselineProcess} processThreadsPeak={peakProcess}");
+            $"CONTROL posts={count} farDelayMs=200 elapsedMs={control.ElapsedMs} farMaxOpen={controlFar.MaxInFlight} " +
+            $"poolThreadsBefore={control.PoolBefore} poolThreadsPeak={control.PoolPeak} " +
+            $"processThreadsBefore={control.ProcessBefore} processThreadsPeak={control.ProcessPeak}");
+
+        using FarSide far = new(SuccessReply, delayMilliseconds: 200);
+        TestModule module = Setup(far.Url);
+        var measured = Sampled(() =>
+        {
+            for (int i = 0; i < count; i++)
+                Send(module, Message($"message {i}"));
+            WaitForResults(count);
+        });
+        m_output.WriteLine(
+            $"MEASURE sends={count} farDelayMs=200 elapsedMs={measured.ElapsedMs} farMaxOpen={far.MaxInFlight} " +
+            $"poolThreadsBefore={measured.PoolBefore} poolThreadsPeak={measured.PoolPeak} " +
+            $"processThreadsBefore={measured.ProcessBefore} processThreadsPeak={measured.ProcessPeak}");
 
         Assert.Equal(count, far.Requests);
         Assert.All(m_results, ok => Assert.True(ok));
