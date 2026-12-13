@@ -213,6 +213,10 @@ public class ConsoleBase : IConsole
     // Displays a command prompt and returns a default value, user may only enter 1 of 2 options
     public virtual string Prompt(string prompt, string defaultresponse, List<string> options)
     {
+        // With nobody to answer, a default that is not one of the options would be refused and asked again forever.
+        if (!CanPrompt && !options.Contains(defaultresponse))
+            return Unanswered(prompt, null);
+
         bool itisdone = false;
         string optstr = String.Empty;
         foreach (string s in options)

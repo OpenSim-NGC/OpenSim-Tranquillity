@@ -19,6 +19,7 @@
 
 using System;
 using System.IO;
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using OpenSim.Framework.TrustedHypergrid;
 using Xunit;
@@ -87,6 +88,49 @@ public class GridKeypairTests
 
             Assert.Equal(created.Fingerprint, reloaded.Fingerprint);
             Assert.Equal(created.PrivateKey, reloaded.PrivateKey);
+        }
+        finally
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+    }
+
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void Save_OnUnix_RestrictsTheKeyFileToTheOwner()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix file modes do not exist on Windows");
+        string path = Path.Combine(AppContext.BaseDirectory, "tg-keypair-" + Guid.NewGuid().ToString("N") + ".ini");
+
+        try
+        {
+            GridKeypair.Generate().Save(path);
+
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+        }
+        finally
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+    }
+
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void Save_OnUnix_NarrowsAnExistingWorldReadableFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix file modes do not exist on Windows");
+        string path = Path.Combine(AppContext.BaseDirectory, "tg-keypair-" + Guid.NewGuid().ToString("N") + ".ini");
+
+        try
+        {
+            File.WriteAllText(path, "");
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+
+            GridKeypair.Generate().Save(path);
+
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
         }
         finally
         {

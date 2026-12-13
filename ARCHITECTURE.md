@@ -28,7 +28,7 @@ services, which hold users, inventory, assets and the region directory.
 | [Source/](Source/) | The 72 projects of the servers and their libraries. |
 | [Addons/](Addons/) | Optional modules built as separate projects: groups, offline IM, search, mute list, Gloebit money, WebRTC voice. |
 | [Tests/](Tests/) | Test projects, shared test helpers, test runners and the CI known-failures list. |
-| [Library/](Library/) | Prebuilt third-party DLLs referenced by `HintPath` (`xmlrpc`, `C5`, `NDesk.Options`, `BulletXNA`, ...). |
+| [Library/](Library/) | Prebuilt third-party DLLs referenced by `HintPath` (`C5`, `NDesk.Options`, `BulletXNA`, ...). |
 | [Docs/](Docs/) | Design notes, setup guides and feature specifications. |
 | [tools/](tools/) | Build, pack and publish scripts, the CI test-result checker, an NUnit-to-xUnit converter. |
 | [ThirdPartyLicenses/](ThirdPartyLicenses/) | Licence texts of bundled third-party code. |
@@ -139,8 +139,9 @@ see [Docs/ScriptEngineSelection.md](Docs/ScriptEngineSelection.md)), and `[Start
 
 Shipped INI files are in each server's `AppData/` (listed above). The region server's
 [config-include/](Source/OpenSim.Server.RegionServer/AppData/config-include/) also holds `GridCommon.ini.example`,
-`StandaloneCommon.ini.example`, `FlotsamCache.ini.example`, `osslEnable.ini.example` and
-`storage/SQLiteStandalone.ini`. Default asset sets and the inventory library are in
+`StandaloneCommon.ini.example`, `FlotsamCache.ini.example`, `osslEnable.ini` (local OSSL overrides, all
+commented out as shipped), `osslEnable.ini.example` and `storage/SQLiteStandalone.ini`. Default asset sets
+and the inventory library are in
 [Source/OpenSim.Services.InventoryService/AppData/](Source/OpenSim.Services.InventoryService/AppData/).
 
 ## Plugin discovery
@@ -309,6 +310,7 @@ Every project in `Source/`, grouped. Paths are `Source/<name>/` unless stated.
 | `OpenSim.Framework.Serialization` | Tar archive reader and writer and archive constants used by OAR and IAR files. |
 | `OpenSim.Framework.Servers` | `BaseOpenSimServer`, `ServerBase`, `MainServer` (the process-wide HTTP server registry). |
 | `OpenSim.Framework.Servers.HttpServer` | `BaseHttpServer`, the embedded HTTP server (`OSHttpServer/`) and handler base classes. |
+| `OpenSim.Framework.XmlRpc` | XML-RPC requests, responses and their wire form (namespace `Nwc.XmlRpc`), over the XmlRpcCore package. |
 | `OpenSim.Framework.AssetLoader.Filesystem` | Loads default asset sets from `assets/AssetSets.xml`. |
 | `OpenSim.ConsoleClient` | Executable that connects to a server's REST console. |
 | `OpenSim.Server.Base` | Shared host code (`Hosting/`), `ServerUtils` (`LoadPlugin`, `IServiceConnector`, `IRobustConnector`), `RegisterServices`. |
@@ -399,6 +401,17 @@ The implementations:
 | `OpenSim.Services.UserAccountService` | User accounts, grid user, agent preferences, user aliases. |
 | `OpenSim.Services.UserProfilesService` | Profiles, picks, classifieds. |
 
+Inventory thumbnail and favorite metadata travels through `InventoryNodeBase` and the optional Robust
+fields encoded by `OpenSim.Framework.InventoryMetadata`. `XInventoryService` preserves omitted fields
+from older writers; explicit zero/false clears them. Both inventory tables store the values. The AIS
+`InventoryThumbnailHandler` implements bounded, two-stage JPEG2000 uploads for agent and task inventory;
+scene permission checks govern task updates. Task thumbnails persist in `primitems`, object XML and task
+inventory metadata. IAR folder metadata uses optional `inventory-metadata/` sidecars, and archive asset
+gathering includes thumbnails. `GetOrphanedItems` provides an owner-scoped service query for AIS recovery;
+restricted Hypergrid services leave this to the home inventory. `AisTransactions` retains bounded receipts
+for mutation retries within a capability lifetime. See
+[AIS viewer compatibility](Docs/feature/ais-v3/VIEWER-PARITY.md) for migration versions and upgrade order.
+
 ### Data
 
 | Project | Role |
@@ -462,7 +475,7 @@ Test frameworks, by package references in each project file:
 
 | Framework | Projects |
 | --- | --- |
-| xUnit (in the solution) | `InWorldz.Phlox.Tests`, `OpenSim.Capabilities.Handlers.Tests`, `OpenSim.Framework.PluginMigration.Tests`, `OpenSim.Framework.Tests`, `OpenSim.Permissions.Tests`, `OpenSim.Region.ClientStack.LindenCaps.Tests`, `OpenSim.Region.ClientStack.LindenUDP.Tests`, `OpenSim.Region.CoreModules.Tests`, `OpenSim.Region.Framework.Tests`, `OpenSim.Region.OptionalModules.ServerSideBaking.Tests`, the seven `OpenSim.Region.PhysicsModules.Jolt.*.Tests`, `OpenSim.Region.ScriptEngine.Tests`, `OpenSim.Server.Base.Tests`, `OpenSim.Services.HypergridService.Tests`, `OpenSim.Tests`, `OpenSim.Tests.Common`, `OpenSim.TrustedHypergrid.Tests`, `Warp3D.Tests`, and `Source/OpenSimNGC.Appearance.Baking.Tests` |
+| xUnit (in the solution) | `InWorldz.Phlox.Tests`, `OpenSim.Capabilities.Handlers.Tests`, `OpenSim.Framework.PluginMigration.Tests`, `OpenSim.Framework.Tests`, `OpenSim.Framework.XmlRpc.Tests`, `OpenSim.Permissions.Tests`, `OpenSim.Region.ClientStack.LindenCaps.Tests`, `OpenSim.Region.ClientStack.LindenUDP.Tests`, `OpenSim.Region.CoreModules.Tests`, `OpenSim.Region.Framework.Tests`, `OpenSim.Region.OptionalModules.ServerSideBaking.Tests`, the seven `OpenSim.Region.PhysicsModules.Jolt.*.Tests`, `OpenSim.Region.ScriptEngine.Tests`, `OpenSim.Server.Base.Tests`, `OpenSim.Services.HypergridService.Tests`, `OpenSim.Tests`, `OpenSim.Tests.Common`, `OpenSim.TrustedHypergrid.Tests`, `Warp3D.Tests`, and `Source/OpenSimNGC.Appearance.Baking.Tests` |
 | NUnit (in the solution) | `OpenSim.Clients.Assets.Tests` (no tests yet), `OpenSim.Framework.Servers.Tests`, `OpenSim.Region.ClientStack.LindenCaps.AIS.Tests`, `OpenSim.Server.Handlers.Tests`, `WebRtcJanusService.Tests`, `WebRtcVoiceRegionModule.Tests` |
 | NUnit (not in the solution; do not compile) | `OpenSim.Data.Tests`, `OpenSim.Framework.Serialization.Tests`, `OpenSim.Performance.Tests`, `OpenSim.Region.PhysicsModules.BulletS.Tests`, `OpenSim.Robust.Tests`, `OpenSim.Services.InventoryService.Tests`, `OpenSim.Stress.Tests` (listed in `Tests/README-CI.md`) |
 | Console programs, not test projects | `JoltPhysicsHarness` (Jolt scenario harness), `PhloxCompileProbe` (compiles scripts in a child process, used by `InWorldz.Phlox.Tests`), `SluaProofRunner` (runs SLua on the Phlox VM) |

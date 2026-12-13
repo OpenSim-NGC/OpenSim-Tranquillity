@@ -69,6 +69,7 @@ public class SampleMoneyModule : IMoneyModule, ISharedRegionModule
     // private ObjectPaid handerOnObjectPaid;
     private bool m_enabled = true;
     private bool m_sellEnabled = true;
+    private string m_selectedModule = string.Empty;
 
     private IConfigSource m_gConfig;
 
@@ -127,7 +128,7 @@ public class SampleMoneyModule : IMoneyModule, ISharedRegionModule
         ReadConfigAndPopulate();
     }
 
-    public void AddRegion(Scene scene)
+    public virtual void AddRegion(Scene scene)
     {
         if (m_enabled)
         {
@@ -212,6 +213,12 @@ public class SampleMoneyModule : IMoneyModule, ISharedRegionModule
     public bool ObjectGiveMoney(UUID objectID, UUID fromID, UUID toID, int amount, UUID txn, out string result)
     {
         result = String.Empty;
+        if (amount > 0 && !CanTakePayment)
+        {
+            result = "This region has no money system.";
+            return false;
+        }
+
         string description = String.Format("Object {0} pays {1}", resolveObjectName(objectID), resolveAgentName(toID));
 
         bool give_result = doMoneyTransfer(fromID, toID, amount, 2, description);
@@ -230,14 +237,42 @@ public class SampleMoneyModule : IMoneyModule, ISharedRegionModule
     {
     }
 
-    public Type ReplaceableInterface
+    // Not replaceable: NullMoneyModule is the replaceable money module and the one a region gets when no module
+    // registered. This module runs only when [Economy] EconomyModule names it.
+    public virtual Type ReplaceableInterface
     {
-        get { return typeof(IMoneyModule); }
+        get { return null; }
     }
 
-    public string Name
+    public virtual string Name
     {
         get { return "BetaGridLikeMoneyModule"; }
+    }
+
+    /// <summary>
+    /// Whether a payment for a price is reported as taken. This module keeps no money; selected by name it reports a
+    /// payment taken, as it always has. A module that must not pretend to take payment, such as NullMoneyModule,
+    /// returns false: it then validates and moves nothing for a price above 0.
+    /// </summary>
+    protected virtual bool CanTakePayment
+    {
+        get { return true; }
+    }
+
+    /// <summary>
+    /// Whether this module is to run, given what [Economy] EconomyModule names (empty when nothing is named).
+    /// </summary>
+    protected virtual bool IsSelectedBy(string selectedModule)
+    {
+        return selectedModule == Name;
+    }
+
+    /// <summary>
+    /// The module [Economy] EconomyModule names, or empty when nothing is named.
+    /// </summary>
+    protected string SelectedModule
+    {
+        get { return m_selectedModule; }
     }
 
     #endregion
@@ -247,17 +282,16 @@ public class SampleMoneyModule : IMoneyModule, ISharedRegionModule
     /// </summary>
     private void ReadConfigAndPopulate()
     {
-        // we are enabled by default
-
         IConfig economyConfig = m_gConfig.Configs["Economy"];
 
         var mmodule = economyConfig?.GetString("economymodule", "");
         if (String.IsNullOrEmpty(mmodule))
             mmodule = economyConfig?.GetString("EconomyModule", "");
 
-        if (!string.IsNullOrEmpty(mmodule) && mmodule != Name)
+        m_selectedModule = mmodule ?? string.Empty;
+        if (!IsSelectedBy(m_selectedModule))
         {
-            // some other money module selected
+            // not the module selected
             m_enabled = false;
             return;
         }
@@ -708,8 +742,15 @@ public class SampleMoneyModule : IMoneyModule, ISharedRegionModule
     private void ValidateLandBuy(Object osender, EventManager.LandBuyArgs e)
     {
         // SellEnabled = false refuses sales for a price, as it does for objects; free transfers always pass.
-        if (!m_sellEnabled && e.parcelPrice > 0)
-            return;
+        // A module that cannot take payment refuses them as well, and tells the buyer.
+        if (e.parcelPrice > 0)
+        {
+            if (!CanTakePayment && osender is Scene scene && scene.TryGetScenePresence(e.agentId, out ScenePresence buyer))
+                buyer.ControllingClient?.SendAgentAlertMessage("This region has no money system: land can only be transferred for 0.", false);
+
+            if (!m_sellEnabled || !CanTakePayment)
+                return;
+        }
 
         lock (e)
         {
@@ -787,11 +828,11 @@ public class SampleMoneyModule : IMoneyModule, ISharedRegionModule
     //
     public bool UploadCovered(UUID agentID, int amount)
     {
-        return true;
+        return amount <= 0 || CanTakePayment;
     }
     public bool AmountCovered(UUID agentID, int amount)
     {
-        return true;
+        return amount <= 0 || CanTakePayment;
     }
 
     #endregion
@@ -824,7 +865,7 @@ public class SampleMoneyModule : IMoneyModule, ISharedRegionModule
 
         // Validate that the object exists in the scene the user is in
         SceneObjectPart part = s.GetSceneObjectPart(localID);
-        if(!part.IsRoot) // silent ignore non root parts
+        if(part != null && !part.IsRoot) // silent ignore non root parts
             return;
 
         if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
@@ -867,7 +908,7 @@ public class SampleMoneyModule : IMoneyModule, ISharedRegionModule
 
     public bool MoveMoney(UUID fromUser, UUID toUser, int amount, MoneyTransactionType type, string text)
     {
-        return true;
+        return amount <= 0 || CanTakePayment;
     }
 }
 

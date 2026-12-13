@@ -1118,8 +1118,10 @@ public class BaseHttpServer : IHttpServer
         if(uripath.Length < 3)
             return false;
         int indx = uripath.IndexOf('/', 2);
-        if(indx < 0 || indx == uripath.Length - 1)
-            return false;
+        // A var-path handler also answers its own path, with or without a trailing slash (/keyword, /keyword/):
+        // a capability URL is posted to as it was given, and the more path follows only later.
+        if(indx < 0)
+            return m_simpleStreamVarPath.TryGetValue(uripath, out handler);
 
         return m_simpleStreamVarPath.TryGetValue(uripath[..indx], out handler);
     }

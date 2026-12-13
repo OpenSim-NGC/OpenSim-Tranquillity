@@ -257,9 +257,8 @@ public class SignatureVerificationTests
         // Reconstruct exactly what the verifier canonicalises, from the wire material.
         byte[] publicKey = Convert.FromBase64String(material.Key);
         string fingerprint = HGSignatureEnvelope.Sha256Hex(publicKey);
-        string digest = HGSignatureEnvelope.ParametersDigest(p);
-        byte[] verifierPayload = HGSignatureEnvelope.BuildCanonicalPayload(
-            Method, fingerprint, material.Timestamp, material.Nonce, digest);
+        Assert.Equal("2", material.Version);
+        Assert.True(HGSignatureEnvelope.TryBuildCanonicalPayloadV2(Method, material.Timestamp, material.Nonce, p, material.Uri, out byte[] verifierPayload));
 
         // The signer signed some bytes; prove they are exactly the verifier's bytes by checking the
         // signature validates against the reconstructed payload (Ed25519 is deterministic per key).
@@ -270,12 +269,12 @@ public class SignatureVerificationTests
             "signer and verifier disagree on the canonical payload bytes");
 
         // And the builder itself is deterministic for a fixed input.
-        byte[] again = HGSignatureEnvelope.BuildCanonicalPayload(
-            Method, fingerprint, material.Timestamp, material.Nonce, digest);
+        Assert.True(HGSignatureEnvelope.TryBuildCanonicalPayloadV2(Method, material.Timestamp, material.Nonce, p, material.Uri, out byte[] again));
         Assert.Equal(verifierPayload, again);
 
-        // Parameter digest is order-independent (canonical form sorts keys).
+        // The signed bytes are order-independent (canonical form sorts keys).
         Hashtable reordered = new() { { "m", "13" }, { "a", "1" }, { "z", "26" } };
-        Assert.Equal(digest, HGSignatureEnvelope.ParametersDigest(reordered));
+        Assert.True(HGSignatureEnvelope.TryBuildCanonicalPayloadV2(Method, material.Timestamp, material.Nonce, reordered, material.Uri, out byte[] fromReordered));
+        Assert.Equal(verifierPayload, fromReordered);
     }
 }

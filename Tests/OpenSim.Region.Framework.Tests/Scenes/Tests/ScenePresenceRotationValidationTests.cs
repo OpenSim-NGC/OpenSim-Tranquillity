@@ -47,6 +47,23 @@ namespace OpenSim.Region.Framework.Scenes.Tests
             }
         }
 
+        [Theory]
+        [InlineData(90f, 90f)]
+        [InlineData(-90f, 60f)]
+        [InlineData(120f, 0f)]
+        public void GroundMovementKeepsHeadingWhenTheViewerPitches(float yaw, float pitch)
+        {
+            var scene = new SceneHelpers().SetupScene();
+            var avatar = SceneHelpers.AddScenePresence(scene, UUID.Random());
+            var heading = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, yaw * MathF.PI / 180);
+            avatar.Rotation = heading * Quaternion.CreateFromAxisAngle(Vector3.UnitY, pitch * MathF.PI / 180);
+            avatar.AddNewMovement(Vector3.UnitX, 1f);
+            var actual = avatar.TargetVelocity;
+            actual.Normalize();
+            var expected = Vector3.UnitX * heading;
+            Assert.True(Vector3.Distance(actual, expected) < 0.001f, $"Expected {expected}, got {actual}");
+        }
+
         private static void AssertBitwiseEqual(Quaternion expected, Quaternion actual)
         {
             Assert.Equal(BitConverter.SingleToInt32Bits(expected.X), BitConverter.SingleToInt32Bits(actual.X));

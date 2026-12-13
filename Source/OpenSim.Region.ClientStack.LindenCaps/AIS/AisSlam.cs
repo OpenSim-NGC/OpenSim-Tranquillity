@@ -137,7 +137,7 @@ public static class AisSlam
             if (!link.LinkedId.IsZero() && !targetIds.Contains(link.LinkedId)) targetIds.Add(link.LinkedId);
         var targets = new Dictionary<UUID, InventoryItemBase>();
         if (targetIds.Count > 0)
-            foreach (var item in backend.GetItems(agentId, targetIds) ?? Array.Empty<InventoryItemBase>())
+            foreach (var item in backend.GetLinkTargets(agentId, targetIds) ?? Array.Empty<InventoryItemBase>())
                 if (item is not null) targets[item.ID] = item;
 
         // 1. create everything the body asked for
@@ -150,7 +150,8 @@ public static class AisSlam
                 Description = link.Desc,
                 AssetID = link.LinkedId,
                 AssetType = link.AssetType,
-                InvType = targets.TryGetValue(link.LinkedId, out var target) ? target.InvType : 0,
+                InvType = link.AssetType == (int)AssetType.LinkFolder ? (int)InventoryType.Category
+                    : targets.TryGetValue(link.LinkedId, out var target) ? target.InvType : 0,
                 CreatorId = agentId.ToString(),
                 CreationDate = (int)Util.UnixTimeSinceEpoch(),
                 BasePermissions = (uint)OpenSim.Framework.PermissionMask.All,
