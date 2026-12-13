@@ -4,7 +4,6 @@
 
 # Projects expected to report no tests
 OpenSim.Tests.Clients.AssetClient :: (no tests) # the project contains no tests
-Warp3D.Tests :: (no tests) # its three test files are excluded with <Compile Remove> in the project file
 
 # OpenSim.Region.PhysicsModules.Jolt.Tests (Jolt 2.26 update)
 

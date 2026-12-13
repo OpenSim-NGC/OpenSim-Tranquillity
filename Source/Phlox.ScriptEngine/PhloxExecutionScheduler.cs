@@ -1458,6 +1458,8 @@ namespace Phlox.ScriptEngine
                         if (terminated || CheckRunstateChange()) break;
                     }
                     m_SliceWatch.Stop();
+                    // the region's script time statistic (ScriptMS), as YEngine reports each run slice
+                    m_Engine?.World?.AddScriptExecutionTime(m_SliceWatch.ElapsedTicks);
 
                     // Every timeslice marks the script for saving (Halcyon RunNextScript: "tell our state manager that we
                     // changed"), so one in a long loop, an llSleep or a blocking call is saved as it is now. A crash marked
@@ -1496,6 +1498,8 @@ namespace Phlox.ScriptEngine
                     break;
 
                 case RuntimeState.Status.Waiting:
+                    // an event handler returned: one event for the region's ScriptEps statistic
+                    m_Engine?.World?.AddScriptEvents(1);
                     TransitionToWait();
                     break;
 

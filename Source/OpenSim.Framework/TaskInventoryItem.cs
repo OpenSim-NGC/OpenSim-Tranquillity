@@ -123,6 +123,7 @@ public class TaskInventoryItem : ICloneable
     public UUID PermsGranter { get; set; }
     public int PermsMask { get; set; }
     public UUID ExperienceID { get; set; }
+    public UUID? ThumbnailID { get; set; }
 
     private bool _ownerChanged = false;
     public bool OwnerChanged

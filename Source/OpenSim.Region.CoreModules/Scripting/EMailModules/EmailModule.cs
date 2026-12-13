@@ -48,6 +48,41 @@ public class EmailModule : ISharedRegionModule, IEmailModule
         public double count;
     }
 
+    /// <summary>
+    /// Takes one mail from a limit that holds at most <paramref name="max"/> mails and refills at
+    /// <paramref name="rate"/> mails a second. A new limit (lastTime 0) starts full.
+    /// </summary>
+    /// <returns>false when the limit is used up and the mail must not be sent.</returns>
+    internal static bool TryTake(throttleControlInfo tci, double now, double rate, int max)
+    {
+        if (tci.lastTime == 0)
+            tci.count = max;
+        else
+            tci.count += (now - tci.lastTime) * rate;
+        tci.lastTime = now;
+        if (tci.count > max)
+            tci.count = max;
+        // A whole mail must have come back: a fraction of one is not a mail.
+        if (tci.count < 1)
+            return false;
+        --tci.count;
+        return true;
+    }
+
+    /// <summary>Takes one mail from the limit kept for <paramref name="key"/>, making it if there is none.</summary>
+    private static bool TryTake<TKey>(Dictionary<TKey, throttleControlInfo> throttles, TKey key, double now, double rate, int max)
+    {
+        lock (throttles)
+        {
+            if (!throttles.TryGetValue(key, out throttleControlInfo tci))
+            {
+                tci = new throttleControlInfo();
+                throttles[key] = tci;
+            }
+            return TryTake(tci, now, rate, max);
+        }
+    }
+
     //
     // Log
     //
@@ -84,13 +119,12 @@ public class EmailModule : ISharedRegionModule, IEmailModule
 
     private int m_SMTP_MailsPerDay = 100;
     private double m_SMTP_MailsRate = 100.0 / 86400.0;
-    private double m_SMTPLastTime;
-    private double m_SMTPCount;
+    private readonly throttleControlInfo m_SMTPThrottle = new throttleControlInfo();
 
     private int m_MailsToPrimAddressPerHour = 50;
     private double m_MailsToPrimAddressRate = 50.0 / 3600.0;
     private int m_MailsToSMTPAddressPerHour = 10;
-    private double m_MailsToSMTPAddressRate = 20.0 / 3600.0;
+    private double m_MailsToSMTPAddressRate = 10.0 / 3600.0;
 
     private int m_MailsFromOwnerPerHour = 500;
     private double m_MailsFromOwnerRate = 500.0 / 3600.0;
@@ -149,8 +183,8 @@ public class EmailModule : ISharedRegionModule, IEmailModule
             {
                 m_SMTP_MailsPerDay = SMTPConfig.GetInt("SMTP_MailsPerDay", m_SMTP_MailsPerDay);
                 m_SMTP_MailsRate = m_SMTP_MailsPerDay / 86400.0;
-                m_MailsToSMTPAddressPerHour = SMTPConfig.GetInt("MailsToSMTPAddressPerHour", m_MailsToPrimAddressPerHour);
-                m_MailsToSMTPAddressRate = m_MailsToPrimAddressPerHour / 3600.0;
+                m_MailsToSMTPAddressPerHour = SMTPConfig.GetInt("MailsToSMTPAddressPerHour", m_MailsToSMTPAddressPerHour);
+                m_MailsToSMTPAddressRate = m_MailsToSMTPAddressPerHour / 3600.0;
 
                 SMTP_SERVER_HOSTNAME = SMTPConfig.GetString("SMTP_SERVER_HOSTNAME", SMTP_SERVER_HOSTNAME);
                 OSHHTPHost hosttmp = new OSHHTPHost(SMTP_SERVER_HOSTNAME, true);
@@ -207,8 +241,8 @@ public class EmailModule : ISharedRegionModule, IEmailModule
         m_nextPrimAddressThrottlesExpire = now + 3600;
         m_nextSMTPAddressThrottlesExpire = now + 3600;
 
-        m_SMTPLastTime = now;
-        m_SMTPCount = m_SMTP_MailsPerDay;
+        m_SMTPThrottle.lastTime = now;
+        m_SMTPThrottle.count = m_SMTP_MailsPerDay;
 
         m_Enabled = true;
 }
@@ -367,6 +401,21 @@ public class EmailModule : ISharedRegionModule, IEmailModule
     }
 
     /// <summary>
+    /// Whether a mail to <paramref name="addressLower"/> may go out by SMTP now, taking it from the region's
+    /// SMTP_MailsPerDay and the address's MailsToSMTPAddressPerHour.
+    /// </summary>
+    internal bool SMTPAllows(string addressLower, double now)
+    {
+        lock (m_SMTPThrottle)
+        {
+            if (!TryTake(m_SMTPThrottle, now, m_SMTP_MailsRate, m_SMTP_MailsPerDay))
+                return false;
+        }
+
+        return TryTake(m_SMPTAddressThrottles, addressLower, now, m_MailsToSMTPAddressRate, m_MailsToSMTPAddressPerHour);
+    }
+
+    /// <summary>
     /// SendMail function utilized by llEMail
     /// </summary>
     /// <param name="objectID"></param>
@@ -383,29 +432,8 @@ public class EmailModule : ISharedRegionModule, IEmailModule
             return;
 
         double now = Util.GetTimeStamp();
-        throttleControlInfo tci;
-        lock (m_ownerThrottles)
-        {
-            if (m_ownerThrottles.TryGetValue(ownerID, out tci))
-            {
-                tci.count += (now - tci.lastTime) * m_MailsFromOwnerRate;
-                tci.lastTime = now;
-                if (tci.count > m_MailsFromOwnerPerHour)
-                    tci.count = m_MailsFromOwnerPerHour;
-                else if (tci.count <= 0)
-                    return;
-                --tci.count;
-            }
-            else
-            {
-                tci = new throttleControlInfo
-                {
-                    lastTime = now,
-                    count = m_MailsFromOwnerPerHour
-                };
-                m_ownerThrottles[ownerID] = tci;
-            }
-        }
+        if (!TryTake(m_ownerThrottles, ownerID, now, m_MailsFromOwnerRate, m_MailsFromOwnerPerHour))
+            return;
 
         string addressLower = address.ToLower();
 
@@ -431,36 +459,8 @@ public class EmailModule : ISharedRegionModule, IEmailModule
             if(!m_enableEmailToSMTP)
                 return; //smtp disabled
 
-            m_SMTPCount += (m_SMTPLastTime - now) * m_SMTP_MailsRate;
-            m_SMTPLastTime = now;
-            if (m_SMTPCount > m_SMTP_MailsPerDay)
-                m_SMTPCount = m_SMTP_MailsPerDay;
-            else if (m_SMTPCount <= 0)
+            if (!SMTPAllows(addressLower, now))
                 return;
-            --m_SMTPCount;
-
-            lock (m_SMPTAddressThrottles)
-            {
-                if (m_SMPTAddressThrottles.TryGetValue(addressLower, out tci))
-                {
-                    tci.count += (now - tci.lastTime) * m_MailsToSMTPAddressRate;
-                    tci.lastTime = now;
-                    if (tci.count > m_MailsToSMTPAddressPerHour)
-                        tci.count = m_MailsToSMTPAddressPerHour;
-                    else if (tci.count <= 0)
-                        return;
-                    --tci.count;
-                }
-                else
-                {
-                    tci = new throttleControlInfo
-                    {
-                        lastTime = now,
-                        count = m_MailsToSMTPAddressPerHour
-                    };
-                    m_SMPTAddressThrottles[addressLower] = tci;
-                }
-            }
 
             // regular email, send it out
             try
@@ -515,28 +515,8 @@ public class EmailModule : ISharedRegionModule, IEmailModule
         }
         else
         {
-            lock (m_primAddressThrottles)
-            {
-                if (m_primAddressThrottles.TryGetValue(addressLower, out tci))
-                {
-                    tci.count += (now - tci.lastTime) * m_MailsToPrimAddressRate;
-                    tci.lastTime = now;
-                    if (tci.count > m_MailsToPrimAddressPerHour)
-                        tci.count = m_MailsToPrimAddressPerHour;
-                    else if (tci.count <= 0)
-                        return;
-                    --tci.count;
-                }
-                else
-                {
-                    tci = new throttleControlInfo
-                    {
-                        lastTime = now,
-                        count = m_MailsToPrimAddressPerHour
-                    };
-                    m_primAddressThrottles[addressLower] = tci;
-                }
-            }
+            if (!TryTake(m_primAddressThrottles, addressLower, now, m_MailsToPrimAddressRate, m_MailsToPrimAddressPerHour))
+                return;
 
             // inter object email
             int indx = address.IndexOf('@');

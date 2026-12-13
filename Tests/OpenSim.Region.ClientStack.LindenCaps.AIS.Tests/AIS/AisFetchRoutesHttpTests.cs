@@ -207,7 +207,137 @@ public class AisFetchRoutesHttpTests
         Assert.False(Coll(cat, "categories").ContainsKey(absent.ToString()));
     }
 
+    [Theory]
+    [InlineData(AisMode.Inventory)]
+    [InlineData(AisMode.Library)]
+    public void FetchSubset_RecursiveRequest_ExpandsOnlySelectedBranches(AisMode mode)
+    {
+        var backend = Inventory();
+        var nestedItem = UUID.Random();
+        var nestedLink = UUID.Random();
+        backend.AddItem(nestedItem, Party, "Party shirt");
+        backend.AddLink(nestedLink, Party, "Shirt link", Shirt);
+
+        // bulkFetchViaAis requests selected child folders recursively through both caps.
+        var (status, body) = Get(backend,
+            $"/category/{Root}/children?depth=50&children={Clothing}", mode);
+
+        Assert.Equal(200, status);
+        Assert.Equal(new[] { Clothing.ToString() }, Coll(body, "categories").Keys);
+        Assert.Empty(Coll(body, "items"));
+        Assert.Empty(Coll(body, "links"));
+        var clothing = Assert.IsType<OSDMap>(Coll(body, "categories")[Clothing.ToString()]);
+        Assert.True(clothing.ContainsKey("_embedded"));
+        var outfits = Assert.IsType<OSDMap>(Coll(clothing, "categories")[Outfits.ToString()]);
+        var party = Assert.IsType<OSDMap>(Coll(outfits, "categories")[Party.ToString()]);
+        Assert.Equal(5, party["version"].AsInteger());
+        Assert.Empty(Coll(party, "categories"));
+        Assert.Equal(new[] { nestedItem.ToString() }, Coll(party, "items").Keys);
+        Assert.Equal(new[] { nestedLink.ToString() }, Coll(party, "links").Keys);
+        Assert.DoesNotContain($"GetFolderContent({Cof})", backend.Calls);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void FetchSubset_Depth_IsMeasuredFromRequestedParent(int depth)
+    {
+        var (status, body) = Get(Inventory(),
+            $"/category/{Clothing}/children?depth={depth}&children={Outfits}");
+
+        Assert.Equal(200, status);
+        var outfits = Assert.IsType<OSDMap>(Coll(body, "categories")[Outfits.ToString()]);
+        Assert.Equal(depth >= 1, outfits.ContainsKey("_embedded"));
+        if (depth < 1) return;
+        var party = Assert.IsType<OSDMap>(Coll(outfits, "categories")[Party.ToString()]);
+        Assert.Equal(depth >= 2, party.ContainsKey("_embedded"));
+        Assert.Empty(Coll(outfits, "items"));
+        Assert.Empty(Coll(outfits, "links"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FetchFolders_ExcessiveDepth_StopsAtViewerLimit(bool categoriesOnly)
+    {
+        var backend = new FakeAisBackend(Agent);
+        var ids = Enumerable.Range(0, 53).Select(_ => UUID.Random()).ToArray();
+        for (var i = 0; i < ids.Length; i++)
+            backend.AddFolder(ids[i], i == 0 ? UUID.Zero : ids[i - 1], $"Level {i}");
+
+        var path = categoriesOnly
+            ? $"/category/{ids[0]}/categories?depth=100000"
+            : $"/category/{ids[0]}/children?depth=100000&children={ids[1]}";
+        var (status, body) = Get(backend, path);
+
+        Assert.Equal(200, status);
+        var folder = body;
+        for (var i = 1; i <= 51; i++)
+        {
+            folder = Assert.IsType<OSDMap>(Coll(folder, "categories")[ids[i].ToString()]);
+            Assert.Equal(i <= 50, folder.ContainsKey("_embedded"));
+        }
+        Assert.DoesNotContain($"GetFolderContent({ids[51]})", backend.Calls);
+        Assert.DoesNotContain($"GetSubFolders({ids[51]})", backend.Calls);
+    }
+
+    [Theory]
+    [InlineData("current", (short)FolderType.CurrentOutfit)]
+    [InlineData("root", (short)FolderType.Root)]
+    [InlineData("clothing", (short)FolderType.Clothing)]
+    [InlineData("my_otfts", (short)FolderType.MyOutfits)]
+    public void FetchChildren_SystemFolderAlias_ResolvesOwnedFolder(string alias, short type)
+    {
+        var backend = new FakeAisBackend(Agent);
+        var folderId = UUID.Random();
+        backend.AddFolder(folderId, UUID.Zero, "System folder", 4, type);
+        var itemId = UUID.Random();
+        backend.AddItem(itemId, folderId, "Item");
+
+        var (status, body) = Get(backend, $"/category/{alias}/children?depth=0");
+
+        Assert.Equal(200, status);
+        Assert.Equal(folderId, body["category_id"].AsUUID());
+        Assert.Equal(itemId, ((OSDMap)Coll(body, "items")[itemId.ToString()])["item_id"].AsUUID());
+    }
+
     // ------------------------------------------------------------------ categories
+
+    [Fact]
+    public void FetchCategories_ParentCycle_StopsAtPreviouslyExpandedFolder()
+    {
+        var backend = Inventory();
+        backend.Folders[Clothing].ParentID = Party;
+
+        var (status, body) = Get(backend, $"/category/{Clothing}/categories?depth=50");
+
+        Assert.Equal(200, status);
+        var outfits = Assert.IsType<OSDMap>(Coll(body, "categories")[Outfits.ToString()]);
+        var party = Assert.IsType<OSDMap>(Coll(outfits, "categories")[Party.ToString()]);
+        var clothing = Assert.IsType<OSDMap>(Coll(party, "categories")[Clothing.ToString()]);
+        Assert.False(clothing.ContainsKey("_embedded"));
+        Assert.Single(backend.Calls, call => call == $"GetSubFolders({Clothing})");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(50)]
+    public void FetchCategories_Depth_ExpandsFoldersWithoutItems(int depth)
+    {
+        var (status, body) = Get(Inventory(), $"/category/{Clothing}/categories?depth={depth}");
+
+        Assert.Equal(200, status);
+        Assert.Equal(new[] { "categories" }, Embedded(body).Keys);
+        var outfits = Assert.IsType<OSDMap>(Coll(body, "categories")[Outfits.ToString()]);
+        Assert.Equal(depth > 0, outfits.ContainsKey("_embedded"));
+        if (depth == 0) return;
+        Assert.Equal(new[] { "categories" }, Embedded(outfits).Keys);
+        var party = Assert.IsType<OSDMap>(Coll(outfits, "categories")[Party.ToString()]);
+        Assert.Equal(depth > 1, party.ContainsKey("_embedded"));
+    }
 
     [Fact]
     public void the_categories_route_returns_sub_folders_only_and_no_sibling_collections()
@@ -221,6 +351,27 @@ public class AisFetchRoutesHttpTests
     }
 
     // ------------------------------------------------------------------ links
+
+    [Theory]
+    [InlineData("item")]
+    [InlineData("links")]
+    [InlineData("children")]
+    public void FetchFolderLink_EmbedsTargetWithoutCompletingPartialFolders(string route)
+    {
+        var backend = Inventory();
+        backend.Items[LinkToShirt].AssetType = (int)AssetType.LinkFolder;
+        backend.Items[LinkToShirt].AssetID = Outfits;
+        var path = route == "item" ? $"/item/{LinkToShirt}" : $"/category/{Cof}/{route}";
+
+        var (status, body) = Get(backend, path);
+
+        Assert.Equal(200, status);
+        var link = route == "item" ? body : Assert.IsType<OSDMap>(Coll(body, "links")[LinkToShirt.ToString()]);
+        var target = Assert.IsType<OSDMap>(Embedded(link)["category"]);
+        Assert.Equal(Outfits, target["category_id"].AsUUID());
+        Assert.False(target.ContainsKey("_embedded"));
+        if (route == "links") Assert.False(Embedded(body).ContainsKey("categories"));
+    }
 
     [Fact]
     public void links_are_their_own_collection_and_items_carries_the_link_targets()
@@ -277,6 +428,31 @@ public class AisFetchRoutesHttpTests
     }
 
     // ------------------------------------------------------------------ orphans
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FetchOrphans_MissingParent_ReturnsItemsAndLinksForRecovery(bool emptySkeleton)
+    {
+        var backend = emptySkeleton ? new FakeAisBackend(Agent) : Inventory();
+        var missing = UUID.Random();
+        var item = UUID.Random();
+        var link = UUID.Random();
+        backend.AddItem(item, missing, "Lost item");
+        backend.AddLink(link, UUID.Zero, "Lost link", item);
+
+        var (status, body) = Get(backend, "/orphans");
+
+        Assert.Equal(200, status);
+        var returnedItem = Assert.IsType<OSDMap>(Coll(body, "items")[item.ToString()]);
+        var returnedLink = Assert.IsType<OSDMap>(Coll(body, "links")[link.ToString()]);
+        Assert.Equal(UUID.Zero, returnedItem["parent_id"].AsUUID());
+        Assert.Equal(UUID.Zero, returnedLink["parent_id"].AsUUID());
+        Assert.Equal(item, returnedLink["linked_id"].AsUUID());
+        Assert.Equal(missing, backend.Items[item].Folder);
+        Assert.Single(Coll(body, "items").Keys);
+        Assert.Single(Coll(body, "links").Keys);
+    }
 
     [Fact]
     public void the_orphans_route_lists_folders_whose_parent_is_gone()

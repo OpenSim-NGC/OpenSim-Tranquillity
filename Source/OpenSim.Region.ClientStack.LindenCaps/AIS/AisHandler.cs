@@ -53,6 +53,7 @@ public sealed class AisHandler : SimpleStreamHandler
     private readonly IAisInventoryBackend m_backend;
     private readonly string m_capPath;
     private readonly AisMode m_mode;
+    private readonly AisTransactions m_transactions = new();
 
     /// <summary>
     /// Where a library COPY writes, and as whom. Only the library cap has these: its own <see cref="AgentId"/> is
@@ -80,13 +81,25 @@ public sealed class AisHandler : SimpleStreamHandler
 
     protected override void ProcessRequest(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
     {
-        var route = AisRouter.Parse(httpRequest.HttpMethod, httpRequest.RawUrl ?? httpRequest.UriPath, m_capPath);
+        // The query carries depth, children and tid. OSHttpRequest.RawUrl and UriPath are the path alone, so the
+        // router reads the request's Url (path and query); the others are kept for a request without one.
+        var pathAndQuery = PathAndQuery(httpRequest);
+        var route = AisRouter.Parse(httpRequest.HttpMethod, pathAndQuery, m_capPath);
         // A6: without this a request that arrives and fails is indistinguishable in the log from one that never
         // arrived, which is exactly what made the first live run take a code read to diagnose.
         if (m_log.IsEnabled(LogLevel.Debug))
             m_log.LogDebug("[AIS]: {Verb} {Url} -> {Operation} (cap {Mode}, agent {Agent})",
-                httpRequest.HttpMethod, httpRequest.RawUrl ?? httpRequest.UriPath, route.Operation, m_mode, m_agentId);
+                httpRequest.HttpMethod, pathAndQuery, route.Operation, m_mode, m_agentId);
         Dispatch(route, httpRequest, httpResponse);
+    }
+
+    /// <summary>The request's path with its query string, which the router reads depth, children and tid from.</summary>
+    internal static string PathAndQuery(IOSHttpRequest httpRequest)
+    {
+        Uri url = httpRequest.Url;
+        if (url is not null && url.IsAbsoluteUri)
+            return url.PathAndQuery;
+        return httpRequest.RawUrl ?? httpRequest.UriPath;
     }
 
     /// <summary>Dispatch a parsed route. Public so the HTTP-level tests can drive it without a scene.</summary>
@@ -135,8 +148,42 @@ public sealed class AisHandler : SimpleStreamHandler
 
         var raw = read.Value ?? new OSDMap();
         var body = raw as OSDMap ?? new OSDMap();
+        if (!refusedAsReadOnly && route.Operation is AisOperation.CreateInventory or AisOperation.UpdateItem or AisOperation.UpdateCategory
+            && raw is not OSDMap)
+        {
+            WriteError(httpResponse, HttpStatusCode.BadRequest, "expected an inventory map", route);
+            return;
+        }
+        bool receipt = !refusedAsReadOnly && AisOperations.IsMutation(route.Operation) && route.Tid.IsNotZero();
+        if (receipt)
+        {
+            var destination = route.Operation == AisOperation.CopyCategory ? httpRequest.Headers?["Destination"] : "";
+            var fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(route.Verb + "\n" + route.Path + "\n"
+                    + route.Depth + "\n" + destination + "\n" + OSDParser.SerializeLLSDXmlString(raw))));
+            var result = m_transactions.Begin(route.Tid, fingerprint, httpResponse);
+            if (result == AisTransactions.Result.Replayed) return;
+            if (result != AisTransactions.Result.Started)
+            {
+                WriteError(httpResponse, result == AisTransactions.Result.Busy ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.Conflict,
+                    result == AisTransactions.Result.Busy ? "transaction pending or receipt capacity reached"
+                        : "transaction already used; fetch inventory before issuing a new operation", route);
+                return;
+            }
+        }
         try
         {
+            if (route.IsAlias && route.Operation is AisOperation.FetchCategoryChildren
+                or AisOperation.FetchCategorySubset or AisOperation.FetchCategoryCategories or AisOperation.FetchCategoryLinks)
+            {
+                var folder = AisInventory.GetSystemFolder(m_backend, m_agentId, AisRouter.FolderTypeForAlias(route.Identifier));
+                if (folder is null)
+                {
+                    WriteError(httpResponse, HttpStatusCode.NotFound, "no such system folder", route);
+                    return;
+                }
+                route = route with { Id = folder.ID };
+            }
             switch (route.Operation)
             {
                 case AisOperation.Unknown:
@@ -204,6 +251,19 @@ public sealed class AisHandler : SimpleStreamHandler
             WriteError(httpResponse, HttpStatusCode.InternalServerError,
                 "the request could not be completed", route);
         }
+        finally
+        {
+            // A started mutation answers 503 only when WithFolderLock gave up waiting for the folder lock, and then
+            // nothing ran (each mutation takes one lock, before any write). Caching that refusal would answer every
+            // retry with it for the receipt's lifetime, so the receipt is dropped and a retry runs the mutation.
+            if (receipt)
+            {
+                if (httpResponse.StatusCode == (int)HttpStatusCode.ServiceUnavailable)
+                    m_transactions.Abandon(route.Tid);
+                else
+                    m_transactions.Complete(route.Tid, httpResponse);
+            }
+        }
     }
 
     // ------------------------------------------------------------------ the read routes
@@ -213,8 +273,24 @@ public sealed class AisHandler : SimpleStreamHandler
     {
         var item = m_backend.GetItem(m_agentId, route.Id);
         if (item is null) { WriteError(response, HttpStatusCode.NotFound, $"no item {route.Id}", route); return; }
-        var body = AisEnvelope.IsLink(item) ? AisEnvelope.Link(item, m_agentId) : AisEnvelope.Item(item, m_agentId);
+        var body = AisEnvelope.IsLink(item) ? FetchLinkMap(item) : AisEnvelope.Item(item, m_agentId);
         Write(response, body, route);
+    }
+
+    private OSDMap FetchLinkMap(InventoryItemBase link)
+    {
+        var map = AisEnvelope.Link(link, m_agentId);
+        if (link.AssetType == (int)AssetType.LinkFolder
+            && m_backend.GetFolderLinkTarget(m_agentId, link.AssetID) is { } folder)
+            map[AisEnvelope.Embedded] = new OSDMap { ["category"] = AisEnvelope.Category(folder, m_agentId) };
+        return map;
+    }
+
+    private OSDMap FetchLinksMap(IEnumerable<InventoryItemBase> links)
+    {
+        var map = new OSDMap();
+        foreach (var link in links) map[link.ID.ToString()] = FetchLinkMap(link);
+        return map;
     }
 
     /// <summary>
@@ -266,7 +342,7 @@ public sealed class AisHandler : SimpleStreamHandler
                 ? Expand(childContents, expanded, visited)
                 : AisEnvelope.Category(child, m_agentId);
         }
-        var embedded = AisEnvelope.EmbeddedMap(categories, AisEnvelope.ItemsMap(contents.Items, m_agentId), AisEnvelope.LinksMap(contents.Links, m_agentId));
+        var embedded = AisEnvelope.EmbeddedMap(categories, AisEnvelope.ItemsMap(contents.Items, m_agentId), FetchLinksMap(contents.Links));
         return AisEnvelope.Category(contents.Folder, m_agentId, embedded);
     }
 
@@ -283,29 +359,56 @@ public sealed class AisHandler : SimpleStreamHandler
         if (contents is null) { WriteError(response, HttpStatusCode.NotFound, $"no category {route.Id}", route); return; }
 
         var wanted = new HashSet<UUID>(route.Children);
+        var depth = Math.Clamp(route.Depth, 0, AisInventory.MaxDepth);
         var categories = new OSDMap();
+        var visited = new HashSet<UUID> { contents.Folder.ID };
         foreach (var child in contents.SubFolders)
-            if (wanted.Contains(child.ID)) categories[child.ID.ToString()] = AisEnvelope.Category(child, m_agentId);
+        {
+            if (!wanted.Contains(child.ID)) continue;
+            var category = AisEnvelope.Category(child, m_agentId);
+            // AISUpdate::parseContent parses a subset's embedded children at depth - 1.
+            // Walk only selected branches: bulkFetchViaAis batches these to avoid refetching siblings.
+            if (depth > 0 && !visited.Contains(child.ID))
+            {
+                var walked = AisInventory.Walk(m_backend, m_agentId, child.ID, depth - 1);
+                if (walked.Count > 0)
+                {
+                    var expanded = new Dictionary<UUID, AisFolderContents>();
+                    foreach (var entry in walked) expanded[entry.Folder.ID] = entry;
+                    category = Expand(walked[0], expanded, visited);
+                }
+            }
+            categories[child.ID.ToString()] = category;
+        }
         var items = new OSDMap();
         foreach (var item in contents.Items)
             if (wanted.Contains(item.ID)) items[item.ID.ToString()] = AisEnvelope.Item(item, m_agentId);
         var links = new OSDMap();
         foreach (var link in contents.Links)
-            if (wanted.Contains(link.ID)) links[link.ID.ToString()] = AisEnvelope.Link(link, m_agentId);
+            if (wanted.Contains(link.ID)) links[link.ID.ToString()] = FetchLinkMap(link);
 
         Write(response, AisEnvelope.Category(contents.Folder, m_agentId, AisEnvelope.EmbeddedMap(categories, items, links)), route);
     }
 
-    /// <summary>GET /category/{id}/categories — sub-folders only, so <c>_embedded</c> carries <c>categories</c> alone.</summary>
+    /// <summary>GET /category/{id}/categories?depth=N — sub-folders only at every expanded level.</summary>
     private void FetchCategories(AisRoute route, IOSHttpResponse response)
     {
         var folder = m_backend.GetFolder(m_agentId, route.Id);
         if (folder is null) { WriteError(response, HttpStatusCode.NotFound, $"no category {route.Id}", route); return; }
+        Write(response, ExpandCategories(folder, Math.Clamp(route.Depth, 0, AisInventory.MaxDepth), new HashSet<UUID>()), route);
+    }
+
+    private OSDMap ExpandCategories(InventoryFolderBase folder, int depth, HashSet<UUID> visited)
+    {
+        visited.Add(folder.ID);
         var categories = new OSDMap();
-        foreach (var child in m_backend.GetSubFolders(m_agentId, route.Id) ?? (IReadOnlyList<InventoryFolderBase>)Array.Empty<InventoryFolderBase>())
-            categories[child.ID.ToString()] = AisEnvelope.Category(child, m_agentId);
+        foreach (var child in m_backend.GetSubFolders(m_agentId, folder.ID) ?? (IReadOnlyList<InventoryFolderBase>)Array.Empty<InventoryFolderBase>())
+            categories[child.ID.ToString()] = depth > 0 && !visited.Contains(child.ID)
+                ? ExpandCategories(child, depth - 1, visited)
+                : AisEnvelope.Category(child, m_agentId);
+        // Missing items/links is intentional: parseDescendentCount must not mark this partial fetch complete.
         var embedded = new OSDMap { [AisEnvelope.Categories] = categories };
-        Write(response, AisEnvelope.Category(folder, m_agentId, embedded), route);
+        return AisEnvelope.Category(folder, m_agentId, embedded);
     }
 
     /// <summary>
@@ -341,26 +444,35 @@ public sealed class AisHandler : SimpleStreamHandler
         var targets = AisInventory.ResolveLinkTargets(m_backend, m_agentId, contents.Links);
         var embedded = new OSDMap
         {
-            [AisEnvelope.Links] = AisEnvelope.LinksMap(contents.Links, m_agentId),
+            [AisEnvelope.Links] = FetchLinksMap(contents.Links),
             [AisEnvelope.Items] = AisEnvelope.ItemsMap(targets, m_agentId),
         };
         Write(response, AisEnvelope.Category(contents.Folder, m_agentId, embedded), route);
     }
 
     /// <summary>
-    /// GET /orphans — folders whose parent no longer exists. No <c>category_id</c>/<c>item_id</c> at top level, so
-    /// the viewer parses <c>_embedded</c> straight (§1c). Orphaned items are not reported; see
-    /// <see cref="AisInventory.FindOrphans"/> for why.
+    /// GET /orphans — folders, items and links whose parent no longer exists.
+    /// AISUpdate::parseItem/parseLink queue items with a null parent for Lost And Found recovery.
     /// </summary>
     private void FetchOrphans(AisRoute route, IOSHttpResponse response)
     {
         var orphans = AisInventory.FindOrphans(m_backend, m_agentId);
         var categories = new OSDMap();
         foreach (var folder in orphans.Folders) categories[folder.ID.ToString()] = AisEnvelope.Category(folder, m_agentId);
+        var items = new OSDMap();
+        var links = new OSDMap();
+        foreach (var item in orphans.Items)
+        {
+            var isLink = AisEnvelope.IsLink(item);
+            var map = isLink ? AisEnvelope.Link(item, m_agentId) : AisEnvelope.Item(item, m_agentId);
+            map["parent_id"] = OSD.FromUUID(UUID.Zero);
+            (isLink ? links : items)[item.ID.ToString()] = map;
+        }
         var embedded = new OSDMap
         {
             [AisEnvelope.Categories] = categories,
-            [AisEnvelope.Items] = AisEnvelope.ItemsMap(orphans.Items, m_agentId),
+            [AisEnvelope.Items] = items,
+            [AisEnvelope.Links] = links,
         };
         Write(response, new OSDMap { [AisEnvelope.Embedded] = embedded }, route);
     }
@@ -577,7 +689,7 @@ public sealed class AisHandler : SimpleStreamHandler
     /// <summary>
     /// PATCH /category/{id}. <c>parseCategory</c> creates zero-delta entries for the category **and** its parent
     /// (<c>llaisapi.cpp:1419-1428</c>), so both are listed. A body asking to move the folder, change its
-    /// type, or set a <c>thumbnail</c> or <c>favorite</c> (no storage in this tree) is refused 400
+    /// type, or supply malformed metadata is refused 400
     /// (<see cref="AisMutation.RefusedFolderChanges"/>).
     /// </summary>
     private void UpdateCategory(AisRoute route, OSDMap body, IOSHttpResponse response)
@@ -590,6 +702,15 @@ public sealed class AisHandler : SimpleStreamHandler
 
             var refused = AisMutation.RefusedFolderChanges(body, folder);
             if (refused.Count > 0) { WriteRefused(response, "category", route, refused); return; }
+
+            // The viewer never renames a protected folder (it sends only thumbnail or favorite to one); refuse it
+            // as a delete is refused, rather than answer 200 while the inventory service keeps the old name.
+            if (body.ContainsKey("name") && (body["name"].AsString() ?? "") != folder.Name && IsProtected(folder))
+            {
+                WriteError(response, HttpStatusCode.Forbidden,
+                    $"category {route.Id} is a protected system folder and cannot be renamed", route);
+                return;
+            }
 
             var applied = AisMutation.ApplyToFolder(body, folder);
             if (applied.Any && !m_backend.UpdateFolder(folder))
@@ -622,7 +743,17 @@ public sealed class AisHandler : SimpleStreamHandler
 
             if (!m_backend.DeleteItems(m_agentId, new[] { route.Id }))
             {
-                WriteError(response, HttpStatusCode.InternalServerError, $"the inventory service refused the delete of item {route.Id}", route);
+                // The service said no. When the item can still be read back, the service is there and the answer
+                // is a refusal: 403. The HG suitcase service refuses every item delete
+                // (HGSuitcaseInventoryService.DeleteItems), and the backend refuses an item that is not the
+                // owner's. 403 also matters to the viewer: its HTTP layer retries 499-599 (HttpStatus::isRetryable,
+                // llcorehttp/httpcommon.cpp) but not 403, so a 500 sent the same refused delete again. When the
+                // item cannot be read back, the outcome is unknown, so that stays a 500.
+                if (m_backend.GetItem(m_agentId, route.Id) is not null)
+                    WriteError(response, HttpStatusCode.Forbidden, $"the inventory service refused the delete of item {route.Id}", route);
+                else
+                    WriteError(response, HttpStatusCode.InternalServerError,
+                        $"the inventory service did not delete item {route.Id} and the item can no longer be read", route);
                 return;
             }
 
@@ -755,9 +886,15 @@ public sealed class AisHandler : SimpleStreamHandler
             if (!outcome.Ok)
             {
                 // Partly purged. A purge cannot be rolled back, so the honest answer is to say which children
-                // survived; re-issuing the purge finishes the job (see AisPurge.Run).
-                WriteError(response, HttpStatusCode.InternalServerError,
-                    $"category {folderId} was only partly purged; these children remain: {string.Join(", ", outcome.Survivors)}", route);
+                // survived; re-issuing the purge finishes the job (see AisPurge.Run). When every survivor is one
+                // the service refused to delete (the HG suitcase service refuses all of them), that is a refusal:
+                // 403, as for a single item or folder. Otherwise it is a fault: 500.
+                if (outcome.Refused)
+                    WriteError(response, HttpStatusCode.Forbidden,
+                        $"the inventory service refused to purge category {folderId}; these children remain: {string.Join(", ", outcome.Survivors)}", route);
+                else
+                    WriteError(response, HttpStatusCode.InternalServerError,
+                        $"category {folderId} was only partly purged; these children remain: {string.Join(", ", outcome.Survivors)}", route);
                 return;
             }
             Write(response, envelope, route);
@@ -790,8 +927,7 @@ public sealed class AisHandler : SimpleStreamHandler
     ///   <c>parent_id</c>, <c>type_default</c> as an **integer** preferred type, <c>name</c>, and — only when set —
     ///   <c>thumbnail</c>{<c>asset_id</c>} and <c>favorite</c>{<c>toggled</c>}. It is a base-class method, which is
     ///   why A4 could not find it in <c>llviewerinventory.cpp</c>. Everything it sends is accepted;
-    ///   <c>thumbnail</c> and <c>favorite</c> have no column in this tree and are dropped, as they are for a
-    ///   PATCH.</item>
+    ///   <c>thumbnail</c> and <c>favorite</c> are persisted with the new category.</item>
     /// </list>
     ///
     /// <para><b>AIS-SEC-4: a failure partway reports what it already created, and does not roll back.</b>
@@ -843,10 +979,40 @@ public sealed class AisHandler : SimpleStreamHandler
             // cannot half-succeed.
             foreach (var key in new[] { "categories", "links" })
             {
-                if (body[key] is not OSDArray entries) continue;
+                if (!body.ContainsKey(key)) continue;
+                if (body[key] is not OSDArray entries)
+                {
+                    WriteError(response, HttpStatusCode.BadRequest, "inventory collections must be arrays", route);
+                    return;
+                }
                 foreach (var entry in entries)
                 {
-                    if (entry is not OSDMap m || !m.ContainsKey("parent_id")) continue;
+                    if (entry is not OSDMap m)
+                    {
+                        WriteError(response, HttpStatusCode.BadRequest, "inventory entries must be maps", route);
+                        return;
+                    }
+                    if (key == "links" && (m["linked_id"].AsUUID().IsZero()
+                        || (m.ContainsKey("type") && (m["type"].Type != OSDType.Integer
+                            || m["type"].AsInteger() is not ((int)AssetType.Link) and not ((int)AssetType.LinkFolder)))))
+                    {
+                        WriteError(response, HttpStatusCode.BadRequest, "invalid inventory link", route);
+                        return;
+                    }
+                    if (key == "categories" && new[] { "type", "type_default" }.Any(type => m.ContainsKey(type)
+                        && (m[type].Type != OSDType.Integer || m[type].AsInteger() < -1 || m[type].AsInteger() > short.MaxValue)))
+                    {
+                        WriteError(response, HttpStatusCode.BadRequest, "invalid folder type", route);
+                        return;
+                    }
+                    var invalidMetadata = new List<string>();
+                    AisMutation.AddInvalidMetadata(m, invalidMetadata);
+                    if (invalidMetadata.Count > 0)
+                    {
+                        WriteError(response, HttpStatusCode.BadRequest, "invalid inventory metadata", route);
+                        return;
+                    }
+                    if (!m.ContainsKey("parent_id")) continue;
                     var named = m["parent_id"].AsUUID();
                     if (named.IsZero() || named.Equals(route.Id)) continue;
                     WriteError(response, HttpStatusCode.BadRequest,
@@ -906,6 +1072,7 @@ public sealed class AisHandler : SimpleStreamHandler
                         (short)(m.ContainsKey("type_default") ? m["type_default"].AsInteger()
                             : m.ContainsKey("type") ? m["type"].AsInteger() : -1),
                         bodyParent.IsZero() ? route.Id : bodyParent, 1);
+                    AisMutation.ApplyMetadata(m, folder);
                     if (!m_backend.AddFolder(folder))
                     {
                         Fail($"could not create the category {folder.Name}");
@@ -924,6 +1091,7 @@ public sealed class AisHandler : SimpleStreamHandler
                 {
                     if (entry is not OSDMap m) continue;
                     var row = NewItem(m, isLink, route.Id);
+                    AisMutation.ApplyMetadata(m, row);
                     if (!m_backend.AddItem(row))
                     {
                         Fail($"could not create {(isLink ? "the link" : "the item")} {row.Name}");
@@ -954,7 +1122,8 @@ public sealed class AisHandler : SimpleStreamHandler
             Description = m["desc"].AsString() ?? "",
             AssetID = linked.IsZero() ? m["asset_id"].AsUUID() : linked,
             AssetType = assetType,
-            InvType = m.ContainsKey("inv_type") ? m["inv_type"].AsInteger() : 0,
+            InvType = assetType == (int)AssetType.LinkFolder ? (int)InventoryType.Category
+                : m.ContainsKey("inv_type") ? m["inv_type"].AsInteger() : 0,
             Flags = (uint)m["flags"].AsInteger(),
             CreatorId = m_agentId.ToString(),
             CreationDate = (int)Util.UnixTimeSinceEpoch(),
@@ -1071,11 +1240,17 @@ public sealed class AisHandler : SimpleStreamHandler
                 return;
             }
 
-            m_backend.DeleteFolders(m_agentId, new[] { route.Id }, onlyIfTrash: false);
+            var accepted = m_backend.DeleteFolders(m_agentId, new[] { route.Id }, onlyIfTrash: false);
             if (m_backend.GetFolder(m_agentId, route.Id) is not null)
             {
-                WriteError(response, HttpStatusCode.InternalServerError,
-                    $"the inventory service did not delete category {route.Id}", route);
+                // Still there. If the service said no, that is a refusal (the HG suitcase service refuses every
+                // folder delete): 403, as for an item. If it said yes and the folder remains, that is a fault: 500.
+                if (!accepted)
+                    WriteError(response, HttpStatusCode.Forbidden,
+                        $"the inventory service refused the delete of category {route.Id}", route);
+                else
+                    WriteError(response, HttpStatusCode.InternalServerError,
+                        $"the inventory service did not delete category {route.Id}", route);
                 return;
             }
 
@@ -1085,29 +1260,6 @@ public sealed class AisHandler : SimpleStreamHandler
             Write(response, envelope, route);
         });
     }
-
-    /// <summary>
-    /// The folder types the viewer does **not** protect, taken from `LLFolderDictionary` itself
-    /// (`indra/llinventory/llfoldertype.cpp:85-127`): every `addEntry` whose PROTECTED column is `false`. They are
-    /// `FT_NONE`, the unused ensemble range `FT_ENSEMBLE_START`..`FT_ENSEMBLE_END`, `FT_OUTFIT`, and the three
-    /// marketplace types. Everything else in the table is protected, and — importantly —
-    /// `lookupIsProtectedType` **returns true for any type the table does not contain** (`:154-162`), which is why
-    /// this is expressed as an allow-list with a protected default.
-    /// </summary>
-    private static readonly HashSet<short> UnprotectedFolderTypes = new()
-    {
-        (short)FolderType.None,
-        (short)FolderType.Outfit,
-        (short)FolderType.MarketplaceListings,
-        (short)FolderType.MarkplaceStock,
-        // FT_MARKETPLACE_VERSION (55) is unprotected in the viewer's table but this tree's FolderType has no
-        // member for it, so it falls through to the protected default. It is a marketplace type no OpenSim grid
-        // creates.
-    };
-
-    /// <summary>The unused ensemble range, entered as unprotected in the viewer's table (`llfoldertype.cpp:106-109`).</summary>
-    private const short EnsembleStart = 26;
-    private const short EnsembleEnd = 45;
 
     /// <summary>
     /// A folder the server refuses to delete. This is the viewer's own rule: `LLFolderType::lookupIsProtectedType`
@@ -1125,8 +1277,10 @@ public sealed class AisHandler : SimpleStreamHandler
     {
         if (folder is null) return true;
         if (folder.ParentID.IsZero()) return true;                      // the inventory root, or an orphan
-        if (folder.Type >= EnsembleStart && folder.Type <= EnsembleEnd) return false;
-        return !UnprotectedFolderTypes.Contains(folder.Type);           // unknown types are protected, as the viewer's are
+        // The viewer's unprotected types (every LLFolderDictionary entry whose PROTECTED column is false,
+        // llfoldertype.cpp:85-127), the same set a retype may move between. Any other type, unknown ones included,
+        // is protected, as lookupIsProtectedType answers for a type its table lacks (:154-162).
+        return !InventoryFolderBase.IsUserFolderType(folder.Type);
     }
     // ------------------------------------------------------------------ wire
 
@@ -1224,7 +1378,7 @@ public sealed class AisHandler : SimpleStreamHandler
         WriteError(response, HttpStatusCode.BadRequest,
             $"PATCH cannot change {string.Join(", ", refused)} of {what} {route.Id}; nothing was changed. "
             + "A PATCH does not move inventory (the viewer moves with MoveInventoryItem / MoveInventoryFolder), and "
-            + "this server does not change a folder's type or store a thumbnail or favorite through it.", route);
+            + "folder types are unchanged and metadata must use the viewer's LLSD format.", route);
     }
 
     private static void WriteError(IOSHttpResponse response, HttpStatusCode status, string message, AisRoute route)

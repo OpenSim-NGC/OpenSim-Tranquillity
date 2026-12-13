@@ -338,7 +338,8 @@ public partial class ODEScene : PhysicsScene
         }
 
         m_meshWorker = new ODEMeshWorker(this, m_log, mesher, physicsconfig);
-        m_frameWorkScene.PhysicsEnabled = true;
+        // m_frameWorkScene.PhysicsEnabled stays as the scene set it from the region's stored DisablePhysics;
+        // setting it here would undo a stored disable at every start.
     }
     /// <summary>
     /// Initiailizes the scene

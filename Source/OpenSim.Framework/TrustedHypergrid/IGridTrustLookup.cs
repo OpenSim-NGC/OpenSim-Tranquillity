@@ -31,8 +31,7 @@ namespace OpenSim.Framework.TrustedHypergrid;
 /// Resolves a verified public-key fingerprint to a registry grid id and tier. This is the seam
 /// between the crypto layer (OpenSim.Framework) and the trust registry (OpenSim.Data's
 /// <c>ITrustedGridData</c>), which sits above Framework and so cannot be referenced directly.
-/// The concrete adapter over the registry is wired in the slice that operationalises the local
-/// keypair and inbound classification; the verifier depends only on this abstraction.
+/// The registry service implements it; the verifier depends only on this abstraction.
 /// </summary>
 public interface IGridTrustLookup
 {
@@ -42,4 +41,10 @@ public interface IGridTrustLookup
     /// contact is Open/pending).
     /// </summary>
     bool TryResolveByFingerprint(string keyFingerprint, out UUID gridId, out int tier);
+
+    /// <summary>
+    /// True when the registry already holds at least one grid. Used to warn when a new grid keypair is generated
+    /// while existing trust relationships were made with the previous key. Defaults to false.
+    /// </summary>
+    bool HasRegisteredGrids() => false;
 }

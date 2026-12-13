@@ -762,12 +762,27 @@ public class HGFriendsModule : FriendsModule, ISharedRegionModule, IFriendsModul
 
     private void Delete(UUID foreignUser, UUID localUser, string uui)
     {
-        if (Util.ParseFullUniversalUserIdentifier(uui, out UUID _, out string _, out string _, out string url, out string secret))
+        if (TryGetFriendsService(uui, out string url, out string secret))
         {
             m_log.LogDebug("[HGFRIENDS MODULE]: Deleting friendship from {0}", url);
             HGFriendsServicesConnector friendConn = new HGFriendsServicesConnector(url);
             friendConn.DeleteFriendship(foreignUser, localUser, secret);
         }
+    }
+
+    /// <summary>
+    /// The grid address and friendship secret in a foreign friend's universal identifier
+    /// (<c>uuid;url;first last;secret</c>): where the other grid is told a friendship has ended. The address is the
+    /// parser's second field; taking its fourth (the last name) sent the deletion to "Last/hgfriends", so the other
+    /// grid kept the friendship.
+    /// </summary>
+    internal static bool TryGetFriendsService(string uui, out string url, out string secret)
+    {
+        if (Util.ParseFullUniversalUserIdentifier(uui, out UUID _, out url, out string _, out string _, out secret))
+            return true;
+        url = string.Empty;
+        secret = string.Empty;
+        return false;
     }
 
     protected override bool ForwardFriendshipOffer(UUID agentID, UUID friendID, GridInstantMessage im)

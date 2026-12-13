@@ -40,9 +40,12 @@ public class RAW32 : ITerrainLoader
         get { return ".r32"; }
     }
 
+    // Heights are stored as 32-bit floats, so any height the terrain can hold fits. TerrainModule.SaveToStream
+    // writes nothing when SupportedHeight is not above the terrain's highest point, and the OAR writer then
+    // stores an empty terrain member that cannot be loaded again.
     public int SupportedHeight
     {
-        get { return 4096; }
+        get { return int.MaxValue; }
     }
 
     public ITerrainChannel LoadFile(string filename)
@@ -128,6 +131,14 @@ public class RAW32 : ITerrainLoader
         int trimmedDimension = (int)dimension - ((int)dimension % (int)Constants.RegionSize);
         if (trimmedDimension < Constants.RegionSize)
             trimmedDimension = (int)Constants.RegionSize;
+
+        // The size comes from the stream length alone, so check it before allocating. No region is larger
+        // than MaximumRegionSize on a side, so a larger terrain is refused. The limit is not the current
+        // region's size, because a terrain from a larger region can be loaded with a displacement or a
+        // bounding box.
+        if (trimmedDimension > Constants.MaximumRegionSize)
+            throw new ArgumentException(
+                $"RAW32 terrain of {trimmedDimension} x {trimmedDimension} is larger than the largest region, {Constants.MaximumRegionSize} x {Constants.MaximumRegionSize}");
 
         TerrainChannel retval = new TerrainChannel(trimmedDimension, trimmedDimension);
 

@@ -1432,6 +1432,15 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     // only in use as part of completemovement
     // other uses need fix
+    /// <summary>
+    /// Closed, or being closed: a logout, a connection timeout, or the close after a teleport away (Scene.CloseAgent
+    /// sets Removing, then the client's close disposes the presence and clears ControllingClient). A packet the
+    /// viewer queued before that, such as CompleteAgentMovement, can still be worked after it.
+    /// </summary>
+    private bool IsClosedOrClosing =>
+        IsDeleted || ControllingClient is null
+        || LifecycleState == ScenePresenceState.Removing || LifecycleState == ScenePresenceState.Removed;
+
     private bool MakeRootAgent(Vector3 pos, bool isFlying, ref Vector3 lookat)
     {
         //int ts = Util.EnvironmentTickCount();
@@ -2104,6 +2113,11 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     // holds the seed cap for the child agent in that region
     private Dictionary<ulong, string> m_knownChildRegions = new();
 
+    // The lock for m_knownChildRegions and m_knownChildRegionsSizeInfo. Not the dictionary itself: KnownRegions
+    // replaces it, and Dispose set it to null, after which every lock on it threw ArgumentNullException ("Value
+    // cannot be null") on the threads still using the presence (child agent updates, the neighbour checks).
+    private readonly object m_knownChildRegionsLock = new();
+
     struct spRegionSizeInfo
     {
         public int sizeX;
@@ -2120,7 +2134,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void AddNeighbourRegion(GridRegion region, string capsPath)
     {
-        lock (m_knownChildRegions)
+        lock (m_knownChildRegionsLock)
         {
             ulong regionHandle = region.RegionHandle;
             m_knownChildRegions[regionHandle] = capsPath;
@@ -2130,7 +2144,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void AddNeighbourRegionSizeInfo(GridRegion region)
     {
-        lock (m_knownChildRegions)
+        lock (m_knownChildRegionsLock)
         {
             m_knownChildRegionsSizeInfo[region.RegionHandle] = new spRegionSizeInfo(region.RegionSizeX, region.RegionSizeY);
         }
@@ -2138,7 +2152,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void SetNeighbourRegionSizeInfo(List<GridRegion> regionsList)
     {
-        lock (m_knownChildRegions)
+        lock (m_knownChildRegionsLock)
         {
             m_knownChildRegionsSizeInfo.Clear();
             foreach (GridRegion region in regionsList)
@@ -2150,7 +2164,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void RemoveNeighbourRegion(ulong regionHandle)
     {
-        lock (m_knownChildRegions)
+        lock (m_knownChildRegionsLock)
         {
             // Checking ContainsKey is redundant as Remove works either way and returns a bool
             // This is here to allow the Debug output to be conditional on removal
@@ -2163,7 +2177,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public bool knowsNeighbourRegion(ulong regionHandle)
     {
-        lock (m_knownChildRegions)
+        lock (m_knownChildRegionsLock)
             return m_knownChildRegions.ContainsKey(regionHandle);
     }
 
@@ -2187,15 +2201,14 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     {
         get
         {
-            lock (m_knownChildRegions)
+            lock (m_knownChildRegionsLock)
                 return new Dictionary<ulong, string>(m_knownChildRegions);
         }
         set
         {
-            // Replacing the reference is atomic but we still need to lock on
-            // the original dictionary object which may be in use elsewhere
-            lock (m_knownChildRegions)
-                m_knownChildRegions = value;
+            // none (a closed presence, an agent that brings none) is no known region
+            lock (m_knownChildRegionsLock)
+                m_knownChildRegions = value ?? new Dictionary<ulong, string>();
         }
     }
 
@@ -2203,7 +2216,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     {
         get
         {
-            lock (m_knownChildRegions)
+            lock (m_knownChildRegionsLock)
                 return new List<ulong>(m_knownChildRegions.Keys);
         }
     }
@@ -2212,7 +2225,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     {
         get
         {
-            lock (m_knownChildRegions)
+            lock (m_knownChildRegionsLock)
                 return m_knownChildRegions.Count;
         }
     }
@@ -2372,6 +2385,12 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             if (AbsolutePosition.X == 128f && AbsolutePosition.Y == 128f && AbsolutePosition.Z == 22.5f)
                 AbsolutePosition = Scene.RegionInfo.DefaultLandingPoint;
 
+            if (IsClosedOrClosing)
+            {
+                m_log.LogDebug("[SCENE PRESENCE]: {0} was closed in {1} before arriving; not made root", Name, Scene.Name);
+                return;
+            }
+
             if (!MakeRootAgent(AbsolutePosition, flying, ref look))
             {
                 m_log.LogDebug(
@@ -2383,6 +2402,13 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             if(IsChildAgent)
             {
                 return; // how?
+            }
+
+            // closed while it was made root: there is no viewer left to tell
+            if (IsClosedOrClosing)
+            {
+                m_log.LogDebug("[SCENE PRESENCE]: {0} was closed in {1} while arriving", Name, Scene.Name);
+                return;
             }
 
             //m_log.LogDebug("[CompleteMovement] MakeRootAgent: {0}ms", Util.EnvironmentTickCountSubtract(ts));
@@ -2516,7 +2542,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             {
                 foreach (ScenePresence p in allpresences)
                 {
-                    if (p == this)
+                    // closed since the list was taken: a logout while this avatar arrives
+                    if (p == this || p.IsDeleted)
                         continue;
 
                     if (ParcelHideThisAvatar && currentParcelUUID.NotEqual(p.currentParcelUUID) && !p.IsViewerUIGod)
@@ -3049,12 +3076,17 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         // from this location from time to time.
         CameraPosition = agentData.CameraCenter;
 
-        CameraAtAxis = agentData.CameraAtAxis;
-        CameraAtAxis.Normalize();
-        CameraLeftAxis = agentData.CameraLeftAxis;
-        CameraLeftAxis.Normalize();
-        CameraUpAxis = agentData.CameraUpAxis;
-        CameraUpAxis.Normalize();
+        // Normalise a local copy of each axis and store it: Normalize() called on a property only changes the
+        // copy its getter returns.
+        Vector3 atAxis = agentData.CameraAtAxis;
+        atAxis.Normalize();
+        CameraAtAxis = atAxis;
+        Vector3 leftAxis = agentData.CameraLeftAxis;
+        leftAxis.Normalize();
+        CameraLeftAxis = leftAxis;
+        Vector3 upAxis = agentData.CameraUpAxis;
+        upAxis.Normalize();
+        CameraUpAxis = upAxis;
 
         CameraRotation = Util.Axes2Rot(CameraAtAxis, CameraLeftAxis, CameraUpAxis);
 
@@ -4004,10 +4036,11 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         Quaternion rot = Rotation;
         if (!Flying && !IsNPC)
         {
-            // force rotation to be around Z only, if not flying
-            // needed for mouselook
+            // Removing the viewer's pitch shortens the quaternion. A vector
+            // rotated by that non-unit quaternion veers sideways when looking down.
             rot.X = 0;
             rot.Y = 0;
+            rot = IsUsableRotation(rot) ? Quaternion.Normalize(rot) : Quaternion.Identity;
         }
 
         Vector3 direc = vec * rot;
@@ -4570,6 +4603,14 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void SendAppearanceToAgentNF(ScenePresence avatar)
     {
+        // Either avatar can be closed on another thread while this runs (a logout during an arrival): Dispose
+        // clears the recipient's ControllingClient and this one's Appearance. Read each once, and send nothing
+        // when either is gone.
+        IClientAPI recipient = avatar.ControllingClient;
+        AvatarAppearance appearance = Appearance;
+        if (recipient is null || appearance is null)
+            return;
+
         // -1 unless this simulator baked this avatar in this region, in which case the appearance carries the
         // AppearanceData block the LL viewer needs to accept its own appearance (V4/V5). On a region with no
         // baking module, or with the flag off, this is -1 for everyone and the packet is unchanged.
@@ -4583,8 +4624,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         bool recipientClientBakes = ssb is { ServerSideBakingEnabled: true } && !ssb.BakesFor(avatar.UUID);
         if (recipientClientBakes)
         {
-            avatar.ControllingClient.SendAppearance(UUID, AvatarAppearance.WithAppearanceVersion(Appearance.VisualParams, 0),
-                Appearance.Texture.GetBakesBytes(), Appearance.AvatarPreferencesHoverZ, -1);
+            recipient.SendAppearance(UUID, AvatarAppearance.WithAppearanceVersion(appearance.VisualParams, 0),
+                appearance.Texture.GetBakesBytes(), appearance.AvatarPreferencesHoverZ, -1);
             return;
         }
 
@@ -4596,7 +4637,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         // with one exception, below.
         byte[] visualParams;
         if (cofVersion >= 0)
-            visualParams = AvatarAppearance.WithAppearanceVersion(Appearance.VisualParams, 1);
+            visualParams = AvatarAppearance.WithAppearanceVersion(appearance.VisualParams, 1);
         else if (IsNPC || (ssb is { ServerSideBakingEnabled: true } && !ssb.BakesFor(UUID)))
             // An NPC's appearance is a clone of its owner's, parameter 11000 included, and an owner on a
             // server-bake region sends that parameter as 1. Nothing ever bakes an NPC, so its message has no
@@ -4608,11 +4649,11 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             // the parameter is a property of the message, not of the appearance.
             // A Hypergrid visitor is the same case: not baked here, and arriving with its home grid's parameter,
             // which says 1 where that grid bakes; this grid's appearance service has no index under its UUID.
-            visualParams = AvatarAppearance.WithAppearanceVersion(Appearance.VisualParams, 0);
+            visualParams = AvatarAppearance.WithAppearanceVersion(appearance.VisualParams, 0);
         else
-            visualParams = Appearance.VisualParams;
+            visualParams = appearance.VisualParams;
 
-        avatar.ControllingClient.SendAppearance(UUID, visualParams, Appearance.Texture.GetBakesBytes(), Appearance.AvatarPreferencesHoverZ, cofVersion);
+        recipient.SendAppearance(UUID, visualParams, appearance.Texture.GetBakesBytes(), appearance.AvatarPreferencesHoverZ, cofVersion);
     }
 
     public void SendAnimPackToAgent(ScenePresence p)
@@ -4646,7 +4687,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void SendAnimPackToAgentNF(ScenePresence p, UUID[] animations, int[] seqs, UUID[] objectIDs)
     {
-        p.ControllingClient.SendAnimations(animations, seqs, ControllingClient.AgentId, objectIDs);
+        // the recipient may have been closed since the caller found it (see SendAppearanceToAgentNF)
+        p.ControllingClient?.SendAnimations(animations, seqs, UUID, objectIDs);
     }
 
     public void SendAnimPack(UUID[] animations, int[] seqs, UUID[] objectIDs)
@@ -4688,7 +4730,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     private void checkRePrioritization()
     {
-        if(IsDeleted || !ControllingClient.IsActive)
+        IClientAPI client = ControllingClient;
+        if(IsDeleted || client is null || !client.IsActive)
             return;
 
         if(m_reprioritizationBusy)
@@ -4725,7 +4768,10 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         Util.FireAndForget(
             o =>
             {
-                ControllingClient.ReprioritizeUpdates();
+                // the presence can close before this runs: Dispose clears ControllingClient
+                IClientAPI client = ControllingClient;
+                if (client is not null && !IsDeleted)
+                    client.ReprioritizeUpdates();
                 m_reprioritizationLastTime = Util.EnvironmentTickCount();
                 m_reprioritizationBusy = false;
             }, null, "ScenePresence.Reprioritization");
@@ -5138,6 +5184,11 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         if (!IsChildAgent)
             return;
 
+        // Marks the arrival before the position is copied, so that a position update checked after this cannot
+        // overwrite it (see UpdateChildAgent(AgentPosition)). CopyFrom sets the same value again.
+        lock (m_originRegionIDAccessLock)
+            m_originRegionID = cAgentData.RegionID;
+
         CopyFrom(cAgentData);
         m_updateAgentReceivedAfterTransferEvent?.Set();
     }
@@ -5153,11 +5204,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         if (!IsChildAgent)
             return;
 
-        GodController.SetState(cAgentData.GodData);
-
-        RegionHandle = cAgentData.RegionHandle;
-        uint rRegionX = (uint)(RegionHandle >> 40);
-        uint rRegionY = (((uint)RegionHandle) >> 8);
+        uint rRegionX = (uint)(cAgentData.RegionHandle >> 40);
+        uint rRegionY = (((uint)cAgentData.RegionHandle) >> 8);
         uint tRegionX = m_scene.RegionInfo.RegionLocX;
         uint tRegionY = m_scene.RegionInfo.RegionLocY;
 
@@ -5167,7 +5215,22 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
         Vector3 offset = new(shiftx, shifty, 0f);
 
-        m_pos = cAgentData.Position + offset;
+        lock (m_originRegionIDAccessLock)
+        {
+            // The agent is on its way into this region: the region it comes from has sent its agent data here
+            // (m_originRegionID is set until MakeChildAgent clears it when the agent leaves). A position update is
+            // where the avatar was in the region it leaves; one sent just before the transfer can arrive after the
+            // agent data, and CompleteMovement then made the avatar root at that position, outside this region.
+            if (!m_originRegionID.IsZero())
+                return;
+
+            m_pos = cAgentData.Position + offset;
+        }
+
+        GodController.SetState(cAgentData.GodData);
+
+        RegionHandle = cAgentData.RegionHandle;
+
         CameraPosition = cAgentData.Center + offset;
         DrawDistance = cAgentData.Far;
 

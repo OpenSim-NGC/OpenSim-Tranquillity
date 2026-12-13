@@ -11,6 +11,7 @@ using Nini.Config;
 using OpenSim.Region.CoreModules.World.LegacyMap;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Tests.Common;
+using OpenSimNGC.J2k;
 using SkiaSharp;
 using Xunit;
 
@@ -54,7 +55,35 @@ public class MapImageModuleTests
         Assert.NotEqual(SKColors.Black, land);
     }
 
-    private static SKBitmap Tile(bool textureOnMapTile, Func<int, int, float> height)
+    [Fact]
+    public void TheJpeg2000MapTileIsOneBareCodestreamThatDecodesToTheTile()
+    {
+        // The west half is water, the east half land: an edge for the encoder to keep.
+        Func<int, int, float> height = (x, y) => x < 128 ? 10f : 30f;
+        using SKBitmap tile = Tile(false, height);
+        byte[] j2k = Module(false, height).WriteJpeg2000Image();
+
+        Assert.NotNull(j2k);
+        Assert.Equal(0xFF, j2k[0]);
+        Assert.Equal(0x4F, j2k[1]);   // SOC: a bare codestream, as viewers take textures
+        Assert.True(Jpeg2000.TryReadInfo(j2k, out J2kInfo info));
+        Assert.Equal((tile.Width, tile.Height, 3), (info.Width, info.Height, info.Components));
+
+        using SKBitmap back = Jpeg2000.DecodeBitmap(j2k);
+        Assert.NotNull(back);
+        foreach ((int x, int y) in new[] { (20, 128), (100, 10), (200, 128), (240, 240) })
+        {
+            SKColor want = tile.GetPixel(x, y), got = back.GetPixel(x, y);
+            Assert.InRange(got.Red - want.Red, -6, 6);
+            Assert.InRange(got.Green - want.Green, -6, 6);
+            Assert.InRange(got.Blue - want.Blue, -6, 6);
+        }
+    }
+
+    private static SKBitmap Tile(bool textureOnMapTile, Func<int, int, float> height) =>
+        Module(textureOnMapTile, height).CreateMapTile();
+
+    private static MapImageModule Module(bool textureOnMapTile, Func<int, int, float> height)
     {
         Scene scene = new SceneHelpers().SetupScene();
         var map = scene.Heightmap;
@@ -66,7 +95,6 @@ public class MapImageModuleTests
         config.AddConfig("Map").Set("TextureOnMapTile", textureOnMapTile.ToString());
         MapImageModule module = new();
         SceneHelpers.SetupSceneModules(scene, config, module);
-
-        return module.CreateMapTile();
+        return module;
     }
 }

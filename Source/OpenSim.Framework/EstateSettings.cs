@@ -436,7 +436,12 @@ public class EstateSettings
     {
         if (ban is null)
             return;
-        if (!IsBanned(ban.BannedUserID, 32) && (l_EstateBans.Count < (int)Constants.EstateAccessLimits.EstateBans)) //Ignore age-based bans
+        // Only an existing ban on the same id stops a new one. IsBanned also applies the estate's DenyMinors and
+        // DenyAnonymous rules, and with DenyAnonymous set it is true for everyone who is not a manager or allowed
+        // user, which on a load is everyone: the stores read the bans before the managers and allowed users.
+        if (l_EstateBans.Exists(b => b.BannedUserID.Equals(ban.BannedUserID)))
+            return;
+        if (l_EstateBans.Count < (int)Constants.EstateAccessLimits.EstateBans)
             l_EstateBans.Add(ban);
     }
 

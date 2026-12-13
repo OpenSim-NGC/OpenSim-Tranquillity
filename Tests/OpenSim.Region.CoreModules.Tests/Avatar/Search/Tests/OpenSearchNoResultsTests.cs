@@ -205,6 +205,48 @@ public class OpenSearchNoResultsTests : OpenSimTestCase
         Assert.Equal(256064u, item.y);
     }
 
+    [Fact]
+    public void DirectoryQueries_RowsWithEmptyTextFields_AreStillAnswered()
+    {
+        // The XML-RPC parser reads an empty string member as null, so the module sees null for each of these.
+        m_data = new ArrayList { EmptyTextRow() };
+        UUID query = UUID.Random();
+
+        Handler<DirPlacesQuery>("OnDirPlacesQuery")(m_client, query, "x", 0, 0, "", 0);
+        Handler<DirPopularQuery>("OnDirPopularQuery")(m_client, query, 0);
+        Handler<DirLandQuery>("OnDirLandQuery")(m_client, query, 0, 0, 0, 0, 0);
+        Handler<DirFindQuery>("OnDirFindQuery")(m_client, query, "x", (uint)DirectoryManager.DirFindFlags.DateEvents, 0);
+        Handler<DirClassifiedQuery>("OnDirClassifiedQuery")(m_client, query, "x", 0, 0, 0);
+        Handler<EventInfoRequest>("OnEventInfoRequest")(m_client, 7);
+        Handler<ClassifiedInfoRequest>("OnClassifiedInfoRequest")(UUID.Random(), m_client);
+
+        Assert.Equal(
+            new[]
+            {
+                "SendDirPlacesReply", "SendDirPopularReply", "SendDirLandReply", "SendDirEventsReply",
+                "SendDirClassifiedReply", "SendEventInfoReply", "SendClassifiedInfoReply",
+            },
+            m_sent.Select(s => s.Method));
+    }
+
+    /// <summary>One row carrying every field any of the queries reads; the text fields are empty strings.</summary>
+    private static Hashtable EmptyTextRow()
+    {
+        string id = UUID.Random().ToString();
+        return new Hashtable
+        {
+            ["parcel_id"] = id, ["name"] = "", ["for_sale"] = "false", ["auction"] = "false", ["dwell"] = "0",
+            ["sale_price"] = "0", ["area"] = "0", ["owner_id"] = id, ["event_id"] = "1", ["date"] = "",
+            ["unix_time"] = "0", ["event_flags"] = "0", ["classifiedid"] = id, ["classifiedflags"] = "0",
+            ["creation_date"] = "0", ["expiration_date"] = "0", ["priceforlisting"] = "0",
+            ["creator"] = "", ["category"] = "", ["description"] = "", ["dateUTC"] = "0", ["duration"] = "0",
+            ["covercharge"] = "0", ["coveramount"] = "0", ["simname"] = "", ["globalposition"] = "<0,0,0>",
+            ["eventflags"] = "0", ["posglobal"] = "<0,0,0>", ["classifieduuid"] = id, ["creatoruuid"] = id,
+            ["creationdate"] = "0", ["expirationdate"] = "0", ["parceluuid"] = id, ["parentestate"] = "0",
+            ["snapshotuuid"] = id, ["parcelname"] = "",
+        };
+    }
+
     private static Hashtable LandRow(string name, string region, string? landingPoint)
     {
         Hashtable row = new()

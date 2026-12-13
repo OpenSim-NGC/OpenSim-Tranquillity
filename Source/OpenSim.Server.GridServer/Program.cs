@@ -45,7 +45,7 @@ class Program
         var inidirectoryOption = new Option<string>("--inidirectory")
         {
             Description = "The path to folder for config ini files. The GridServer will read all of *.ini files " +
-                              "in this directory and override GridServer.ini settings",
+                              "in this directory and override the settings from --inimaster and --inifile",
             DefaultValueFactory = ParseResult => "config",
         };
         var consoleOption = new Option<string>("--console")
