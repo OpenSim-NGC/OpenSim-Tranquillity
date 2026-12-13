@@ -69,6 +69,36 @@ public class FriendsInServiceTests : OpenSimTestCase
     private static FriendInfo Entry(UUID friend, int theirFlags) =>
         new FriendInfo { PrincipalID = User, Friend = friend.ToString(), MyFlags = 1, TheirFlags = theirFlags };
 
+    private sealed class ReceivingModule : FriendsModule
+    {
+        public int Rights;
+        public bool? Cached;
+
+        public ReceivingModule(TestScene scene) => m_Scenes.Add(scene);
+        public override int GetRightsGrantedByFriend(UUID recipient, UUID sender)
+        {
+            Assert.Equal(Friend, recipient);
+            Assert.Equal(User, sender);
+            return Rights;
+        }
+        public override void CacheFriendOnline(UUID recipient, UUID sender, bool online) => Cached = online;
+    }
+
+    [Fact]
+    public void OnlineDelivery_UsesCurrentRightsAndAlwaysAllowsClearingStatus()
+    {
+        TestScene scene = new SceneHelpers().SetupScene();
+        SceneHelpers.AddScenePresence(scene, Friend);
+        var module = new ReceivingModule(scene) { Rights = 1 };
+
+        Assert.True(module.LocalStatusNotification(User, Friend, true));
+        Assert.Equal(true, module.Cached);
+        module.Rights = 0;
+        Assert.True(module.LocalStatusNotification(User, Friend, false));
+        Assert.True(module.LocalStatusNotification(User, Friend, true));
+        Assert.Equal(false, module.Cached);
+    }
+
     [Fact]
     public void AnAcceptedFriendIsAFriend()
     {

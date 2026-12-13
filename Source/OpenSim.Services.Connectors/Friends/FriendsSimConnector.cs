@@ -581,17 +581,10 @@ public class FriendsSimConnector
     }
 
     /// <summary>
-    /// One POST. True when the far sim gave a well-formed answer, false when it gave none.
+    /// A status request must be acknowledged. A region with no root client
+    /// can refuse during a crossing, so the sender retries up to its configured
+    /// limit. Other message types only require a well-formed reply.
     /// </summary>
-    /// <remarks>
-    /// The RESULT value is deliberately not examined. "false" is a definitive answer - that
-    /// friend is not on this sim - and retrying a definitive answer only burns the queue.
-    /// Only the ABSENCE of an answer is worth another attempt.
-    ///
-    /// This used to return void and swallow every failure at Debug level, which is how a
-    /// timed-out notification became an invisible event: the friends list was simply wrong
-    /// afterwards and nothing above Debug said why.
-    /// </remarks>
     private static bool Post(string uri, string reqString, int timeoutsecs, bool requireSuccess = false)
     {
         try

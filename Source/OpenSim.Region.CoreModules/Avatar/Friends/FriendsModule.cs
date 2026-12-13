@@ -1068,6 +1068,11 @@ public class FriendsModule : ISharedRegionModule, IFriendsModule
         IClientAPI friendClient = LocateClientObject(friendID);
         if (friendClient is not null)
         {
+            // The recipient's current rights apply even to a delayed status.
+            // A suppressed delivery is final. Always allow clearing old status.
+            if (online && (GetRightsGrantedByFriend(friendID, userID) & (int)FriendRights.CanSeeOnline) == 0)
+                return true;
+
             CacheFriendOnline(friendID, userID, online);
             // the friend in this sim as root agent
             if (online)
