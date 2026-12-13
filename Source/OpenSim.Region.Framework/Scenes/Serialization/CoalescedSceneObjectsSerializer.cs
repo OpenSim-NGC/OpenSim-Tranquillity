@@ -198,7 +198,8 @@ public class CoalescedSceneObjectsSerializer
             // Quickly check if this is a coalesced object, without fully parsing the XML
             using (ms = new MemoryStream(data, 0, len, false))
             {
-                using(StreamReader sr = new StreamReader(ms, Encoding.UTF8))
+                // leaveOpen: the document is loaded from the same stream below
+                using(StreamReader sr = new StreamReader(ms, Encoding.UTF8, leaveOpen: true))
                 {
                     using (XmlTextReader reader = new XmlTextReader(sr))
                     {

@@ -157,7 +157,6 @@ namespace OpenSim.Data.Tests
             return name.ToString();
         }
     }
-
     public class PropertyScramblerTests : OpenSimTestCase
     {
         [Fact]
@@ -177,7 +176,7 @@ namespace OpenSim.Data.Tests
                 .DontScramble(x => x.FullID)
                 .DontScramble(x => x.ID)
                 .Scramble(asset);
-            Assert.Equal(,);
+            Assert.Equal(uuid, asset.FullID);
         }
     }
 }

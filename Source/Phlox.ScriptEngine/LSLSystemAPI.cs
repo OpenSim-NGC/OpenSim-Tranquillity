@@ -61,6 +61,7 @@ using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.Framework.Scenes.Animation;
 using OpenMetaverse.Packets;
 using OpenSim.Region.ScriptEngine.Shared;
+using OpenSim.Region.ScriptEngine.Shared.Api;
 using OpenSim.Services.Interfaces;
 using InWorldz.Phlox.VM;
 using ProtoBuf;
@@ -190,9 +191,6 @@ namespace Phlox.ScriptEngine
 
         private static readonly ILogger m_log = LoggerProvider.CreateLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
 
-        // A script decides how often it returns objects; an operator sees one line a minute for each function and a count of the rest.
-        private static readonly RateLimitedLog s_returnByOwnerLog = new();
-        private static readonly RateLimitedLog s_returnByIdLog = new();
         private static readonly RateLimitedLog s_experienceGrantedLog = new();
 
         protected IScriptHostServices m_ScriptEngine;
@@ -10273,7 +10271,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (!WindVolumeAccess.MayChangeWind(World, m_host.OwnerID)) return WindVolumeError.NotAllowed;
             int bad = WindVolumeRules.TryParse(rules?.Data, out WindVolumeSpec spec);
             if (bad != WindVolumeError.Ok) return bad;
-            return store.Create(m_host.ParentGroup.UUID, m_host.OwnerID, spec);
+            return store.Create(m_host.ParentGroup.UUID, m_host.UUID, m_host.OwnerID, spec);
         }
 
         /// <summary>Removes a volume this object made: 0, or a negative WindVolumeError (not allowed, or no such volume).</summary>
@@ -10588,6 +10586,44 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public int llTransferOwnership(string agent, int flags, LSLList options) =>
             OpenSim.Region.ScriptEngine.Shared.Api.ScriptedOwnershipTransfer.Transfer(World, m_host, agent, flags, options?.Length ?? 0,
                 () => PermsChange(GetInventorySelf(), UUID.Zero, 0), ShoutError);
+
+        /// <summary>
+        /// Sets the region's weather state: a name (up to 32 bytes), an intensity from 0 to 1, and a transition in seconds
+        /// over which the intensity ramps to it. Returns WEATHER_SET (and every script that handles changed() hears
+        /// CHANGED_WEATHER), WEATHER_UNCHANGED for the weather already in force, or a negative WEATHER_ERR_ code with
+        /// nothing changed: DISABLED when [Weather] is not enabled, NOT_ALLOWED unless the object's owner is the estate
+        /// owner, an estate manager or a god (the iwSetWind rule), INVALID for a value outside its limits (never clamped),
+        /// THROTTLED when the last change was too recent. The owner is checked before the values.
+        /// </summary>
+        public int iwSetWeather(string state, float intensity, float transition)
+        {
+            IWeatherState weather = WeatherFor();
+            if (weather == null) return WeatherResult.Disabled;
+            if (!WindVolumeAccess.MayChangeWind(World, m_host.OwnerID)) return WeatherResult.NotAllowed;
+            return weather.Set(state, intensity, transition, m_host.ParentGroup.UUID, m_host.OwnerID);
+        }
+
+        /// <summary>
+        /// The region's weather state as [state, intensity, since, serial, target, remaining]: the name, the intensity now
+        /// (part way up a ramp, if one is running), when it was set (seconds since 1970, UTC; 0 before any set), the number
+        /// of changes since the region started, the intensity the weather is going to, and the seconds left in the ramp
+        /// (0 once the target is reached). Any script may read it. Empty when [Weather] is not enabled.
+        /// </summary>
+        public LSLList iwGetWeather()
+        {
+            IWeatherState weather = WeatherFor();
+            if (weather == null) return new LSLList(new List<object>());
+            WeatherSnapshot now = weather.Current;
+            return new LSLList(new List<object> { now.State, now.IntensityAt(weather.NowMs), (int)now.SinceUnix, now.Serial,
+                now.TargetIntensity, now.RemainingSecondsAt(weather.NowMs) });
+        }
+
+        // The region's weather state when weather is switched on; otherwise null.
+        private IWeatherState WeatherFor()
+        {
+            IWeatherState weather = m_host == null || World == null ? null : World.RequestModuleInterface<IWindModule>()?.Weather;
+            return weather != null && weather.Enabled ? weather : null;
+        }
 
         // The region's store when weather is switched on; otherwise null and the error to return.
         private IWindVolumeStore WindVolumesFor(out int error)
@@ -14534,282 +14570,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
 
         // ── Object return ──────────────────────────────────────────────────────
-        //
-        // SL: "Returns an integer that is the number of objects successfully returned to their owners or an ERR_* flag."
-        // Objects are RETURNED to their owners' Lost and Found, never deleted, through the core's own parcel-return call
-        // (SceneObjectGroup parcel autoreturn: AddReturn + DeRezObjects(null, ..., DeRezAction.Return)) - the pair Halcyon's
-        // Scene.returnObjects makes. YEngine's LSL_Api has neither function, so there is no LSL_Api call to match.
+        private ScriptedObjectReturn ObjectReturn() => new(World, m_host, InventorySelf(), LSLError, m_log);
 
-        /// <summary>
-        /// Who granted PERMISSION_RETURN_OBJECTS. SL: "If the script is owned by an agent, PERMISSION_RETURN_OBJECTS may be
-        /// granted by the owner. If the script is owned by a group, this permission may be granted by an agent belonging
-        /// to the group's 'Owners' role." Any other granter, or none, is ERR_RUNTIME_PERMISSIONS. (Halcyon's
-        /// canUseReturnPermission answers ERR_PARCEL_PERMISSIONS for a group granter outside the Owners role; the rule is
-        /// about who may grant, so SL's runtime-permission code is used.)
-        /// </summary>
-        private int CheckReturnPermission(TaskInventoryItem item)
-        {
-            if ((item.PermsMask & PERMISSION_RETURN_OBJECTS) == 0 || item.PermsGranter.IsZero())
-                return ERR_RUNTIME_PERMISSIONS;
-            // The script's owner is its object's owner (a group for a deeded object), as the other permission checks
-            // here read it.
-            UUID scriptOwner = m_host.OwnerID;
-            bool groupOwned = !m_host.GroupID.IsZero() && scriptOwner == m_host.GroupID;
-            if (!groupOwned)
-                return item.PermsGranter == scriptOwner ? 0 : ERR_RUNTIME_PERMISSIONS;
-            return IsInGroupOwnersRole(item.PermsGranter, m_host.GroupID) ? 0 : ERR_RUNTIME_PERMISSIONS;
-        }
+        public int llReturnObjectsByOwner(string owner, int scope) => ObjectReturn().ByOwner(owner, scope);
 
-        /// <summary>The agent holds the group's Owners role (GroupRecord.OwnerRoleID). No groups module: false.</summary>
-        private bool IsInGroupOwnersRole(UUID agent, UUID group)
-        {
-            IGroupsModule groups = World.RequestModuleInterface<IGroupsModule>();
-            GroupRecord rec = groups?.GetGroupRecord(group);
-            if (rec == null || rec.OwnerRoleID.IsZero()) return false;
-            // GroupRoleDataRequest(agent, group) lists the group's roles, not the agent's; the role-member pairs say who
-            // holds which. The granter's own client is the requester when it is here.
-            IClientAPI client = World.GetScenePresence(agent)?.ControllingClient;
-            List<GroupRoleMembersData> members = groups.GroupRoleMembersRequest(client, group);
-            return members != null && members.Any(m => m.MemberID == agent && m.RoleID == rec.OwnerRoleID);
-        }
-
-        /// <summary>
-        /// The script owner may return objects over this parcel: it owns the parcel, or it is the estate owner or an
-        /// estate manager (SL lsl_definitions: the script's owner qualifies by owning the parcel, or by being an estate
-        /// manager or the region owner; llReturnObjectsByID, https://wiki.secondlife.com/wiki/LlReturnObjectsByID: when
-        /// an estate owner or manager owns the script, the function works on objects over any parcel in the region; in
-        /// any other case it can return only objects over land the script's owner owns). Halcyon never lets an EO/EM
-        /// act on a parcel it does not own; SL is followed.
-        /// </summary>
-        private bool MayReturnOnParcel(ILandObject parcel)
-            => parcel != null && (parcel.LandData.OwnerID == m_host.OwnerID || IsEstateOwnerOrManager(m_host.OwnerID));
-
-        private bool IsEstateOwnerOrManager(UUID id)
-            => !id.IsZero() && World.RegionInfo.EstateSettings.IsEstateManagerOrOwner(id);
-
-        /// <summary>
-        /// SL: "Parcel owner, estate owner and estate managers can not have their objects returned by this method."
-        /// </summary>
-        private bool IsExemptFromReturn(SceneObjectGroup grp, ILandObject parcel)
-            => grp.OwnerID == parcel.LandData.OwnerID || IsEstateOwnerOrManager(grp.OwnerID);
-
-        /// <summary>
-        /// SL: "Throttled at max parcel land impact capacity region-wide per hour." Per region, over a rolling hour, the
-        /// prims returned may not go over the region's object capacity (MaxPrims, the most any parcel can hold).
-        /// </summary>
-        private sealed class ReturnThrottle
-        {
-            public readonly Queue<(DateTime At, int Prims)> Returned = new();
-            public int Total;
-        }
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Scene, ReturnThrottle> s_returnThrottles = new();
-        private static readonly TimeSpan ReturnThrottleWindow = TimeSpan.FromHours(1);
-
-        /// <summary>
-        /// Return <paramref name="groups"/> to their owners, as the core's parcel autoreturn does. Stops at the first
-        /// object the hourly throttle has no room for. The count of objects handed to the return, or ERR_THROTTLED when
-        /// the throttle stopped it before any, or ERR_GENERIC when the region has no inventory access module (the core's
-        /// deleter would remove the objects and never copy them, so nothing is touched).
-        /// </summary>
-        private int ReturnGroupsToOwners(List<SceneObjectGroup> groups, string reason)
-        {
-            if (groups.Count == 0) return 0;
-            if (World.RequestModuleInterface<IInventoryAccessModule>() == null)
-            {
-                m_log.LogWarning("[PhloxAPI]: object return refused: the region has no inventory access module");
-                return ERR_GENERIC;
-            }
-
-            var ids = new List<uint>();
-            bool throttled = false;
-            ReturnThrottle throttle = s_returnThrottles.GetValue(World, _ => new ReturnThrottle());
-            lock (throttle)
-            {
-                DateTime now = DateTime.UtcNow;
-                while (throttle.Returned.Count > 0 && now - throttle.Returned.Peek().At >= ReturnThrottleWindow)
-                    throttle.Total -= throttle.Returned.Dequeue().Prims;
-                int capacity = World.RegionInfo.ObjectCapacity;
-                foreach (SceneObjectGroup grp in groups)
-                {
-                    if (throttle.Total + grp.PrimCount > capacity) { throttled = true; break; }
-                    throttle.Total += grp.PrimCount;
-                    throttle.Returned.Enqueue((now, grp.PrimCount));
-                    // Group-owned objects go back to the last owner (InventoryAccessModule.CreateItemForObject).
-                    World.AddReturn(grp.OwnerID == grp.GroupID ? grp.LastOwnerID : grp.OwnerID, grp.Name, grp.AbsolutePosition, reason);
-                    ids.Add(grp.RootPart.LocalId);
-                }
-            }
-            // One object per call, as Halcyon's by-ID return does (LandObject.cs:1425-1431): with the region's
-            // CoalesceMultipleObjectsToInventory on, one call would fold all of an owner's objects into one item.
-            foreach (uint id in ids)
-                World.DeRezObjects(null, new List<uint> { id }, UUID.Zero, DeRezAction.Return, UUID.Zero, false);
-            if (ids.Count == 0 && throttled) return ERR_THROTTLED;
-            return ids.Count;
-        }
-
-        /// <summary>The script's own item, or null.</summary>
-        private TaskInventoryItem ReturnScriptItem()
-        {
-            UUID invItemID = InventorySelf();
-            if (invItemID.IsZero()) return null;
-            using (InventoryLock.Read(m_host.TaskInventory))
-                return m_host.TaskInventory.TryGetValue(invItemID, out TaskInventoryItem item) ? item : null;
-        }
-
-        /// <summary>
-        /// Halcyon llReturnObjectsByOwner's finally (LSLSystemAPI.cs:18415-18431) - its LSLError for
-        /// each failure code it reports; the code is returned as before.
-        /// </summary>
-        private int ReturnObjectsError(int rc)
-        {
-            switch (rc)
-            {
-                case ERR_GENERIC: LSLError("No parcel found for permissions to return objects"); break;
-                case ERR_PARCEL_PERMISSIONS: LSLError("No parcel/region permission to return objects"); break;
-                case ERR_RUNTIME_PERMISSIONS: LSLError("No permissions to return objects"); break;
-                case ERR_MALFORMED_PARAMS: LSLError("Bad parameters on scripted call to return objects"); break;
-            }
-            return rc;
-        }
-
-        public int llReturnObjectsByOwner(string owner, int scope)
-        {
-            // Order of the checks as Halcyon (LSLSystemAPI.cs:18348-18436).
-            if (!UUID.TryParse(owner, out UUID targetAgentID))
-                return ERR_MALFORMED_PARAMS;
-            if (targetAgentID.IsZero()) return 0;
-
-            TaskInventoryItem item = ReturnScriptItem();
-            if (item == null) { LSLError("No item found from which to run script"); return ERR_GENERIC; }   // Halcyon :18356-18360
-
-            int rc = CheckReturnPermission(item);
-            if (rc != 0) return ReturnObjectsError(rc);
-
-            if (scope != OBJECT_RETURN_PARCEL && scope != OBJECT_RETURN_PARCEL_OWNER && scope != OBJECT_RETURN_REGION)
-                return ERR_MALFORMED_PARAMS;
-
-            try
-            {
-                Vector3 currentPos = m_host.ParentGroup.AbsolutePosition;
-                ILandObject currentParcel = World.LandChannel.GetLandObject(currentPos.X, currentPos.Y);
-                // Halcyon reports this one only for OBJECT_RETURN_REGION (:18388-18391; the parcel scopes fail on
-                // its null parcel and return ERR_GENERIC unreported).
-                if (currentParcel == null) return scope == OBJECT_RETURN_REGION ? ReturnObjectsError(ERR_GENERIC) : ERR_GENERIC;
-
-                // The parcels in scope, by local id.
-                var inScope = new HashSet<int>();
-                switch (scope)
-                {
-                    case OBJECT_RETURN_PARCEL:
-                        // SL: "all objects on the same parcel as the script"; lsl_definitions: "Requires the script owner
-                        // to be an estate manager or the parcel owner."
-                        if (!MayReturnOnParcel(currentParcel)) return ReturnObjectsError(ERR_PARCEL_PERMISSIONS);
-                        inScope.Add(currentParcel.LandData.LocalID);
-                        break;
-                    case OBJECT_RETURN_PARCEL_OWNER:
-                        // SL: "over parcels owned by the owner of the script".
-                        foreach (ILandObject p in World.LandChannel.AllParcels())
-                            if (p.LandData.OwnerID == m_host.OwnerID) inScope.Add(p.LandData.LocalID);
-                        if (inScope.Count == 0) return ReturnObjectsError(ERR_PARCEL_PERMISSIONS);
-                        break;
-                    case OBJECT_RETURN_REGION:
-                        // lsl_definitions: "Only works if the script is owned by the estate owner or an estate manager."
-                        // (Halcyon walks every parcel and stops at the first the owner may not touch.)
-                        if (!IsEstateOwnerOrManager(m_host.OwnerID)) return ReturnObjectsError(ERR_PARCEL_PERMISSIONS);
-                        break;
-                }
-
-                // SL: "Parcel owner, estate owner and estate managers can not have their objects returned by this method."
-                if (IsEstateOwnerOrManager(targetAgentID)) return 0;
-
-                var toReturn = new List<SceneObjectGroup>();
-                foreach (EntityBase ent in World.GetEntities())
-                {
-                    if (ent is not SceneObjectGroup sog || sog.IsDeleted || sog.IsAttachment) continue;
-                    if (sog.OwnerID != targetAgentID) continue;
-
-                    Vector3 objPos = sog.AbsolutePosition;
-                    ILandObject objParcel = World.LandChannel.GetLandObject(objPos.X, objPos.Y);
-                    if (objParcel == null) continue;
-                    if (scope != OBJECT_RETURN_REGION && !inScope.Contains(objParcel.LandData.LocalID)) continue;
-
-                    if (IsExemptFromReturn(sog, objParcel)) continue;
-                    // SL: "Objects which are owned by the group the land is set to will not be returned by this method."
-                    if (!objParcel.LandData.GroupID.IsZero() && sog.OwnerID == objParcel.LandData.GroupID) continue;
-
-                    toReturn.Add(sog);
-                }
-
-                rc = ReturnGroupsToOwners(toReturn, "scripted parcel owner return");
-                if (rc > 0)
-                    s_returnByOwnerLog.Log(m_log, LogLevel.Information, "[PhloxAPI]: llReturnObjectsByOwner returned {0} objects owned by {1}, granted by {2} for {3}",
-                        rc, targetAgentID, item.PermsGranter, m_host.OwnerID);
-                return rc;
-            }
-            catch (Exception e)
-            {
-                m_log.LogWarning("[PhloxAPI]: llReturnObjectsByOwner exception: {0}", e.Message);
-                return ERR_GENERIC;
-            }
-        }
-
-        public int llReturnObjectsByID(LSLList objects)
-        {
-            // Order of the checks as Halcyon (LSLSystemAPI.cs:18438-18497).
-            try
-            {
-                TaskInventoryItem item = ReturnScriptItem();
-                if (item == null) { LSLError("No item found from which to run script"); return ERR_GENERIC; }   // Halcyon :18445-18449
-
-                int rc = CheckReturnPermission(item);
-                if (rc != 0) return ReturnObjectsError(rc);   // Halcyon :18456-18460
-
-                // Every element must be a key before anything moves (Halcyon :18463-18465).
-                var ids = new List<UUID>();
-                for (int i = 0; i < objects.Length; i++)
-                {
-                    if (!UUID.TryParse(objects.GetLSLStringItem(i), out UUID targetId))
-                        return ERR_MALFORMED_PARAMS;
-                    ids.Add(targetId);
-                }
-
-                var toReturn = new List<SceneObjectGroup>();
-                bool parcelRefused = false;
-                foreach (UUID targetId in ids)
-                {
-                    if (targetId.IsZero()) continue;
-                    SceneObjectPart part = World.GetSceneObjectPart(targetId);
-                    SceneObjectGroup sog = part?.ParentGroup;
-                    if (sog == null || sog.IsDeleted || sog.IsAttachment) continue;
-                    if (toReturn.Contains(sog)) continue;   // a linkset once, whichever of its keys is given
-
-                    Vector3 pos = sog.AbsolutePosition;
-                    ILandObject parcel = World.LandChannel.GetLandObject(pos.X, pos.Y);
-                    if (parcel == null) continue;
-
-                    // SL: "... can not have their objects returned by this method, except when the object returns itself."
-                    if (sog != m_host.ParentGroup && IsExemptFromReturn(sog, parcel)) continue;
-                    if (!MayReturnOnParcel(parcel)) { parcelRefused = true; continue; }
-
-                    toReturn.Add(sog);
-                }
-
-                // Nothing returnable because of whose land the objects are on: SL's ERR_PARCEL_PERMISSIONS ("Permission
-                // lacked to perform task on specified parcel."). Halcyon adds that code into its count instead.
-                if (toReturn.Count == 0 && parcelRefused) return ERR_PARCEL_PERMISSIONS;
-
-                rc = ReturnGroupsToOwners(toReturn, "scripted parcel owner return by ID");
-                if (rc > 0)
-                    s_returnByIdLog.Log(m_log, LogLevel.Information, "[PhloxAPI]: llReturnObjectsByID returned {0} objects, granted by {1} for {2}",
-                        rc, item.PermsGranter, m_host.OwnerID);
-                return rc;
-            }
-            catch (Exception e)
-            {
-                m_log.LogWarning("[PhloxAPI]: llReturnObjectsByID exception: {0}", e.Message);
-                return ERR_GENERIC;
-            }
-        }
+        public int llReturnObjectsByID(LSLList objects) => ObjectReturn().ById(objects.Length, objects.GetLSLStringItem);
 
         // ── Prim media ─────────────────────────────────────────────────────────
 
@@ -16863,7 +16628,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 "estate_name"          => World.RegionInfo.EstateSettings.EstateName ?? string.Empty,
                 "frame_number"         => World.Frame.ToString(),
                 "region_cpu_ratio"     => "1",
-                "region_idle"          => "0",
+                "region_idle"          => World.IsIdle ? "1" : "0",
                 "region_product_name"  => World.RegionInfo.RegionType ?? string.Empty,
                 "region_product_sku"   => "OpenSim",
                 "region_start_time"    => World.UnixStartTime.ToString(),
@@ -20832,21 +20597,58 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             return new LSLList(result);
         }
 
+        /// <summary>
+        /// What <paramref name="pos"/> names and whether the object's owner may change its environment, by the SL wiki's
+        /// llSetEnvironment and llReplaceEnvironment: x and y of -1 are the whole region, which needs an estate owner or
+        /// manager (or a god); any other position is the parcel there, which needs the right to change that parcel's
+        /// environment. A parcel also needs the estate to allow parcel environments, as for osReplaceParcelEnvironment.
+        /// On ENV_OK, <paramref name="env"/> is a copy to change and <paramref name="parcel"/> is null for the region.
+        /// </summary>
+        private int EnvironmentChangeTarget(IEnvironmentModule envModule, Vector3 pos,
+            out ILandObject parcel, out ViewerEnvironment env)
+        {
+            parcel = null;
+            env = null;
+            UUID owner = m_host.OwnerID;
+            if (pos.X == -1f && pos.Y == -1f)
+            {
+                if (!World.RegionInfo.EstateSettings.IsEstateManagerOrOwner(owner) && !World.Permissions.IsGod(owner))
+                    return ENV_NO_PERMISSIONS;
+                env = envModule.GetRegionEnvironment()?.Clone();
+            }
+            else
+            {
+                parcel = World.LandChannel.GetLandObject(pos.X, pos.Y);
+                if (parcel?.LandData == null) return ENV_NO_ENVIRONMENT;
+                if (!World.RegionInfo.EstateSettings.AllowEnvironmentOverride
+                    || !HasParcelPowers(owner, parcel, (ulong)GroupPowers.AllowEnvironment))
+                    return ENV_NO_PERMISSIONS;
+                // SL wiki: a parcel must have had an environment set before a script can change it.
+                env = parcel.LandData.Environment?.Clone();
+            }
+            return env == null ? ENV_NO_ENVIRONMENT : ENV_OK;
+        }
+
+        private static void StoreEnvironment(IEnvironmentModule envModule, ILandObject parcel, ViewerEnvironment env)
+        {
+            if (parcel == null)
+                envModule.StoreOnRegion(env);
+            else
+                parcel.StoreEnvironment(env);
+            envModule.WindlightRefresh(0, parcel == null);
+        }
+
         public int llSetEnvironment(Vector3 pos, LSLList paramList)
         {
-            // Check permissions - must be estate manager or land owner
             var envModule = World?.RequestModuleInterface<IEnvironmentModule>();
             if (envModule == null) return -1;
 
-            if (!World.Permissions.CanEditParcelProperties(m_host.OwnerID,
-                World.LandChannel.GetLandObject(m_host.AbsolutePosition.X, m_host.AbsolutePosition.Y), 0, false))
+            int check = EnvironmentChangeTarget(envModule, pos, out ILandObject parcel, out ViewerEnvironment env);
+            if (check != ENV_OK)
             {
-                ShoutError("llSetEnvironment: insufficient permissions");
-                return -1;
+                if (check == ENV_NO_PERMISSIONS) ShoutError("llSetEnvironment: insufficient permissions");
+                return check;
             }
-
-            var env = envModule.GetRegionEnvironment();
-            if (env == null) return -1;
 
             bool changed = false;
             for (int i = 0; i < paramList.Length - 1; i += 2)
@@ -20886,27 +20688,22 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
             if (changed)
             {
-                envModule.StoreOnRegion(env);
-                envModule.WindlightRefresh(0);
+                StoreEnvironment(envModule, parcel, env);
             }
             return ENV_OK;
         }
 
         public int llReplaceEnvironment(Vector3 pos, string environment, int track, int day_length, int day_offset)
         {
-            // Check permissions
             var envModule = World?.RequestModuleInterface<IEnvironmentModule>();
             if (envModule == null) return -1;
 
-            if (!World.Permissions.CanEditParcelProperties(m_host.OwnerID,
-                World.LandChannel.GetLandObject(m_host.AbsolutePosition.X, m_host.AbsolutePosition.Y), 0, false))
+            int check = EnvironmentChangeTarget(envModule, pos, out ILandObject parcel, out ViewerEnvironment env);
+            if (check != ENV_OK)
             {
-                ShoutError("llReplaceEnvironment: insufficient permissions");
-                return -1;
+                if (check == ENV_NO_PERMISSIONS) ShoutError("llReplaceEnvironment: insufficient permissions");
+                return check;
             }
-
-            var env = envModule.GetRegionEnvironment();
-            if (env == null) return -1;
 
             // Apply day_length and day_offset if specified (not -1)
             bool changed = false;
@@ -20923,8 +20720,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
             if (changed)
             {
-                envModule.StoreOnRegion(env);
-                envModule.WindlightRefresh(0);
+                StoreEnvironment(envModule, parcel, env);
             }
 
             // Note: the 'environment' parameter would load an EEP asset by name/UUID

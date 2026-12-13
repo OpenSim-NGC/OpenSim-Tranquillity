@@ -61,7 +61,10 @@ public enum Changed : uint
     MEDIA = 2048,
     MATERIAL = 4096,
     ANIMATION = 16384,
-    POSITION = 32768
+    POSITION = 32768,
+    // The region's weather state changed (IWeatherState). Not a Second Life flag: it sits above every changed() bit
+    // that Second Life (up to 0x1000), OpenSimulator (0x4000, 0x8000) and Halcyon define.
+    WEATHER = 65536
 }
 
 [Flags]
@@ -1954,7 +1957,9 @@ public class SceneObjectPart : EntityBase, IDisposable
                 {
                     if (PhysActor != null)
                     {
-                        ParentGroup.Scene.RemovePhysicalPrim(1);
+                        // only a physical actor is in the scene's physical prim count
+                        if (PhysActor.IsPhysical)
+                            ParentGroup.Scene.RemovePhysicalPrim(1);
                         RemoveFromPhysics();
                         //                            Stop();
                     }
@@ -2240,6 +2245,8 @@ public class SceneObjectPart : EntityBase, IDisposable
     //      SetVelocity for LSL llSetVelocity..  may need revision if having other uses in future
     public void SetVelocity(Vector3 pVel, bool localGlobalTF)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         if (ParentGroup == null || ParentGroup.IsDeleted || ParentGroup.inTransit)
             return;
 
@@ -2265,6 +2272,8 @@ public class SceneObjectPart : EntityBase, IDisposable
     //      SetAngularVelocity for LSL llSetAngularVelocity..  may need revision if having other uses in future
     public void SetAngularVelocity(Vector3 pAngVel, bool localGlobalTF)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         if (ParentGroup == null || ParentGroup.IsDeleted || ParentGroup.inTransit)
             return;
 
@@ -3775,6 +3784,8 @@ public class SceneObjectPart : EntityBase, IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void SetBuoyancy(float fvalue)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         Buoyancy = fvalue;
     }
 
@@ -3798,6 +3809,8 @@ public class SceneObjectPart : EntityBase, IDisposable
 
     public void SetForce(Vector3 force)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         Force = force;
     }
 
@@ -3808,6 +3821,8 @@ public class SceneObjectPart : EntityBase, IDisposable
     /// </summary>
     public void SetForce(Vector3 force, bool local)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         if (ParentGroup != null && ParentGroup.RootPart != null && ParentGroup.RootPart != this)
         {
             ParentGroup.RootPart.SetForce(force, local);
@@ -3822,6 +3837,8 @@ public class SceneObjectPart : EntityBase, IDisposable
     /// </summary>
     public void SetTorque(Vector3 torque, bool local)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         if (ParentGroup != null && ParentGroup.RootPart != null && ParentGroup.RootPart != this)
         {
             ParentGroup.RootPart.SetTorque(torque, local);
@@ -3873,6 +3890,8 @@ public class SceneObjectPart : EntityBase, IDisposable
 
     public void SetVehicleType(int type)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         m_vehicleParams = null;
 
         if (type == (int)Vehicle.TYPE_NONE)
@@ -3911,6 +3930,8 @@ public class SceneObjectPart : EntityBase, IDisposable
 
     public void SetVehicleFlags(int param, bool remove)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         if (m_vehicleParams == null)
             return;
 
@@ -3924,6 +3945,8 @@ public class SceneObjectPart : EntityBase, IDisposable
 
     public void SetVehicleFloatParam(int param, float value)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         if (m_vehicleParams == null)
             return;
 
@@ -3937,6 +3960,8 @@ public class SceneObjectPart : EntityBase, IDisposable
 
     public void SetVehicleVectorParam(int param, Vector3 value)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         if (m_vehicleParams == null)
             return;
 
@@ -3950,6 +3975,8 @@ public class SceneObjectPart : EntityBase, IDisposable
 
     public void SetVehicleRotationParam(int param, Quaternion rotation)
     {
+        ParentGroup?.WakeForScriptedMotion();
+
         if (m_vehicleParams == null)
             return;
 
@@ -4977,7 +5004,8 @@ public class SceneObjectPart : EntityBase, IDisposable
             Stop();
             if (pa != null)
             {
-                if (wasUsingPhysics)
+                // with physical_prim = false the flag is not honoured and the part was not counted
+                if (wasUsingPhysics && ParentGroup.Scene.PhysicalPrims)
                     ParentGroup.Scene.RemovePhysicalPrim(1);
                 RemoveFromPhysics();
             }
@@ -4995,7 +5023,9 @@ public class SceneObjectPart : EntityBase, IDisposable
                     if (pa != null)
                     {
                         pa.SetMaterial(Material);
-                        DoPhysicsPropertyUpdate(UsePhysics, true);
+                        // AddToPhysics already did the new-actor work (physical count, events, link); a second
+                        // pass as new would count a physical part twice, so only sync phantom and volume detect.
+                        DoPhysicsPropertyUpdate(UsePhysics, false);
                     }
                 }
                 else // it already has a physical representation
@@ -5038,6 +5068,14 @@ public class SceneObjectPart : EntityBase, IDisposable
     /// <param name="applyDynamics">applies velocities, force and torque</param>
     private void AddToPhysics(bool isPhysical, bool isPhantom, bool building, bool applyDynamics)
     {
+        // [Startup] physical_prim = false: the physics flag is kept but not honoured, so a part rezzed, loaded or
+        // set physical gets a non-physical actor and is not counted (DoPhysicsPropertyUpdate refuses the same).
+        if (isPhysical && ParentGroup.Scene is { PhysicalPrims: false })
+        {
+            isPhysical = false;
+            applyDynamics = false;
+        }
+
         if (ParentGroup.Scene != null)
             ClampScale(isPhysical);
 

@@ -81,7 +81,7 @@ namespace OpenSim.Framework.Serialization.Tests
 
         private RegionSettings m_rs;
 
-        public void Setup()
+        public override void SetUp()
         {
             m_rs = new RegionSettings();
             m_rs.AgentLimit = 17;
@@ -125,12 +125,12 @@ namespace OpenSim.Framework.Serialization.Tests
 //            TestHelpers.EnableLogging();
 
             RegionSettings deserRs = RegionSettingsSerializer.Deserialize(m_serializedRs, out ViewerEnvironment dummy, new EstateSettings());
-            // TODO: Fix this assertion
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.Equal(,);
-            Assert.True(deserRs.SpawnPoints()[0].ToString())[0].ToString()));
+            Assert.NotNull(deserRs);
+            Assert.Equal(m_rs.TerrainTexture2, deserRs.TerrainTexture2);
+            Assert.Equal(m_rs.DisablePhysics, deserRs.DisablePhysics);
+            Assert.Equal(m_rs.TerrainLowerLimit, deserRs.TerrainLowerLimit);
+            Assert.Equal(m_rs.TelehubObject, deserRs.TelehubObject);
+            Assert.Equal(m_rs.SpawnPoints()[0].ToString(), deserRs.SpawnPoints()[0].ToString());
         }
     }
 }

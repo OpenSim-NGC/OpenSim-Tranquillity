@@ -73,11 +73,14 @@ public class PGSQLRegionData : IRegionData
     {
         m_FieldTypes = new Dictionary<string, string>();
 
-        string query = string.Format(@"select column_name,data_type
-                        from INFORMATION_SCHEMA.COLUMNS
-                       where table_name = lower('{0}');
-
-                ", m_Realm);
+        // The columns of the table the store's statements use: the one the search path finds. A table of the same
+        // name in another schema (a backup copy, another install) is not this store's.
+        string query = string.Format(@"select c.column_name, c.data_type
+                        from information_schema.columns c
+                        join pg_class t on t.oid = to_regclass(lower('{0}'))
+                        join pg_namespace n on n.oid = t.relnamespace
+                       where c.table_schema = n.nspname and c.table_name = t.relname
+                       order by c.ordinal_position", m_Realm);
         using (NpgsqlConnection conn = new NpgsqlConnection(m_ConnectionString))
         using (NpgsqlCommand cmd = new NpgsqlCommand(query, conn))
         {
@@ -86,8 +89,7 @@ public class PGSQLRegionData : IRegionData
             {
                 while (rdr.Read())
                 {
-                    // query produces 0 to many rows of single column, so always add the first item in each row
-                    m_FieldTypes.Add((string)rdr[0], (string)rdr[1]);
+                    m_FieldTypes.TryAdd((string)rdr[0], (string)rdr[1]);
                 }
             }
         }

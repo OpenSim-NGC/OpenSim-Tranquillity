@@ -113,7 +113,7 @@ public class SQLiteSimulationData : ISimulationDataStore
             ds = new DataSet("Region");
 
             m_log.LogInformation("[SQLITE REGION DB]: Sqlite - connecting: " + Util.GetDisplayConnectionString(connectionString));
-            m_conn = new SQLiteConnection(m_connectionString);
+            m_conn = new SQLiteConnection(SQLiteUtil.WithBusyTimeout(m_connectionString));
             m_conn.Open();
 
             SQLiteCommand primSelectCmd = new SQLiteCommand(primSelect, m_conn);
@@ -1267,11 +1267,13 @@ public class SQLiteSimulationData : ISimulationDataStore
         createCol(prims, "GroupID", typeof(String));
         createCol(prims, "LastOwnerID", typeof(String));
         createCol(prims, "RezzerID", typeof(String));
-        createCol(prims, "OwnerMask", typeof(Int32));
-        createCol(prims, "NextOwnerMask", typeof(Int32));
-        createCol(prims, "GroupMask", typeof(Int32));
-        createCol(prims, "EveryoneMask", typeof(Int32));
-        createCol(prims, "BaseMask", typeof(Int32));
+        // The masks are uint and the table columns are INTEGER (64-bit). Int64 holds every mask, bit 31
+        // included, and every value an existing database can hold, so filling the table never fails on one.
+        createCol(prims, "OwnerMask", typeof(Int64));
+        createCol(prims, "NextOwnerMask", typeof(Int64));
+        createCol(prims, "GroupMask", typeof(Int64));
+        createCol(prims, "EveryoneMask", typeof(Int64));
+        createCol(prims, "BaseMask", typeof(Int64));
         // vectors
         createCol(prims, "PositionX", typeof(Double));
         createCol(prims, "PositionY", typeof(Double));
@@ -1466,6 +1468,7 @@ public class SQLiteSimulationData : ISimulationDataStore
         createCol(items, "groupPermissions", typeof(UInt32));
         createCol(items, "flags", typeof(UInt32));
         createCol(items, "experienceID", typeof(String));
+        createCol(items, "thumbnailID", typeof(String));
 
         items.PrimaryKey = new DataColumn[] { items.Columns["itemID"] };
 
@@ -1994,6 +1997,7 @@ public class SQLiteSimulationData : ISimulationDataStore
         taskItem.GroupPermissions = Convert.ToUInt32(row["groupPermissions"]);
         taskItem.Flags = Convert.ToUInt32(row["flags"]);
         taskItem.ExperienceID = DBGuid.FromDB(row["experienceID"]);
+        taskItem.ThumbnailID = DBGuid.FromDB(row["thumbnailID"]);
 
         return taskItem;
     }
@@ -2428,6 +2432,7 @@ public class SQLiteSimulationData : ISimulationDataStore
         row["groupPermissions"] = taskItem.GroupPermissions;
         row["flags"] = taskItem.Flags;
         row["experienceID"] = taskItem.ExperienceID.ToString();
+        row["thumbnailID"] = taskItem.ThumbnailID.GetValueOrDefault().ToString();
     }
 
     /// <summary>

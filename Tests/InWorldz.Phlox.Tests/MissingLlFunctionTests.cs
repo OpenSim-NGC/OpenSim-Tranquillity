@@ -563,14 +563,41 @@ public class MissingLlFunctionTests
         public bool IsForeignUser(UUID userID, out string assetServerURL) { assetServerURL = null; return false; }
     }
 
+    // The three-argument call returns on offer. Exercise the viewer reply before
+    // checking ownership or the result of a delayed inventory write.
+    private static Action CaptureOffer(InventoryGivesRig r, ScenePresence recipient)
+    {
+        var client = (TestClient)recipient.ControllingClient;
+        var owner = r.H.Prim.OwnerID;
+        var channels = new List<int>();
+        client.OnReceivedDialog += (obj, _, channel, buttons) =>
+        {
+            Assert.Equal(r.H.Prim.ParentGroup.UUID, obj);
+            Assert.Equal(new[] { "Accept", "Decline" }, buttons);
+            channels.Add(channel);
+        };
+        return () =>
+        {
+            Assert.Equal(owner, r.H.Prim.OwnerID);
+            Assert.NotNull(r.H.Scene.GetSceneObjectGroup(r.H.Prim.ParentGroup.UUID));
+            r.H.Scene.EventManager.TriggerOnChatFromClient(client, new OSChatMessage
+            {
+                Channel = Assert.Single(channels), Message = "Accept", Sender = client,
+                SenderUUID = client.AgentId, Type = ChatTypeEnum.Region, Scene = r.H.Scene
+            });
+        };
+    }
+
     [Fact]
     public void WithNoFlagsTheObjectChangesOwnerInPlace()
     {
         using var r = new InventoryGivesRig();
         var sp = Present(r);
+        var accept = CaptureOffer(r, sp);
         var result = r.Accounted(a => a.llTransferOwnership(sp.UUID.ToString(), 0, L()));
         Assert.Equal(TRANSFER_OK, result.Ret);
         Assert.Equal(0, result.Ms);
+        accept();
         Assert.Equal(sp.UUID, r.H.Prim.OwnerID);
     }
 
@@ -579,10 +606,13 @@ public class MissingLlFunctionTests
     {
         using var r = new InventoryGivesRig();
         var sp = Present(r);
+        var accept = CaptureOffer(r, sp);
         var access = new FakeInventoryAccess();
         r.H.Scene.RegisterModuleInterface<IInventoryAccessModule>(access);
         var owner = r.H.Prim.OwnerID;
         Assert.Equal(TRANSFER_OK, r.Api.llTransferOwnership(sp.UUID.ToString(), TRANSFER_FLAG_COPY, L()));
+        Assert.Empty(access.Copies);
+        accept();
         Assert.True(access.Copies.TryDequeue(out var copy));
         Assert.Equal(sp.UUID, copy.Agent);
         Assert.Same(r.H.Prim.ParentGroup, copy.Groups.Single());
@@ -595,23 +625,31 @@ public class MissingLlFunctionTests
     {
         using var r = new InventoryGivesRig();
         var sp = Present(r);
+        var accept = CaptureOffer(r, sp);
         var access = new FakeInventoryAccess { Fails = true };
         r.H.Scene.RegisterModuleInterface<IInventoryAccessModule>(access);
         var id = r.H.Prim.ParentGroup.UUID;
-        Assert.Equal(TRANSFER_NO_PERMS, r.Api.llTransferOwnership(sp.UUID.ToString(), TRANSFER_FLAG_TAKE, L()));
+        Assert.Equal(TRANSFER_OK, r.Api.llTransferOwnership(sp.UUID.ToString(), TRANSFER_FLAG_TAKE, L()));
+        Assert.Empty(access.Copies);
+        accept();
         Assert.True(access.Copies.TryDequeue(out _));
+        Assert.NotEqual(sp.UUID, r.H.Prim.OwnerID);
         Assert.NotNull(r.H.Scene.GetSceneObjectGroup(id));
     }
 
     [Fact]
-    public void WhenTheCopyCannotReachTheInventoryTheAnswerIsNotOk()
+    public void WhenTheAcceptedCopyCannotReachTheInventoryTheObjectStays()
     {
         using var r = new InventoryGivesRig();
         var sp = Present(r);
+        var accept = CaptureOffer(r, sp);
         var access = new FakeInventoryAccess { Fails = true };
         r.H.Scene.RegisterModuleInterface<IInventoryAccessModule>(access);
-        Assert.Equal(TRANSFER_NO_PERMS, r.Api.llTransferOwnership(sp.UUID.ToString(), TRANSFER_FLAG_COPY, L()));
+        Assert.Equal(TRANSFER_OK, r.Api.llTransferOwnership(sp.UUID.ToString(), TRANSFER_FLAG_COPY, L()));
+        Assert.Empty(access.Copies);
+        accept();
         Assert.True(access.Copies.TryDequeue(out _));
+        Assert.NotEqual(sp.UUID, r.H.Prim.OwnerID);
         Assert.NotNull(r.H.Scene.GetSceneObjectGroup(r.H.Prim.ParentGroup.UUID));
     }
 
@@ -620,10 +658,13 @@ public class MissingLlFunctionTests
     {
         using var r = new InventoryGivesRig();
         var sp = Present(r);
+        var accept = CaptureOffer(r, sp);
         var access = new FakeInventoryAccess();
         r.H.Scene.RegisterModuleInterface<IInventoryAccessModule>(access);
         var id = r.H.Prim.ParentGroup.UUID;
         Assert.Equal(TRANSFER_OK, r.Api.llTransferOwnership(sp.UUID.ToString(), TRANSFER_FLAG_TAKE, L()));
+        Assert.Empty(access.Copies);
+        accept();
         Assert.True(access.Copies.TryDequeue(out var taken));
         Assert.Equal(sp.UUID, taken.Agent);
         Assert.Null(r.H.Scene.GetSceneObjectGroup(id));

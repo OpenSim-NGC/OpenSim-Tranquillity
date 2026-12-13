@@ -468,3 +468,8 @@ BEGIN;
 CREATE INDEX IF NOT EXISTS landaccesslist_landuuid ON landaccesslist(LandUUID);
 CREATE INDEX IF NOT EXISTS land_regionuuid ON land(RegionUUID);
 COMMIT;
+
+:VERSION 49         #----- task inventory thumbnails
+BEGIN;
+ALTER TABLE primitems ADD COLUMN thumbnailID char(36) NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
+COMMIT;

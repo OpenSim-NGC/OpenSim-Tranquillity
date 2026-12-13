@@ -504,6 +504,12 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetAttachedListFiltered(LSL_Key id, LSL_List options)
+    {
+        return m_LSL_Functions.llGetAttachedListFiltered(id, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_List llGetAttachedList(LSL_Key id)
     {
         return m_LSL_Functions.llGetAttachedList(id);
@@ -1378,6 +1384,12 @@ public partial class ScriptBaseClass
     {
         m_LSL_Functions.llLoopSoundSlave(sound, volume);
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llReturnObjectsByOwner(LSL_Key owner, int scope) => m_LSL_Functions.llReturnObjectsByOwner(owner, scope);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llReturnObjectsByID(LSL_List objects) => m_LSL_Functions.llReturnObjectsByID(objects);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_Integer llManageEstateAccess(int action, string avatar)
