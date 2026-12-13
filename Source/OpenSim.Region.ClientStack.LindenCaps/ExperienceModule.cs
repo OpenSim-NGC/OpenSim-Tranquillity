@@ -28,7 +28,6 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
 
     private IExperienceService m_ExperienceService = null;
 
-    private IScriptModule[] m_ScriptModules = null;
 
     protected Scene m_scene = null;
 
@@ -85,6 +84,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
         if (!m_Enabled)
             return;
 
+        scene.EventManager.OnAvatarEnteringNewParcel -= EventManager_OnAvatarEnteringNewParcel;
         scene.EventManager.OnRegisterCaps -= RegisterCaps;
         scene.EventManager.OnNewClient -= OnNewClient;
         scene = null;
@@ -102,7 +102,6 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
             return;
         }
 
-        m_ScriptModules = scene.RequestModuleInterfaces<IScriptModule>();
 
         scene.RegisterModuleInterface<IExperienceModule>(this);
 
@@ -655,17 +654,19 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
     /// </summary>
     private void UpdateScriptExperiencePerms(ScenePresence avatar, bool via_agent, UUID blockedExperience)
     {
-        var land = m_scene.LandChannel.GetLandObject(avatar.AbsolutePosition);
+        var scene = avatar.Scene;
+        var engines = scene.RequestModuleInterfaces<IScriptModule>();
+        var land = scene.LandChannel.GetLandObject(avatar.AbsolutePosition);
 
-        var estate_experiences = m_scene.RegionInfo.EstateSettings.AllowedExperiences.Union(m_scene.RegionInfo.EstateSettings.KeyExperiences);
+        var estate_experiences = scene.RegionInfo.EstateSettings.AllowedExperiences.Union(scene.RegionInfo.EstateSettings.KeyExperiences);
 
         var parcel_experiences = land.LandData.ParcelAccessList.Where(x => (int)x.Flags == ACCESS_LIST_ALLOWED).Select(x => x.AgentID);
 
         var agent_allowed = m_ExperiencePermissions.ContainsKey(avatar.UUID) ? m_ExperiencePermissions[avatar.UUID].Where(x => x.Value == true).Select(x => x.Key) : Enumerable.Empty<UUID>();
 
-        var allowed = estate_experiences.Union(parcel_experiences).Where(x => agent_allowed.Contains(x));
+        var allowed = estate_experiences.Union(parcel_experiences).Where(x => agent_allowed.Contains(x)).ToHashSet();
 
-        m_scene.ForEachSOG(sog =>
+        scene.ForEachSOG(sog =>
         {
             sog.ForEachPart(part =>
             {
@@ -675,30 +676,29 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
                     if (item.PermsMask == 408628 && item.PermsGranter == avatar.UUID)
                     {
                         if (!allowed.Contains(item.ExperienceID))
-                            EndExperienceGrant(part, item, avatar.UUID, via_agent);
+                            EndExperienceGrant(scene, engines, part, item, avatar.UUID, via_agent);
                     }
                     // A block ends every grant the avatar gave to a script of the blocked Experience, whatever mask
                     // the script engine recorded for it: the item carries no other mark of an Experience grant.
                     else if (via_agent && blockedExperience != UUID.Zero && item.ExperienceID == blockedExperience &&
                         item.PermsGranter == avatar.UUID && item.PermsMask != 0)
                     {
-                        EndExperienceGrant(part, item, avatar.UUID, via_agent);
+                        EndExperienceGrant(scene, engines, part, item, avatar.UUID, via_agent);
                     }
                 }
             });
-
-
-            if (sog.IsAttachment && sog.AttachedExperienceID != UUID.Zero)
-            {
-                if (!allowed.Contains(sog.AttachedExperienceID))
-                {
-                    m_scene.AttachmentsModule.DetachSingleAttachmentToInv(avatar, sog);
-                }
-            }
         });
+
+        // A shared module receives parcel events from every scene in the process.
+        // The presence owns the ordered snapshot, including temporary attachments.
+        foreach (var attachment in avatar.GetAttachments())
+        {
+            if (attachment.AttachedExperienceID != UUID.Zero && !allowed.Contains(attachment.AttachedExperienceID))
+                scene.AttachmentsModule?.DetachSingleAttachmentToInv(avatar, attachment);
+        }
     }
 
-    private void EndExperienceGrant(SceneObjectPart part, TaskInventoryItem item, UUID agent, bool via_agent)
+    private static void EndExperienceGrant(Scene scene, IScriptModule[] engines, SceneObjectPart part, TaskInventoryItem item, UUID agent, bool via_agent)
     {
         // I've decided to just hard code the ints rather than include Shared.Api.Runtime in LindenCaps
         int reason = via_agent ? 4 /*ScriptBaseClass.XP_ERROR_NOT_PERMITTED*/ : 17 /*ScriptBaseClass.XP_ERROR_NOT_PERMITTED_LAND*/;
@@ -707,7 +707,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
         item.PermsGranter = UUID.Zero;
         item.PermsMask = 0;
 
-        foreach (var e in m_ScriptModules)
+        foreach (var e in engines)
         {
             e.PostScriptEvent(item.ItemID, "experience_permissions_denied", new Object[] {
                 agent.ToString(),
@@ -715,7 +715,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
             });
         }
 
-        m_scene.EventManager.TriggerExperiencePermissionsRevoked(part.UUID, item.ItemID, agent, item.ExperienceID, revokedMask, reason);
+        scene.EventManager.TriggerExperiencePermissionsRevoked(part.UUID, item.ItemID, agent, item.ExperienceID, revokedMask, reason);
     }
 
     public bool IsExperienceEnabled(UUID experience_id)

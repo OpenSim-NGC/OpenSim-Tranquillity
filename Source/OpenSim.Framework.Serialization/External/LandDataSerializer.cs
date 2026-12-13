@@ -121,17 +121,20 @@ public class LandDataSerializer
     {
         if (!xtr.IsEmptyElement)
         {
+            // Read every node inside the list, so that whatever is in it, the reader ends on the list's own
+            // end tag. Anything other than a ParcelAccessEntry element is skipped.
+            int depth = xtr.Depth;
             _ = xtr.Read();
-            while (xtr.IsStartElement("ParcelAccessEntry"))
+            while (!xtr.EOF && xtr.Depth > depth)
             {
-                if (!xtr.IsEmptyElement)
-                { 
+                if (xtr.NodeType == XmlNodeType.Element && xtr.Depth == depth + 1 && xtr.Name == "ParcelAccessEntry" && !xtr.IsEmptyElement)
+                {
                     _ = xtr.Read();
                     LandAccessEntry lae = new();
                     ExternalRepresentationUtils.ExecuteReadProcessors<LandAccessEntry>(lae, m_laeProcessors, xtr);
                     ld.ParcelAccessList.Add(lae);
                 }
-                _ = xtr.Read();
+                xtr.Skip();
             }
         }
         _ = xtr.Read();

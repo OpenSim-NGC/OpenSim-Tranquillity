@@ -589,6 +589,10 @@ public static class WebUtil
             m_log.LogDebug($"[LOGHTTP]: HTTP OUT {reqnum} JSON-RPC {method} to {url}");
 
         string errorMessage = "unknown error";
+        // What the caller gets back. A neighbour's failure can end up in a viewer's teleport refusal, so a failure
+        // without an HTTP status is reported as a fixed text; the exception's own message, which can name an
+        // internal host and port or the client's timeout, is only logged.
+        string replyMessage = errorMessage;
         int ticks = Util.EnvironmentTickCount();
 
         int sendlen = 0;
@@ -667,10 +671,12 @@ public static class WebUtil
         {
             int Status = e.StatusCode is null ? 499 : (int)e.StatusCode;
             errorMessage = $"[{Status}] {e.Message}";
+            replyMessage = e.StatusCode is null ? ConnectionFailedMessage : errorMessage;
         }
         catch (Exception ex)
         {
             errorMessage = ex.Message;
+            replyMessage = ConnectionFailedMessage;
             m_log.LogDebug($"[WEB UTIL]: Exception making request: {errorMessage}");
         }
         finally
@@ -692,8 +698,10 @@ public static class WebUtil
 
         m_log.LogDebug($"[LOGHTTP]: request {reqnum} {method} to {url} FAILED: {errorMessage}");
 
-        return ErrorResponseMap(errorMessage);
+        return ErrorResponseMap(replyMessage);
     }
+
+    private const string ConnectionFailedMessage = "connection failed";
 
     /// <summary>
     /// Since there are no consistencies in the way web requests are

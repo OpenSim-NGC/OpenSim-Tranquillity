@@ -71,6 +71,7 @@ public class PluginRegistration : IPluginRegistryProvider
         RegisterByName(registry, "/OpenSim/RegionModules", "AutoBackupModule", "OpenSim.Region.OptionalModules.World.AutoBackup.AutoBackupModule", "AutoBackupModule");
         RegisterByName(registry, "/OpenSim/RegionModules", "DTLNSLMoneyModule", "OpenSim.Region.OptionalModules.World.Currency.DTLNSLMoneyModule", "DTLNSLMoneyModule");
         RegisterByName(registry, "/OpenSim/RegionModules", "SampleMoneyModule", "OpenSim.Region.OptionalModules.World.MoneyModule.SampleMoneyModule", "SampleMoneyModule");
+        RegisterByName(registry, "/OpenSim/RegionModules", "NullMoneyModule", "OpenSim.Region.OptionalModules.World.MoneyModule.NullMoneyModule", "NullMoneyModule");
         RegisterByName(registry, "/OpenSim/RegionModules", "NPCModule", "OpenSim.Region.OptionalModules.World.NPC.NPCModule", "NPCModule");
         RegisterByName(registry, "/OpenSim/RegionModules", "SceneCommandsModule", "OpenSim.Region.OptionalModules.Avatar.Attachments.SceneCommandsModule", "SceneCommandsModule");
         RegisterByName(registry, "/OpenSim/RegionModules", "TreePopulatorModule", "OpenSim.Region.OptionalModules.World.TreePopulator.TreePopulatorModule", "TreePopulatorModule");

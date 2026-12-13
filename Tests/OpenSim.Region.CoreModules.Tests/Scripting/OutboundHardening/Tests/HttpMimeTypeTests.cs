@@ -29,12 +29,14 @@
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Nini.Config;
 using OpenMetaverse;
+using OpenSim.Framework;
 using OpenSim.Region.CoreModules.Scripting.HttpRequest;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
@@ -49,7 +51,7 @@ namespace OpenSim.Region.CoreModules.Scripting.OutboundHardening.Tests;
 /// reach the wire exactly as before.
 /// </summary>
 /// <remarks>
-/// The destination is a listener this test runs on 127.0.0.1, which the test's configuration excepts from the
+/// The destination is a listener this test runs on a loopback address, which the test's configuration excepts from the
 /// outbound filter because the module connects only to addresses the filter allows.
 /// </remarks>
 [Collection("OutboundProcessWideState")]
@@ -61,19 +63,30 @@ public class HttpMimeTypeTests : OpenSimTestCase
     private readonly HttpRequestModule m_module = new();
     private readonly Scene m_scene;
 
+    private static readonly FieldInfo s_httpModuleFilter =
+        typeof(HttpRequestModule).GetField("m_outboundUrlFilter", BindingFlags.NonPublic | BindingFlags.Static)
+        ?? throw new MissingFieldException(typeof(HttpRequestModule).FullName, "m_outboundUrlFilter");
+
+    private readonly object? m_savedFilter;
+
     public HttpMimeTypeTests()
     {
         IConfigSource config = new IniConfigSource();
         config.AddConfig("Startup");
-        config.AddConfig("Network").Set("OutboundDisallowForUserScriptsExcept", "127.0.0.1/32");
+        config.AddConfig("Network").Set("OutboundDisallowForUserScriptsExcept", "127.0.0.1/32|127.0.0.3/32");
         m_scene = new SceneHelpers().SetupScene();
+        m_savedFilter = s_httpModuleFilter.GetValue(null);
         m_module.Initialise(config);
+        // The module reads the shared filter from its configuration only when no instance is running yet, so an
+        // earlier test's exceptions can still be in force: set this class's own, and put the other back afterwards.
+        s_httpModuleFilter.SetValue(null, new OutboundUrlFilter("Script HTTP request module", config));
         m_module.AddRegion(m_scene);
         m_module.RegionLoaded(m_scene);
     }
 
     public override void Dispose()
     {
+        s_httpModuleFilter.SetValue(null, m_savedFilter);
         m_module.RemoveRegion(m_scene);
         m_module.Close();
         m_server.Dispose();
@@ -199,12 +212,31 @@ public class HttpMimeTypeTests : OpenSimTestCase
     [InlineData(SslProtocols.Tls13, false)]
     public async Task SystemTlsDefaultsConnectToModernServers(SslProtocols protocol, bool verifyCertificate)
     {
+        // On Windows, once the process has completed a TLS 1.2 handshake with a host name, its next ClientHello for that
+        // name offers nothing newer than TLS 1.2 (there is no supported_versions extension), whatever the port, so a
+        // TLS 1.3-only listener answers "no common algorithm". With TLS resume switched off on the client it offers
+        // TLS 1.3 again, so it appears to come from the system's TLS session cache for that name; the module's client has
+        // no switch for that. Other cases and classes here speak TLS 1.2 to "localhost" and 127.0.0.1, so on Windows
+        // the TLS 1.3 cases use a loopback name no other test uses.
+        bool ownAddress = protocol == SslProtocols.Tls13 && OperatingSystem.IsWindows();
+        IPAddress address = ownAddress ? IPAddress.Parse("127.0.0.3") : IPAddress.Loopback;
+        string host = ownAddress ? address.ToString() : "localhost";
         using var key = RSA.Create(2048);
         var certRequest = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256,
             RSASignaturePadding.Pkcs1);
-        using var certificate = certRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1),
+        // Name the certificate for both ways the cases below reach the listener.
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddDnsName("localhost");
+        names.AddIpAddress(address);
+        certRequest.CertificateExtensions.Add(names.Build());
+        using var generated = certRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1),
             DateTimeOffset.UtcNow.AddDays(1));
-        var listener = new TcpListener(IPAddress.Loopback, 0);
+        // Windows SChannel cannot run a server handshake with a certificate whose private key exists only in
+        // memory ("the platform does not support ephemeral keys"). A PFX round trip gives it a key it accepts;
+        // the key is removed when the certificate is disposed.
+        using var certificate = X509CertificateLoader.LoadPkcs12(generated.Export(X509ContentType.Pfx), null,
+            X509KeyStorageFlags.Exportable);
+        var listener = new TcpListener(address, 0);
         listener.Start();
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         Task<SslProtocols> server = ServeTls(listener, certificate, protocol, cancellation.Token);
@@ -216,7 +248,7 @@ public class HttpMimeTypeTests : OpenSimTestCase
             {
                 ((int)HttpRequestConstants.HTTP_VERIFY_CERT).ToString(), verifyCertificate ? "1" : "0"
             };
-            UUID id = m_module.StartHttpRequest(1, UUID.Random(), $"https://localhost:{port}/tls",
+            UUID id = m_module.StartHttpRequest(1, UUID.Random(), $"https://{host}:{port}/tls",
                 parameters, new Dictionary<string, string>(), "");
             Assert.NotEqual(UUID.Zero, id);
 

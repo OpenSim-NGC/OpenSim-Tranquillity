@@ -366,6 +366,17 @@ public class XInventoryService : ServiceBase, IInventoryService
         return folders;
     }
 
+    public virtual List<InventoryItemBase> GetOrphanedItems(UUID userId)
+    {
+        if (userId.IsZero()) return [];
+        var folders = m_Database.GetFolders(["agentID"], [userId.ToString()]);
+        var known = new HashSet<UUID>(folders.Select(folder => folder.folderID));
+        // Query by owner, including rows that cannot be reached through any folder listing.
+        return m_Database.GetItems(["avatarID"], [userId.ToString()])
+            .Where(item => item.avatarID == userId && !known.Contains(item.parentFolderID))
+            .Select(ConvertToOpenSim).ToList();
+    }
+
     public virtual InventoryFolderBase GetRootFolder(UUID principalID)
     {
         XInventoryFolder[] folders = m_Database.GetFolders(
@@ -556,8 +567,10 @@ public class XInventoryService : ServiceBase, IInventoryService
         if (check == null)
             return AddFolder(folder);
 
-        if ((check.Type != (short)FolderType.None || xFolder.type != (short)FolderType.None)
-            && (check.Type != (short)FolderType.Outfit || xFolder.type != (short)FolderType.Outfit))
+        xFolder.thumbnailID = folder.ThumbnailID ?? check.ThumbnailID ?? UUID.Zero;
+        xFolder.isFavorite = (folder.IsFavorite ?? check.IsFavorite ?? false) ? 1 : 0;
+
+        if (!InventoryFolderBase.IsUserFolderType(check.Type) || !InventoryFolderBase.IsUserFolderType(xFolder.type))
         {
             if (xFolder.version < check.Version)
             {
@@ -566,6 +579,8 @@ public class XInventoryService : ServiceBase, IInventoryService
             }
 
             check.Version = (ushort)xFolder.version;
+            check.ThumbnailID = xFolder.thumbnailID;
+            check.IsFavorite = xFolder.isFavorite != 0;
             xFolder = ConvertFromOpenSim(check);
 
 //                m_log.LogDebug(
@@ -706,6 +721,9 @@ public class XInventoryService : ServiceBase, IInventoryService
         if (!m_AcceptsExperienceLinks)
             item.ExperienceID = retrievedItem.ExperienceID;
 
+        item.ThumbnailID ??= retrievedItem.ThumbnailID;
+        item.IsFavorite ??= retrievedItem.IsFavorite;
+
         return m_Database.StoreItem(ConvertFromOpenSim(item));
     }
 
@@ -817,6 +835,8 @@ public class XInventoryService : ServiceBase, IInventoryService
     {
         return new InventoryFolderBase
         {
+            ThumbnailID = folder.thumbnailID,
+            IsFavorite = folder.isFavorite != 0,
             ParentID = folder.parentFolderID,
             Type = (short)folder.type,
             Version = (ushort)folder.version,
@@ -830,6 +850,8 @@ public class XInventoryService : ServiceBase, IInventoryService
     {
         return new XInventoryFolder
         {
+            thumbnailID = folder.ThumbnailID ?? UUID.Zero,
+            isFavorite = folder.IsFavorite == true ? 1 : 0,
             parentFolderID = folder.ParentID,
             type = (int)folder.Type,
             version = (int)folder.Version,
@@ -843,6 +865,8 @@ public class XInventoryService : ServiceBase, IInventoryService
     {
         return new InventoryItemBase
         {
+            ThumbnailID = item.thumbnailID,
+            IsFavorite = item.isFavorite != 0,
             AssetID = item.assetID,
             AssetType = item.assetType,
             Name = item.inventoryName,
@@ -871,6 +895,8 @@ public class XInventoryService : ServiceBase, IInventoryService
     {
         return new XInventoryItem
         {
+            thumbnailID = item.ThumbnailID ?? UUID.Zero,
+            isFavorite = item.IsFavorite == true ? 1 : 0,
             assetID = item.AssetID,
             assetType = item.AssetType,
             inventoryName = item.Name,

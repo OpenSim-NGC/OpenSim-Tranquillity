@@ -115,8 +115,8 @@ public partial class BunchOfCaps
 
         string uploaderPath = GetNewCapPath();
 
-        string protocol = m_HostCapsObj.SSLCaps ? "https://" : "http://";
-        string uploaderURL = protocol + m_HostCapsObj.HostName + ":" + m_HostCapsObj.Port.ToString() + uploaderPath;
+        // The same authority as the advertised caps: with SSL, BaseURL names the SSL common name.
+        string uploaderURL = m_HostCapsObj.CapsHandlers.BaseURL + uploaderPath;
         LLSDAssetUploadResponse uploadResponse = new LLSDAssetUploadResponse();
         uploadResponse.uploader = uploaderURL;
         uploadResponse.state = "upload";
@@ -295,8 +295,7 @@ public partial class BunchOfCaps
             }
 
             string uploaderPath = GetNewCapPath();
-            string protocol = m_HostCapsObj.SSLCaps ? "https://" : "http://";
-            string uploaderURL = protocol + m_HostCapsObj.HostName + ":" + m_HostCapsObj.Port.ToString() + uploaderPath;
+            string uploaderURL = m_HostCapsObj.CapsHandlers.BaseURL + uploaderPath;
             LLSDAssetUploadResponse uploadResponse = new LLSDAssetUploadResponse();
             uploadResponse.uploader = uploaderURL;
             uploadResponse.state = "upload";

@@ -29,6 +29,7 @@ using System.Reflection;
 using System.Xml;
 using OpenMetaverse;
 using OpenSim.Framework;
+using OpenMetaverse.StructuredData;
 using OpenSim.Framework.Serialization;
 using OpenSim.Framework.Serialization.External;
 using OpenSim.Region.CoreModules.World.Archiver;
@@ -202,6 +203,8 @@ public class InventoryArchiveWriteRequest
         m_userUuids[inventoryItem.CreatorIdAsUuid] = 1;
 
         AssetType itemAssetType = (AssetType)inventoryItem.AssetType;
+        if (SaveAssets && inventoryItem.ThumbnailID is { } thumbnail && thumbnail.IsNotZero())
+            m_assetGatherer.AddForInspection(thumbnail);
 
         // Don't chase down link asset items as they actually point to their target item IDs rather than an asset
         if (SaveAssets && itemAssetType != AssetType.Link && itemAssetType != AssetType.LinkFolder)
@@ -299,6 +302,20 @@ public class InventoryArchiveWriteRequest
 
             // We need to make sure that we record empty folders
             m_archiveWriter.WriteDir(path);
+            if (inventoryFolder.ThumbnailID.GetValueOrDefault().IsNotZero() || inventoryFolder.IsFavorite == true
+                || (InventoryFolderBase.IsUserFolderType(inventoryFolder.Type) && inventoryFolder.Type != -1))
+            {
+                var metadata = new OSDMap
+                {
+                    ["thumbnail_id"] = inventoryFolder.ThumbnailID.GetValueOrDefault(),
+                    ["favorite"] = inventoryFolder.IsFavorite.GetValueOrDefault(),
+                };
+                if (InventoryFolderBase.IsUserFolderType(inventoryFolder.Type)) metadata["type"] = inventoryFolder.Type;
+                m_archiveWriter.WriteFile(ArchiveConstants.INVENTORY_METADATA_PATH
+                    + path[ArchiveConstants.INVENTORY_PATH.Length..] + "folder.xml", OSDParser.SerializeLLSDXmlString(metadata));
+                if (SaveAssets && inventoryFolder.ThumbnailID is { } thumbnail && thumbnail.IsNotZero())
+                    m_assetGatherer.AddForInspection(thumbnail);
+            }
         }
 
         InventoryCollection contents

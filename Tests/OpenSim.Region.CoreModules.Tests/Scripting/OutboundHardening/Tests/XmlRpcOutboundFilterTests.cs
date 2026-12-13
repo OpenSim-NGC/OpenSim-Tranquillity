@@ -214,4 +214,45 @@ public class XmlRpcOutboundFilterTests : OpenSimTestCase
         Assert.Equal("pong", done.Sdata);
         Assert.Contains(m_proxy.Targets, t => t.EndsWith("/final", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void AnEmptyStringReplyIsAnEmptyStringForTheScript()
+    {
+        // The parser reads <string/> as null; the script must see "".
+        m_proxy.Responder = _ => new RecordingHttpServer.Reply
+        {
+            ContentType = "text/xml",
+            Body = Encoding.UTF8.GetBytes(
+                "<?xml version=\"1.0\"?><methodResponse><params><param><value><struct>" +
+                "<member><name>StringValue</name><value><string/></value></member>" +
+                "<member><name>IntValue</name><value><i4>7</i4></value></member>" +
+                "</struct></value></param></params></methodResponse>"),
+        };
+        StartModule(except: ProxyEndpoint);
+        Send("http://127.0.0.1:" + PortToken + "/rpc");
+
+        SendRemoteDataRequest done = WaitForCompletion();
+        Assert.NotNull(done.Sdata);
+        Assert.Equal("", done.Sdata);
+        Assert.Equal(7, done.Idata);
+    }
+
+    [Fact]
+    public void ANullStringSentByTheScriptIsAnEmptyString()
+    {
+        // A reply without StringValue leaves the request's own string in place.
+        m_proxy.Responder = _ => new RecordingHttpServer.Reply
+        {
+            ContentType = "text/xml",
+            Body = Encoding.UTF8.GetBytes(
+                "<?xml version=\"1.0\"?><methodResponse><params><param><value><struct>" +
+                "<member><name>IntValue</name><value><i4>7</i4></value></member>" +
+                "</struct></value></param></params></methodResponse>"),
+        };
+        StartModule(except: ProxyEndpoint);
+        m_module.SendRemoteData(1, UUID.Random(), UUID.Random().ToString(), "http://127.0.0.1:" + m_proxy.Port + "/rpc", 3, null!);
+
+        SendRemoteDataRequest done = WaitForCompletion();
+        Assert.Equal("", done.Sdata);
+    }
 }

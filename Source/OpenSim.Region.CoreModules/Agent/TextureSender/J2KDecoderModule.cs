@@ -28,7 +28,7 @@
 using System.Reflection;
 using System.Text;
 using Nini.Config;
-using CoreJ2K;
+using OpenSimNGC.J2k;
 using OpenMetaverse;
 using SkiaSharp;
 using OpenSim.Framework;
@@ -176,89 +176,75 @@ public class J2KDecoderModule : ISharedRegionModule, IJ2KDecoder
 
     public SKImage DecodeToImage(byte[] j2kData)
     {
-        // Decode to SKImage using CoreJ2K
         try
         {
-            // Try to decode using CoreJ2K. It only registers an image creator for SKBitmap, not SKImage.
-            var j2k = J2kImage.FromBytes(j2kData);
-            if (j2k != null)
-            {
-                SKBitmap bitmap = j2k.As<SKBitmap>();
-                if (bitmap != null)
-                {
-                    using (bitmap)
-                        return SKImage.FromBitmap(bitmap);
-                }
-                else
-                {
-                    m_log.LogWarning("[J2KDecoderModule]: CoreJ2K conversion to SKImage failed");
-                    return null;
-                }
-            }
-            else
-            {
-                m_log.LogWarning("[J2KDecoderModule]: CoreJ2K decode returned null");
-                return null;
-            }
+            using SKBitmap bitmap = Jpeg2000.DecodeBitmap(j2kData);
+            if (bitmap != null)
+                return SKImage.FromBitmap(bitmap);
+            m_log.LogWarning("[J2KDecoderModule]: JPEG 2000 decode returned nothing");
         }
         catch (Exception ex)
         {
-            m_log.LogWarning("[J2KDecoderModule]: CoreJ2K decode exception: " + ex.Message);
-            return null;
+            m_log.LogWarning("[J2KDecoderModule]: JPEG 2000 decode exception: " + ex.Message);
         }
+        return null;
     }
 
 
     #endregion IJ2KDecoder
 
     /// <summary>
-    /// Decode Jpeg2000 Asset Data
+    /// Find a texture's layer table and component count, without decoding its pixels: the count is in the main
+    /// header, and J2KLayerBoundaryReader reads the layer starts from the packet heads. Only when the packet heads
+    /// give no table is the image decoded, to tell a valid codestream from a broken one.
     /// </summary>
     /// <param name="assetID">UUID of Asset</param>
     /// <param name="j2kData">JPEG2000 data</param>
     /// <param name="layers">layer data</param>
-    /// <param name="components">number of components</param>
-    /// <returns>true if decode was successful.  false otherwise.</returns>
+    /// <param name="components">number of components, 0 when the header cannot be read</param>
+    /// <returns>
+    /// true when the layers come from the cache, the packet heads or (for a codestream that is not layer-first but
+    /// decodes) a guess; false when the data has no JPEG 2000 header or does not decode, and the layers are guessed.
+    /// </returns>
     private bool DoJ2KDecode(UUID assetID, byte[] j2kData, out J2KLayerInfo[] layers, out int components)
     {
-//            m_log.LogDebug(
-//                "[J2KDecoderModule]: Doing J2K decoding of {0} bytes for asset {1}", j2kData.Length, assetID);
-
         bool decodedSuccessfully = true;
-        components = 0;
+        bool haveHeader = Jpeg2000.TryReadInfo(j2kData, out J2kInfo info);
+        components = haveHeader ? info.Components : 0;
 
         if (!TryLoadCacheForAsset(assetID, out layers))
         {
-            // Use CoreJ2K to decode layer boundaries
-            try
+            if (haveHeader)
             {
-                var j2k = J2kImage.FromBytes(j2kData);
-                if (j2k != null)
+                // Read the layer boundaries from the packet heads. This used to follow a full decode of the image,
+                // whose pixels nothing used: it only gave the component count, which the header holds.
+                layers = J2KLayerBoundaryReader.Read(j2kData);
+                if (layers != null)
                 {
-                    // Read the layer boundaries from the packet heads
-                    layers = J2KLayerBoundaryReader.Read(j2kData);
-                    if (layers == null)
-                    {
-                        m_log.LogWarning("[J2KDecoderModule]: Failed to decode layer data for texture " + assetID + ", guessing sane defaults");
-                        layers = CreateDefaultLayers(j2kData.Length);
-                    }
-                    components = j2k.NumberOfComponents;
-                    decodedSuccessfully = true;
-                    // Cache decoded layers
                     SaveFileCacheForAsset(assetID, layers);
                 }
                 else
                 {
-                    m_log.LogWarning("[J2KDecoderModule]: CoreJ2K failed to decode texture " + assetID);
                     layers = CreateDefaultLayers(j2kData.Length);
-                    decodedSuccessfully = false;
+                    // No table: a codestream that is not layer-first, or one that is broken past its header. Only
+                    // decoding tells them apart, and only an image that decodes keeps its guessed table.
+                    using SkiaSharp.SKBitmap decoded = Jpeg2000.DecodeBitmap(j2kData);
+                    if (decoded != null)
+                    {
+                        m_log.LogWarning("[J2KDecoderModule]: Failed to decode layer data for texture " + assetID + ", guessing sane defaults");
+                        SaveFileCacheForAsset(assetID, layers);
+                    }
+                    else
+                    {
+                        m_log.LogWarning("[J2KDecoderModule]: Texture " + assetID + " does not decode, guessing its layers");
+                        decodedSuccessfully = false;
+                    }
                 }
             }
-            catch (Exception ex)
+            else
             {
-                m_log.LogWarning("[J2KDecoderModule]: CoreJ2K exception decoding texture " + assetID + ": " + ex.Message);
-                layers = CreateDefaultLayers(j2kData.Length);
-                components = 0;
+                m_log.LogWarning("[J2KDecoderModule]: Texture " + assetID + " has no JPEG 2000 header, guessing its layers");
+                layers = CreateDefaultLayers(j2kData == null ? 0 : j2kData.Length);
                 decodedSuccessfully = false;
             }
         }

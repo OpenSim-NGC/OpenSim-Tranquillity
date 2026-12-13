@@ -27,7 +27,7 @@ services:
         target: /app/data
         bind:
           create_host_path: false
-    command: ["--inifile", "/app/config/GridServer.Grid.ini", "--inidirectory", "/app/config", "--console", "local"]
+    command: ["--inifile", "/app/config/GridServer.Grid.ini", "--inidirectory", "", "--console", "local"]
     networks:
       - private-network
     build:
@@ -63,7 +63,7 @@ services:
         target: /app/data
         bind:
           create_host_path: false
-    command: ["--inifile", "/app/config/MoneyServer.ini", "--inidirectory", "/app/config", "--console", "local"]
+    command: ["--inifile", "/app/config/MoneyServer.ini", "--inidirectory", "", "--console", "local"]
     networks:
       - private-network
     build:
@@ -78,6 +78,12 @@ services:
     stdin_open: true
     tty: true
     stop_grace_period: 60s
+    # Viewers reach the region over HTTP ([Network] http_listener_port) and UDP
+    # (InternalPort in the region's Regions.ini); both are 9000 in the shipped
+    # defaults. Change these if your config uses other ports.
+    ports:
+      - "9000:9000/tcp"
+      - "9000:9000/udp"
     volumes:
       - type: bind
         source: ${CONFIGDIR:-/var/opt/opensim/config}
@@ -95,7 +101,7 @@ services:
         target: /app/data
         bind:
           create_host_path: false
-    command: ["--inimaster", "RegionServerDefaults.ini", "--inifile", "/app/config/RegionServer.ini", "--inidirectory", "/app/config/regions/Welcome", "--console", "local", "Welcome", ]
+    command: ["--inimaster", "RegionServerDefaults.ini", "--inifile", "/app/config/RegionServer.ini", "--inidirectory", "/app/config/regions/Welcome", "--console", "local"]
     networks:
       - private-network
     build:

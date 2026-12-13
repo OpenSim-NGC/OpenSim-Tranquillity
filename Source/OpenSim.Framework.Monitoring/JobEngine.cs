@@ -55,6 +55,19 @@ public class JobEngine
     public int JobsWaiting { get { return m_jobQueue.Count; } }
 
     /// <summary>
+    /// The threads working the queue now: at most the concurrency given. A worker keeps its thread while it waits
+    /// up to the timeout given for another job.
+    /// </summary>
+    public int Workers
+    {
+        get
+        {
+            lock (JobLock)
+                return m_numberThreads;
+        }
+    }
+
+    /// <summary>
     /// Controls whether we need to warn in the log about exceeding the max queue size.
     /// </summary>
     /// <remarks>

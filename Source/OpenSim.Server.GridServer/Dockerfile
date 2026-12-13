@@ -19,7 +19,20 @@ ARG configuration=Release
 RUN dotnet publish "Source/OpenSim.Server.GridServer/OpenSim.Server.GridServer.csproj" --no-restore -c $configuration -o /app/publish /p:UseAppHost=false
 
 FROM base AS opensim.server.gridserver
+
 WORKDIR /app
+
+USER root
+
+# Install additional apt packages and clean up cache
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    libgdiplus \
+    libfontconfig1 \
+    && rm -rf /var/lib/apt/lists/*
+
+USER app
+
 COPY --from=publish /app/publish .
 ENTRYPOINT [ "dotnet", "OpenSim.Server.GridServer.dll" ]
 

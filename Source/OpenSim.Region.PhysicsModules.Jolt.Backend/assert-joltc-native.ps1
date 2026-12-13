@@ -40,15 +40,15 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# The stock files of JoltPhysics.Native 1.3.0, by SHA-256. Must equal the entries of JoltNative.Known in
+# The stock files of JoltPhysics.Native 1.4.0, by SHA-256. Must equal the entries of JoltNative.Known in
 # OpenSim.Region.PhysicsModules.Jolt.Backend/JoltNative.cs (a unit test checks both against the files).
-$stockVersion = "1.3.0"
+$stockVersion = "1.4.0"
 $stock = [ordered]@{
-    "2DF8E823A82FCBA0E5FCF33F0E162760CE88C1BDE481436A36A356C478F17844" = @{ Folder = "win-x64"; File = "joltc.dll" }
-    "1ACCF71DC32C4125C161C989AF26D1EDAC9C8361AD7B3DA0EF23B55EC5D43232" = @{ Folder = "linux-x64"; File = "libjoltc.so" }
-    "3B57E253211BAF1A0BDA773A997329AC5C1E9C48AE3B6630457DEDBBDFF94D37" = @{ Folder = "win-arm64"; File = "joltc.dll" }
-    "EE6BC8BD85B2FAAC0D74094D97443A35E73604D60A1FC203788A831CE9B78E6A" = @{ Folder = "linux-arm64"; File = "libjoltc.so" }
-    "AD00673D2597313468E6B7F521C90BE3084431BAB6DEFD13198A08FD94612739" = @{ Folder = "osx"; File = "libjoltc.dylib" }
+    "4D91D2E3ED8DEE0A9BF9B57004E546A41EE332A44EB5C07F680F6035D8D9BA60" = @{ Folder = "win-x64"; File = "joltc.dll" }
+    "5844245F763742C6CE106A4A177976F9BBA10C3A4F401DB1FB38ACCC82763FAD" = @{ Folder = "linux-x64"; File = "libjoltc.so" }
+    "03096E7DD1F721E05EF875FE81D60E516AD20DDB784D61AB2F8D5885D9BB920B" = @{ Folder = "win-arm64"; File = "joltc.dll" }
+    "313841565C291923F8327815DDA31BF6E3216170C75956BBE41AE3FFD0C84DF5" = @{ Folder = "linux-arm64"; File = "libjoltc.so" }
+    "6CA66716331264258C86F4EADB8A5675CBA3F0A7D8BD9D4A474F3E992D09AE74" = @{ Folder = "osx"; File = "libjoltc.dylib" }
 }
 # The runtimes/ folders the module loads from, and the file it loads in each.
 $folders = @{}

@@ -38,11 +38,13 @@ public sealed class GridCertificateProvisioner : IGridCertificateProvisioner
         if (!startupConfig.GetBoolean("EnableRobustSelfsignedCertSupport", false))
             return;
 
-        if (!FileExists("SSL\\ssl\\" + startupConfig.GetString("RobustCertFileName") + ".p12")
-            || startupConfig.GetBoolean("RobustCertRenewOnStartup"))
+        // Look for the file under the name it is created with, in the folder Util writes it to.
+        string certFileName = string.IsNullOrEmpty(startupConfig.GetString("RobustCertFileName")) ? "Robust" : startupConfig.GetString("RobustCertFileName");
+        if (!FileExists(Path.Combine("SSL", "ssl", certFileName + ".p12"))
+            || startupConfig.GetBoolean("RobustCertRenewOnStartup", false))
         {
             CreateOrUpdateSelfsignedCert(
-                string.IsNullOrEmpty(startupConfig.GetString("RobustCertFileName")) ? "Robust" : startupConfig.GetString("RobustCertFileName"),
+                certFileName,
                 string.IsNullOrEmpty(startupConfig.GetString("RobustCertHostName")) ? "localhost" : startupConfig.GetString("RobustCertHostName"),
                 string.IsNullOrEmpty(startupConfig.GetString("RobustCertHostIp")) ? "127.0.0.1" : startupConfig.GetString("RobustCertHostIp"),
                 string.IsNullOrEmpty(startupConfig.GetString("RobustCertPassword")) ? string.Empty : startupConfig.GetString("RobustCertPassword")
