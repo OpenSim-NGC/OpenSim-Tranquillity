@@ -136,7 +136,7 @@ public class OpenSim : OpenSimBase
             // the .NET pool (async calls, each client's packet queue) gets a thread at once up to this many busy ones
             global::OpenSim.Server.Base.Hosting.ProcessSetupService.RaiseMinWorkerThreads(
                 startupConfig.GetInt("MinWorkerThreads", DefaultMinWorkerThreads), m_log);
-            Util.SetThreadPoolFloor(0, startupConfig.GetInt("MinIOThreads", 100));
+            Util.SetThreadPoolFloor(0, startupConfig.GetInt("MinIOThreads", 0));
             m_consolePrompt = startupConfig.GetString("ConsolePrompt", @"Region (\R) ");
 
             int dnsTimeout = startupConfig.GetInt("DnsTimeout", 180000);
