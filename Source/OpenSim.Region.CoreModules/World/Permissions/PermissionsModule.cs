@@ -1272,7 +1272,7 @@ public class DefaultPermissionsModule : INonSharedRegionModule, IPermissionsModu
         if (sp.IsGod)
             return true;
 
-        if (IsFriendWithPerms(sog.UUID, sog.OwnerID))
+        if (IsFriendWithPerms(sp.UUID, sog.OwnerID))
             return true;
 
         if (sog.GroupID.IsNotZero())
@@ -1311,7 +1311,7 @@ public class DefaultPermissionsModule : INonSharedRegionModule, IPermissionsModu
         if (IsAdministrator(userID))
             return true;
 
-        if (IsFriendWithPerms(objectID, sog.OwnerID))
+        if (IsFriendWithPerms(userID, sog.OwnerID))
             return true;
 
         if (sog.GroupID.IsNotZero())
@@ -1983,7 +1983,9 @@ public class DefaultPermissionsModule : INonSharedRegionModule, IPermissionsModu
         if((sog.EffectiveOwnerPerms & (uint)PermissionMask.Transfer) == 0)
             return false;
 
-        if (IsFriendWithPerms(sog.UUID, sog.OwnerID))
+        // A friend with the owner's modify grant may take a transferable object, as in Second Life. The taken copy
+        // gets the next owner permissions (InventoryAccessModule.AddPermissions).
+        if (IsFriendWithPerms(sp.UUID, sog.OwnerID))
             return true;
 
         if (sog.GroupID.IsNotZero())

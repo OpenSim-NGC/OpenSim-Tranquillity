@@ -68,6 +68,9 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
     public int BakeSize { get; private set; } = 1024;
     public double BakeQuality { get; private set; } = 0.85;
 
+    /// <summary>[Appearance] MaxConcurrentBakes: the most bakes that run at once (see <see cref="LimitedBakeBackend"/>).</summary>
+    public int MaxConcurrentBakes { get; private set; } = LimitedBakeBackend.DefaultMaxConcurrent(Environment.ProcessorCount);
+
     public string Name => "ServerSideBakingModule";
     public Type ReplaceableInterface => null;
 
@@ -79,6 +82,12 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
             ServerSideBakingEnabled = config.GetBoolean("ServerSideBaking", false);
             BakeSize = config.GetInt("BakeSize", 1024);
             BakeQuality = config.GetDouble("BakeQuality", 0.85);
+            MaxConcurrentBakes = config.GetInt("MaxConcurrentBakes", MaxConcurrentBakes);
+        }
+        if (MaxConcurrentBakes < 1)
+        {
+            m_log.LogWarning("[SSB]: [Appearance] MaxConcurrentBakes {Max} is below 1; using 1", MaxConcurrentBakes);
+            MaxConcurrentBakes = 1;
         }
         if (BakeSize is not (512 or 1024 or 2048))
         {
@@ -86,12 +95,12 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
             BakeSize = 1024;
         }
         BakeQuality = Math.Clamp(BakeQuality, 0.1, 1.0);
-        m_log.LogInformation("[SSB]: ServerSideBaking={Flag} (wire flag; not acted on before S3), BakeSize={Size}, BakeQuality={Quality}",
-            ServerSideBakingEnabled, BakeSize, BakeQuality);
+        m_log.LogInformation("[SSB]: ServerSideBaking={Flag} (wire flag; not acted on before S3), BakeSize={Size}, BakeQuality={Quality}, MaxConcurrentBakes={Max}",
+            ServerSideBakingEnabled, BakeSize, BakeQuality, MaxConcurrentBakes);
     }
 
     public void PostInitialise() { }
-    public void Close() { }
+    public void Close() => (m_backend as IDisposable)?.Dispose();
 
     public void AddRegion(Scene scene)
     {
@@ -184,7 +193,7 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
                     if (m_backend is null)
                     {
                         m_compositor = new AvatarBakeCompositor();
-                        m_backend = new SkiaBakeBackend(m_compositor) { Quality = BakeQuality };
+                        m_backend = new LimitedBakeBackend(new SkiaBakeBackend(m_compositor) { Quality = BakeQuality }, m_compositor, MaxConcurrentBakes);
                     }
                 }
             }
@@ -517,13 +526,21 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
     }
 
     /// <summary>The apply half of <see cref="ApplyCofToWearables"/>: <see cref="CofWearables.Derive"/> over a finished read.</summary>
-    private static void ApplyCofRead(ScenePresence sp, CofRead read)
+    /// <remarks>
+    /// The appearance is read once: ScenePresence.Dispose sets it to null when the presence closes, which can happen
+    /// at any time on another thread. Returns false, changing nothing, when the presence has closed.
+    /// </remarks>
+    private static bool ApplyCofRead(ScenePresence sp, CofRead read)
     {
-        var derived = CofWearables.Derive(sp.Appearance?.Wearables, read.Links, read.Unresolved, out var changed);
-        if (!changed) return;
+        var appearance = sp.Appearance;
+        if (appearance is null) return false;
 
-        sp.Appearance.Wearables = derived;
+        var derived = CofWearables.Derive(appearance.Wearables, read.Links, read.Unresolved, out var changed);
+        if (!changed) return true;
+
+        appearance.Wearables = derived;
         m_log.LogDebug("[SSB]: {Name}'s worn set from the COF: {Summary}", sp.Name, DescribeWearables(derived));
+        return true;
     }
 
     /// <summary>"Shirt x2, Pants" — the worn types and how many of each, for the log.</summary>
@@ -669,7 +686,13 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
             var timeout = LoginCofReadTimeout;
             var answered = await Task.WhenAny(read, Task.Delay(timeout, ct)).ConfigureAwait(false) == read;
             var result = answered ? read.Result : null;
-            if (result is not null)
+            // The resident can leave or log out while the folder is read (a logout ~70 ms after login closes the
+            // presence, and ScenePresence.Dispose sets Appearance to null): then there is nothing to apply the read
+            // to, and BakeAsync ends the bake quietly.
+            if (sp.IsChildAgent || sp.IsDeleted || sp.Appearance is null)
+                m_log.LogDebug("[SSB]: login bake for {Name} ({Agent}): the presence left or closed during the Current Outfit read; the read is not applied",
+                    sp.Name, sp.UUID);
+            else if (result is not null)
                 ApplyCofRead(sp, result);
             else
                 m_log.LogWarning(answered ? error : null,

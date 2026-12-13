@@ -27,8 +27,7 @@ Experience store.
     ExperienceServices = "RemoteExperienceServicesConnector"
 
 [ExperienceService]
-    LocalServiceModule = "OpenSim.Services.Connectors.dll:RemoteExperienceServicesConnector"
-    ExperienceServerURI = "${Const|BaseURL}:${Const|PrivatePort}"
+    ExperienceServerURI = "${Const|PrivURL}:${Const|PrivatePort}"
 
 [Experience]
     Enabled = true

@@ -1489,7 +1489,8 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
                 // correctly in this file's own purchase-validation logic.
                 else if ((currentParcelLandData.Flags & (uint)ParcelFlags.ForSale) != 0 &&
                             (currentParcelLandData.AuthBuyerID.IsZero() ||
-                            currentParcelLandData.AuthBuyerID.Equals(remote_client.AgentId)))
+                            currentParcelLandData.AuthBuyerID.Equals(remote_client.AgentId) ||
+                            (remote_client.GetGroupPowers(currentParcelLandData.AuthBuyerID) & AuthorizedBuyerGroupPowers) == AuthorizedBuyerGroupPowers))
                 {
                     //Sale type
                     curByte = LandChannel.LAND_TYPE_IS_FOR_SALE;
@@ -1851,7 +1852,7 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
             if (e.groupOwned && (e.groupId.IsZero() || !HasGroupPowers(e.groupId, e.agentId, (ulong)GroupPowers.LandDeed)))
                 landforsale = false;
 
-                if ((AuthorizedID.IsZero() || AuthorizedID.Equals(e.agentId)) && e.parcelPrice >= saleprice && landforsale)
+                if (IsAuthorizedBuyer(AuthorizedID, e.agentId) && e.parcelPrice >= saleprice && landforsale)
                 {
                     // TODO I don't think we have to lock it here, no?
                     //lock (e)
@@ -1872,6 +1873,22 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
         return m_scene.RegionInfo.RegionSettings.AllowLandResell
             || m_scene.RegionInfo.EstateSettings.IsEstateManagerOrOwner(owner)
             || m_scene.Permissions.IsAdministrator(owner);
+    }
+
+    /// <summary>
+    /// What a parcel set for sale to a group asks of the buyer: the viewer lets a member buy it who holds both
+    /// "Deed land and buy land for group" and "Set land for sale" in that group.
+    /// </summary>
+    private const ulong AuthorizedBuyerGroupPowers = (ulong)(GroupPowers.LandDeed | GroupPowers.LandSetSale);
+
+    /// <summary>
+    /// Whether <paramref name="agentId"/> may buy a parcel whose authorized buyer is <paramref name="authorizedId"/>:
+    /// anyone when none is set, that avatar, or a member of that group who holds <see cref="AuthorizedBuyerGroupPowers"/>.
+    /// </summary>
+    private bool IsAuthorizedBuyer(UUID authorizedId, UUID agentId)
+    {
+        return authorizedId.IsZero() || authorizedId.Equals(agentId) ||
+            HasGroupPowers(authorizedId, agentId, AuthorizedBuyerGroupPowers);
     }
 
     /// <summary>Whether <paramref name="user"/> belongs to <paramref name="group"/> with every one of <paramref name="powers"/>.</summary>

@@ -11,17 +11,17 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="System.Configuration.ConfigurationManager" Version="10.0.15" />
+    <PackageReference Include="System.Configuration.ConfigurationManager" Version="10.0.16" />
     <PackageReference Include="FluentAssertions" Version="8.11.0" />
     <!-- SkiaSharp (through OpenSim.Region.CoreModules) brings only Windows and macOS native libraries; test hosts on Linux need this one, as the region server references it. -->
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.157.0" />
-    <PackageReference Include="System.Runtime.Caching" Version="10.0.15" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="10.0.15" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
-    <PackageReference Include="xunit.v3" Version="4.0.3">
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.159.0" />
+    <PackageReference Include="System.Runtime.Caching" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="10.0.16" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit.v3" Version="4.0.4">
       <PrivateAssets>contentfiles;analyzers;build;buildtransitive</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
     </PackageReference>
@@ -36,8 +36,7 @@
 
   <ItemGroup>
     <!-- RegionServer runtime assets used by code exercised from the shared test project. -->
-    <None Include="..\..\Source\OpenSim.Server.RegionServer\AppData\wwwroot\**\*"
-          Link="wwwroot\%(RecursiveDir)%(Filename)%(Extension)">
+    <None Include="..\..\Source\OpenSim.Server.RegionServer\AppData\wwwroot\**\*" Link="wwwroot\%(RecursiveDir)%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>

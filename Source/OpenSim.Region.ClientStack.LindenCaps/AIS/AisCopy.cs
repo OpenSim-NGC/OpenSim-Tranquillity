@@ -66,7 +66,11 @@ public static class AisCopy
         UUID libraryOwner, UUID agentId, InventoryFolderBase source, UUID parentId, bool copySubfolders,
         List<InventoryFolderBase> categories, List<InventoryItemBase> items)
     {
-        var copy = new InventoryFolderBase(UUID.Random(), source.Name, agentId, source.Type, parentId, 1);
+        var copy = new InventoryFolderBase(UUID.Random(), source.Name, agentId, source.Type, parentId, 1)
+        {
+            ThumbnailID = source.ThumbnailID,
+            IsFavorite = source.IsFavorite,
+        };
         if (!destination.AddFolder(copy)) return $"could not create the folder {source.Name}";
         categories.Add(copy);
 
@@ -98,6 +102,8 @@ public static class AisCopy
         => new(UUID.Random(), agentId)
         {
             Folder = folderId,
+            ThumbnailID = source.ThumbnailID,
+            IsFavorite = source.IsFavorite,
             Name = source.Name,
             Description = source.Description,
             AssetID = source.AssetID,

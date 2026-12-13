@@ -129,9 +129,16 @@ public sealed class PrincipalIgnoringInventoryService : IInventoryService
 
     // ---------------- the deletes that disregard the principal ----------------
 
+    /// <summary>
+    /// Refuse every delete and purge with <c>false</c>, as the Hypergrid suitcase service does
+    /// (<c>HGSuitcaseInventoryService.DeleteItems</c>, <c>DeleteFolders</c>, <c>PurgeFolder</c>).
+    /// </summary>
+    public bool RefuseDeletes;
+
     /// <summary>By id alone, and true whatever happened (<c>:602-631</c>).</summary>
     public bool DeleteItems(UUID userID, List<UUID> itemIDs)
     {
+        if (RefuseDeletes) return false;
         foreach (var id in itemIDs) Items.Remove(id);
         return true;
     }
@@ -141,6 +148,7 @@ public sealed class PrincipalIgnoringInventoryService : IInventoryService
     /// <summary>By id alone, purging each folder first, and true whatever happened (<c>:482-503</c>).</summary>
     public bool DeleteFolders(UUID userID, List<UUID> folderIDs, bool onlyIfTrash)
     {
+        if (RefuseDeletes) return false;
         foreach (var id in folderIDs)
         {
             if (!Folders.TryGetValue(id, out var folder)) continue;
@@ -157,6 +165,7 @@ public sealed class PrincipalIgnoringInventoryService : IInventoryService
     /// </summary>
     public bool PurgeFolder(InventoryFolderBase folder)
     {
+        if (RefuseDeletes) return false;
         foreach (var child in Folders.Values.Where(f => f.ParentID == folder.ID).ToList())
         {
             PurgeFolder(child);

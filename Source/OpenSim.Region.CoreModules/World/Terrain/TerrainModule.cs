@@ -452,7 +452,7 @@ public class TerrainModule : INonSharedRegionModule, ICommandableModule, ITerrai
     {
         foreach(KeyValuePair<string, ITerrainLoader> loader in m_loaders)
         {
-            if (filename.EndsWith(loader.Key))
+            if (filename.EndsWith(loader.Key, StringComparison.Ordinal))
             {
                 lock(m_scene)
                 {
@@ -482,7 +482,7 @@ public class TerrainModule : INonSharedRegionModule, ICommandableModule, ITerrai
     {
         foreach (KeyValuePair<string, ITerrainLoader> loader in m_loaders)
         {
-            if (filename.EndsWith(loader.Key))
+            if (filename.EndsWith(loader.Key, StringComparison.Ordinal))
             {
                 lock (m_scene)
                 {

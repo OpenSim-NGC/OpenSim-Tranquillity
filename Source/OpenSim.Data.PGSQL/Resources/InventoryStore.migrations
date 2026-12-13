@@ -210,3 +210,11 @@ Commit;
 BEGIN;
 ALTER TABLE inventoryitems ADD COLUMN "experienceID" uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
 COMMIT;
+
+:VERSION 12 # inventory thumbnails and favorites
+BEGIN;
+ALTER TABLE "inventoryitems" ADD COLUMN "thumbnailID" uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
+ALTER TABLE "inventoryitems" ADD COLUMN "isFavorite" integer NOT NULL DEFAULT 0;
+ALTER TABLE "inventoryfolders" ADD COLUMN "thumbnailID" uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
+ALTER TABLE "inventoryfolders" ADD COLUMN "isFavorite" integer NOT NULL DEFAULT 0;
+COMMIT;

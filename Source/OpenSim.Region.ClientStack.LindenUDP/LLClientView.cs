@@ -552,7 +552,10 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
 
         RegisterLocalPacketHandlers();
         string name = $"AsyncInUDP-{m_agentId}";
-        m_asyncPacketProcess = new JobEngine(name, name, 5000);
+        // No linger: the worker gives its pool thread back as soon as the queue is empty. Waiting 5 s for another
+        // packet parked a thread-pool thread per active client, and with a few dozen avatars the pool ran out: every
+        // queued packet (map search, teleport, CompleteAgentMovement) and every timer waited seconds for a thread.
+        m_asyncPacketProcess = new JobEngine(name, name, 0);
         IsActive = true;
 
         m_supportViewerCache = m_udpServer.SupportViewerObjectsCache;
@@ -6069,8 +6072,9 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
                 ProcessEntityPropertyRequests(maxUpdateBytes);
         }
 
+        // null once the client is closed: a refill queued before the close can run after it
         if ((categories & ThrottleOutPacketTypeFlags.Texture) != 0)
-            ImageManager.ProcessImageQueue(m_udpServer.TextureSendLimit);
+            ImageManager?.ProcessImageQueue(m_udpServer.TextureSendLimit);
 }
 
     internal bool HandleHasUpdates(ThrottleOutPacketTypeFlags categories)
@@ -6085,7 +6089,8 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
 
         if ((categories & ThrottleOutPacketTypeFlags.Texture) != 0)
         {
-            if (ImageManager.HasUpdates())
+            // null once the client is closed (see HandleQueueEmpty)
+            if (ImageManager?.HasUpdates() == true)
                 return true;
         }
 
@@ -6936,6 +6941,10 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         }
         else
             envVersion = -1;
+
+        // While a weather overlay is shown it covers parcel environments too.
+        envVersion = Scene.RequestModuleInterface<IEnvironmentModule>()?.ViewerParcelEnvironmentVersion(envVersion)
+            ?? envVersion;
 
         LLSDxmlEncode2.AddArrayAndMap("ParcelEnvironmentBlock", sb);
         LLSDxmlEncode2.AddElem("ParcelEnvironmentVersion", envVersion, sb);
@@ -12740,6 +12749,16 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
                 else
                 {
                     ClientChangeObject updatehandler = c.onClientChangeObject;
+
+                    // Each of position (0x01), rotation (0x02) and scale (0x04) takes 12 bytes,
+                    // in that order (Firestorm LLSelectMgr::packMultipleUpdate).
+                    int needed = 12 * System.Numerics.BitOperations.PopCount((uint)(block.Type & 0x07));
+                    if (block.Data.Length < needed)
+                    {
+                        m_log.LogDebug("[CLIENT]: MultipleObjUpdate type {0} for {1} has {2} bytes of data, ignoring",
+                            block.Type, localId, block.Data.Length);
+                        continue;
+                    }
 
                     if (updatehandler != null)
                     {

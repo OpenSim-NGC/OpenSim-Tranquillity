@@ -312,7 +312,10 @@ public class SimulationServiceConnector : ISimulationService
         string uri = destination.ServerURI + AgentPath() + agentID + "/" + destination.RegionID.ToString() + "/";
 
         OSDMap request = new OSDMap();
-        request.Add("viaTeleport", OSD.FromBoolean(viaTeleport));
+        // The JSON writer leaves out a false boolean, and a destination reads a missing viaTeleport as true, so
+        // a border cross would be checked as a teleport. A string survives the writer, and AsBoolean reads
+        // "false" as false on every receiver, older ones included.
+        request.Add("viaTeleport", viaTeleport ? OSD.FromBoolean(true) : OSD.FromString("false"));
         request.Add("position", OSD.FromString(position.ToString()));
         // To those who still understad this field, we're telling them
         // the lowest version just to be safe

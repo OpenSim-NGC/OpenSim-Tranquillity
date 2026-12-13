@@ -16,10 +16,15 @@ namespace OpenSim.Region.ClientStack.LindenCaps.AIS;
 /// <param name="RemovedCategories">Direct sub-folders that are gone.</param>
 /// <param name="RemovedItems">Direct items (links included) that are gone.</param>
 /// <param name="Survivors">Direct children still present afterwards; empty on success.</param>
+/// <param name="Refused">
+/// True when there are survivors and the service said no to deleting every one of them: a refusal rather than a
+/// fault. False on success, and when any survivor is one the service claimed to delete or was never asked about.
+/// </param>
 public sealed record PurgeOutcome(
     IReadOnlyList<UUID> RemovedCategories,
     IReadOnlyList<UUID> RemovedItems,
-    IReadOnlyList<UUID> Survivors)
+    IReadOnlyList<UUID> Survivors,
+    bool Refused = false)
 {
     public bool Ok => Survivors.Count == 0;
 }
@@ -82,18 +87,23 @@ public static class AisPurge
         // 1. the service's own purge, which covers Trash and Lost and Found
         backend.PurgeFolder(folder);
 
-        // 2. whatever it declined to touch, remove with the operations A2b exposed
+        // 2. whatever it declined to touch, remove with the operations A2b exposed. The ids of a call the service
+        //    answered no to are kept: a survivor among them was refused, not lost to a fault. PurgeFolder's own
+        //    answer is not counted, since it declines every folder that is not Trash or Lost and Found.
+        var refused = new HashSet<UUID>();
         var after = AisInventory.GetContents(backend, agentId, folder.ID);
         if (after is not null && (after.SubFolders.Count > 0 || after.Items.Count > 0 || after.Links.Count > 0))
         {
             var remainingItems = new List<UUID>();
             foreach (var item in after.Items) remainingItems.Add(item.ID);
             foreach (var link in after.Links) remainingItems.Add(link.ID);
-            if (remainingItems.Count > 0) backend.DeleteItems(agentId, remainingItems);
+            if (remainingItems.Count > 0 && !backend.DeleteItems(agentId, remainingItems))
+                refused.UnionWith(remainingItems);
 
             var remainingFolders = new List<UUID>();
             foreach (var child in after.SubFolders) remainingFolders.Add(child.ID);
-            if (remainingFolders.Count > 0) backend.DeleteFolders(agentId, remainingFolders, onlyIfTrash: false);
+            if (remainingFolders.Count > 0 && !backend.DeleteFolders(agentId, remainingFolders, onlyIfTrash: false))
+                refused.UnionWith(remainingFolders);
         }
 
         // 3. report only what really went
@@ -111,6 +121,7 @@ public static class AisPurge
         var removedItems = new List<UUID>();
         foreach (var id in itemsBefore) if (!stillThere.Contains(id)) removedItems.Add(id);
 
-        return new PurgeOutcome(removedCategories, removedItems, new List<UUID>(stillThere));
+        var wasRefused = stillThere.Count > 0 && refused.IsSupersetOf(stillThere);
+        return new PurgeOutcome(removedCategories, removedItems, new List<UUID>(stillThere), wasRefused);
     }
 }

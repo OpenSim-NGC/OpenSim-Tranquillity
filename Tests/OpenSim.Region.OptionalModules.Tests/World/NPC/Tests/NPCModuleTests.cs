@@ -52,27 +52,53 @@ namespace OpenSim.Region.OptionalModules.World.NPC.Tests
         private AttachmentsModule m_attMod;
         private NPCModule m_npcMod;
 
-        [TestFixtureSetUp]
-        public void FixtureInit()
+        // Was [TestFixtureSetUp]: run before each test (SetUp), undone in Dispose.
+        private void FixtureInit()
         {
             // Don't allow tests to be bamboozled by asynchronous events.  Execute everything on the same thread.
             Util.FireAndForgetMethod = FireAndForgetMethod.None;
         }
 
-        [TestFixtureTearDown]
-        public void TearDown()
+        public override void SetUp()
+        {
+            base.SetUp();
+            FixtureInit();
+        }
+
+        public override void Dispose()
         {
             // We must set this back afterwards, otherwise later tests will fail since they're expecting multiple
             // threads.  Possibly, later tests should be rewritten not to worry about such things.
             Util.FireAndForgetMethod = Util.DefaultFireAndForgetMethod;
+            base.Dispose();
         }
 
-        public void SetUpScene()
+        /// <summary>
+        /// Run frames until the NPC stops moving to its target (at most <paramref name="maxFrames"/>). The test used
+        /// to run a fixed 10 or 20 frames, from when a flying NPC moved to a target at flying speed; it now moves at
+        /// walking speed (ScenePresence.MoveToTarget, AgentControlNormalVel), about 0.37 m a frame.
+        /// </summary>
+        private void UpdateUntilArrived(ScenePresence npc, int maxFrames = 200)
+        {
+            for (int i = 0; i < maxFrames && npc.MovingToTarget; i++)
+                m_scene.Update(1);
+        }
+
+        /// <summary>Each component within <paramref name="tolerance"/> (was NUnit's QuaternionToleranceConstraint).</summary>
+        private static void AssertQuaternionNear(Quaternion expected, Quaternion actual, double tolerance)
+        {
+            Assert.Equal(expected.X, actual.X, tolerance);
+            Assert.Equal(expected.Y, actual.Y, tolerance);
+            Assert.Equal(expected.Z, actual.Z, tolerance);
+            Assert.Equal(expected.W, actual.W, tolerance);
+        }
+
+        private void SetUpScene()
         {
             SetUpScene(256, 256);
         }
 
-        public void SetUpScene(uint sizeX, uint sizeY)
+        private void SetUpScene(uint sizeX, uint sizeY)
         {
             IConfigSource config = new IniConfigSource();
             config.AddConfig("NPC");
@@ -115,15 +141,15 @@ namespace OpenSim.Region.OptionalModules.World.NPC.Tests
 
             ScenePresence npc = m_scene.GetScenePresence(npcId);
 
-            // TODO: Fix this assertion
-            Assert.Equal(,);
-            Assert.True(m_umMod.GetUserName(npc.UUID))));
+            Assert.NotNull(npc);
+            Assert.Equal(originalFace8TextureId, npc.Appearance.Texture.FaceTextures[8].TextureID);
+            Assert.Equal(string.Format("{0} {1}", npc.Firstname, npc.Lastname), m_umMod.GetUserName(npc.UUID));
 
             IClientAPI client;
-            Assert.That(m_scene.TryGetClient(npcId, out client));
+            Assert.True(m_scene.TryGetClient(npcId, out client));
 
             // Have to account for both SP and NPC.
-            Assert.True(m_scene.AuthenticateHandler.GetAgentCircuits().Count));
+            Assert.Equal(2, m_scene.AuthenticateHandler.GetAgentCircuits().Count);
         }
 
         [Fact]
@@ -143,12 +169,12 @@ namespace OpenSim.Region.OptionalModules.World.NPC.Tests
 
             ScenePresence deletedNpc = m_scene.GetScenePresence(npcId);
 
-            // TODO: Fix this assertion
+            Assert.Null(deletedNpc);
             IClientAPI client;
-            Assert.That(m_scene.TryGetClient(npcId, out client));
+            Assert.False(m_scene.TryGetClient(npcId, out client));
 
             // Have to account for SP still present.
-            Assert.True(m_scene.AuthenticateHandler.GetAgentCircuits().Count));
+            Assert.Single(m_scene.AuthenticateHandler.GetAgentCircuits());
         }
 
         [Fact]
@@ -178,18 +204,18 @@ namespace OpenSim.Region.OptionalModules.World.NPC.Tests
             // Check scene presence status
             Assert.True(npc.HasAttachments());
             List<SceneObjectGroup> attachments = npc.GetAttachments();
-            Assert.Equal(,);
+            Assert.Single(attachments);
             SceneObjectGroup attSo = attachments[0];
 
             // Just for now, we won't test the name since this is (wrongly) the asset part name rather than the item
             // name.  TODO: Do need to fix ultimately since the item may be renamed before being passed on to an NPC.
-//            Assert.Equal(,);
+//            Assert.That(attSo.Name, Is.EqualTo(attName));
 
-            Assert.True(attSo.AttachmentPoint)AttachmentPoint.Chest));
-            Assert.That(attSo.IsAttachment);
-            Assert.True(attSo.UsesPhysics);
-            Assert.True(attSo.IsTemporary);
-            Assert.Equal(,);
+            Assert.Equal((byte)AttachmentPoint.Chest, attSo.AttachmentPoint);
+            Assert.True(attSo.IsAttachment);
+            Assert.False(attSo.UsesPhysics);
+            Assert.False(attSo.IsTemporary);
+            Assert.Equal(npc.UUID, attSo.OwnerID);
         }
 
         [Fact]
@@ -222,11 +248,11 @@ namespace OpenSim.Region.OptionalModules.World.NPC.Tests
             // Check scene presence status
             Assert.True(npc.HasAttachments());
             List<SceneObjectGroup> attachments = npc.GetAttachments();
-            Assert.Equal(,);
+            Assert.Equal(2, attachments.Count);
 
             // Just for now, we won't test the name since this is (wrongly) the asset part name rather than the item
             // name.  TODO: Do need to fix ultimately since the item may be renamed before being passed on to an NPC.
-//            Assert.Equal(,);
+//            Assert.That(attSo.Name, Is.EqualTo(attName));
 
             TestAttachedObject(attachments[0], AttachmentPoint.Chest, npc.UUID);
             TestAttachedObject(attachments[1], AttachmentPoint.Chest, npc.UUID);
@@ -238,11 +264,11 @@ namespace OpenSim.Region.OptionalModules.World.NPC.Tests
 
         private void TestAttachedObject(SceneObjectGroup attSo, AttachmentPoint attPoint, UUID ownerId)
         {
-            Assert.True(attSo.AttachmentPoint)attPoint));
-            Assert.That(attSo.IsAttachment);
-            Assert.True(attSo.UsesPhysics);
-            Assert.True(attSo.IsTemporary);
-            Assert.Equal(,);
+            Assert.Equal((byte)attPoint, attSo.AttachmentPoint);
+            Assert.True(attSo.IsAttachment);
+            Assert.False(attSo.UsesPhysics);
+            Assert.False(attSo.IsTemporary);
+            Assert.Equal(ownerId, attSo.OwnerID);
         }
 
         [Fact]
@@ -275,18 +301,18 @@ namespace OpenSim.Region.OptionalModules.World.NPC.Tests
             // Check scene presence status
             Assert.True(npc.HasAttachments());
             List<SceneObjectGroup> attachments = npc.GetAttachments();
-            Assert.Equal(,);
+            Assert.Single(attachments);
             SceneObjectGroup attSo = attachments[0];
 
             // Just for now, we won't test the name since this is (wrongly) the asset part name rather than the item
             // name.  TODO: Do need to fix ultimately since the item may be renamed before being passed on to an NPC.
-//            Assert.Equal(,);
+//            Assert.That(attSo.Name, Is.EqualTo(attName));
 
-            Assert.True(attSo.AttachmentPoint)AttachmentPoint.Chest));
-            Assert.That(attSo.IsAttachment);
-            Assert.True(attSo.UsesPhysics);
-            Assert.True(attSo.IsTemporary);
-            Assert.Equal(,);
+            Assert.Equal((byte)AttachmentPoint.Chest, attSo.AttachmentPoint);
+            Assert.True(attSo.IsAttachment);
+            Assert.False(attSo.UsesPhysics);
+            Assert.False(attSo.IsTemporary);
+            Assert.Equal(npc.UUID, attSo.OwnerID);
         }
 
         [Fact]
@@ -304,60 +330,58 @@ namespace OpenSim.Region.OptionalModules.World.NPC.Tests
             UUID npcId = m_npcMod.CreateNPC("John", "Smith", startPos, UUID.Zero, true, m_scene, sp.Appearance);
 
             ScenePresence npc = m_scene.GetScenePresence(npcId);
-            Assert.Equal(,);
+            Assert.Equal(startPos, npc.AbsolutePosition);
 
             // For now, we'll make the scene presence fly to simplify this test, but this needs to change.
             npc.Flying = true;
 
             m_scene.Update(1);
-            Assert.Equal(,);
+            Assert.Equal(startPos, npc.AbsolutePosition);
 
             Vector3 targetPos = startPos + new Vector3(0, 10, 0);
             m_npcMod.MoveToTarget(npc.UUID, m_scene, targetPos, false, false, false);
 
-            Assert.Equal(,);
-            //Assert.Equal(,));
-            Assert.That(
-                npc.Rotation, new QuaternionToleranceConstraint(new Quaternion(0, 0, 0.7071068f, 0.7071068f), 0.000001));
+            Assert.Equal(startPos, npc.AbsolutePosition);
+            //Assert.That(npc.Rotation, Is.EqualTo(new Quaternion(0, 0, 0.7071068f, 0.7071068f)));
+            AssertQuaternionNear(new Quaternion(0, 0, 0.7071068f, 0.7071068f), npc.Rotation, 0.000001);
 
             m_scene.Update(1);
 
             // We should really check the exact figure.
-            Assert.Equal(,);
-            Assert.True(npc.AbsolutePosition.Y));
-            Assert.Equal(,);
-            Assert.True(npc.AbsolutePosition.Z));
+            Assert.Equal(startPos.X, npc.AbsolutePosition.X);
+            Assert.True((npc.AbsolutePosition.Y) > (startPos.Y));
+            Assert.Equal(startPos.Z, npc.AbsolutePosition.Z);
+            Assert.True((npc.AbsolutePosition.Z) < (targetPos.X));
 
-            m_scene.Update(10);
+            UpdateUntilArrived(npc);
 
             double distanceToTarget = Util.GetDistanceTo(npc.AbsolutePosition, targetPos);
-            Assert.True(distanceToTarget), "NPC not within 1 unit of target position on first move");
-            Assert.Equal(,);
-            Assert.True(npc.AgentControlFlags)AgentManager.ControlFlags.NONE));
+            Assert.True((distanceToTarget) < (1), "NPC not within 1 unit of target position on first move");
+            Assert.Equal(targetPos, npc.AbsolutePosition);
+            Assert.Equal((uint)AgentManager.ControlFlags.NONE, npc.AgentControlFlags);
 
             // Try a second movement
             startPos = npc.AbsolutePosition;
             targetPos = startPos + new Vector3(10, 0, 0);
             m_npcMod.MoveToTarget(npc.UUID, m_scene, targetPos, false, false, false);
 
-            Assert.Equal(,);
-//            Assert.Equal(,));
-            Assert.That(
-                npc.Rotation, new QuaternionToleranceConstraint(new Quaternion(0, 0, 0, 1), 0.000001));
+            Assert.Equal(startPos, npc.AbsolutePosition);
+//            Assert.That(npc.Rotation, Is.EqualTo(new Quaternion(0, 0, 0, 1)));
+            AssertQuaternionNear(new Quaternion(0, 0, 0, 1), npc.Rotation, 0.000001);
 
             m_scene.Update(1);
 
             // We should really check the exact figure.
-            Assert.True(npc.AbsolutePosition.X));
-            Assert.True(npc.AbsolutePosition.X));
-            Assert.Equal(,);
-            Assert.Equal(,);
+            Assert.True((npc.AbsolutePosition.X) > (startPos.X));
+            Assert.True((npc.AbsolutePosition.X) < (targetPos.X));
+            Assert.Equal(startPos.Y, npc.AbsolutePosition.Y);
+            Assert.Equal(startPos.Z, npc.AbsolutePosition.Z);
 
-            m_scene.Update(10);
+            UpdateUntilArrived(npc);
 
             distanceToTarget = Util.GetDistanceTo(npc.AbsolutePosition, targetPos);
-            Assert.True(distanceToTarget), "NPC not within 1 unit of target position on second move");
-            Assert.Equal(,);
+            Assert.True((distanceToTarget) < (1), "NPC not within 1 unit of target position on second move");
+            Assert.Equal(targetPos, npc.AbsolutePosition);
         }
 
         [Fact]
@@ -375,40 +399,35 @@ namespace OpenSim.Region.OptionalModules.World.NPC.Tests
             UUID npcId = m_npcMod.CreateNPC("John", "Smith", startPos, UUID.Zero, true, m_scene, sp.Appearance);
 
             ScenePresence npc = m_scene.GetScenePresence(npcId);
-            Assert.Equal(,);
+            Assert.Equal(startPos, npc.AbsolutePosition);
 
             // For now, we'll make the scene presence fly to simplify this test, but this needs to change.
             npc.Flying = true;
 
             m_scene.Update(1);
-            Assert.Equal(,);
+            Assert.Equal(startPos, npc.AbsolutePosition);
 
             Vector3 targetPos = startPos + new Vector3(0, 20, 0);
             m_npcMod.MoveToTarget(npc.UUID, m_scene, targetPos, false, false, false);
 
-            Assert.Equal(,);
-            //Assert.Equal(,));
-            Assert.That(
-                npc.Rotation, new QuaternionToleranceConstraint(new Quaternion(0, 0, 0.7071068f, 0.7071068f), 0.000001));
+            Assert.Equal(startPos, npc.AbsolutePosition);
+            //Assert.That(npc.Rotation, Is.EqualTo(new Quaternion(0, 0, 0.7071068f, 0.7071068f)));
+            AssertQuaternionNear(new Quaternion(0, 0, 0.7071068f, 0.7071068f), npc.Rotation, 0.000001);
 
             m_scene.Update(1);
 
             // We should really check the exact figure.
-            Assert.Equal(,);
-            Assert.True(npc.AbsolutePosition.Y));
-            Assert.Equal(,);
-            Assert.True(npc.AbsolutePosition.Z));
+            Assert.Equal(startPos.X, npc.AbsolutePosition.X);
+            Assert.True((npc.AbsolutePosition.Y) > (startPos.Y));
+            Assert.Equal(startPos.Z, npc.AbsolutePosition.Z);
+            Assert.True((npc.AbsolutePosition.Z) < (targetPos.X));
 
-            for (int i = 0; i < 20; i++)
-            {
-                m_scene.Update(1);
-//                Console.WriteLine("pos: {0}", npc.AbsolutePosition);
-            }
+            UpdateUntilArrived(npc);
 
             double distanceToTarget = Util.GetDistanceTo(npc.AbsolutePosition, targetPos);
-            Assert.True(distanceToTarget), "NPC not within 1 unit of target position on first move");
-            Assert.Equal(,);
-            Assert.True(npc.AgentControlFlags)AgentManager.ControlFlags.NONE));
+            Assert.True((distanceToTarget) < (1), "NPC not within 1 unit of target position on first move");
+            Assert.Equal(targetPos, npc.AbsolutePosition);
+            Assert.Equal((uint)AgentManager.ControlFlags.NONE, npc.AgentControlFlags);
         }
 
         [Fact]
@@ -429,16 +448,16 @@ namespace OpenSim.Region.OptionalModules.World.NPC.Tests
             part.SitTargetPosition = new Vector3(0, 0, 1);
             m_npcMod.Sit(npc.UUID, part.UUID, m_scene);
 
-            Assert.Equal(,);
-            Assert.Equal(,);
+            Assert.Equal(npcId, part.SitTargetAvatar);
+            Assert.Equal(part.LocalId, npc.ParentID);
 //            Assert.That(
 //                npc.AbsolutePosition,
 //                Is.EqualTo(part.AbsolutePosition + part.SitTargetPosition + ScenePresence.SIT_TARGET_ADJUSTMENT));
 
             m_npcMod.Stand(npc.UUID, m_scene);
 
-            Assert.Equal(,);
-            Assert.Equal(,);
+            Assert.Equal(UUID.Zero, part.SitTargetAvatar);
+            Assert.Equal(0u, npc.ParentID);
         }
 
         [Fact]
@@ -462,17 +481,17 @@ namespace OpenSim.Region.OptionalModules.World.NPC.Tests
 
             m_npcMod.Sit(npc.UUID, part.UUID, m_scene);
 
-            Assert.Equal(,);
-            Assert.Equal(,);
+            Assert.Equal(UUID.Zero, part.SitTargetAvatar);
+            Assert.Equal(part.LocalId, npc.ParentID);
 
             // We should really be using the NPC size but this would mean preserving the physics actor since it is
             // removed on sit.
-            Assert.Equal(,));
+            Assert.Equal(part.AbsolutePosition + new Vector3(0, 0, sp.PhysicsActor.Size.Z / 2), npc.AbsolutePosition);
 
             m_npcMod.Stand(npc.UUID, m_scene);
 
-            Assert.Equal(,);
-            Assert.Equal(,);
+            Assert.Equal(UUID.Zero, part.SitTargetAvatar);
+            Assert.Equal(0u, npc.ParentID);
         }
     }
 }
