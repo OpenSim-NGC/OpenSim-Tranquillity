@@ -277,6 +277,9 @@ profile that should load it.
 
 ## 8) Troubleshooting
 
+The host and discovered region modules share the script HTTP request interface and its core implementation. A script engine can consume requests from the discovered HTTP module using the same .NET type identity. Modules with private companion assemblies continue to use their own load context.
+
+
 - Plugin not discovered:
   - Confirm `PluginRegistration` exists and implements `IPluginRegistryProvider`.
   - Confirm registration uses the correct extension path.

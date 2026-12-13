@@ -150,7 +150,8 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
             return;
         }
 
-        ScenePresence achildsp = null;
+        IClientAPI childClient = null;
+        bool rootLeaving = false;
         // Try root avatar first
         foreach (Scene scene in m_Scenes)
         {
@@ -160,27 +161,61 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
             ScenePresence sp = scene.GetScenePresence(toAgentID);
             if (sp != null && !sp.IsDeleted)
             {
-                if (sp.IsChildAgent)
-                    achildsp = sp;
+                // the client checked is the one used: a close on another thread clears sp.ControllingClient
+                if (!CanReceiveMessages(sp, out IClientAPI client))
+                    rootLeaving |= !sp.IsChildAgent;
+                else if (sp.IsChildAgent)
+                    childClient = client;
                 else
                 {
                     // m_log.LogDebug("[HG INSTANT MESSAGE]: Delivering IM to root agent {0} {1}", sp.Name, toAgentID);
-                    sp.ControllingClient.SendInstantMessage(im);
+                    client.SendInstantMessage(im);
                     result(true);
                     return;
                 }
             }
         }
-        if (!ToRootOnly && achildsp != null)
+        // A viewer that is logging out takes its child agents with it: don't hand the message to one of them.
+        if (!ToRootOnly && childClient != null && !rootLeaving)
         {
             // m_log.LogDebug("[HG INSTANT MESSAGE]: Delivering IM to child agent {0} {1}", sp.Name, toAgentID);
-            achildsp.ControllingClient.SendInstantMessage(im);
+            childClient.SendInstantMessage(im);
             result(true);
             return;
         }
         //m_log.LogDebug("[INSTANT MESSAGE]: Delivering IM to {0} via XMLRPC", im.toAgentID);
 
         SendGridInstantMessageViaXMLRPC(im, result);
+    }
+
+    /// <summary>
+    /// Whether a message handed to this presence's client can still reach the viewer.
+    /// </summary>
+    /// <remarks>
+    /// A presence stays in the scene for a second or more after its client starts to close: the viewer asked to
+    /// log out, or its connection timed out. A message handed to that client is lost, and, counted as delivered, is
+    /// never stored offline. Such a presence is treated as not here, so the message goes on to the grid lookup and,
+    /// failing that, to the undelivered (offline) path.
+    /// </remarks>
+    internal static bool CanReceiveMessages(ScenePresence sp)
+    {
+        return CanReceiveMessages(sp, out _);
+    }
+
+    /// <summary>
+    /// As <see cref="CanReceiveMessages(ScenePresence)"/>, and gives the client that was checked. Send to that client,
+    /// not to sp.ControllingClient read again: a close on another thread clears it.
+    /// </summary>
+    internal static bool CanReceiveMessages(ScenePresence sp, out IClientAPI client)
+    {
+        client = null;
+        if (sp is null || sp.IsDeleted)
+            return false;
+        IClientAPI c = sp.ControllingClient;
+        if (c is null || !c.IsActive || c.IsLoggingOut)
+            return false;
+        client = c;
+        return true;
     }
 
     public virtual void HandleUndeliverableMessage(GridInstantMessage im, MessageResultNotification result)
@@ -403,7 +438,7 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
                 foreach (Scene scene in m_Scenes)
                 {
                     ScenePresence sp = scene.GetScenePresence(toAgentID);
-                    if (sp != null && !sp.IsChildAgent)
+                    if (sp != null && !sp.IsChildAgent && CanReceiveMessages(sp))
                     {
                         scene.EventManager.TriggerIncomingInstantMessage(gim);
                         successful = true;

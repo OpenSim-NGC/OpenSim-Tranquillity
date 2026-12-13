@@ -670,7 +670,7 @@ public class Meshmerizer : IMesher, IMesherShapeData, INonSharedRegionModule
         {
             if (primShape.SculptData == null || primShape.SculptData.Length == 0)
             {
-                m_log.LogWarning("[PHYSICS]: Unable to generate a Sculpty physics proxy. SculptData is null/zero length");
+                m_log.LogDebug("[PHYSICS]: Waiting for sculpt texture {Texture} for prim {Prim}", primShape.SculptTexture, primName);
                 return false;
             }
 
@@ -1017,7 +1017,7 @@ public class Meshmerizer : IMesher, IMesherShapeData, INonSharedRegionModule
 
     public IMesh CreateMesh(String primName, PrimitiveBaseShape primShape, Vector3 size, float lod, bool isPhysical, bool shouldCache, bool convex, bool forOde)
     {
-        return CreateMesh(primName, primShape, size, lod, isPhysical);
+        return CreateMesh(primName, primShape, size, lod, isPhysical, shouldCache);
     }
 
     public IMesh CreateMesh(String primName, PrimitiveBaseShape primShape, Vector3 size, float lod, bool isPhysical)

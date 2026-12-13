@@ -66,6 +66,32 @@ public class MeshNativeShapeTests
         finally { scene.Dispose(); }
     }
 
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, true)]
+    public void Triangle_surface_collides_inside_its_footprint_only(bool reverseFace, bool convex, bool physical)
+    {
+        JoltScene scene = NewScene(Scratch());
+        try
+        {
+            Vector3[] vertices = [new(-0.5f, -0.5f, 0), new(0.5f, -0.5f, 0), new(-0.5f, 0.5f, 0)];
+            int[] triangles = reverseFace ? [0, 1, 2, 2, 1, 0] : [0, 1, 2];
+            byte[] asset = Asset((vertices, triangles), [], true);
+            var centre = new Vector3(CentreX, CentreY, Ground + 3f);
+            var part = AddUploaded(scene, 1, asset, centre, new Vector3(2f), physical,
+                convex ? (byte)PhysShapeType.convex : Prim);
+            Assert.Equal(physical ? "hull(mesher)" : "mesh(mesher)", KindOf(part));
+            scene.Simulate(0.02f);
+            List<ContactResult> Cast(float x, float y) =>
+                scene.RaycastWorld(centre + new Vector3(x, y, 1f), -Vector3.UnitZ, 2f, 8);
+            Assert.NotEmpty(Cast(-0.5f, -0.5f));
+            Assert.Empty(Cast(0.5f, 0.5f));
+        }
+        finally { scene.Dispose(); }
+    }
+
     // ------------------------------------------------------------------ b: a physical part is its asset's hull list
 
     [Theory]

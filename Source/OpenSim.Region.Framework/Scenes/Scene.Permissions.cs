@@ -206,9 +206,17 @@ public class ScenePermissions
         GenerateClientFlagsHandler handlerGenerateClientFlags = OnGenerateClientFlags;
         if (handlerGenerateClientFlags is not null)
         {
+            // A handler sets ObjectGroupOwned for a group member looking at a prim deeded to that group. The flag is
+            // not a default flag, so it is let through for a deeded prim only, without handing it to the handlers
+            // as a flag the prim already has.
+            uint groupOwned = 0;
+            if (part.GroupID.IsNotZero() && part.OwnerID.Equals(part.GroupID))
+                groupOwned = (uint)PrimFlags.ObjectGroupOwned & ~perms;
+
+            perms |= groupOwned;
             foreach (GenerateClientFlagsHandler check in handlerGenerateClientFlags.GetInvocationList().AsSpan())
             {
-                perms &= check(part, sp, perms);
+                perms &= check(part, sp, perms & ~groupOwned);
             }
         }
         return perms;

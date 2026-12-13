@@ -4,151 +4,215 @@ using Warp3D;
 
 namespace Warp3D.Tests
 {
+    /// <summary>
+    /// warp_Color: the ARGB object with its operators, and the packed-int helpers (0xAARRGGBB) the rasterizer uses.
+    /// Expected values are worked out by hand.
+    /// </summary>
     public class ColorTests
     {
-        [Fact]
-        public void Constructor_Default_ShouldInitializeToZero()
-        {
-            // Act
-            var color = new warp_Color();
+        private static int C(uint argb) => unchecked((int)argb);
 
-            // Assert
-            Assert.Equal(0, color.r);
-            Assert.Equal(0, color.g);
-            Assert.Equal(0, color.b);
-            Assert.Equal(0, color.a);
+        private static void AssertArgb(byte a, byte r, byte g, byte b, warp_Color c)
+        {
+            Assert.Equal(a, c.a);
+            Assert.Equal(r, c.r);
+            Assert.Equal(g, c.g);
+            Assert.Equal(b, c.b);
+        }
+
+        // --- the warp_Color object
+
+        [Fact]
+        public void ANewColorIsTransparentBlack()
+        {
+            AssertArgb(0, 0, 0, 0, new warp_Color());
         }
 
         [Theory]
         [InlineData(0, 0, 0, 0)]
         [InlineData(255, 255, 255, 255)]
         [InlineData(128, 64, 32, 255)]
-        public void Constructor_WithComponents_ShouldInitializeCorrectly(byte r, byte g, byte b, byte a)
+        public void AColorKeepsItsComponents(byte r, byte g, byte b, byte a)
         {
-            // Act
-            var color = new warp_Color(r, g, b, a);
-
-            // Assert
-            Assert.Equal(r, color.r);
-            Assert.Equal(g, color.g);
-            Assert.Equal(b, color.b);
-            Assert.Equal(a, color.a);
+            AssertArgb(a, r, g, b, new warp_Color(r, g, b, a));
         }
 
         [Theory]
-        [InlineData(0x00000000)]
-        [InlineData(0xFF000000)]
-        [InlineData(0x00FF0000)]
-        [InlineData(0x0000FF00)]
-        [InlineData(0x000000FF)]
-        [InlineData(0xFFFFFFFF)]
-        public void Constructor_FromARGB_ShouldUnpackCorrectly(uint argb)
+        [InlineData(0x00000000u, 0x00, 0x00, 0x00, 0x00)]
+        [InlineData(0xFF000000u, 0xFF, 0x00, 0x00, 0x00)]
+        [InlineData(0x00FF0000u, 0x00, 0xFF, 0x00, 0x00)]
+        [InlineData(0x0000FF00u, 0x00, 0x00, 0xFF, 0x00)]
+        [InlineData(0x000000FFu, 0x00, 0x00, 0x00, 0xFF)]
+        [InlineData(0x80402010u, 0x80, 0x40, 0x20, 0x10)]
+        public void APackedColorIsUnpacked(uint argb, byte a, byte r, byte g, byte b)
         {
-            // Arrange
-            byte expectedA = (byte)((argb >> 24) & 0xFF);
-            byte expectedR = (byte)((argb >> 16) & 0xFF);
-            byte expectedG = (byte)((argb >> 8) & 0xFF);
-            byte expectedB = (byte)(argb & 0xFF);
-
-            // Act
-            var color = new warp_Color(argb);
-
-            // Assert
-            Assert.Equal(expectedR, color.r);
-            Assert.Equal(expectedG, color.g);
-            Assert.Equal(expectedB, color.b);
-            Assert.Equal(expectedA, color.a);
-        }
-
-        [Theory]
-        [InlineData(0, 0, 0, 0, 0, 0, 0, 0)]
-        [InlineData(255, 128, 64, 255, 128, 64, 32, 255)]
-        [InlineData(100, 150, 200, 255, 200, 150, 100, 255)]
-        public void Add_Colors_ShouldClamp(byte r1, byte g1, byte b1, byte a1,
-                                         byte r2, byte g2, byte b2, byte a2)
-        {
-            // Arrange
-            var color1 = new warp_Color(r1, g1, b1, a1);
-            var color2 = new warp_Color(r2, g2, b2, a2);
-
-            // Act
-            var result = color1 + color2;
-
-            // Assert
-            Assert.Equal((byte)Math.Min(255, r1 + r2), result.r);
-            Assert.Equal((byte)Math.Min(255, g1 + g2), result.g);
-            Assert.Equal((byte)Math.Min(255, b1 + b2), result.b);
-            Assert.Equal((byte)Math.Min(255, a1 + a2), result.a);
-        }
-
-        [Theory]
-        [InlineData(255, 128, 64, 255, 128, 64, 32, 255)]
-        [InlineData(100, 150, 200, 255, 200, 150, 100, 255)]
-        public void Subtract_Colors_ShouldClampToZero(byte r1, byte g1, byte b1, byte a1,
-                                                     byte r2, byte g2, byte b2, byte a2)
-        {
-            // Arrange
-            var color1 = new warp_Color(r1, g1, b1, a1);
-            var color2 = new warp_Color(r2, g2, b2, a2);
-
-            // Act
-            var result = color1 - color2;
-
-            // Assert
-            Assert.Equal((byte)Math.Max(0, r1 - r2), result.r);
-            Assert.Equal((byte)Math.Max(0, g1 - g2), result.g);
-            Assert.Equal((byte)Math.Max(0, b1 - b2), result.b);
-            Assert.Equal((byte)Math.Max(0, a1 - a2), result.a);
-        }
-
-        [Theory]
-        [InlineData(128, 64, 32, 255, 0.5f)]
-        [InlineData(255, 255, 255, 255, 0.25f)]
-        public void Multiply_Color_ByScalar_ShouldScale(byte r, byte g, byte b, byte a, float scalar)
-        {
-            // Arrange
-            var color = new warp_Color(r, g, b, a);
-
-            // Act
-            var result = color * scalar;
-
-            // Assert
-            Assert.Equal((byte)(r * scalar), result.r);
-            Assert.Equal((byte)(g * scalar), result.g);
-            Assert.Equal((byte)(b * scalar), result.b);
-            Assert.Equal((byte)(a * scalar), result.a);
+            AssertArgb(a, r, g, b, new warp_Color(argb));
         }
 
         [Fact]
-        public void EqualityOperators_ShouldWorkCorrectly()
+        public void AddingColorsStopsAt255()
         {
-            // Arrange
-            var color1 = new warp_Color(128, 64, 32, 255);
-            var color2 = new warp_Color(128, 64, 32, 255);
-            var color3 = new warp_Color(255, 255, 255, 255);
-
-            // Assert
-            Assert.True(color1 == color2);
-            Assert.False(color1 == color3);
-            Assert.False(color1 != color2);
-            Assert.True(color1 != color3);
+            AssertArgb(255, 255, 200, 60, new warp_Color(200, 100, 50, 255) + new warp_Color(100, 100, 10, 0));
         }
 
         [Fact]
-        public void CopyFrom_ShouldCopyAllComponents()
+        public void SubtractingColorsStopsAt0()
         {
-            // Arrange
-            var source = new warp_Color(128, 64, 32, 255);
+            AssertArgb(250, 50, 0, 0, new warp_Color(100, 50, 10, 255) - new warp_Color(50, 100, 10, 5));
+        }
+
+        [Fact]
+        public void MultiplyingByANumberScalesEveryComponentAndStopsAt255()
+        {
+            AssertArgb(127, 64, 32, 16, new warp_Color(128, 64, 32, 255) * 0.5f);   // 255 * 0.5 = 127.5, truncated
+            AssertArgb(255, 255, 128, 64, new warp_Color(128, 64, 32, 255) * 2f);
+        }
+
+        [Fact]
+        public void ColorsWithTheSameComponentsAreEqual()
+        {
+            var a = new warp_Color(0x40, 0x20, 0x10, 0x80);
+            var b = new warp_Color(0x80402010u);
+            var other = new warp_Color(0x40, 0x20, 0x11, 0x80);
+
+            Assert.True(a == b);
+            Assert.False(a != b);
+            Assert.True(a.Equals(b));
+            Assert.Equal(a.GetHashCode(), b.GetHashCode());
+            Assert.True(a != other);
+            Assert.False(a.Equals(other));
+            Assert.False(a == null);
+        }
+
+        [Fact]
+        public void CopyFromTakesEveryComponent()
+        {
             var target = new warp_Color();
+            target.CopyFrom(new warp_Color(1, 2, 3, 4));
+            AssertArgb(4, 1, 2, 3, target);
+            Assert.True(target == new warp_Color(1, 2, 3, 4));
+        }
 
-            // Act
-            target.CopyFrom(source);
+        // --- packed ints
 
-            // Assert
-            Assert.Equal(source.r, target.r);
-            Assert.Equal(source.g, target.g);
-            Assert.Equal(source.b, target.b);
-            Assert.Equal(source.a, target.a);
+        [Fact]
+        public void PackingAndUnpacking()
+        {
+            Assert.Equal(C(0xFF010203), warp_Color.getColor(1, 2, 3));
+            Assert.Equal(C(0x04010203), warp_Color.getColor(1, 2, 3, 4));
+
+            int c = C(0x80402010);
+            Assert.Equal(0x80, warp_Color.getAlpha(c));
+            Assert.Equal(0x40, warp_Color.getRed(c));
+            Assert.Equal(0x20, warp_Color.getGreen(c));
+            Assert.Equal(0x10, warp_Color.getBlue(c));
+        }
+
+        [Fact]
+        public void ACroppedColorKeepsEachComponentIn0To255()
+        {
+            Assert.Equal(C(0xFFFF0080), warp_Color.getCropColor(300, -5, 128));
+            Assert.Equal(C(0x00FF0080), warp_Color.getCropColor(300, -5, 128, -1));
+        }
+
+        [Fact]
+        public void AddStopsEachComponentAt255()
+        {
+            // a 0x10+0x10, r 0xF0+0x20 -> 0xFF, g 0x80+0x40, b 0x40+0x80
+            Assert.Equal(C(0x20FFC0C0), warp_Color.add(C(0x10F08040), C(0x10204080)));
+            Assert.Equal(C(0x80402010), warp_Color.add(C(0x80402010), 0));
+        }
+
+        [Fact(Skip = "Warp3D bug: sub saturates to 255 where color1 > color2 and gives color1 + 255 - color2 otherwise, the opposite of a subtraction (warp_Color.cs sub); nothing in OpenSim calls it")]
+        public void SubStopsEachComponentAt0()
+        {
+            Assert.Equal(C(0xFF404040), warp_Color.sub(C(0xFF808080), C(0x00404040)));
+            Assert.Equal(C(0xFF002040), warp_Color.sub(C(0xFF204080), C(0x00402040)));
+        }
+
+        [Fact]
+        public void MixIsTheAverageOfTwoOpaqueColors()
+        {
+            Assert.Equal(C(0xFF406080), warp_Color.mix(C(0xFF204060), C(0xFF6080A0)));
+            Assert.Equal(C(0xFF7F7F7F), warp_Color.mix(C(0xFF000000), C(0xFFFEFEFE)));
+        }
+
+        [Fact]
+        public void ScaleByFullZeroOrHalfIsExact()
+        {
+            Assert.Equal(C(0xFF808080), warp_Color.scale(C(0xFF808080), 255));
+            Assert.Equal(0, warp_Color.scale(C(0xFF808080), 0));
+            Assert.Equal(C(0xFF404040), warp_Color.scale(C(0xFF808080), 127));
+        }
+
+        [Fact(Skip = "Warp3D bug: scale drops green for any factor but 0, 127 and 255 (it scales blue twice, warp_Color.cs scale); used for specular light and lens flares, which OpenSim's map never sets (reflectivity stays 255)")]
+        public void ScaleScalesEveryColorComponent()
+        {
+            Assert.Equal(C(0xFF404040), warp_Color.scale(C(0xFF808080), 128));   // 0x80 * 128 >> 8 = 0x40
+        }
+
+        [Fact]
+        public void MultiplyIsTheProductOverEveryComponent()
+        {
+            Assert.Equal(C(0x80402010), warp_Color.multiply(C(0xFFFFFFFF), C(0x80402010)));   // by white: unchanged
+            Assert.Equal(C(0x40404040), warp_Color.multiply(C(0x80808080), C(0x80808080)));   // 128 * 128 / 255 = 64
+            Assert.Equal(0, warp_Color.multiply(0, C(0x80402010)));
+        }
+
+        [Fact]
+        public void TransparencyBlendsByAlpha()
+        {
+            int black = C(0xFF000000), white = C(0xFFFFFFFF);
+            Assert.Equal(black, warp_Color.transparency(black, white, 0));
+            Assert.Equal(white, warp_Color.transparency(black, white, 255));
+            Assert.Equal(C(0xFF3F3F3F), warp_Color.transparency(black, white, 64));   // 255 * 64 / 256 = 63
+        }
+
+        [Fact]
+        public void OverSolidBlendsByTheColorsOwnAlpha()
+        {
+            int white = C(0xFFFFFFFF);
+            Assert.Equal(white, warp_Color.overSolid(white, C(0x00000000)));
+            Assert.Equal(C(0xFF102030), warp_Color.overSolid(white, C(0xFF102030)));
+            Assert.Equal(C(0xFFBFBFBF), warp_Color.overSolid(white, C(0x40000000)));   // 255 - 255 * 64 / 256 = 191
+        }
+
+        [Fact]
+        public void Avg2cAndAvg4cRoundEachComponent()
+        {
+            Assert.Equal(C(0x80808080), warp_Color.avg2c(0, C(0xFFFFFFFF)));   // (0 + 255 + 1) / 2
+            Assert.Equal(C(0x80402010), warp_Color.avg2c(C(0x80402010), C(0x80402010)));
+            Assert.Equal(C(0x40404040), warp_Color.avg4c(0, 0, 0, C(0xFFFFFFFF)));   // (255 + 2) / 4
+            Assert.Equal(C(0x80402010), warp_Color.avg4c(C(0x80402010), C(0x80402010), C(0x80402010), C(0x80402010)));
+        }
+
+        [Fact]
+        public void GrayIsWeightedAndKeepsAlpha()
+        {
+            // r 100, g 200, b 50: (300 + 1200 + 50) / 10 = 155
+            Assert.Equal(C(0x809B9B9B), warp_Color.getGray(C(0x8064C832)));
+        }
+
+        [Fact]
+        public void AverageIsTheMeanOfRedGreenAndBlue()
+        {
+            Assert.Equal(116, warp_Color.getAverage(C(0x8064C832)));   // (100 + 200 + 50) / 3
+        }
+
+        [Fact]
+        public void AGradientRunsFromTheFirstColorTowardTheLast()
+        {
+            int[] pal = warp_Color.makeGradient(new[] { C(0xFF000000), C(0xFFFFFFFF) }, 256);
+            Assert.Equal(256, pal.Length);
+            Assert.Equal(C(0xFF000000), pal[0]);
+            Assert.Equal(C(0xFF7F7F7F), pal[128]);   // 128 * 255 / 256 = 127
+            Assert.Equal(C(0xFFFEFEFE), pal[255]);   // the last color itself is the next step
+        }
+
+        [Fact]
+        public void AGradientOfOneColorIsThatColor()
+        {
+            Assert.All(warp_Color.makeGradient(new[] { C(0xFF102030) }, 5), c => Assert.Equal(C(0xFF102030), c));
         }
     }
 }

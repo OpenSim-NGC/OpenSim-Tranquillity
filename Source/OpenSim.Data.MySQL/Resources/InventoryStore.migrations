@@ -45,3 +45,11 @@ COMMIT;
 BEGIN;
 ALTER TABLE `inventoryitems` ADD COLUMN `experienceID` char(36) NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
 COMMIT;
+
+:VERSION 9 # inventory thumbnails and favorites
+BEGIN;
+ALTER TABLE `inventoryitems` ADD COLUMN `thumbnailID` char(36) NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
+ALTER TABLE `inventoryitems` ADD COLUMN `isFavorite` integer NOT NULL DEFAULT 0;
+ALTER TABLE `inventoryfolders` ADD COLUMN `thumbnailID` char(36) NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
+ALTER TABLE `inventoryfolders` ADD COLUMN `isFavorite` integer NOT NULL DEFAULT 0;
+COMMIT;

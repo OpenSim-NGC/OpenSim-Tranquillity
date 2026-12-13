@@ -199,5 +199,61 @@ namespace OpenSim.Region.Framework.Scenes.Tests
             Assert.NotNull(part2.Shape.Media);
             Assert.Equal("http://example.org/", part2.Shape.Media[0].HomeURL);
         }
+
+        [Fact]
+        public void CoalescedTryFromXml_PartWithoutShape_GroupCanBeWrittenAgain()
+        {
+            new SceneHelpers().SetupScene();
+            SceneObjectGroup so1 = SceneHelpers.CreateSceneObject(2, TestHelpers.ParseTail(0x1), "obj1", 0x10);
+            SceneObjectGroup so2 = SceneHelpers.CreateSceneObject(1, TestHelpers.ParseTail(0x1), "obj2", 0x20);
+            XmlDocument doc = new XmlDocument();
+            doc.LoadXml(CoalescedSceneObjectsSerializer.ToXml(new CoalescedSceneObjects(UUID.Zero, so1, so2)));
+            XmlNode shape = doc.GetElementsByTagName("Shape")[1]; // the first object's child part
+            shape.ParentNode.RemoveChild(shape);
+
+            Assert.True(CoalescedSceneObjectsSerializer.TryFromXml(doc.OuterXml, out CoalescedSceneObjects coa));
+            Exception thrown = Record.Exception(() => CoalescedSceneObjectsSerializer.ToXml(coa));
+
+            Assert.True(thrown == null, $"writing the coalesced object threw {thrown?.GetType().Name}");
+            Assert.Equal(2, coa.Count);
+            Assert.All(coa.Objects[0].Parts, p => Assert.NotNull(p.Shape));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CoalescedTryFromXmlData_Utf8BytesOfReadableXml_ReadsSameObjects(bool finalNul)
+        {
+            new SceneHelpers().SetupScene();
+            SceneObjectGroup so1 = SceneHelpers.CreateSceneObject(2, TestHelpers.ParseTail(0x1), "obj1", 0x10);
+            SceneObjectGroup so2 = SceneHelpers.CreateSceneObject(1, TestHelpers.ParseTail(0x1), "obj2", 0x20);
+            string xml = CoalescedSceneObjectsSerializer.ToXml(new CoalescedSceneObjects(UUID.Zero, so1, so2));
+            byte[] data = System.Text.Encoding.UTF8.GetBytes(finalNul ? xml + "\0" : xml);
+            Assert.True(CoalescedSceneObjectsSerializer.TryFromXml(xml, out CoalescedSceneObjects fromString));
+
+            bool read = CoalescedSceneObjectsSerializer.TryFromXmlData(data, out CoalescedSceneObjects fromData);
+
+            Assert.True(read, "the bytes of a bundle that reads from a string were refused");
+            Assert.Equal(fromString.Objects.Select(o => o.Name), fromData.Objects.Select(o => o.Name));
+            Assert.Equal(fromString.Objects.Select(o => o.PrimCount), fromData.Objects.Select(o => o.PrimCount));
+        }
+
+        [Fact]
+        public void FromXml2Format_PartWithoutShape_ObjectCanBeWrittenAgain()
+        {
+            new SceneHelpers().SetupScene();
+            SceneObjectGroup so = SceneHelpers.CreateSceneObject(1, TestHelpers.ParseTail(0x1), "obj1", 0x10);
+            XmlDocument doc = new XmlDocument();
+            doc.LoadXml(SceneObjectSerializer.ToXml2Format(so));
+            XmlNode shape = doc.GetElementsByTagName("Shape")[0];
+            shape.ParentNode.RemoveChild(shape);
+
+            SceneObjectGroup so2 = SceneObjectSerializer.FromXml2Format(doc.OuterXml);
+            Assert.NotNull(so2);
+            Exception thrown = Record.Exception(() => SceneObjectSerializer.ToXml2Format(so2));
+
+            Assert.True(thrown == null, $"writing the object threw {thrown?.GetType().Name}");
+            Assert.NotNull(so2.RootPart.Shape);
+        }
     }
 }

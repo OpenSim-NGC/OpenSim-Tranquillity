@@ -127,6 +127,8 @@ public partial class BunchOfCaps
         processUpload = 3
     }
     private FileAgentInventoryState m_FileAgentInventoryState = FileAgentInventoryState.idle;
+    // the uploader whose path was last handed out, while that upload is waiting; guarded by m_ModelCost
+    private AssetUploader m_waitingUploader;
 
     public BunchOfCaps(Scene scene, UUID agentID, Caps caps, BunchOfCapsConfigOptions configOptions)
     {
@@ -455,13 +457,15 @@ public partial class BunchOfCaps
                     errorResponse.error = resperror;
                     return errorResponse;
                 case FileAgentInventoryState.waitUpload:
-                    // todo stop current uploader server
+                    // this request replaces the upload still waiting: the viewer uses the new path only
+                    m_waitingUploader?.Stop();
                     break;
                 case FileAgentInventoryState.idle:
                 default:
                     break;
             }
 
+            m_waitingUploader = null;
             m_FileAgentInventoryState = FileAgentInventoryState.processRequest;
         }
 
@@ -622,11 +626,8 @@ public partial class BunchOfCaps
                 "NewAgentInventoryRequest",
                 m_HostCapsObj.AgentID.ToString()));
 
-        string protocol = "http://";
-        if (m_HostCapsObj.SSLCaps)
-            protocol = "https://";
-
-        string uploaderURL = protocol + m_HostCapsObj.HostName + ":" + m_HostCapsObj.Port.ToString() + uploaderPath;
+        // The same authority as the advertised caps: with SSL, BaseURL names the SSL common name.
+        string uploaderURL = m_HostCapsObj.CapsHandlers.BaseURL + uploaderPath;
 
         LLSDAssetUploadResponse uploadResponse = new LLSDAssetUploadResponse();
         uploadResponse.uploader = uploaderURL;
@@ -641,7 +642,10 @@ public partial class BunchOfCaps
         uploader.OnUpLoad += UploadCompleteHandler;
 
         lock (m_ModelCost)
+        {
+            m_waitingUploader = uploader;
             m_FileAgentInventoryState = FileAgentInventoryState.waitUpload;
+        }
 
         return uploadResponse;
     }
@@ -986,20 +990,7 @@ public partial class BunchOfCaps
                     prim.RezzerID = creatorID;
                     prim.CreationDate = Util.UnixTimeSinceEpoch();
 
-                    if (inner_instance_list.TryGetValue("mesh_name", out tmp))
-                    {
-                        string meshName = tmp.AsString();
-                        if (!string.IsNullOrWhiteSpace(meshName))
-                            prim.Name = meshName;
-                        else if (grp == null)
-                            prim.Name = assetName;
-                        else
-                            prim.Name = assetName + "#" + i.ToString();
-                    }
-                    else if (grp == null)
-                        prim.Name = assetName;
-                    else
-                        prim.Name = assetName + "#" + i.ToString();
+                    prim.Name = MeshUploadNames.PieceName(assetName, grp == null, inner_instance_list, i);
 
                     prim.EveryoneMask = 0;
                     prim.GroupMask = 0;
@@ -1833,8 +1824,7 @@ public partial class BunchOfCaps
         osUTF8 lsl = LLSDxmlEncode2.Start();
         LLSDxmlEncode2.AddMap(lsl);
 
-        string baseurl = m_HostCapsObj.SSLCaps ? "https://" : "http://";
-        baseurl += m_HostCapsObj.HostName + ":" + m_HostCapsObj.Port.ToString();
+        string baseurl = m_HostCapsObj.CapsHandlers.BaseURL;
 
         string SRSPath = GetNewCapPath();
         ScriptResourceSummary srs =
@@ -2539,6 +2529,15 @@ public partial class BunchOfCaps
         private void TimedOut(object sender, ElapsedEventArgs args)
         {
             m_log.LogInformation("[CAPS]: Removing URL and handler for timed out mesh upload");
+            httpListener.RemoveStreamHandler("POST", uploaderPath);
+        }
+
+        /// <summary>
+        /// Stops waiting for the upload: the path is removed, so a POST to it is no longer handled.
+        /// </summary>
+        public void Stop()
+        {
+            m_timeoutTimer.Stop();
             httpListener.RemoveStreamHandler("POST", uploaderPath);
         }
 

@@ -69,7 +69,7 @@ public class SQLiteUserProfilesData: IProfilesData
 
         m_log.LogInformation("[PROFILES_DATA]: Sqlite - connecting: " + Util.GetDisplayConnectionString(m_connectionString));
 
-        m_connection = new SQLiteConnection(m_connectionString);
+        m_connection = new SQLiteConnection(SQLiteUtil.WithBusyTimeout(m_connectionString));
         m_connection.Open();
 
         Migration m = new Migration(m_connection, Assembly, "UserProfiles");

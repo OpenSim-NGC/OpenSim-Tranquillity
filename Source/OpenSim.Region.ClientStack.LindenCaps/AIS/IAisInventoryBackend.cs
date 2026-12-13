@@ -42,8 +42,18 @@ public interface IAisInventoryBackend
     /// </summary>
     IReadOnlyList<InventoryFolderBase> GetInventorySkeleton(UUID agentId);
 
+    /// <summary>Owned items and links whose parent no longer exists.</summary>
+    IReadOnlyList<InventoryItemBase> GetOrphanedItems(UUID agentId) => System.Array.Empty<InventoryItemBase>();
+
     /// <summary>Items by id, e.g. link targets; absent ids are simply missing from the result.</summary>
     IReadOnlyList<InventoryItemBase> GetItems(UUID agentId, IReadOnlyList<UUID> itemIds);
+
+    /// <summary>Read-only link targets, including the shared library when available.</summary>
+    IReadOnlyList<InventoryItemBase> GetLinkTargets(UUID agentId, IReadOnlyList<UUID> itemIds)
+        => GetItems(agentId, itemIds);
+
+    /// <summary>Read-only folder-link target, including the shared library when available.</summary>
+    InventoryFolderBase GetFolderLinkTarget(UUID agentId, UUID folderId) => GetFolder(agentId, folderId);
 
     /// <summary>One item (or link) by id; null if absent or not the agent's.</summary>
     InventoryItemBase GetItem(UUID agentId, UUID itemId);

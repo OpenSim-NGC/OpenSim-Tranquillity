@@ -97,34 +97,68 @@ public class TarArchiveReader
     /// <summary>
     /// Read the next 512 byte chunk of data as a tar header.
     /// </summary>
+    /// <remarks>
+    /// A long name can come three ways: a GNU 'L' entry before the header (as OpenSim writes them), a pax 'x'
+    /// extended header with a "path" record before it (bsdtar, Python, Go and .NET write these), or the ustar prefix
+    /// field in the header itself. Pax global headers ('g') hold no entry and are skipped.
+    /// </remarks>
     /// <returns>A tar header struct.  null if we have reached the end of the archive.</returns>
     protected TarHeader ReadHeader()
     {
-        byte[] header = m_br.ReadBytes(512);
+        string longName = null;
+        byte[] header;
 
-        // If there are no more bytes in the stream, return null header
-        if (header.Length == 0)
-            return null;
+        while (true)
+        {
+            header = m_br.ReadBytes(512);
 
-        // If we've reached the end of the archive we'll be in null block territory, which means
-        // the next byte will be 0
-        if (header[0] == 0)
-            return null;
+            // If there are no more bytes in the stream, return null header
+            if (header.Length == 0)
+                return null;
+
+            // If we've reached the end of the archive we'll be in null block territory, which means
+            // the next byte will be 0
+            if (header[0] == 0)
+                return null;
+
+            byte type = header[156];
+            if (type == (byte)'L')
+            {
+                // GNU tar long name for the next entry
+                int longNameLength = ConvertOctalBytesToDecimal(header, 124, 11);
+                longName = Encoding.ASCII.GetString(ReadData(longNameLength)).TrimEnd(m_nullCharArray);
+                //m_log.LogDebug("[TAR ARCHIVE READER]: Got long file name {0}", longName);
+            }
+            else if (type == (byte)'x' || type == (byte)'g')
+            {
+                byte[] records = ReadData(ConvertOctalBytesToDecimal(header, 124, 11));
+                if (type == (byte)'x')
+                    longName = ReadPaxPath(records) ?? longName;
+            }
+            else
+            {
+                break;
+            }
+        }
 
         TarHeader tarHeader = new TarHeader();
 
-        // If we're looking at a GNU tar long link then extract the long name and pull up the next header
-        if (header[156] == (byte)'L')
+        if (longName != null)
         {
-            int longNameLength = ConvertOctalBytesToDecimal(header, 124, 11);
-            tarHeader.FilePath = Encoding.ASCII.GetString(ReadData(longNameLength));
-            //m_log.LogDebug("[TAR ARCHIVE READER]: Got long file name {0}", tarHeader.FilePath);
-            header = m_br.ReadBytes(512);
+            tarHeader.FilePath = longName;
         }
         else
         {
             tarHeader.FilePath = Encoding.ASCII.GetString(header, 0, 100);
             tarHeader.FilePath = tarHeader.FilePath.Trim(m_nullCharArray);
+
+            // ustar keeps the start of a long path in the prefix field
+            if (Encoding.ASCII.GetString(header, 257, 5) == "ustar")
+            {
+                string prefix = Encoding.ASCII.GetString(header, 345, 155).Trim(m_nullCharArray);
+                if (prefix.Length > 0)
+                    tarHeader.FilePath = prefix + "/" + tarHeader.FilePath;
+            }
             //m_log.LogDebug("[TAR ARCHIVE READER]: Got short file name {0}", tarHeader.FilePath);
         }
 
@@ -162,6 +196,32 @@ public class TarArchiveReader
         }
 
         return tarHeader;
+    }
+
+    /// <summary>
+    /// The "path" record of a pax extended header, or null if it has none.
+    /// </summary>
+    /// <remarks>Each record is "&lt;length&gt; &lt;key&gt;=&lt;value&gt;\n", with the length counting the whole
+    /// record in bytes, and the value in UTF-8.</remarks>
+    public static string ReadPaxPath(byte[] records)
+    {
+        string path = null;
+        int pos = 0;
+        while (pos < records.Length)
+        {
+            int space = Array.IndexOf(records, (byte)' ', pos);
+            if (space < 0
+                || !int.TryParse(Encoding.ASCII.GetString(records, pos, space - pos), out int length)
+                || length <= space - pos + 2 || pos + length > records.Length)
+                break;
+
+            string record = Encoding.UTF8.GetString(records, space + 1, pos + length - space - 2);
+            if (record.StartsWith("path=", StringComparison.Ordinal))
+                path = record.Substring(5);
+
+            pos += length;
+        }
+        return path;
     }
 
     /// <summary>

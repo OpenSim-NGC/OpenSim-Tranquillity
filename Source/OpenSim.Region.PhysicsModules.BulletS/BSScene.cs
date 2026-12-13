@@ -278,7 +278,10 @@ public sealed class BSScene : PhysicsScene, IPhysicsParameters, INonSharedRegion
         if (mesher == null)
             m_log.LogWarning("{0} No mesher. Things will not work well.", LogHeader);
 
-        scene.PhysicsEnabled = true;
+        // Pass on the scene's PhysicsEnabled, which it set from the region's stored DisablePhysics before this
+        // module existed. Setting it to true here undid a stored disable at every start. "Active" gates the separate
+        // physics thread and starts false, so it has to be set either way.
+        SetPhysicsParameter("Active", scene.PhysicsEnabled.ToString(), PhysParameterEntry.APPLY_TO_NONE);
     }
     #endregion
 

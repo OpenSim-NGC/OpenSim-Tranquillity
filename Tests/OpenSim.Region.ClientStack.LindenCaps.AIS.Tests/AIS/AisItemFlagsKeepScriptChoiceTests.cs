@@ -33,6 +33,17 @@ public class AisItemFlagsKeepScriptChoiceTests
     private static readonly uint Chosen = ScriptEngineChoices.WithChoice(ScriptCompileTargets.LslOnLuauFlag, ScriptEngineChoices.Phlox);
 
     [Fact]
+    public void ViewerBinaryFlags_PreserveUnsignedBitsAndServerScriptChoice()
+    {
+        var item = Script(Chosen);
+        var body = new OSDMap { ["flags"] = OSD.FromBinary(new byte[] { 0x40, 0x00, 0x01, 0x00 }) };
+
+        AisMutation.ApplyToItem(body, item);
+
+        Assert.Equal(Chosen | 0x40000100u, item.Flags);
+    }
+
+    [Fact]
     public void APatchEchoingTheFlagsTheViewerWasToldKeepsTheChoice()
     {
         InventoryItemBase item = Script(Chosen | 0x100u);

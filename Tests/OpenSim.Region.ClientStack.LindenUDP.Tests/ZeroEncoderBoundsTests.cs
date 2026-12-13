@@ -53,8 +53,35 @@ public class ZeroEncoderBoundsTests
         LLUDPZeroEncoder zc = new(buffer) { Position = 40 };
         byte[] src = Enumerable.Repeat((byte)7, 40).ToArray();
 
-        Assert.Throws<InvalidOperationException>(() => zc.AddBytes(src, src.Length));
+        Assert.Throws<ZeroEncoderFullException>(() => zc.AddBytes(src, src.Length));
         Assert.Equal(40, zc.Position);
+        Assert.All(buffer, b => Assert.Equal(0, b));
+    }
+
+    [Fact]
+    public void AddBytes_WorstCaseWouldNotFitButTheCodedBytesDo_AreWritten()
+    {
+        // 50 bytes could code to 77 with their zeros, but these have none
+        byte[] buffer = new byte[64];
+        LLUDPZeroEncoder zc = new(buffer) { Position = 0 };
+        byte[] src = Enumerable.Repeat((byte)7, 50).ToArray();
+
+        zc.AddBytes(src, src.Length);
+        int length = zc.Finish();
+
+        Assert.Equal(src, buffer[..length]);
+    }
+
+    [Fact]
+    public void AddByte_NoRoomLeftToCloseAZeroRun_IsRefused()
+    {
+        // a pending zero, then 7: 00 01 07, and Finish may need two more bytes
+        byte[] buffer = new byte[8];
+        LLUDPZeroEncoder zc = new(buffer) { Position = 4 };
+        zc.AddZeros(1);
+
+        Assert.Throws<ZeroEncoderFullException>(() => zc.AddByte(7));
+        Assert.Equal(4, zc.Position);
         Assert.All(buffer, b => Assert.Equal(0, b));
     }
 }

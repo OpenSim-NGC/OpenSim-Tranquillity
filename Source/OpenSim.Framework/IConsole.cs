@@ -33,6 +33,12 @@ public interface IConsole
 
     IScene ConsoleScene { get; set; }
 
+    /// <summary>
+    /// Whether a question can be put to someone at this console. False when nobody can answer: standard input is
+    /// not a terminal (a server started with --background, as a service, or with its input redirected).
+    /// </summary>
+    bool CanPrompt => true;
+
     void Output(string format);
     void Output(string format, params object[] components);
 

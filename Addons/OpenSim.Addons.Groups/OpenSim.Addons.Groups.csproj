@@ -7,13 +7,13 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="System.Configuration.ConfigurationManager" Version="10.0.15" />
+    <PackageReference Include="System.Configuration.ConfigurationManager" Version="10.0.16" />
     <PackageReference Include="MySqlConnector" Version="2.6.2" />
   </ItemGroup>
 
   <ItemGroup>
     <Reference Include="NDesk.Options" HintPath="..\..\Library\NDesk.Options.dll" />
-    <Reference Include="xmlrpc" HintPath="..\..\Library\xmlrpc.dll" />
+    <ProjectReference Include="..\..\Source\OpenSim.Framework.XmlRpc\OpenSim.Framework.XmlRpc.csproj" />
   </ItemGroup>
 
   <ItemGroup>

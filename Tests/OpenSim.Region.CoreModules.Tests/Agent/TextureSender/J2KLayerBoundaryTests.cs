@@ -97,6 +97,80 @@ public class J2KLayerBoundaryTests
     }
 
     [Fact]
+    public void ModuleGivesTheComponentCountWhenTheTableComesFromTheCache()
+    {
+        byte[] data = Encode("layer");
+        UUID id = UUID.Random();
+        DictionaryAssetCache cache = new DictionaryAssetCache();
+        Assert.True(SetupModule(cache).Decode(id, data, out _, out int first));
+
+        // a second module finds the table in the asset cache; the count is read from the header all the same
+        Assert.True(SetupModule(cache).Decode(id, data, out _, out int cached));
+        Assert.Equal(3, first);
+        Assert.Equal(3, cached);
+    }
+
+    [Fact]
+    public void ModuleGuessesAndSaysSoForDataWithNoJpeg2000Header()
+    {
+        byte[] data = new byte[2000];
+        new Random(3).NextBytes(data);
+        UUID id = UUID.Random();
+        DictionaryAssetCache cache = new DictionaryAssetCache();
+        J2KDecoderModule module = SetupModule(cache);
+
+        using (CapturedLog log = new CapturedLog())
+        {
+            Assert.False(module.Decode(id, data, out J2KLayerInfo[] layers, out int components));
+            Assert.Equal(0, components);
+            Assert.Equal(GuessedEnds(data.Length), layers.Select(l => l.End).ToArray());
+            Assert.Single(log.Warnings, w => w.Contains("Texture " + id + " has no JPEG 2000 header"));
+        }
+        Assert.False(cache.Check("j2klayers" + id));   // a guess for bad data is not kept
+    }
+
+    [Fact]
+    public void ModuleFailsAndCachesNothingForACodestreamBrokenPastItsHeader()
+    {
+        // the main header up to the end of COD, then nothing: the header reads, the image does not decode
+        byte[] full = Encode("layer");
+        int cod = full.AsSpan().IndexOf(new byte[] { 0xFF, 0x52 });
+        byte[] data = full[..(cod + 2 + ((full[cod + 2] << 8) | full[cod + 3]))];
+        UUID id = UUID.Random();
+        DictionaryAssetCache cache = new DictionaryAssetCache();
+
+        using (CapturedLog log = new CapturedLog())
+        {
+            Assert.False(SetupModule(cache).Decode(id, data, out J2KLayerInfo[] layers, out int components));
+            Assert.Equal(3, components);
+            Assert.Equal(GuessedEnds(data.Length), layers.Select(l => l.End).ToArray());
+            Assert.Single(log.Warnings, w => w.Contains("Texture " + id + " does not decode"));
+        }
+        Assert.False(cache.Check("j2klayers" + id));
+    }
+
+    [Fact]
+    public void ModuleReadsALibraryTextureWithoutDecodingIt()
+    {
+        // a four-component 512x512 texture as the library ships it: its table and count, from headers alone
+        byte[] data = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Textures", "0187babf-6c0d-5891-ebed-4ecab1426683.j2c"));
+        Assert.True(SetupModule(new DictionaryAssetCache()).Decode(UUID.Random(), data, out J2KLayerInfo[] layers, out int components));
+        Assert.Equal(4, components);
+        Assert.Equal(0, layers[0].Start);
+        Assert.Equal(data.Length, layers[^1].End);
+    }
+
+    [Fact]
+    public void DecodeToImageGivesTheImage()
+    {
+        byte[] data = Encode("layer");
+        using SKImage image = SetupModule(new DictionaryAssetCache()).DecodeToImage(data);
+        Assert.NotNull(image);
+        Assert.Equal((128, 128), (image.Width, image.Height));
+        Assert.Null(SetupModule(new DictionaryAssetCache()).DecodeToImage(new byte[] { 1, 2, 3, 4 }));
+    }
+
+    [Fact]
     public void ReaderReturnsTheLayerStartsTheSopMarkersShow()
     {
         byte[] data = Encode("layer");

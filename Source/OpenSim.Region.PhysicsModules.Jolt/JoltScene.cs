@@ -71,9 +71,15 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         // Where the diagnostics assembly is looked for: the folder of this assembly. A seam for tests.
         internal static Func<string> DiagnosticsFolder = JoltDiagnosticsLoader.ModuleFolder;
 
-        /// <summary>True when [Jolt] TestCommands is set; false (the default) leaves the test commands out.</summary>
-        internal static bool TestCommandsEnabled(IConfigSource source)
-            => source?.Configs["Jolt"]?.GetBoolean("TestCommands", false) ?? false;
+        /// <summary>
+        /// True when [Jolt] TestCommands is set; false (the default) leaves the test commands out. A value other than
+        /// true or false adds a line to <paramref name="warnings"/> and keeps them out, as JoltConfig does for its keys.
+        /// </summary>
+        internal static bool TestCommandsEnabled(IConfigSource source, List<string> warnings = null)
+        {
+            IConfig cfg = source?.Configs[JoltConfig.Section];
+            return cfg != null && JoltConfig.B(cfg, "TestCommands", false, warnings);
+        }
 
         // The [Jolt] section, parsed once in Initialise. The defaults reproduce the earlier hardcoded constants.
         private JoltConfig _joltConfig = new JoltConfig();
@@ -431,7 +437,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                         throw new System.Exception("Invalid physics meshing option for Jolt");
                     }
 
-                    m_testCommands = TestCommandsEnabled(source);
+                    var warnings = new List<string>();
+                    m_testCommands = TestCommandsEnabled(source, warnings);
                     if (m_testCommands)
                     {
                         // The test commands live in their own assembly, which is not shipped with the region server.
@@ -439,7 +446,6 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                         _diagnostics?.Attach(this);
                     }
 
-                    var warnings = new List<string>();
                     JoltConfig joltConfig = JoltConfig.FromConfig(source, warnings);
                     foreach (string w in warnings)
                         m_log.LogWarning($"{LogHeader} {w}");
@@ -682,7 +688,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             if (m_mesher == null)
                 m_log.LogWarning($"{LogHeader} no IMesher available - shape cooking will need it.");
 
-            scene.PhysicsEnabled = true;
+            // scene.PhysicsEnabled stays as the scene set it from the region's stored DisablePhysics. The module has no
+            // engine-side switch to pass it on to, and setting it here would undo a stored disable at every start.
 
             // Test scaffolding of the diagnostics assembly (gated by [Startup] JoltAutoDropTest, and only when
             // [Jolt] TestCommands is true and that assembly is loaded): a few physical boxes dropped at region load.
@@ -1717,7 +1724,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 // answer reads a cached mesh's objects only for a request with isPhysical false under 0.2 m on every side,
                 // and this scene asks such a request first (for a prim that is not a mesh), or never (a mesh asset).
                 ReadMeshArrays(mesh, true, out float[] verts, out indices);
-                if (verts == null || indices == null || verts.Length < 12 || indices.Length < 3 || (indices.Length % 3) != 0)
+                if (verts == null || indices == null || verts.Length < 9 || verts.Length % 3 != 0 || indices.Length < 3 || (indices.Length % 3) != 0)
                 {
                     if (RepeatingWarnings.MesherGeometryUnusable.ShouldLog(out long occurrence))
                         m_log.LogWarning($"{LogHeader} mesher geometry unusable (verts={verts?.Length ?? 0}, indices={indices?.Length ?? 0}); bounding-box fallback.{RepeatLimiter.Suffix(occurrence)}");
@@ -1763,14 +1770,15 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 return ShapeId.Invalid;
             }
 
-            _lastMeshStats = CharacterizeMesh(points, indices);   // honest read-out of REAL mesher output
+            var meshStats = CharacterizeMesh(points, indices);
+            _lastMeshStats = meshStats;
 
             // An out-of-range index would be a native out-of-bounds read in Jolt's Sanitize (the
             // backend rejects it too). Name the counts once and take the bbox fallback.
-            if (_lastMeshStats.OutOfRangeIndices > 0)
+            if (meshStats.OutOfRangeIndices > 0)
             {
                 if (RepeatingWarnings.MesherIndicesOutOfRange.ShouldLog(out long occurrence))
-                    m_log.LogWarning($"{LogHeader} mesher output has {_lastMeshStats.OutOfRangeIndices} out-of-range indices (verts={_lastMeshStats.Verts}, tris={_lastMeshStats.Tris}); bounding-box fallback.{RepeatLimiter.Suffix(occurrence)}");
+                    m_log.LogWarning($"{LogHeader} mesher output has {meshStats.OutOfRangeIndices} out-of-range indices (verts={meshStats.Verts}, tris={meshStats.Tris}); bounding-box fallback.{RepeatLimiter.Suffix(occurrence)}");
                 return ShapeId.Invalid;
             }
 
@@ -1809,6 +1817,18 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             // here creates nothing to leak - caller falls back to a full bbox.
             try
             {
+                // An uploaded physics surface may consist of one triangle, sometimes indexed in both directions.
+                // Static PRIM keeps the surface exactly. A convex body needs volume for inertia, so give the same
+                // footprint two faces 2 mm either side of its plane. An authored hull list has already taken priority.
+                if (points.Length == 3 && isPhysical)
+                {
+                    if (meshStats.DegenerateTris == meshStats.Tris)
+                        return ShapeId.Invalid;
+                    SVector3 normal = SVector3.Normalize(SVector3.Cross(points[1] - points[0], points[2] - points[0]));
+                    SVector3 offset = normal * 0.002f;
+                    points = [points[0] - offset, points[1] - offset, points[2] - offset,
+                              points[0] + offset, points[1] + offset, points[2] + offset];
+                }
                 ShapeId shape = isPhysical
                     ? backend.CreateConvexHullShape(points)   // physical: hull (mesh Volume=0 -> mass 0)
                     : backend.CreateMeshShape(points, indices); // non-physical: real triangle mesh
