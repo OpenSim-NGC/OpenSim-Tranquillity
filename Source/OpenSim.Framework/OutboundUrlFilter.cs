@@ -452,9 +452,13 @@ public class OutboundUrlFilter
         }
         catch
         {
-            // If there is a DNS error, we can't stop the script!
-            return true;
+            // A host that cannot be looked up here is refused. A direct connection to it would fail at the connect
+            // step anyway, but a proxy resolves the name itself and could reach an address this filter never saw.
+            return false;
         }
+
+        if (addresses is null)
+            return false;
 
         foreach (IPAddress addr in addresses)
         {

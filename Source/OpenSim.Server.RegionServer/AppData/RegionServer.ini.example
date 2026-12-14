@@ -310,6 +310,9 @@
     ;# {HttpProxy} {} {Proxy URL for llHTTPRequest and dynamic texture loading} {} http://proxy.com:8080
     ;; Http proxy setting for llHTTPRequest and dynamic texture loading, if
     ;; required
+    ;; The proxy looks host names up itself, so the region's outbound address
+    ;; filter ([Network] OutboundDisallowForUserScripts) cannot see where it
+    ;; connects. Configure the proxy to refuse private and loopback addresses.
     ; HttpProxy = "http://proxy.com:8080"
 
     ;# {HttpProxyExceptions} {HttpProxy} {Set of regular expressions defining URL that should not be proxied} {}

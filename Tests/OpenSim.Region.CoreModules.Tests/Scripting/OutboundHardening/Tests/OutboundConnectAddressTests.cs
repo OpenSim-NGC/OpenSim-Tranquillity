@@ -299,12 +299,41 @@ public class OutboundConnectAddressTests
     }
 
     [Fact]
-    public void ADnsFailureAtTheCheckStillLetsTheRequestThrough()
+    public void CheckAllowed_LookupThrows_IsRefused()
     {
+        // A proxy that carries the request looks the name up itself, so a name this filter cannot resolve is
+        // refused rather than passed on unjudged.
         OutboundUrlFilter filter = new("Test", new IniConfigSource(),
             (host, ct) => throw new System.Net.Sockets.SocketException());
 
-        Assert.True(filter.CheckAllowed(new Uri("http://down.example.org/")));
+        Assert.False(filter.CheckAllowed(new Uri("http://down.example.org/")));
+    }
+
+    [Fact]
+    public void CheckAllowed_LookupReturnsNull_IsRefused()
+    {
+        OutboundUrlFilter filter = new("Test", new IniConfigSource(),
+            (host, ct) => ValueTask.FromResult<IPAddress[]>(null!));
+
+        Assert.False(filter.CheckAllowed(new Uri("http://none.example.org/")));
+    }
+
+    [Fact]
+    public void CheckAllowed_LookupReturnsNoAddress_IsRefused()
+    {
+        OutboundUrlFilter filter = new("Test", new IniConfigSource(),
+            (host, ct) => ValueTask.FromResult(Array.Empty<IPAddress>()));
+
+        Assert.False(filter.CheckAllowed(new Uri("http://empty.example.org/")));
+    }
+
+    [Fact]
+    public void CheckAllowed_LookupReturnsPublicAddress_IsAllowed()
+    {
+        OutboundUrlFilter filter = new("Test", new IniConfigSource(),
+            (host, ct) => ValueTask.FromResult(new[] { IPAddress.Parse("8.8.8.8") }));
+
+        Assert.True(filter.CheckAllowed(new Uri("http://public.example.org/")));
     }
 
     [Fact]

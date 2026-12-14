@@ -390,7 +390,8 @@ public class OutboundWiringTests : OpenSimTestCase
     {
         WebUtil.SetupHTTPClients(false, false, new WebProxy(m_proxyServer.BaseUri, true, new[] { "localhost" }), 4);
 
-        SendXmlRpc(Filter(Rebinding()), "http://93.184.215.14/rpc");
+        // Dns answers an address literal with itself, without a name server.
+        SendXmlRpc(Filter(new Lookup().Host("93.184.215.14", new[] { "93.184.215.14" })), "http://93.184.215.14/rpc");
 
         Assert.Equal("http://93.184.215.14/rpc", Assert.Single(m_proxyServer.Requests).Target);
         Assert.Equal(0, m_server.Connections);
