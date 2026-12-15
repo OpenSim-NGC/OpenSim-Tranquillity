@@ -6,7 +6,7 @@ groups server) onto Groups V2 without losing its groups. Written for a Robust gr
 
 ## 1. Find out what the grid runs
 
-Run `reports/groups-scale.sql` (read-only) against the grid's database:
+Run [`groups-scale.sql`](groups-scale.sql) (read-only, MySQL) against the grid's database:
 
 - **Part A** answers if the grid runs Groups V2 (`os_groups_*` tables): sizes, the biggest groups, integrity.
 - **Part B** answers if it runs XmlRpcGroups (`osgroup`, `osgroupmembership`, …): the same for the Flotsam tables.
@@ -62,8 +62,8 @@ On Robust:
    is. It only adds: a member ejected, an officer demoted or a role's powers cut on XmlRpcGroups after the first
    import keep, in V2, what they had then; check those groups by hand. Don't use `update` once the regions use V2: it
    would put back anyone who has left a group since. `dry-run` and `update` can be combined.
-5. Check with `reports/groups-scale.sql` Part A that the counts match Part B, less what the dry run said it would
-   leave out.
+5. Check with [`groups-scale.sql`](groups-scale.sql) Part A that the counts match Part B, less what the dry run
+   said it would leave out.
 
 What the import repairs on the way: a group without an Everyone role gets one, a member missing from Everyone is put
 in it, rows of groups that do not exist are left out, and every member gets a new access token. An avatar's active

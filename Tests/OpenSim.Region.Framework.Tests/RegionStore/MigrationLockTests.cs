@@ -122,6 +122,39 @@ public class MigrationLockTests : IDisposable
             "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'migrations'")));
     }
 
+    /// <summary>The wait for another server's lock ends with an error (here the wait is killed, as a lost or
+    /// interrupted query would end it). This server used to treat that like a database without locks and go on to
+    /// migrate the store while the other server still held the lock. It must stop instead.</summary>
+    [MySQLServerFact]
+    public void MySQL_AnErrorWhileWaitingForTheOtherServer_StopsInsteadOfMigrating()
+    {
+        string conn = NewMySQLDatabase();
+        string name = Migration.MySqlLockName(new MySqlConnectionStringBuilder(conn).Database, Store);
+
+        using MySqlConnection other = Open(new MySqlConnection(conn));
+        Assert.Equal(1L, Convert.ToInt64(Scalar(other, $"SELECT GET_LOCK('{name}', 0)")));
+
+        using MySqlConnection mine = Open(new MySqlConnection(conn));
+        long id = Convert.ToInt64(Scalar(mine, "SELECT CONNECTION_ID()"));
+        RecordingMigration m = new(mine, typeof(MySQLSimulationData).Assembly);
+        Task update = Task.Factory.StartNew(m.Update, TaskCreationOptions.LongRunning);
+
+        DateTime until = DateTime.UtcNow.AddSeconds(30);
+        while (Convert.ToInt64(Scalar(other,
+            $"SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID = {id} AND INFO LIKE 'SELECT GET_LOCK%'")) == 0)
+        {
+            Assert.True(DateTime.UtcNow < until, "the server never waited for the lock");
+            Thread.Sleep(100);
+        }
+        Scalar(other, $"KILL QUERY {id}");
+
+        Assert.True(((IAsyncResult)update).AsyncWaitHandle.WaitOne(TimeSpan.FromMinutes(3)));
+        Assert.True(update.IsFaulted, "the server migrated the store while another server held its lock");
+        Assert.IsType<System.Data.DataException>(update.Exception!.InnerException);
+        Assert.Equal(0L, Convert.ToInt64(Scalar(other,
+            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'migrations'")));
+    }
+
     [Fact]
     public void MySQLLockName_FitsIn64Characters()
     {

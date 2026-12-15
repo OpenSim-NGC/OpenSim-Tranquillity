@@ -52,7 +52,7 @@ public class SQLiteTrustedGridData : SQLiteFramework, ITrustedGridData, IDisposa
 
     public SQLiteTrustedGridData(string connectionString) : base(connectionString)
     {
-        m_Connection = new SQLiteConnection(connectionString);
+        m_Connection = new SQLiteConnection(SQLiteUtil.WithBusyTimeout(connectionString));
         m_Connection.Open();
 
         Migration m = new Migration(m_Connection, Assembly, "TrustedGrid");

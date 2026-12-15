@@ -500,6 +500,12 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetAttachedListFiltered(LSL_Key id, LSL_List options)
+    {
+        return m_LSL_Functions.llGetAttachedListFiltered(id, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_List llGetAttachedList(LSL_Key id)
     {
         return m_LSL_Functions.llGetAttachedList(id);

@@ -68,7 +68,7 @@ public class SQLiteEstateStore : IEstateDataStore
 
         m_log.LogInformation("[ESTATE DB]: Sqlite - connecting: " + Util.GetDisplayConnectionString(m_connectionString));
 
-        m_connection = new SQLiteConnection(m_connectionString);
+        m_connection = new SQLiteConnection(SQLiteUtil.WithBusyTimeout(m_connectionString));
         m_connection.Open();
 
         Migration m = new Migration(m_connection, Assembly, "EstateStore");

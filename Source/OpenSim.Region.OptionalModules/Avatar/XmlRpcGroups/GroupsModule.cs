@@ -260,19 +260,24 @@ public class GroupsModule : ISharedRegionModule, IGroupsModule
     {
         if (m_debugEnabled) m_log.LogDebug("[Groups]: {0} called", System.Reflection.MethodBase.GetCurrentMethod().Name);
 
-        sp.ControllingClient.OnUUIDGroupNameRequest += HandleUUIDGroupNameRequest;
+        // the presence can be closed by now (a logout or a close while it arrives): Dispose clears its client
+        IClientAPI client = sp.ControllingClient;
+        if (client is null)
+            return;
+
+        client.OnUUIDGroupNameRequest += HandleUUIDGroupNameRequest;
         // Used for Notices and Group Invites/Accept/Reject
-        sp.ControllingClient.OnInstantMessage += OnInstantMessage;
+        client.OnInstantMessage += OnInstantMessage;
 
         // comented out because some viewers no longer suport it
-        //  sp.ControllingClient.AddGenericPacketHandler("avatargroupsrequest", AvatarGroupsRequest);
+        //  client.AddGenericPacketHandler("avatargroupsrequest", AvatarGroupsRequest);
 
         // Send out group data update for compatibility.
         // There might be some problem with the thread we're generating this on but not
         //   doing the update at this time causes problems (Mantis #7920 and #7915)
         // TODO: move sending this update to a later time in the rootification of the client.
         if(!sp.m_haveGroupInformation)
-            SendAgentGroupDataUpdate(sp.ControllingClient, false);
+            SendAgentGroupDataUpdate(client, false);
     }
 
     private void OnMakeChild(ScenePresence sp)

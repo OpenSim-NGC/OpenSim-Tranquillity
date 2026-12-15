@@ -241,7 +241,7 @@ When upgrading a pair of grids, upgrade the verifying side first.
 
 **Process scope.** Only the inbound gatekeeper connector initialises the runtime. That is the Robust process
 serving the Hypergrid gatekeeper. A region simulator does not initialise it, so gatekeeper calls made by a
-simulator itself go out unsigned.
+simulator itself go out unsigned, unless the region signing service (§13) is set up.
 
 ## 8. Configuration and console
 
@@ -251,6 +251,8 @@ All keys are in `[TrustedHypergrid]` in `GridServer.HG.ini`:
 |---|---|---|
 | `Enabled` | `false` | Turns on signing, verification, the registry and the `hgtrust` commands. |
 | `PrivateKeyFile` | `TrustedHypergridSecret.ini` | File holding this grid's private key. A relative path is resolved against the process working directory. Created on first run. |
+| `RegionSigning` | `false` | Registers the region signing service (§13). Also needs the service in `[ServiceList]` on the private port and `AuthType = "BasicHttpAuthentication"` in `[RegionSigningService]`. |
+| `RegionSigningServiceURI` | empty | Set on a region server (not in Robust): the grid's private-port URL; the region asks it to sign outbound `get_region` (§13). Empty is off. |
 | `StorageProvider` | value from `[DatabaseService]` | Data plugin for the registry, if it should differ from the main database. |
 | `ConnectionString` | value from `[DatabaseService]` | Connection string for the registry, if it should differ. |
 
@@ -354,4 +356,48 @@ Each of these is covered by tests in `Tests/OpenSim.TrustedHypergrid.Tests/`.
 | Data stores and migrations | `Source/OpenSim.Data/ITrustedGridData.cs`, `Source/OpenSim.Data.MySQL/MySQLTrustedGridData.cs`, `Source/OpenSim.Data.SQLite/SQLiteTrustedGridData.cs`, and `Resources/TrustedGrid.migrations` in each of the two store projects |
 | Call sites | `Source/OpenSim.Server.Handlers/Hypergrid/GatekeeperServerConnector.cs`, `HypergridHandlers.cs`; `Source/OpenSim.Services.Connectors/Hypergrid/GatekeeperServiceConnector.cs` |
 | Shipped config | `Source/OpenSim.Server.GridServer/AppData/GridServer.HG.ini.example`, sections `[TrustedHypergrid]` and `[GatekeeperService]` |
+| Region signing | `Source/OpenSim.Framework/TrustedHypergrid/RegionSigningProtocol.cs`, `RegionSigningClient.cs`; `Source/OpenSim.Server.Handlers/Hypergrid/RegionSigningHandler.cs`, `RegionSigningServiceConnector.cs`; set up from `HGEntityTransferModule` and `HGLureModule` |
 | Tests | `Tests/OpenSim.TrustedHypergrid.Tests/` |
+
+## 13. Region signing
+
+A region server holds no grid key and does not load the gatekeeper connector, so the `get_region` it sends for a
+Hypergrid teleport, landmark teleport or lure (`HGEntityTransferModule`, `HGLureModule`) goes out unsigned (§7). Region
+signing lets the grid sign it instead. The key stays in Robust; the region sends the call's parameters to a Robust service
+and attaches what comes back.
+
+**Both settings are off by default, the wire format does not change, and a receiving grid needs nothing new.** What a region
+sends is an ordinary format 2 signature (§5) made by the grid key, so the far side verifies it as it verifies one from Robust's
+own gatekeeper.
+
+**Robust side.** `RegionSigningServiceConnector` is listed in `[ServiceList]` on the private port (the shipped ini has the line
+commented out). It registers only when all of these hold; otherwise it logs one warning naming the first that fails and
+registers nothing:
+
+- `[TrustedHypergrid] RegionSigning = true`;
+- `[RegionSigningService] AuthType = "BasicHttpAuthentication"` with `HttpAuthUsername` and `HttpAuthPassword`. The section's
+  own `AuthType` is required; a `[Network]` one does not count;
+- the service is on the port `[Const] PrivatePort` names.
+
+It answers `POST /hgregionsign` with a JSON body `{"method": "get_region", "params": {...}}`. Only the method `get_region` is
+signed. `params` holds `region_uuid` (required) and, as the region's connector sends them, `agent_id` and `agent_home_uri` (the
+latter only with `agent_id`); every value is a string. A different method, another or missing parameter, a value that is not a
+string, a field outside `method` and `params`, or a body over 4096 bytes is refused with status 400 and `{"error": "..."}`, and nothing
+is signed. The reply is the six fields `tg_key`, `tg_ts`, `tg_nonce`, `tg_sig`, `tg_uri` and `tg_ver` (`"2"`), signed with the grid key.
+`tg_uri` is always Robust's own `GatekeeperURI`, as for a call Robust signs itself; nothing in the request can change it. Without
+an enabled `[TrustedHypergrid]` runtime in the process the service answers 503. A caller is limited to 120 requests per minute
+(status 429, one WARNING line per minute); each signing is logged at DEBUG.
+
+**Region side.** `[TrustedHypergrid] RegionSigningServiceURI` is the private-port URL of Robust; `HttpAuthUsername` and
+`HttpAuthPassword` in the same section (or `[Network]`) are the credentials. The hook is set up once, from the Hypergrid entity
+transfer and lure modules. A process that has a grid key of its own signs locally and does not ask. The call waits at most 2
+seconds. On any failure (unreachable, timeout, 401, a refusal, a reply that is not a complete format 2 signature) the call goes out
+unsigned, exactly as without the setting, and one INFO line a minute says why. A teleport is never failed or held up beyond the
+timeout because of signing.
+
+**What it does not cover.** Only `get_region`. `link_region` is made by Robust processes, which sign it themselves. The UserAgent,
+friends, instant message and HTTP calls in §7 are not wired and are not signed by this either.
+
+**Trust.** The shared user name and password authenticate a region server as a caller of the service; they say nothing about the
+request. Anything on the private network that holds them can have a `get_region` signed as this grid, so keep the private port
+off the internet, as for every other Robust service on it.

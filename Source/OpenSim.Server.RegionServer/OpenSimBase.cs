@@ -492,8 +492,7 @@ public class OpenSimBase : RegionApplicationBase, IOpenSimBase
             scene.SnmpService.BootInfo("Loading prims", scene);
         }
 
-        while (regionInfo.EstateSettings.EstateOwner.IsZero() && MainConsole.Instance != null)
-            SetUpEstateOwner(scene);
+        SetUpEstateOwnerOrStop(scene);
 
         scene.loadAllLandObjectsFromStorage(regionInfo.originRegionID);
 
@@ -575,6 +574,27 @@ public class OpenSimBase : RegionApplicationBase, IOpenSimBase
     }
 
     /// <summary>
+    /// Set up the owner of the scene's estate if it has none, asking at the console for what is not configured.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">No owner could be set up and asking again could not change
+    /// that.</exception>
+    private void SetUpEstateOwnerOrStop(Scene scene)
+    {
+        RegionInfo regionInfo = scene.RegionInfo;
+
+        while (regionInfo.EstateSettings.EstateOwner.IsZero() && MainConsole.Instance != null)
+        {
+            // When nothing was asked, another try reads the same settings and fails the same way, forever.
+            if (!SetUpEstateOwner(scene) && regionInfo.EstateSettings.EstateOwner.IsZero())
+                throw new InvalidOperationException(
+                    $"Estate {regionInfo.EstateSettings.EstateName} has no owner and none could be set up (see the " +
+                    "error above), and there is nobody to ask for other answers. Check DefaultEstateOwnerName, " +
+                    "DefaultEstateOwnerUUID, DefaultEstateOwnerEMail and DefaultEstateOwnerPassword in [Estates]; " +
+                    "on a grid the owner's account must exist on the grid first.");
+        }
+    }
+
+    /// <summary>
     /// Try to set up the estate owner for the given scene.
     /// </summary>
     /// <remarks>
@@ -582,9 +602,12 @@ public class OpenSimBase : RegionApplicationBase, IOpenSimBase
     /// exist then it is created.
     /// </remarks>
     /// <param name="scene"></param>
-    private void SetUpEstateOwner(Scene scene)
+    /// <returns>Whether trying again could give another result: someone at the console was asked something.
+    /// </returns>
+    private bool SetUpEstateOwner(Scene scene)
     {
         RegionInfo regionInfo = scene.RegionInfo;
+        bool asked = false;
 
         string estateOwnerFirstName = null;
         string estateOwnerLastName = null;
@@ -616,6 +639,7 @@ public class OpenSimBase : RegionApplicationBase, IOpenSimBase
 
         if (estateOwnerFirstName == null || estateOwnerLastName == null)
         {
+            asked = true;
             estateOwnerFirstName = MainConsole.Instance.Prompt("Estate owner first name", "Test", excluded);
             estateOwnerLastName = MainConsole.Instance.Prompt("Estate owner last name", "User", excluded);
         }
@@ -640,11 +664,14 @@ public class OpenSimBase : RegionApplicationBase, IOpenSimBase
 
             if (scene.UserAccountService is IUserAccountService)
             {
+                if (estateOwnerPassword == null || estateOwnerEMail == null || rawEstateOwnerUuid == null)
+                    asked = true;
+
                 if (estateOwnerPassword == null)
                     estateOwnerPassword = MainConsole.Instance.Prompt("Password", null, null, false);
 
                 if (estateOwnerEMail == null)
-                    estateOwnerEMail = MainConsole.Instance.Prompt("Email");
+                    estateOwnerEMail = MainConsole.Instance.Prompt("Email", string.Empty);
 
                 if (rawEstateOwnerUuid == null)
                     rawEstateOwnerUuid = MainConsole.Instance.Prompt("User ID", UUID.Random().ToString());
@@ -653,7 +680,7 @@ public class OpenSimBase : RegionApplicationBase, IOpenSimBase
                 if (!UUID.TryParse(rawEstateOwnerUuid, out estateOwnerUuid))
                 {
                     m_log.LogError("[OPENSIM]: ID {0} is not a valid UUID", rawEstateOwnerUuid);
-                    return;
+                    return asked && MainConsole.Instance.CanPrompt;
                 }
 
                 // If we've been given a zero uuid then this signals that we should use a random user id
@@ -684,6 +711,8 @@ public class OpenSimBase : RegionApplicationBase, IOpenSimBase
             regionInfo.EstateSettings.EstateOwner = account.PrincipalID;
             m_estateDataService.StoreEstateSettings(regionInfo.EstateSettings);
         }
+
+        return asked && MainConsole.Instance.CanPrompt;
     }
 
     private void ShutdownRegion(Scene scene)
@@ -718,36 +747,20 @@ public class OpenSimBase : RegionApplicationBase, IOpenSimBase
         if (!cleanup)
             return;
 
-        if (!String.IsNullOrEmpty(scene.RegionInfo.RegionFile))
+        // Without this the region is loaded again at the next start.
+        RegionInfo regionInfo = scene.RegionInfo;
+        try
         {
-            if (scene.RegionInfo.RegionFile.ToLower().EndsWith(".xml"))
-            {
-                File.Delete(scene.RegionInfo.RegionFile);
-                m_log.LogInformation("[OPENSIM]: deleting region file \"{0}\"", scene.RegionInfo.RegionFile);
-            }
-            if (scene.RegionInfo.RegionFile.ToLower().EndsWith(".ini"))
-            {
-                try
-                {
-                    IniConfigSource source = new IniConfigSource(scene.RegionInfo.RegionFile);
-                    if (source.Configs[scene.RegionInfo.RegionName] != null)
-                    {
-                        source.Configs.Remove(scene.RegionInfo.RegionName);
-
-                        if (source.Configs.Count == 0)
-                        {
-                            File.Delete(scene.RegionInfo.RegionFile);
-                        }
-                        else
-                        {
-                            source.Save(scene.RegionInfo.RegionFile);
-                        }
-                    }
-                }
-                catch (Exception)
-                {
-                }
-            }
+            if (regionInfo.RemoveFromRegionFile())
+                m_log.LogInformation("[OPENSIM]: Removed region {0} from region file \"{1}\"", regionInfo.RegionName, regionInfo.RegionFile);
+            else if (regionInfo.Persistent)
+                m_log.LogWarning("[OPENSIM]: Region {0} was not found in a region file (\"{1}\"); if it is in one, remove it there or it is loaded again at the next start",
+                    regionInfo.RegionName, regionInfo.RegionFile);
+        }
+        catch (Exception e)
+        {
+            m_log.LogError(e, "[OPENSIM]: Could not remove region {0} from region file \"{1}\"; it is loaded again at the next start unless it is removed there: {2}",
+                regionInfo.RegionName, regionInfo.RegionFile, e.Message);
         }
     }
 
@@ -1186,6 +1199,15 @@ public class OpenSimBase : RegionApplicationBase, IOpenSimBase
         }
 
         // If we have no default estate or creation of the default estate failed then ask the user.
+        // With nobody to answer, every try takes the same defaults, so a failed one is not tried again.
+        void StopIfNobodyToAsk()
+        {
+            if (!MainConsole.Instance.CanPrompt)
+                throw new InvalidOperationException(
+                    $"Region {regInfo.RegionName} could not join or create an estate (see above), and there is nobody " +
+                    "to ask for another one. Set DefaultEstateName in [Estates] to the estate to join or create.");
+        }
+
         while (true)
         {
             if (estates.Count == 0)
@@ -1194,8 +1216,8 @@ public class OpenSimBase : RegionApplicationBase, IOpenSimBase
 
                 if (CreateEstate(regInfo, estatesByName, null))
                     break;
-                else
-                    continue;
+                StopIfNobodyToAsk();
+                continue;
             }
             else
             {
@@ -1209,8 +1231,8 @@ public class OpenSimBase : RegionApplicationBase, IOpenSimBase
                 {
                     if (CreateEstate(regInfo, estatesByName, null))
                         break;
-                    else
-                        continue;
+                    StopIfNobodyToAsk();
+                    continue;
                 }
                 else
                 {
@@ -1226,6 +1248,7 @@ public class OpenSimBase : RegionApplicationBase, IOpenSimBase
                     if (estateIDs.Count < 1)
                     {
                         MainConsole.Instance.Output("The name you have entered matches no known estate.  Please try again.");
+                        StopIfNobodyToAsk();
                         continue;
                     }
 
@@ -1237,6 +1260,7 @@ public class OpenSimBase : RegionApplicationBase, IOpenSimBase
                         break;
 
                     MainConsole.Instance.Output("Joining the estate failed. Please try again.");
+                    StopIfNobodyToAsk();
                 }
             }
         }

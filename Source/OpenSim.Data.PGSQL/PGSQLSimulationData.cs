@@ -815,13 +815,27 @@ public class PGSQLSimulationData : ISimulationDataStore
     public void StoreLandObject(ILandObject parcel)
     {
         //As this is only one record in land table I just delete all and then add a new record.
-        //As the delete landaccess is already in the pgsql code
+        //The deletes and the inserts run in one transaction: an insert that fails leaves the old rows in place.
+        using NpgsqlConnection conn = new NpgsqlConnection(m_connectionString);
+        conn.Open();
+        using NpgsqlTransaction transaction = conn.BeginTransaction();
 
         //Delete old values
-        RemoveLandObject(parcel.LandData.GlobalID);
+        string sql = @"delete from land where ""UUID""=:UUID";
+        using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
+        {
+            cmd.Parameters.Add(_Database.CreateParameter("UUID", parcel.LandData.GlobalID));
+            cmd.ExecuteNonQuery();
+        }
+        sql = @"delete from landaccesslist where ""LandUUID""=:UUID";
+        using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
+        {
+            cmd.Parameters.Add(_Database.CreateParameter("UUID", parcel.LandData.GlobalID));
+            cmd.ExecuteNonQuery();
+        }
 
         //Insert new values
-        string sql = @"INSERT INTO land
+        sql = @"INSERT INTO land
                 (""UUID"",""RegionUUID"",""LocalLandID"",""Bitmap"",""Name"",""Description"",""OwnerUUID"",""IsGroupOwned"",""Area"",""AuctionID"",""Category"",""ClaimDate"",""ClaimPrice"",
                  ""GroupUUID"",""SalePrice"",""LandStatus"",""LandFlags"",""LandingType"",""MediaAutoScale"",""MediaTextureUUID"",""MediaURL"",""MusicURL"",""PassHours"",""PassPrice"",
                  ""SnapshotUUID"",""UserLocationX"",""UserLocationY"",""UserLocationZ"",""UserLookAtX"",""UserLookAtY"",""UserLookAtZ"",""AuthbuyerID"",""OtherCleanTime"",""Dwell"",
@@ -834,28 +848,26 @@ public class PGSQLSimulationData : ISimulationDataStore
                  :MediaType,:MediaDescription,:MediaWidth::text || ',' || :MediaHeight::text,:MediaLoop,:ObscureMusic,:ObscureMedia,:SeeAVs::int::smallint,
                  :AnyAVSounds::int::smallint,:GroupAVSounds::int::smallint,:environment)";
 
-        using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
-        using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
+        using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
         {
             cmd.Parameters.AddRange(CreateLandParameters(parcel.LandData, parcel.RegionUUID));
-            conn.Open();
             cmd.ExecuteNonQuery();
         }
 
         sql = @"INSERT INTO landaccesslist (""LandUUID"",""AccessUUID"",""Flags"",""Expires"") VALUES (:LandUUID,:AccessUUID,:Flags,:Expires)";
 
-        using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
-        using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
+        using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
         {
-            conn.Open();
             foreach (LandAccessEntry parcelAccessEntry in parcel.LandData.ParcelAccessList)
             {
-                cmd.Parameters.AddRange(CreateLandAccessParameters(parcelAccessEntry, parcel.RegionUUID));
+                cmd.Parameters.AddRange(CreateLandAccessParameters(parcelAccessEntry, parcel.LandData.GlobalID));
 
                 cmd.ExecuteNonQuery();
                 cmd.Parameters.Clear();
             }
         }
+
+        transaction.Commit();
     }
 
     /// <summary>
@@ -1779,7 +1791,7 @@ public class PGSQLSimulationData : ISimulationDataStore
 
         parameters.Add(_Database.CreateParameter("LandUUID", parcelID));
         parameters.Add(_Database.CreateParameter("AccessUUID", parcelAccessEntry.AgentID));
-        parameters.Add(_Database.CreateParameter("Flags", parcelAccessEntry.Flags));
+        parameters.Add(_Database.CreateParameter("Flags", (int)parcelAccessEntry.Flags));
         parameters.Add(_Database.CreateParameter("Expires", parcelAccessEntry.Expires));
 
         return parameters.ToArray();

@@ -16690,7 +16690,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 "estate_name"          => World.RegionInfo.EstateSettings.EstateName ?? string.Empty,
                 "frame_number"         => World.Frame.ToString(),
                 "region_cpu_ratio"     => "1",
-                "region_idle"          => "0",
+                "region_idle"          => World.IsIdle ? "1" : "0",
                 "region_product_name"  => World.RegionInfo.RegionType ?? string.Empty,
                 "region_product_sku"   => "OpenSim",
                 "region_start_time"    => World.UnixStartTime.ToString(),

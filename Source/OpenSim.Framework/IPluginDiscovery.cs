@@ -70,7 +70,16 @@ public class DotNetCorePluginsDiscovery : IPluginDiscovery
     private int m_lastScannedAssemblyCount;
     private int m_lastSkippedAssemblyCount;
     private int m_lastLoadFailureCount;
-    private readonly List<McMaster.NETCore.Plugins.PluginLoader> m_pluginLoaders = new List<McMaster.NETCore.Plugins.PluginLoader>();
+
+    // What discovery has loaded in this process, by DLL and by the set of assemblies shared with the host. Every
+    // DLL a scan probes gets a load context of its own and those contexts are never freed, so a scan that loads
+    // a DLL again costs memory that is never returned. A later scan of the same file against the same shared
+    // assemblies uses the copy already loaded; the loaders stay referenced here for the life of the process.
+    private static readonly object s_loadedLock = new object();
+    private static readonly Dictionary<LoadedKey, Assembly> s_loadedAssemblies = new Dictionary<LoadedKey, Assembly>();
+    private static readonly List<McMaster.NETCore.Plugins.PluginLoader> s_loaders = new List<McMaster.NETCore.Plugins.PluginLoader>();
+
+    private readonly record struct LoadedKey(string Path, long Length, long LastWriteTicks, string SharedAssemblies);
     private static readonly string[] s_skippedAssemblyPrefixes =
     {
         "System.",
@@ -113,7 +122,6 @@ public class DotNetCorePluginsDiscovery : IPluginDiscovery
         m_cachedRequiredType = null;
         m_assemblies = new List<Assembly>();
         m_registeredPlugins = new PluginRegistry();
-        DisposePluginLoaders();
     }
 
     public IReadOnlyList<PluginExtensionNode> GetExtensionNodes(string extensionPoint, Type requiredTypeHint = null)
@@ -217,7 +225,6 @@ public class DotNetCorePluginsDiscovery : IPluginDiscovery
     {
         m_cachedRequiredType = null;
         m_assemblies.Clear();
-        DisposePluginLoaders();
     }
 
     private IReadOnlyList<Assembly> GetAssemblies(Type requiredTypeHint)
@@ -231,7 +238,6 @@ public class DotNetCorePluginsDiscovery : IPluginDiscovery
         m_lastScannedAssemblyCount = 0;
         m_lastSkippedAssemblyCount = 0;
         m_lastLoadFailureCount = 0;
-        DisposePluginLoaders();
 
         if (!Directory.Exists(m_pluginDirectory))
         {
@@ -243,6 +249,7 @@ public class DotNetCorePluginsDiscovery : IPluginDiscovery
         Dictionary<string, Assembly> sharedAssemblies = new(StringComparer.OrdinalIgnoreCase);
         foreach (Type type in sharedTypes)
             sharedAssemblies[type.Assembly.GetName().Name] = type.Assembly;
+        string sharedKey = string.Join("|", sharedAssemblies.Keys.OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
 
         foreach (string dllPath in Directory.GetFiles(m_pluginDirectory, "*.dll", SearchOption.TopDirectoryOnly))
         {
@@ -267,18 +274,31 @@ public class DotNetCorePluginsDiscovery : IPluginDiscovery
             {
                 string assemblyPath = Path.IsPathRooted(dllPath)? dllPath : Path.GetFullPath(dllPath);
 
-                McMaster.NETCore.Plugins.PluginLoader loader =
-                    McMaster.NETCore.Plugins.PluginLoader.CreateFromAssemblyFile(
-                        assemblyPath,
-                        sharedTypes: sharedTypes,
-                        config => {
-                            config.IsLazyLoaded = true;
-                            config.PreferSharedTypes = true;
-                        }
-                        );
+                FileInfo file = new FileInfo(assemblyPath);
+                LoadedKey key = new LoadedKey(
+                    assemblyPath.ToLowerInvariant(), file.Length, file.LastWriteTimeUtc.Ticks, sharedKey);
 
-                m_pluginLoaders.Add(loader);
-                m_assemblies.Add(loader.LoadDefaultAssembly());
+                lock (s_loadedLock)
+                {
+                    if (!s_loadedAssemblies.TryGetValue(key, out Assembly loaded))
+                    {
+                        McMaster.NETCore.Plugins.PluginLoader loader =
+                            McMaster.NETCore.Plugins.PluginLoader.CreateFromAssemblyFile(
+                                assemblyPath,
+                                sharedTypes: sharedTypes,
+                                config => {
+                                    config.IsLazyLoaded = true;
+                                    config.PreferSharedTypes = true;
+                                }
+                                );
+
+                        loaded = loader.LoadDefaultAssembly();
+                        s_loaders.Add(loader);
+                        s_loadedAssemblies[key] = loaded;
+                    }
+
+                    m_assemblies.Add(loaded);
+                }
             }
             catch (BadImageFormatException)
             {
@@ -370,16 +390,6 @@ public class DotNetCorePluginsDiscovery : IPluginDiscovery
 
         // Keep probing unknown assemblies so external plugin names still work by default.
         return true;
-    }
-
-    private void DisposePluginLoaders()
-    {
-        foreach (McMaster.NETCore.Plugins.PluginLoader loader in m_pluginLoaders)
-        {
-            loader.Dispose();
-        }
-
-        m_pluginLoaders.Clear();
     }
 
     private static IEnumerable<Type> GetLoadableTypes(Assembly assembly)

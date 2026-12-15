@@ -68,6 +68,9 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
     public int BakeSize { get; private set; } = 1024;
     public double BakeQuality { get; private set; } = 0.85;
 
+    /// <summary>[Appearance] MaxConcurrentBakes: the most bakes that run at once (see <see cref="LimitedBakeBackend"/>).</summary>
+    public int MaxConcurrentBakes { get; private set; } = LimitedBakeBackend.DefaultMaxConcurrent(Environment.ProcessorCount);
+
     public string Name => "ServerSideBakingModule";
     public Type ReplaceableInterface => null;
 
@@ -79,6 +82,12 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
             ServerSideBakingEnabled = config.GetBoolean("ServerSideBaking", false);
             BakeSize = config.GetInt("BakeSize", 1024);
             BakeQuality = config.GetDouble("BakeQuality", 0.85);
+            MaxConcurrentBakes = config.GetInt("MaxConcurrentBakes", MaxConcurrentBakes);
+        }
+        if (MaxConcurrentBakes < 1)
+        {
+            m_log.LogWarning("[SSB]: [Appearance] MaxConcurrentBakes {Max} is below 1; using 1", MaxConcurrentBakes);
+            MaxConcurrentBakes = 1;
         }
         if (BakeSize is not (512 or 1024 or 2048))
         {
@@ -86,12 +95,12 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
             BakeSize = 1024;
         }
         BakeQuality = Math.Clamp(BakeQuality, 0.1, 1.0);
-        m_log.LogInformation("[SSB]: ServerSideBaking={Flag} (wire flag; not acted on before S3), BakeSize={Size}, BakeQuality={Quality}",
-            ServerSideBakingEnabled, BakeSize, BakeQuality);
+        m_log.LogInformation("[SSB]: ServerSideBaking={Flag} (wire flag; not acted on before S3), BakeSize={Size}, BakeQuality={Quality}, MaxConcurrentBakes={Max}",
+            ServerSideBakingEnabled, BakeSize, BakeQuality, MaxConcurrentBakes);
     }
 
     public void PostInitialise() { }
-    public void Close() { }
+    public void Close() => (m_backend as IDisposable)?.Dispose();
 
     public void AddRegion(Scene scene)
     {
@@ -184,7 +193,7 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
                     if (m_backend is null)
                     {
                         m_compositor = new AvatarBakeCompositor();
-                        m_backend = new SkiaBakeBackend(m_compositor) { Quality = BakeQuality };
+                        m_backend = new LimitedBakeBackend(new SkiaBakeBackend(m_compositor) { Quality = BakeQuality }, m_compositor, MaxConcurrentBakes);
                     }
                 }
             }

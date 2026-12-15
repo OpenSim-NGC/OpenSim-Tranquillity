@@ -310,7 +310,16 @@ public class ArchiverModule : INonSharedRegionModule, IRegionArchiverModule
 //            if (!ConsoleUtil.CheckFileDoesNotExist(MainConsole.Instance, path))
 //                return;
 
-        ArchiveRegion(path, options);
+        try
+        {
+            ArchiveRegion(path, options);
+        }
+        catch (Exception e)
+        {
+            // A save that cannot be done (a region restarting, a folder that does not exist) is one error line, not
+            // an unhandled exception at the console.
+            m_log.LogError("[ARCHIVER]: save oar to {0} failed: {1}", path, e.Message);
+        }
     }
 
     public void ArchiveRegion(string savePath, Dictionary<string, object> options)

@@ -20,13 +20,23 @@ COMMIT;
 
 :VERSION 2
 
+-- Copies the rows of the "users" table of a version before 0.7. A database this store created never had
+-- that table: the copy is skipped, instead of failing and being recorded as done on every new database.
+
 BEGIN TRANSACTION;
 
-   INSERT INTO auth (uuid, "passwordHash", "passwordSalt", "webLoginKey", "accountType") 
+DO $migration$
+BEGIN
+  IF to_regclass('users') IS NOT NULL THEN
+    EXECUTE $copy$
+INSERT INTO auth (uuid, "passwordHash", "passwordSalt", "webLoginKey", "accountType") 
 	SELECT uuid AS UUID, passwordHash AS passwordHash, passwordSalt AS passwordSalt, webLoginKey AS webLoginKey, 'UserAccount' as accountType 
 	FROM users
       where exists ( Select * from information_schema.tables where table_name = 'users' )
-	;
+    $copy$;
+  END IF;
+END
+$migration$;
 
 COMMIT;
 

@@ -74,4 +74,43 @@ public class GroupDataUpdateClosedClientTests : OpenSimTestCase
         Assert.Equal(before, Volatile.Read(ref asked));
         gm.Close();
     }
+
+    // A viewer's CompleteAgentMovement can be worked after its presence was closed (a close after a failed teleport);
+    // the arrival then ran the OnMakeRootAgent handlers on a presence whose client the close had cleared, and each
+    // failed: groups, group messaging, search. Each handler skips such a presence.
+    [Fact]
+    public void TheArrivalHandlersSkipAClosedPresence()
+    {
+        TestScene scene = new SceneHelpers().SetupScene();
+        scene.RegisterModuleInterface<IUserManagement>(GroupInviteEjectResultTests.Stand<IUserManagement>.Create((_, _) => null));
+        scene.RegisterModuleInterface<V2Groups.IGroupsServicesConnector>(
+            GroupInviteEjectResultTests.Stand<V2Groups.IGroupsServicesConnector>.Create((name, _) =>
+                name == "GetAgentGroupMemberships" ? new List<GroupMembershipData>() : null));
+
+        IConfigSource source = new IniConfigSource();
+        IConfig config = source.AddConfig("Groups");
+        config.Set("Enabled", true);
+        config.Set("Module", "Groups Module V2");
+        config.Set("MessagingModule", "Groups Messaging Module V2");
+        source.AddConfig("Modules");
+        var gm = new V2Groups.GroupsModule();
+        var messaging = new V2Groups.GroupsMessagingModule();
+        var search = new OpenSim.Region.CoreModules.Framework.Search.BasicSearchModule();
+        SceneHelpers.SetupSceneModules(scene, source, gm, messaging, search);
+
+        ScenePresence sp = SceneHelpers.AddScenePresence(scene, TestHelpers.ParseTail(0x62));
+        scene.CloseAgent(sp.UUID, false);
+        Assert.True(sp.IsDeleted);
+        Assert.Null(sp.ControllingClient);
+
+        var failed = new List<string>();
+        foreach (Action<ScenePresence> handler in scene.EventManager.OnMakeRootAgent.GetInvocationList())
+        {
+            if (Record.Exception(() => handler(sp)) is Exception e)
+                failed.Add($"{handler.Method.DeclaringType?.Name}.{handler.Method.Name}: {e.GetType().Name}");
+        }
+
+        Assert.Empty(failed);
+        gm.Close();
+    }
 }

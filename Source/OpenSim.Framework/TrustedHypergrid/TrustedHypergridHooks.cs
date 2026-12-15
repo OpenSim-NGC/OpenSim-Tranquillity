@@ -93,11 +93,44 @@ public static class TrustedHypergridHooks
     /// </summary>
     public static void SignOutbound(Hashtable parameters, string method)
     {
-        TrustedHypergridRuntime rt = Runtime;
-        if (rt == null || !rt.Enabled || rt.Signer == null || parameters == null)
+        if (parameters == null)
             return;
 
-        rt.Signer.SignInto(parameters, method, DateTime.UtcNow);
+        TrustedHypergridRuntime rt = Runtime;
+        if (rt != null && rt.Enabled && rt.Signer != null)
+        {
+            rt.Signer.SignInto(parameters, method, DateTime.UtcNow);
+            return;
+        }
+
+        // A process with no grid key of its own (a region server) may ask its grid's signing service instead;
+        // only get_region is ever sent there, and a failure leaves the call unsigned.
+        RegionSigningClient remote = RegionSigner;
+        if (remote != null && method == RegionSigningProtocol.Method)
+            remote.TrySignInto(method, parameters);
+    }
+
+    /// <summary>
+    /// The client for the grid's region signing service, or null (the default) when this process does not use one.
+    /// Settable for tests.
+    /// </summary>
+    public static RegionSigningClient RegionSigner { get; set; }
+
+    private static bool s_regionSignerInitialized;
+
+    /// <summary>
+    /// Set up <see cref="RegionSigner"/> once from <c>[TrustedHypergrid] RegionSigningServiceURI</c>. Region modules that make
+    /// Hypergrid calls call this from their <c>Initialise</c>; with the setting empty (the default) nothing changes.
+    /// </summary>
+    public static void EnsureRegionSigner(IConfigSource config)
+    {
+        lock (s_lock)
+        {
+            if (s_regionSignerInitialized)
+                return;
+            RegionSigner = RegionSigningClient.FromConfig(config);
+            s_regionSignerInitialized = true;
+        }
     }
 
     /// <summary>

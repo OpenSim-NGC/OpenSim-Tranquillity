@@ -552,7 +552,10 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
 
         RegisterLocalPacketHandlers();
         string name = $"AsyncInUDP-{m_agentId}";
-        m_asyncPacketProcess = new JobEngine(name, name, 5000);
+        // No linger: the worker gives its pool thread back as soon as the queue is empty. Waiting 5 s for another
+        // packet parked a thread-pool thread per active client, and with a few dozen avatars the pool ran out: every
+        // queued packet (map search, teleport, CompleteAgentMovement) and every timer waited seconds for a thread.
+        m_asyncPacketProcess = new JobEngine(name, name, 0);
         IsActive = true;
 
         m_supportViewerCache = m_udpServer.SupportViewerObjectsCache;

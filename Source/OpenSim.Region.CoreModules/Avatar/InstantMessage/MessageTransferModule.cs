@@ -150,7 +150,7 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
             return;
         }
 
-        ScenePresence achildsp = null;
+        IClientAPI childClient = null;
         bool rootLeaving = false;
         // Try root avatar first
         foreach (Scene scene in m_Scenes)
@@ -161,24 +161,25 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
             ScenePresence sp = scene.GetScenePresence(toAgentID);
             if (sp != null && !sp.IsDeleted)
             {
-                if (!CanReceiveMessages(sp))
+                // the client checked is the one used: a close on another thread clears sp.ControllingClient
+                if (!CanReceiveMessages(sp, out IClientAPI client))
                     rootLeaving |= !sp.IsChildAgent;
                 else if (sp.IsChildAgent)
-                    achildsp = sp;
+                    childClient = client;
                 else
                 {
                     // m_log.LogDebug("[HG INSTANT MESSAGE]: Delivering IM to root agent {0} {1}", sp.Name, toAgentID);
-                    sp.ControllingClient.SendInstantMessage(im);
+                    client.SendInstantMessage(im);
                     result(true);
                     return;
                 }
             }
         }
         // A viewer that is logging out takes its child agents with it: don't hand the message to one of them.
-        if (!ToRootOnly && achildsp != null && !rootLeaving)
+        if (!ToRootOnly && childClient != null && !rootLeaving)
         {
             // m_log.LogDebug("[HG INSTANT MESSAGE]: Delivering IM to child agent {0} {1}", sp.Name, toAgentID);
-            achildsp.ControllingClient.SendInstantMessage(im);
+            childClient.SendInstantMessage(im);
             result(true);
             return;
         }
@@ -198,10 +199,23 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
     /// </remarks>
     internal static bool CanReceiveMessages(ScenePresence sp)
     {
+        return CanReceiveMessages(sp, out _);
+    }
+
+    /// <summary>
+    /// As <see cref="CanReceiveMessages(ScenePresence)"/>, and gives the client that was checked. Send to that client,
+    /// not to sp.ControllingClient read again: a close on another thread clears it.
+    /// </summary>
+    internal static bool CanReceiveMessages(ScenePresence sp, out IClientAPI client)
+    {
+        client = null;
         if (sp is null || sp.IsDeleted)
             return false;
-        IClientAPI client = sp.ControllingClient;
-        return client is not null && client.IsActive && !client.IsLoggingOut;
+        IClientAPI c = sp.ControllingClient;
+        if (c is null || !c.IsActive || c.IsLoggingOut)
+            return false;
+        client = c;
+        return true;
     }
 
     public virtual void HandleUndeliverableMessage(GridInstantMessage im, MessageResultNotification result)

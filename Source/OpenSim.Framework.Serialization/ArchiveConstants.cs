@@ -196,8 +196,12 @@ public class ArchiveConstants
 
         foreach (string iarDir in iarDirs)
         {
+            // A folder name with no __<id> suffix (written by another tool) is already plain.
             if (!iarDir.Contains(ArchiveConstants.INVENTORY_NODE_NAME_COMPONENT_SEPARATOR))
+            {
                 plainDirs.Add(iarDir);
+                continue;
+            }
 
             int i = iarDir.LastIndexOf(ArchiveConstants.INVENTORY_NODE_NAME_COMPONENT_SEPARATOR);
 

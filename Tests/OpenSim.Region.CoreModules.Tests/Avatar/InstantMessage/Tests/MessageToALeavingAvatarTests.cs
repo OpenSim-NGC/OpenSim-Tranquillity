@@ -223,6 +223,64 @@ public class MessageToALeavingAvatarTests : OpenSimTestCase
         Assert.Equal(new[] { true }, m_results);
     }
 
+    /// <summary>
+    /// A client whose presence is closed on another thread the moment its state is checked: the close's Dispose
+    /// clears sp.ControllingClient. Re-implements IClientAPI so the check reads this IsLoggingOut.
+    /// </summary>
+    private sealed class ClosedWhileCheckedClient : TestClient, IClientAPI
+    {
+        public ScenePresence? Presence;
+
+        public ClosedWhileCheckedClient(AgentCircuitData acd, Scene scene) : base(acd, scene) { }
+
+        public new bool IsLoggingOut
+        {
+            get
+            {
+                if (Presence is not null)
+                    Presence.ControllingClient = null;
+                return false;
+            }
+            set { }
+        }
+    }
+
+    // The check took sp.ControllingClient once, then the message was sent to sp.ControllingClient read again: a
+    // logout closing the presence in between left it null, and SendInstantMessage threw NullReferenceException
+    // before the sender was given a result. The client that was checked is now the one used.
+    [Theory]
+    [InlineData("MessageTransferModule", false)]
+    [InlineData("MessageTransferModule", true)]
+    [InlineData("HGMessageTransferModule", false)]
+    [InlineData("HGMessageTransferModule", true)]
+    public void SendInstantMessage_PresenceClosedAfterTheCheck_UsesTheCheckedClient(string module, bool child)
+    {
+        Scene scene = new SceneHelpers().SetupScene();
+        IMessageTransferModule transfer = Transfer(module, scene);
+        AgentCircuitData acd = SceneHelpers.GenerateAgentData(RecipientId);
+        acd.child = child;
+        ClosedWhileCheckedClient client = new(acd, scene);
+        client.OnReceivedInstantMessage += im => { lock (m_received) m_received.Add(im); };
+        ScenePresence sp;
+        if (child)
+        {
+            Assert.True(scene.NewUserConnection(acd, (uint)TeleportFlags.ViaLogin, null, out _));
+            scene.AddNewAgent(client, PresenceType.User);
+            sp = scene.GetScenePresence(RecipientId);
+        }
+        else
+            sp = SceneHelpers.AddScenePresence(scene, client, acd);
+        Assert.Equal(child, sp.IsChildAgent);
+        client.Presence = sp;
+
+        Exception? thrown = Record.Exception(() => Send(transfer));
+
+        Assert.Null(thrown);
+        Assert.Null(sp.ControllingClient);
+        Assert.Single(m_received);
+        Assert.Equal(new[] { true }, m_results);
+    }
+
     [Theory]
     [InlineData(Leaving.LoggingOut)]
     [InlineData(Leaving.ConnectionLost)]

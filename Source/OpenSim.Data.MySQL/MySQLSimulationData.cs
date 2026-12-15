@@ -24,6 +24,7 @@
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
+/* Adapted 2026 by Legion Builds: each region store save runs in one transaction. */
 
 using System.Data;
 using System.Globalization;
@@ -135,8 +136,10 @@ public class MySQLSimulationData : ISimulationDataStore
             {
                 dbcon.Open();
 
+                using (MySqlTransaction transaction = dbcon.BeginTransaction())
                 using (MySqlCommand cmd = dbcon.CreateCommand())
                 {
+                    cmd.Transaction = transaction;
                     foreach (SceneObjectPart prim in obj.Parts)
                     {
                         cmd.Parameters.Clear();
@@ -251,6 +254,7 @@ public class MySQLSimulationData : ISimulationDataStore
 
                         ExecuteNonQuery(cmd);
                     }
+                    transaction.Commit();
                 }
                 dbcon.Close();
             }
@@ -268,8 +272,10 @@ public class MySQLSimulationData : ISimulationDataStore
             {
                 dbcon.Open();
 
+                using (MySqlTransaction transaction = dbcon.BeginTransaction())
                 using (MySqlCommand cmd = dbcon.CreateCommand())
                 {
+                    cmd.Transaction = transaction;
                     cmd.CommandText = "select UUID from prims where SceneGroupID= ?UUID";
                     cmd.Parameters.AddWithValue("UUID", obj.ToString());
 
@@ -316,6 +322,7 @@ public class MySQLSimulationData : ISimulationDataStore
                     cmd.CommandText = "delete from primitems where primID " + sqlparams;
                     ExecuteNonQuery(cmd);
 
+                    transaction.Commit();
                     dbcon.Close();
                 }
             }
@@ -578,40 +585,39 @@ public class MySQLSimulationData : ISimulationDataStore
             Array terrainDBblob;
             terrData.GetDatabaseBlob(out terrainDBRevision, out terrainDBblob);
 
-            lock (m_dbLock)
+            // The delete and the insert run in one transaction: if either fails the stored row stays
+            try
             {
-                using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
+                lock (m_dbLock)
                 {
-                    dbcon.Open();
-
-                    using (MySqlCommand cmd = dbcon.CreateCommand())
+                    using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
                     {
-                        cmd.CommandText = "delete from terrain where RegionUUID = ?RegionUUID";
-                        cmd.Parameters.AddWithValue("RegionUUID", regionID.ToString());
+                        dbcon.Open();
 
-                        using (MySqlCommand cmd2 = dbcon.CreateCommand())
+                        using (MySqlTransaction transaction = dbcon.BeginTransaction())
+                        using (MySqlCommand cmd = dbcon.CreateCommand())
                         {
-                            try
-                            {
-                                cmd2.CommandText = "insert into terrain (RegionUUID, " +
-                                        "Revision, Heightfield) values (?RegionUUID, " +
-                                        "?Revision, ?Heightfield)";
+                            cmd.Transaction = transaction;
+                            cmd.CommandText = "delete from terrain where RegionUUID = ?RegionUUID";
+                            cmd.Parameters.AddWithValue("RegionUUID", regionID.ToString());
+                            cmd.ExecuteNonQuery();
 
-                                cmd2.Parameters.AddWithValue("RegionUUID", regionID.ToString());
-                                cmd2.Parameters.AddWithValue("Revision", terrainDBRevision);
-                                cmd2.Parameters.AddWithValue("Heightfield", terrainDBblob);
+                            cmd.CommandText = "insert into terrain (RegionUUID, " +
+                                    "Revision, Heightfield) values (?RegionUUID, " +
+                                    "?Revision, ?Heightfield)";
+                            cmd.Parameters.AddWithValue("Revision", terrainDBRevision);
+                            cmd.Parameters.AddWithValue("Heightfield", terrainDBblob);
+                            cmd.ExecuteNonQuery();
 
-                                ExecuteNonQuery(cmd);
-                                ExecuteNonQuery(cmd2);
-                            }
-                            catch (Exception e)
-                            {
-                                m_log.LogError(e.ToString());
-                            }
+                            transaction.Commit();
                         }
+                        dbcon.Close();
                     }
-                    dbcon.Close();
                 }
+            }
+            catch (Exception e)
+            {
+                m_log.LogError(e, "{0} Storing the terrain of region {1} failed; the stored one is kept", LogHeader, regionID);
             }
         });
     }
@@ -626,40 +632,39 @@ public class MySQLSimulationData : ISimulationDataStore
             Array terrainDBblob;
             terrData.GetDatabaseBlob(out terrainDBRevision, out terrainDBblob);
 
-            lock (m_dbLock)
+            // The delete and the insert run in one transaction: if either fails the stored row stays
+            try
             {
-                using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
+                lock (m_dbLock)
                 {
-                    dbcon.Open();
-
-                    using (MySqlCommand cmd = dbcon.CreateCommand())
+                    using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
                     {
-                        cmd.CommandText = "delete from bakedterrain where RegionUUID = ?RegionUUID";
-                        cmd.Parameters.AddWithValue("RegionUUID", regionID.ToString());
+                        dbcon.Open();
 
-                        using (MySqlCommand cmd2 = dbcon.CreateCommand())
+                        using (MySqlTransaction transaction = dbcon.BeginTransaction())
+                        using (MySqlCommand cmd = dbcon.CreateCommand())
                         {
-                            try
-                            {
-                                cmd2.CommandText = "insert into bakedterrain (RegionUUID, " +
-                                        "Revision, Heightfield) values (?RegionUUID, " +
-                                        "?Revision, ?Heightfield)";
+                            cmd.Transaction = transaction;
+                            cmd.CommandText = "delete from bakedterrain where RegionUUID = ?RegionUUID";
+                            cmd.Parameters.AddWithValue("RegionUUID", regionID.ToString());
+                            cmd.ExecuteNonQuery();
 
-                                cmd2.Parameters.AddWithValue("RegionUUID", regionID.ToString());
-                                cmd2.Parameters.AddWithValue("Revision", terrainDBRevision);
-                                cmd2.Parameters.AddWithValue("Heightfield", terrainDBblob);
+                            cmd.CommandText = "insert into bakedterrain (RegionUUID, " +
+                                    "Revision, Heightfield) values (?RegionUUID, " +
+                                    "?Revision, ?Heightfield)";
+                            cmd.Parameters.AddWithValue("Revision", terrainDBRevision);
+                            cmd.Parameters.AddWithValue("Heightfield", terrainDBblob);
+                            cmd.ExecuteNonQuery();
 
-                                ExecuteNonQuery(cmd);
-                                ExecuteNonQuery(cmd2);
-                            }
-                            catch (Exception e)
-                            {
-                                m_log.LogError(e.ToString());
-                            }
+                            transaction.Commit();
                         }
+                        dbcon.Close();
                     }
-                    dbcon.Close();
                 }
+            }
+            catch (Exception e)
+            {
+                m_log.LogError(e, "{0} Storing the baked terrain of region {1} failed; the stored one is kept", LogHeader, regionID);
             }
         });
     }
@@ -784,8 +789,10 @@ public class MySQLSimulationData : ISimulationDataStore
             {
                 dbcon.Open();
 
+                using (MySqlTransaction transaction = dbcon.BeginTransaction())
                 using (MySqlCommand cmd = dbcon.CreateCommand())
                 {
+                    cmd.Transaction = transaction;
                     cmd.CommandText = "replace into land (UUID, RegionUUID, " +
                         "LocalLandID, Bitmap, Name, Description, " +
                         "OwnerUUID, IsGroupOwned, Area, AuctionID, " +
@@ -830,6 +837,7 @@ public class MySQLSimulationData : ISimulationDataStore
                         ExecuteNonQuery(cmd);
                         cmd.Parameters.Clear();
                     }
+                    transaction.Commit();
                 }
                 dbcon.Close();
             }
@@ -2071,8 +2079,10 @@ public class MySQLSimulationData : ISimulationDataStore
             {
                 dbcon.Open();
 
+                using (MySqlTransaction transaction = dbcon.BeginTransaction())
                 using (MySqlCommand cmd = dbcon.CreateCommand())
                 {
+                    cmd.Transaction = transaction;
                     cmd.CommandText = "delete from primitems where primID = ?PrimID";
                     cmd.Parameters.AddWithValue("primID", primID.ToString());
 
@@ -2080,6 +2090,7 @@ public class MySQLSimulationData : ISimulationDataStore
 
                     if (items.Count == 0)
                     {
+                        transaction.Commit();
                         dbcon.Close();
                         return;
                     }
@@ -2109,6 +2120,7 @@ public class MySQLSimulationData : ISimulationDataStore
 
                         ExecuteNonQuery(cmd);
                     }
+                    transaction.Commit();
                 }
                 dbcon.Close();
             }

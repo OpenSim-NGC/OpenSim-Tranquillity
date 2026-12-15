@@ -81,13 +81,25 @@ public sealed class AisHandler : SimpleStreamHandler
 
     protected override void ProcessRequest(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
     {
-        var route = AisRouter.Parse(httpRequest.HttpMethod, httpRequest.RawUrl ?? httpRequest.UriPath, m_capPath);
+        // The query carries depth, children and tid. OSHttpRequest.RawUrl and UriPath are the path alone, so the
+        // router reads the request's Url (path and query); the others are kept for a request without one.
+        var pathAndQuery = PathAndQuery(httpRequest);
+        var route = AisRouter.Parse(httpRequest.HttpMethod, pathAndQuery, m_capPath);
         // A6: without this a request that arrives and fails is indistinguishable in the log from one that never
         // arrived, which is exactly what made the first live run take a code read to diagnose.
         if (m_log.IsEnabled(LogLevel.Debug))
             m_log.LogDebug("[AIS]: {Verb} {Url} -> {Operation} (cap {Mode}, agent {Agent})",
-                httpRequest.HttpMethod, httpRequest.RawUrl ?? httpRequest.UriPath, route.Operation, m_mode, m_agentId);
+                httpRequest.HttpMethod, pathAndQuery, route.Operation, m_mode, m_agentId);
         Dispatch(route, httpRequest, httpResponse);
+    }
+
+    /// <summary>The request's path with its query string, which the router reads depth, children and tid from.</summary>
+    internal static string PathAndQuery(IOSHttpRequest httpRequest)
+    {
+        Uri url = httpRequest.Url;
+        if (url is not null && url.IsAbsoluteUri)
+            return url.PathAndQuery;
+        return httpRequest.RawUrl ?? httpRequest.UriPath;
     }
 
     /// <summary>Dispatch a parsed route. Public so the HTTP-level tests can drive it without a scene.</summary>
@@ -691,6 +703,15 @@ public sealed class AisHandler : SimpleStreamHandler
             var refused = AisMutation.RefusedFolderChanges(body, folder);
             if (refused.Count > 0) { WriteRefused(response, "category", route, refused); return; }
 
+            // The viewer never renames a protected folder (it sends only thumbnail or favorite to one); refuse it
+            // as a delete is refused, rather than answer 200 while the inventory service keeps the old name.
+            if (body.ContainsKey("name") && (body["name"].AsString() ?? "") != folder.Name && IsProtected(folder))
+            {
+                WriteError(response, HttpStatusCode.Forbidden,
+                    $"category {route.Id} is a protected system folder and cannot be renamed", route);
+                return;
+            }
+
             var applied = AisMutation.ApplyToFolder(body, folder);
             if (applied.Any && !m_backend.UpdateFolder(folder))
             {
@@ -722,7 +743,17 @@ public sealed class AisHandler : SimpleStreamHandler
 
             if (!m_backend.DeleteItems(m_agentId, new[] { route.Id }))
             {
-                WriteError(response, HttpStatusCode.InternalServerError, $"the inventory service refused the delete of item {route.Id}", route);
+                // The service said no. When the item can still be read back, the service is there and the answer
+                // is a refusal: 403. The HG suitcase service refuses every item delete
+                // (HGSuitcaseInventoryService.DeleteItems), and the backend refuses an item that is not the
+                // owner's. 403 also matters to the viewer: its HTTP layer retries 499-599 (HttpStatus::isRetryable,
+                // llcorehttp/httpcommon.cpp) but not 403, so a 500 sent the same refused delete again. When the
+                // item cannot be read back, the outcome is unknown, so that stays a 500.
+                if (m_backend.GetItem(m_agentId, route.Id) is not null)
+                    WriteError(response, HttpStatusCode.Forbidden, $"the inventory service refused the delete of item {route.Id}", route);
+                else
+                    WriteError(response, HttpStatusCode.InternalServerError,
+                        $"the inventory service did not delete item {route.Id} and the item can no longer be read", route);
                 return;
             }
 
@@ -855,9 +886,15 @@ public sealed class AisHandler : SimpleStreamHandler
             if (!outcome.Ok)
             {
                 // Partly purged. A purge cannot be rolled back, so the honest answer is to say which children
-                // survived; re-issuing the purge finishes the job (see AisPurge.Run).
-                WriteError(response, HttpStatusCode.InternalServerError,
-                    $"category {folderId} was only partly purged; these children remain: {string.Join(", ", outcome.Survivors)}", route);
+                // survived; re-issuing the purge finishes the job (see AisPurge.Run). When every survivor is one
+                // the service refused to delete (the HG suitcase service refuses all of them), that is a refusal:
+                // 403, as for a single item or folder. Otherwise it is a fault: 500.
+                if (outcome.Refused)
+                    WriteError(response, HttpStatusCode.Forbidden,
+                        $"the inventory service refused to purge category {folderId}; these children remain: {string.Join(", ", outcome.Survivors)}", route);
+                else
+                    WriteError(response, HttpStatusCode.InternalServerError,
+                        $"category {folderId} was only partly purged; these children remain: {string.Join(", ", outcome.Survivors)}", route);
                 return;
             }
             Write(response, envelope, route);
@@ -1203,11 +1240,17 @@ public sealed class AisHandler : SimpleStreamHandler
                 return;
             }
 
-            m_backend.DeleteFolders(m_agentId, new[] { route.Id }, onlyIfTrash: false);
+            var accepted = m_backend.DeleteFolders(m_agentId, new[] { route.Id }, onlyIfTrash: false);
             if (m_backend.GetFolder(m_agentId, route.Id) is not null)
             {
-                WriteError(response, HttpStatusCode.InternalServerError,
-                    $"the inventory service did not delete category {route.Id}", route);
+                // Still there. If the service said no, that is a refusal (the HG suitcase service refuses every
+                // folder delete): 403, as for an item. If it said yes and the folder remains, that is a fault: 500.
+                if (!accepted)
+                    WriteError(response, HttpStatusCode.Forbidden,
+                        $"the inventory service refused the delete of category {route.Id}", route);
+                else
+                    WriteError(response, HttpStatusCode.InternalServerError,
+                        $"the inventory service did not delete category {route.Id}", route);
                 return;
             }
 

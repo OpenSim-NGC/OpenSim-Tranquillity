@@ -1172,6 +1172,8 @@ public partial class Scene : SceneBase
             ScriptRezzedObjectsDieAtEdge = entityTransferConfig.GetBoolean("ScriptRezzedObjectsDieAtEdge", false);
         }
 
+        ReadRegionIdleConfig();
+
         m_log.LogInformation($"[SCENE]: {Name}: [EntityTransfer] EnableStandingRiderCrossing is {(EnableStandingRiderCrossing ? "on" : "off")}");
 
         #region Interest Management
@@ -1574,6 +1576,9 @@ public partial class Scene : SceneBase
 
         m_log.LogInformation($"[SCENE]: Closing down the single simulator: {Name}");
 
+        // the heartbeat of an idle region would otherwise finish its sleep first
+        WakeFromIdle("region closing");
+
         StatsReporter.Close();
         m_restartTimer.Stop();
         m_restartTimer.Close();
@@ -1753,6 +1758,7 @@ public partial class Scene : SceneBase
         {
             framestart = Util.GetTimeStampMS();
             ++Frame;
+            m_scheduleFrame += m_scheduleStep;
 
             // m_log.LogDebug("[SCENE]: Processing frame {0} in {1}", Frame, RegionInfo.RegionName);
 
@@ -1766,13 +1772,13 @@ public partial class Scene : SceneBase
 
                 lastMS = Util.GetTimeStampMS();
 
-                if (Frame % 4 == 0)
+                if (IsDue(4))
                 {
                     CheckTerrainUpdates();
                     ReleaseExpiredCrossingHolds();
                 }
 
-                if (Frame % m_update_terrain == 0)
+                if (IsDue(m_update_terrain))
                 {
                     UpdateTerrain();
                 }
@@ -1781,7 +1787,7 @@ public partial class Scene : SceneBase
                 terrainMS = (float)(nowMS - lastMS);
                 lastMS = nowMS;
 
-                if (m_physicsEnabled && Frame % m_update_physics == 0)
+                if (m_physicsEnabled && IsDue(m_update_physics))
                     m_sceneGraph.UpdatePreparePhysics();
 
                 nowMS = Util.GetTimeStampMS();
@@ -1793,7 +1799,7 @@ public partial class Scene : SceneBase
                 if (Frame % m_update_entitymovement == 0)
                     m_sceneGraph.UpdateScenePresenceMovement();
 */
-                if (!m_sendingCoarseLocations && GetNumberOfClients() > 0 && Frame % m_update_coarse_locations == 0)
+                if (!m_sendingCoarseLocations && GetNumberOfClients() > 0 && IsDue(m_update_coarse_locations))
                 {
                     m_sendingCoarseLocations = true;
                     WorkManager.RunInThreadPool(
@@ -1818,7 +1824,7 @@ public partial class Scene : SceneBase
 
                 // Perform the main physics update.  This will do the actual work of moving objects and avatars according to their
                 // velocity
-                if (m_physicsEnabled && Frame % m_update_physics == 0)
+                if (m_physicsEnabled && IsDue(m_update_physics))
                 {
                         physicsFPS = m_sceneGraph.UpdatePhysics(FrameTime);
                 }
@@ -1837,7 +1843,7 @@ public partial class Scene : SceneBase
 
                 // Update SceneObjectGroups that have scheduled themselves for updates
                 // Objects queue their updates onto all scene presences
-                if (Frame % m_update_objects == 0)
+                if (IsDue(m_update_objects))
                     m_sceneGraph.UpdateObjectGroups();
 
                 nowMS = Util.GetTimeStampMS();
@@ -1846,7 +1852,7 @@ public partial class Scene : SceneBase
 
                 // Run through all ScenePresences looking for updates
                 // Presence updates and queued object updates for each presence are sent to clients
-                if (Frame % m_update_presences == 0)
+                if (IsDue(m_update_presences))
                     m_sceneGraph.UpdatePresences();
 
                 nowMS = Util.GetTimeStampMS();
@@ -1854,7 +1860,7 @@ public partial class Scene : SceneBase
                 lastMS = nowMS;
 
                 // Delete temp-on-rez stuff
-                if (Frame % m_update_temp_cleaning == 0 && !m_cleaningTemps)
+                if (IsDue(m_update_temp_cleaning) && !m_cleaningTemps)
                 {
                     m_cleaningTemps = true;
                     WorkManager.RunInThreadPool(
@@ -1865,10 +1871,10 @@ public partial class Scene : SceneBase
                 }
 
                 // logins whose viewer has not connected
-                if (Frame % m_update_temp_cleaning == 0)
+                if (IsDue(m_update_temp_cleaning))
                     CheckLoginArrivals();
 
-                if (Frame % m_update_events == 0)
+                if (IsDue(m_update_events))
                 {
                     UpdateEvents();
 
@@ -1877,7 +1883,7 @@ public partial class Scene : SceneBase
                     lastMS = nowMS;
                 }
 
-                if (PeriodicBackup && Frame % m_update_backup == 0)
+                if (PeriodicBackup && IsDue(m_update_backup))
                 {
                     UpdateStorageBackup();
 
@@ -1971,9 +1977,12 @@ public partial class Scene : SceneBase
             previousFrameTick = m_lastFrameTick;
             m_lastFrameTick = (int)(lastMS + 0.5);
 
+            CheckIdleFromHeartbeat();
+
             // estimate sleep time
+            bool idle = m_idle;
             nowMS = lastMS - framestart;
-            nowMS = (double)frameTimeMS - nowMS - sleepError;
+            nowMS = (idle ? HeartbeatIntervalMS - nowMS : (double)frameTimeMS - nowMS - sleepError);
 
             // reuse frameMS as temporary
             frameMS = (float)nowMS;
@@ -1981,11 +1990,15 @@ public partial class Scene : SceneBase
             // sleep if we can
             if (nowMS > 0)
             {
-                Thread.Sleep((int)(nowMS + 0.5));
+                // an idle region's sleep ends as soon as something wakes it
+                if (idle)
+                    m_idleWake.Wait((int)(nowMS + 0.5));
+                else
+                    Thread.Sleep((int)(nowMS + 0.5));
 
                 nowMS = Util.GetTimeStampMS();
                 sleepMS = (float)(nowMS - lastMS);
-                sleepError = sleepMS - frameMS;
+                sleepError = idle ? 0.0f : sleepMS - frameMS;
                 sleepError = Math.Clamp(sleepError, 0.0f, 20f);
                 frameMS = (float)(nowMS - framestart);
             }
@@ -1997,6 +2010,8 @@ public partial class Scene : SceneBase
                 sleepError = 0.0f;
             }
 
+            m_scheduleStep = idle ? (uint)Math.Max(1.0, Math.Round(frameMS / frameTimeMS)) : 1;
+
             // script time is not scene frame time, but is displayed per frame
             float scriptTimeMS = GetAndResetScriptExecutionTime();
             StatsReporter.AddFrameStats(TimeDilation, physicsFPS, agentMS,
@@ -2005,7 +2020,7 @@ public partial class Scene : SceneBase
       // Optionally warn if a frame takes double the amount of time that it should.
             if (DebugUpdates
                 && Util.EnvironmentTickCountSubtract(
-                    m_lastFrameTick, previousFrameTick) > (int)(FrameTime * 1000 * 2))
+                    m_lastFrameTick, previousFrameTick) > (int)((idle ? HeartbeatIntervalMS : FrameTime * 1000) * 2))
 
                 m_log.LogWarning(
                     "[SCENE]: Frame took {0} ms (desired max {1} ms) in {2}",
@@ -3093,6 +3108,8 @@ public partial class Scene : SceneBase
     /// <returns></returns>
     public bool IncomingCreateObject(Vector3 newPosition, ISceneObject sog)
     {
+        WakeFromIdle("object arriving");
+
         //m_log.LogDebug(" >>> IncomingCreateObject(sog) <<< {0} deleted? {1} isAttach? {2}", ((SceneObjectGroup)sog).AbsolutePosition,
         //    ((SceneObjectGroup)sog).IsDeleted, ((SceneObjectGroup)sog).RootPart.IsAttachment);
 
@@ -3386,6 +3403,8 @@ public partial class Scene : SceneBase
         ScenePresence sp;
         bool vialogin;
         bool reallyNew = true;
+
+        WakeFromIdle("agent connecting");
 
         // Update the number of users attempting to login
         StatsReporter.UpdateUsersLoggingIn(true);
@@ -4230,6 +4249,8 @@ public partial class Scene : SceneBase
 
     public bool NewUserConnection(AgentCircuitData acd, uint teleportFlags, GridRegion source, out string reason, bool requirePresenceLookup)
     {
+        WakeFromIdle("incoming agent");
+
         bool vialogin = (teleportFlags & (uint)(TPFlags.ViaLogin | TPFlags.ViaHGLogin)) != 0;
         bool viahome = (teleportFlags & (uint)TPFlags.ViaHome) != 0;
 //            bool godlike = ((teleportFlags & (uint)TPFlags.Godlike) != 0);
@@ -4314,8 +4335,23 @@ public partial class Scene : SceneBase
             return false;
         }
 
+        // The agent is here with another session: one of the two sessions is an ended one. A neighbour's child agent
+        // for a session that has just logged out (sent before the logout, delivered after it) can come after the
+        // next login's connection, and then the presence below is the new session's. Closing it ended that login.
+        // An ended session is no longer in the presence service; refuse it here, before anything of the agent's
+        // other session is touched.
+        if (requirePresenceLookup && IsEndedSessionOverAnother(acd))
+        {
+            reason = "Your session has ended";
+            m_log.LogInformation(
+                "[SCENE]: Refused a connection of an ended session of {0} {1} in {2}: the agent is here with another session",
+                acd.firstname, acd.lastname, Name);
+            return false;
+        }
+
         ScenePresence sp;
         bool closeEarlierSession = false;
+        IClientAPI earlierClient = null;
 
         lock (m_removeClientLock)
         {
@@ -4335,6 +4371,7 @@ public partial class Scene : SceneBase
                 // before the new circuit is registered.
                 sp.LifecycleState = ScenePresenceState.Removing;
                 closeEarlierSession = true;
+                earlierClient = sp.ControllingClient;
             }
             else if (sp is not null && !sp.IsDeleted && sp.IsChildAgent &&
                 (sp.LifecycleState == ScenePresenceState.Running || sp.LifecycleState == ScenePresenceState.PreRemove))
@@ -4378,8 +4415,9 @@ public partial class Scene : SceneBase
                 "[SCENE]: Closing the child agent of an earlier session of {0} {1} in {2} for a new connection",
                 sp.Name, sp.UUID, Name);
 
-            // a child agent: the connection-closed handlers do not log the user out
-            sp.ControllingClient.Close(true, true);
+            // a child agent: the connection-closed handlers do not log the user out. The client was taken under
+            // the lock: a close of the presence on another thread meanwhile clears sp.ControllingClient.
+            earlierClient?.Close(true, true);
             sp = null;
         }
 
@@ -4569,6 +4607,12 @@ public partial class Scene : SceneBase
                 if ((teleportFlags & (uint)TPFlags.ViaLogin) != 0)
                     AwaitLoginArrival(acd);
 
+                // Know the user before their caps are made: the modules that register caps look the user up as
+                // they do (GetAssetsModule takes a Hypergrid visitor's home asset service from it, to fetch what
+                // this grid does not have). Cached after the caps, a region that had not seen the visitor since
+                // it started gave them caps with no home asset service, and their own bakes and textures
+                // answered 404 there for the whole visit.
+                CacheUserName(null, acd);
 
                 if (m_capsModule is not null)
                 {
@@ -4579,6 +4623,11 @@ public partial class Scene : SceneBase
             else
             {
                 sp.TeleportFlags = (TPFlags)teleportFlags;
+
+                // Try caching an incoming user name much earlier on to see if this helps with an issue
+                // where HG users are occasionally seen by others as "Unknown User" because their UUIDName
+                // request for the HG avatar appears to trigger before the user name is cached.
+                CacheUserName(null, acd);
 
                 if (sp.IsChildAgent)
                 {
@@ -4595,11 +4644,6 @@ public partial class Scene : SceneBase
                     sp.AdjustKnownSeeds();
                 }
             }
-
-            // Try caching an incoming user name much earlier on to see if this helps with an issue
-            // where HG users are occasionally seen by others as "Unknown User" because their UUIDName
-            // request for the HG avatar appears to trigger before the user name is cached.
-            CacheUserName(null, acd);
         }
 
         m_capsModule?.ActivateCaps(acd.circuitcode);
@@ -4676,6 +4720,30 @@ public partial class Scene : SceneBase
         }
         reason = "";
         return true;
+    }
+
+    /// <summary>
+    /// True when the agent has a presence here of another session and the incoming session is not in the presence
+    /// service. With no presence service, or one that throws, there is no answer: false.
+    /// </summary>
+    private bool IsEndedSessionOverAnother(AgentCircuitData acd)
+    {
+        ScenePresence sp = GetScenePresence(acd.AgentID);
+        if (sp is null || sp.IsDeleted || sp.ControllingClient is null || sp.ControllingClient.SessionId.Equals(acd.SessionID))
+            return false;
+
+        if (RequestModuleInterface<IPresenceService>() is null)
+            return false;
+
+        try
+        {
+            return !VerifyUserPresence(acd, out _);
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning(e, "[SCENE]: Could not check the session of an incoming connection of {0} in {1}", acd.AgentID, Name);
+            return false;
+        }
     }
 
     /// <summary>
@@ -4923,6 +4991,8 @@ Label_GroupsDone:
     /// <returns>true if we handled it.</returns>
     public virtual bool IncomingUpdateChildAgent(AgentData cAgentData)
     {
+        WakeFromIdle("child agent update");
+
         m_log.LogDebug(
             "[SCENE]: Incoming child agent update for {0} in {1}", cAgentData.AgentID, RegionInfo.RegionName);
 
@@ -5308,6 +5378,49 @@ Label_GroupsDone:
     }
 
     /// <summary>
+    /// Close <paramref name="sp"/> after <see cref="IncomingPreCloseClient"/>, unless the agent came back to it
+    /// meanwhile: a teleport back, or a neighbour's child agent, reuses the presence and NewUserConnection puts it
+    /// back to running. Only this presence is closed, never another one the agent has been given since.
+    /// </summary>
+    /// <returns>true if it was closed.</returns>
+    public bool ClosePreClosedAgent(ScenePresence sp)
+    {
+        IClientAPI client;
+
+        lock (m_removeClientLock)
+        {
+            if (sp.IsDeleted || GetScenePresence(sp.UUID) != sp)
+                return false;
+
+            if (sp.LifecycleState != ScenePresenceState.PreRemove)
+            {
+                if (sp.LifecycleState == ScenePresenceState.Running)
+                {
+                    m_log.LogDebug(
+                        "[SCENE]: Not closing {0} agent {1} in {2}: the agent came back to it",
+                        sp.IsChildAgent ? "child" : "root", sp.Name, Name);
+
+                    // a flag the agent's return set for this close is used up
+                    sp.DoNotCloseAfterTeleport = false;
+                }
+                return false;
+            }
+
+            sp.LifecycleState = ScenePresenceState.Removing;
+            client = sp.ControllingClient;
+        }
+
+        // the client taken under the lock: a logout or a dead connection on another thread can close the presence
+        // meanwhile, and its Dispose clears sp.ControllingClient
+        client?.Close(false, false);
+
+        if (sp.IsNPC && UserManagementModule is not null)
+            UserManagementModule.RemoveUser(sp.UUID);
+
+        return true;
+    }
+
+    /// <summary>
     /// Tell a single agent to disconnect from the region.
     /// </summary>
     /// <param name="agentID"></param>
@@ -5318,6 +5431,7 @@ Label_GroupsDone:
     public override bool CloseAgent(UUID agentID, bool force)
     {
         ScenePresence sp;
+        IClientAPI spClient;
 
         lock (m_removeClientLock)
         {
@@ -5371,11 +5485,13 @@ Label_GroupsDone:
             }
 
             sp.LifecycleState = ScenePresenceState.Removing;
+            spClient = sp.ControllingClient;
         }
 
         if (sp is not null)
         {
-            sp.ControllingClient.Close(force, force);
+            // the client taken under the lock: see ClosePreClosedAgent
+            spClient?.Close(force, force);
 
             if(sp.IsNPC && UserManagementModule is not null)
                 UserManagementModule.RemoveUser(sp.UUID);
