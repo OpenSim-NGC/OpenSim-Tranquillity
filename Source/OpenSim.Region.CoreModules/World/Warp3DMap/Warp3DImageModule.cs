@@ -244,6 +244,9 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
             orto = true;
 
             SKBitmap tile = GenImage();
+            if (tile is null)
+                return null;
+
             if (ss > 1)
             {
                 using SKBitmap large = tile;
@@ -329,7 +332,7 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         WarpRenderer renderer = new WarpRenderer();
 
         if (!renderer.CreateScene(viewWidth, viewHeight))
-            return new SKBitmap(viewWidth, viewHeight, SKColorType.Rgb888x, SKAlphaType.Opaque);
+            return null;
 
         #region Camera
 
@@ -353,9 +356,10 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         if (m_drawPrimVolume)
             CreateAllPrims(renderer);
 
-        renderer.Render();
-
-        SKBitmap skbitmap = renderer.Scene.getImage() as SKBitmap;
+        bool complete = renderer.Render();
+        SKBitmap skbitmap = complete ? renderer.Scene.getImage() as SKBitmap : null;
+        if (!complete)
+            m_log.LogError("[MAPTILE]: 3D render failed for {0}; discarding incomplete image", m_scene.Name);
 
         renderer.Scene.destroy();
         renderer.Reset();
@@ -364,7 +368,7 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         m_warpTextures = null;
         m_materials = null;
 
-        return skbitmap ?? new SKBitmap(viewWidth, viewHeight, SKColorType.Rgb888x, SKAlphaType.Opaque);
+        return skbitmap;
     }
 
     // A map tile draws a texture at no more than 256 pixels (warp_Texture reduces it to that), a colour average
@@ -618,6 +622,23 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
     }
 
     private static readonly UUID InvPrimMagicTexture = new UUID("e97cf410-8e61-7005-ec06-629eba4cd1fb");
+    // A world map is drawn from above at one output pixel per metre. Supersampling smooths
+    // edges, but should not cause small objects to load the most detailed mesh in the asset.
+    internal static DetailLevel? MapMeshDetail(Vector3 scale, warp_Matrix rotation)
+    {
+        // Warp uses Y for height. Project the rotated box onto the map's two horizontal axes.
+        float width = MathF.Abs(rotation.m00) * scale.X + MathF.Abs(rotation.m01) * scale.Z + MathF.Abs(rotation.m02) * scale.Y;
+        float height = MathF.Abs(rotation.m20) * scale.X + MathF.Abs(rotation.m21) * scale.Z + MathF.Abs(rotation.m22) * scale.Y;
+        return MathF.Max(width, height) switch
+        {
+            < 1f => null,
+            < 8f => DetailLevel.Low,
+            < 24f => DetailLevel.Medium,
+            < 80f => DetailLevel.High,
+            _ => DetailLevel.Highest
+        };
+    }
+
     private void CreatePrim(WarpRenderer renderer, SceneObjectPart prim)
     {
         if ((PCode)prim.Shape.PCode != PCode.Prim)
@@ -631,18 +652,22 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         warp_Matrix m = warp_Matrix.quaternionMatrix(ConvertQuaternion(prim.GetWorldRotation()));
 
         Vector3 primScale = prim.Scale;
-        float screenFactor = renderer.Scene.EstimateBoxProjectedArea(primPos, ConvertVector(primScale), m);
-        if (screenFactor < 0)
-            return;
-
-        int p2 = (int)(MathF.Log2(screenFactor) * 0.25f - 1);
-
-        if (p2 < 0)
-            p2 = 0;
-        else if (p2 > 3)
-            p2 = 3;
-
-        DetailLevel lod = (DetailLevel)(3 - p2);
+        DetailLevel lod;
+        if (orto)
+        {
+            var mapDetail = MapMeshDetail(primScale, m);
+            if (!mapDetail.HasValue)
+                return;
+            lod = mapDetail.Value;
+        }
+        else
+        {
+            float screenFactor = renderer.Scene.EstimateBoxProjectedArea(primPos, ConvertVector(primScale), m);
+            if (screenFactor < 0)
+                return;
+            int p2 = Math.Clamp((int)(MathF.Log2(screenFactor) * 0.25f - 1), 0, 3);
+            lod = (DetailLevel)(3 - p2);
+        }
 
         FacetedMesh renderMesh = null;
         Primitive omvPrim = prim.Shape.ToOmvPrimitive(prim.OffsetPosition, prim.RotationOffset);

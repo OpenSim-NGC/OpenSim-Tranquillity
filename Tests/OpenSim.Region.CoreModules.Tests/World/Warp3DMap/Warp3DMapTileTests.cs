@@ -24,6 +24,26 @@ namespace OpenSim.Region.CoreModules.Tests.World.Warp3DMap;
 [Collection("Warp3D map tiles")]
 public class Warp3DMapTileTests
 {
+    [Theory]
+    [InlineData(0.4f, 0.5f, 60f, -1)]
+    [InlineData(3f, 5f, 10f, 0)]
+    [InlineData(12f, 0.5f, 2f, 1)]
+    [InlineData(32f, 7f, 8f, 2)]
+    [InlineData(100f, 4f, 10f, 3)]
+    public void MapMeshDetailUsesTheVisibleFootprint(float x, float y, float z, int expected)
+    {
+        var detail = Warp3DImageModule.MapMeshDetail(new Vector3(x, y, z), new Warp3D.warp_Matrix());
+        Assert.Equal(expected, detail.HasValue ? (int)detail.Value : -1);
+    }
+
+    [Fact]
+    public void TallNarrowPrimUsesItsLengthWhenLaidOnItsSide()
+    {
+        var rotation = Warp3D.warp_Matrix.rotateMatrix(MathF.PI / 2f, 0f, 0f);
+        var detail = Warp3DImageModule.MapMeshDetail(new Vector3(0.4f, 0.5f, 60f), rotation);
+        Assert.Equal(OpenMetaverse.Rendering.DetailLevel.High, detail);
+    }
+
     private static readonly SKColor Grey = new(128, 128, 128);
 
     /// <summary>A scene whose four terrain textures are one plain grey, so terrain colour does not vary by layer.</summary>
