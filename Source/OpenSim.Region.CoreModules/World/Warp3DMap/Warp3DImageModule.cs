@@ -243,7 +243,16 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
             cameraDir = -Vector3.UnitZ;
             orto = true;
 
-            SKBitmap tile = GenImage();
+            SKBitmap tile;
+            try
+            {
+                tile = RenderMap(regionX, regionY, ss);
+            }
+            catch (OutOfMemoryException e)
+            {
+                m_log.LogError(e, "[MAPTILE]: Insufficient memory to finish map for {0}", m_scene.Name);
+                return null;
+            }
             if (tile is null)
                 return null;
 
@@ -323,7 +332,73 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         return small;
     }
 
-    private SKBitmap GenImage()
+    // Build a dense map in sections. Every section uses the full-region camera and raster
+    // coordinates, so clipped triangles, textures and transparency agree across the joins.
+    internal int MaxPartsPerPass { get; set; } = 512;
+    private readonly record struct MapPart(SceneObjectPart Part, SKRect Bounds);
+
+    private SKBitmap RenderMap(int width, int height, int scale)
+    {
+        if (!m_drawPrimVolume)
+            return GenImage();
+
+        List<MapPart> visible = new();
+        m_scene.ForEachSOG(group =>
+        {
+            foreach (SceneObjectPart part in group.Parts)
+            {
+                Vector3 pos = part.GetWorldPosition();
+                if (pos.Z < m_renderMinHeight || pos.Z > m_renderMaxHeight)
+                    continue;
+
+                // A sphere encloses the rotated box. The extra margin includes the offset
+                // crowns of Linden trees and rasterizer edge rounding.
+                float radius = part.Scale.Length() * 0.5f + 2f;
+                visible.Add(new(part, new SKRect(pos.X - radius, height - pos.Y - radius,
+                    pos.X + radius, height - pos.Y + radius)));
+            }
+        });
+        if (visible.Count <= MaxPartsPerPass)
+            return GenImage(visible);
+
+        SKBitmap result = new(viewWidth, viewHeight, SKColorType.Rgb888x, SKAlphaType.Opaque);
+        try
+        {
+            using SKCanvas canvas = new(result);
+            if (RenderSection(new SKRectI(0, 0, width, height), visible, scale, canvas))
+                return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
+        result.Dispose();
+        return null;
+    }
+
+    private bool RenderSection(SKRectI area, List<MapPart> candidates, int scale, SKCanvas canvas)
+    {
+        var parts = candidates.FindAll(p => p.Bounds.IntersectsWith(area));
+        if (parts.Count > MaxPartsPerPass && Math.Max(area.Width, area.Height) > 32)
+        {
+            SKRectI first = area, second = area;
+            if (area.Width >= area.Height)
+                first.Right = second.Left = area.Left + area.Width / 2;
+            else
+                first.Bottom = second.Top = area.Top + area.Height / 2;
+            return RenderSection(first, parts, scale, canvas) && RenderSection(second, parts, scale, canvas);
+        }
+
+        using SKBitmap pass = GenImage(parts);
+        if (pass is null)
+            return false;
+        var pixels = new SKRect(area.Left * scale, area.Top * scale, area.Right * scale, area.Bottom * scale);
+        canvas.DrawBitmap(pass, pixels, pixels);
+        return true;
+    }
+
+    private SKBitmap GenImage(List<MapPart> parts = null)
     {
         m_colors= new Dictionary<UUID, int>();
         m_warpTextures= new Dictionary<UUID, warp_Texture>();
@@ -334,41 +409,50 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         if (!renderer.CreateScene(viewWidth, viewHeight))
             return null;
 
-        #region Camera
+        try
+        {
+            #region Camera
 
-        warp_Vector pos = ConvertVector(ref cameraPos);
-        warp_Vector lookat = ConvertVector(cameraPos + cameraDir);
+            warp_Vector pos = ConvertVector(ref cameraPos);
+            warp_Vector lookat = ConvertVector(cameraPos + cameraDir);
 
-        if (orto)
-            renderer.Scene.defaultCamera.setOrthographic(true, orthoWidth, orthoHeight);
-        else
-            renderer.Scene.defaultCamera.setFov(fov);
+            if (orto)
+                renderer.Scene.defaultCamera.setOrthographic(true, orthoWidth, orthoHeight);
+            else
+                renderer.Scene.defaultCamera.setFov(fov);
 
-        renderer.Scene.defaultCamera.setPos(pos);
-        renderer.Scene.defaultCamera.lookAt(lookat);
-        #endregion Camera
+            renderer.Scene.defaultCamera.setPos(pos);
+            renderer.Scene.defaultCamera.lookAt(lookat);
+            #endregion Camera
 
-        renderer.Scene.setAmbient(warp_Color.getColor(192, 191, 173));
-        renderer.Scene.addLight("Light1", new warp_Light(new warp_Vector(0f, 1f, 8f), warp_Color.White, 0, 200, 20));
+            renderer.Scene.setAmbient(warp_Color.getColor(192, 191, 173));
+            renderer.Scene.addLight("Light1", new warp_Light(new warp_Vector(0f, 1f, 8f), warp_Color.White, 0, 200, 20));
 
-        CreateWater(renderer);
-        CreateTerrain(renderer);
-        if (m_drawPrimVolume)
-            CreateAllPrims(renderer);
+            CreateWater(renderer);
+            CreateTerrain(renderer);
+            if (m_drawPrimVolume)
+            {
+                if (parts is null)
+                    CreateAllPrims(renderer);
+                else
+                    foreach (var part in parts)
+                        CreateMapPart(renderer, part.Part);
+            }
 
-        bool complete = renderer.Render();
-        SKBitmap skbitmap = complete ? renderer.Scene.getImage() as SKBitmap : null;
-        if (!complete)
-            m_log.LogError("[MAPTILE]: 3D render failed for {0}; discarding incomplete image", m_scene.Name);
-
-        renderer.Scene.destroy();
-        renderer.Reset();
-
-        m_colors = null;
-        m_warpTextures = null;
-        m_materials = null;
-
-        return skbitmap;
+            bool complete = renderer.Render();
+            SKBitmap skbitmap = complete ? renderer.Scene.getImage() as SKBitmap : null;
+            if (!complete)
+                m_log.LogError("[MAPTILE]: 3D render failed for {0}; discarding incomplete image", m_scene.Name);
+            return skbitmap;
+        }
+        finally
+        {
+            renderer.Scene.destroy();
+            renderer.Reset();
+            m_colors = null;
+            m_warpTextures = null;
+            m_materials = null;
+        }
     }
 
     // A map tile draws a texture at no more than 256 pixels (warp_Texture reduces it to that), a colour average
@@ -573,24 +657,29 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
             {
                 foreach (SceneObjectPart child in group.Parts)
                 {
-                    try
-                    {
-                        // plants need no prim mesher
-                        if (MapPlants.IsPlant((PCode)child.Shape.PCode))
-                        {
-                            if (m_drawPlants)
-                                CreatePlant(renderer, child);
-                        }
-                        else if (m_primMesher is not null)
-                            CreatePrim(renderer, child);
-                    }
-                    catch (Exception e)
-                    {
-                        m_log.LogWarning($"[Warp3D] failed to render prim {child.Name} at {child.GetWorldPosition()}: {e.Message}");
-                    }
+                    CreateMapPart(renderer, child);
                 }
             }
         );
+    }
+
+    private void CreateMapPart(WarpRenderer renderer, SceneObjectPart child)
+    {
+        try
+        {
+            // plants need no prim mesher
+            if (MapPlants.IsPlant((PCode)child.Shape.PCode))
+            {
+                if (m_drawPlants)
+                    CreatePlant(renderer, child);
+            }
+            else if (m_primMesher is not null)
+                CreatePrim(renderer, child);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            m_log.LogWarning($"[Warp3D] failed to render prim {child.Name} at {child.GetWorldPosition()}: {e.Message}");
+        }
     }
 
     private void UVPlanarMap(ref Vertex v, ref Vector3 scale, out float tu, out float tv)

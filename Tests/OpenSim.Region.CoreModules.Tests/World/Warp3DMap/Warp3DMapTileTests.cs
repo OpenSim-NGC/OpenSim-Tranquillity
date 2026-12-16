@@ -44,6 +44,23 @@ public class Warp3DMapTileTests
         Assert.Equal(OpenMetaverse.Rendering.DetailLevel.High, detail);
     }
 
+    [Fact]
+    public void SectionedRenderPreservesTexturedPrimsAcrossBothAxes()
+    {
+        Scene scene = GreyTerrainScene((x, y) => 25f);
+        UUID checks = AddTexture(scene, SKColors.DarkGreen, SKColors.Orange);
+        AddBox(scene, new Vector3(127, 125, 29), new Vector3(50, 36, 5), checks, Color4.White);
+        AddBox(scene, new Vector3(90, 156, 27), new Vector3(12, 12, 4), UUID.Zero, Color4.White);
+        AddBox(scene, new Vector3(165, 90, 27), new Vector3(16, 8, 4), UUID.Zero, Color4.White);
+        var module = AddModule(scene, ("TexturePrimSize", "8"));
+        using var reference = module.CreateMapTile();
+        module.MaxPartsPerPass = 1;
+        using var sectioned = module.CreateMapTile();
+        Assert.NotNull(sectioned);
+        Assert.True(reference.GetPixelSpan().SequenceEqual(sectioned.GetPixelSpan()),
+            "Section boundaries changed the finished map pixels.");
+    }
+
     private static readonly SKColor Grey = new(128, 128, 128);
 
     /// <summary>A scene whose four terrain textures are one plain grey, so terrain colour does not vary by layer.</summary>
