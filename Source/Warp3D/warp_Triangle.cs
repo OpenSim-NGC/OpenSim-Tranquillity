@@ -14,7 +14,6 @@ public class warp_Triangle
     public warp_Vector rawNorm;  // Normal h vector of flat triangle
     public warp_Vector n2; // Projected Normal vector
 
-    private warp_Vector triangleCenter = new warp_Vector();
     public float distZ = 0;
 
     public int id = 0;

@@ -89,6 +89,7 @@
     ;; When an avatar teleports into this region, the viewer connects (see ChildPresenceWaitSeconds) and then
     ;; finishes arriving. The region waits this long for that before the teleport fails and the avatar stays
     ;; where it was. A wait ends at once if the avatar is closed here or its viewer logs out. (default is 25)
+    ;; The connected viewer also waits this long for its avatar data to finish loading, with a ten-second minimum.
     ; RootAgentWaitSeconds = 25
 
     ;# {LoginConnectWaitSeconds} {} {Seconds a region keeps a login for a viewer that has not connected} {} 120

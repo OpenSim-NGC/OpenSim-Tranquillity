@@ -148,6 +148,41 @@ public class ChildAgentPositionUpdateTests : OpenSimTestCase
     }
 
     [Fact]
+    public async Task CompleteMovement_AcceptsSlowAvatarDataWithinTheArrivalWindow()
+    {
+        Scene scene = new SceneHelpers().SetupScene();
+        ScenePresence sp = SceneHelpers.AddChildScenePresence(scene, UUID.Random());
+        sp.TeleportFlags = OpenSim.Framework.Constants.TeleportFlags.ViaLocation;
+        (AgentData data, _) = Arrival(sp);
+        Task movement = Task.Run(() => sp.CompleteMovement(sp.ControllingClient, false));
+        Assert.True(SpinWait.SpinUntil(() => sp.IsInTransit, TimeSpan.FromSeconds(5)));
+
+        // The production failures took longer than the old ten-second wait to deliver fully usable data.
+        await Task.Delay(TimeSpan.FromSeconds(11), TestContext.Current.CancellationToken);
+        Assert.True(sp.IsChildAgent);
+        Assert.True(scene.IncomingUpdateChildAgent(data));
+        await movement.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.False(sp.IsChildAgent);
+        Assert.Equal(data.Position, sp.AbsolutePosition);
+    }
+
+    [Fact]
+    public async Task CompleteMovement_MissingAvatarDataTimesOutAndLeavesThePresenceAChild()
+    {
+        Scene scene = new SceneHelpers().SetupScene();
+        scene.RootAgentWait = TimeSpan.Zero;
+        ScenePresence sp = SceneHelpers.AddChildScenePresence(scene, UUID.Random());
+        sp.TeleportFlags = OpenSim.Framework.Constants.TeleportFlags.ViaLocation;
+
+        Task movement = Task.Run(() => sp.CompleteMovement(sp.ControllingClient, false));
+        await movement.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+
+        Assert.True(sp.IsChildAgent);
+        Assert.False(sp.IsInTransit);
+    }
+
+    [Fact]
     public void IncomingUpdateChildAgent_PositionUpdateFromNeighbourWithoutArrival_IsApplied()
     {
         TestHelpers.InMethod();
