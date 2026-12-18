@@ -13,7 +13,9 @@ using Npgsql;
 using OpenMetaverse;
 using OpenSim.Data.PGSQL;
 using OpenSim.Framework;
+using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.Framework.Scenes.Tests;
+using OpenSim.Tests.Common;
 using Xunit;
 
 namespace OpenSim.Region.Framework.RegionStore.Tests;
@@ -23,6 +25,9 @@ namespace OpenSim.Region.Framework.RegionStore.Tests;
 /// and inserting the new one. The delete and the insert ran on two connections, so an insert that failed after the
 /// delete left the region with no row at all. Now both run in one transaction, and a failed insert leaves the stored
 /// row as it was.
+///
+/// StoreObject writes an object's prims and shapes in one transaction. When a write failed it rolled back and
+/// returned as if the object had been stored, so the scene marked the object as saved. Now it rolls back and throws.
 ///
 /// The insert is made to fail with a test-only trigger, created after the first store, that refuses every insert into
 /// the table.
@@ -86,6 +91,20 @@ public class PGSQLStoreTransactionTests : IDisposable
         Assert.ThrowsAny<Exception>(() => store.StoreRegionEnvironmentSettings(regionID, "<llsd><string>second</string></llsd>"));
 
         Assert.Equal("<llsd><string>first</string></llsd>", store.LoadRegionEnvironmentSettings(regionID));
+    }
+
+    [PGSQLServerFact]
+    public void StoreObject_ShapeInsertFails_ThrowsAndWritesNoPrim()
+    {
+        string conn = NewPGSQLDatabase();
+        UUID regionID = UUID.Random();
+        PGSQLSimulationData store = new PGSQLSimulationData(conn);
+        RefuseInserts(conn, "primshapes");
+        SceneObjectGroup sog = new SceneObjectGroup(SceneHelpers.CreateSceneObjectPart("refused", UUID.Random(), UUID.Random()));
+
+        Assert.ThrowsAny<Exception>(() => store.StoreObject(sog, regionID));
+
+        Assert.Empty(store.LoadObjects(regionID));
     }
 
     private static TerrainData Terrain(float height)
