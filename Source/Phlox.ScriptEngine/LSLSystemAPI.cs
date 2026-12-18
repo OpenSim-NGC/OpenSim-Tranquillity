@@ -11411,7 +11411,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         // llGetObjectDetails flags past OBJECT_TEMP_ON_REZ (SL wiki; compiler DefaultConstants) and InWorldz's memory total.
         private const int OBJECT_CHARACTER_TIME = 17, OBJECT_PATHFINDING_TYPE = 20, OBJECT_RENDER_WEIGHT = 24,
-            OBJECT_HOVER_HEIGHT = 25, OBJECT_BODY_SHAPE_TYPE = 26, OBJECT_LAST_OWNER_ID = 27, OBJECT_CLICK_ACTION = 28,
+            OBJECT_HOVER_HEIGHT = 25, OBJECT_BODY_SHAPE_TYPE = 26, OBJECT_LAST_OWNER_ID = 27, OBJECT_CLICK_ACTION = 28, OBJECT_REZZER_KEY = 32,
             IW_OBJECT_SCRIPT_MEMORY_USED = 10001, OBJECT_UNKNOWN_DETAIL = -1, OPT_OTHER = -1, OPT_LEGACY_LINKSET = 0,
             OPT_AVATAR = 1;
 
@@ -11517,6 +11517,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     case OBJECT_BODY_SHAPE_TYPE:      ret.Add(-1f); break;
                     case OBJECT_LAST_OWNER_ID:        ret.Add(grp.LastOwnerID.ToString()); break;
                     case OBJECT_CLICK_ACTION:         ret.Add((int)part.ClickAction); break;
+                    case OBJECT_REZZER_KEY:           ret.Add(grp.RezzerID.ToString()); break;
                     // SL: "OBJECT_UNKNOWN_DETAIL is returned when passed an invalid integer parameter."
                     default:                          ret.Add(OBJECT_UNKNOWN_DETAIL); break;
                 }
@@ -11572,6 +11573,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     }
                     case OBJECT_LAST_OWNER_ID:        ret.Add(UUID.Zero.ToString()); break;
                     case OBJECT_CLICK_ACTION:         ret.Add(0); break;
+                    case OBJECT_REZZER_KEY:           ret.Add(sp.UUID.ToString()); break;
                     default:                          ret.Add(OBJECT_UNKNOWN_DETAIL); break;
                 }
             }
