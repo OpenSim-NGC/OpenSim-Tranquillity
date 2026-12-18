@@ -81,7 +81,25 @@ public class XferPacketSizeTests
             download.AckPacket(client.Sent[^1].Packet);
 
         Assert.True((client.Sent[^1].Packet & LastPacketFlag) != 0, "the transfer did not reach its last piece");
+        Assert.True(download.AckPacket(client.Sent[^1].Packet));
+        Assert.Null(download.Data);
         return client.Sent;
+    }
+
+    [Fact]
+    public void AdvertisedFileExpiresEvenIfItWasNeverRequested()
+    {
+        var module = new XferModule();
+        module.Initialise(null);
+        var client = new RecordingClient(new SceneHelpers().SetupScene());
+        module.AddNewFile("contents.tmp", Payload(700));
+        module.AddNewFile("contents.tmp", Payload(700));
+
+        module.RequestXfer(client, 1, "contents.tmp");
+        Assert.Single(client.Sent);
+        module.expireFiles(unchecked(Environment.TickCount + 600000));
+        module.RequestXfer(client, 2, "contents.tmp");
+        Assert.Single(client.Sent);
     }
 
     private static byte[] Bytes((uint Packet, byte[] Data, int Offset, int Length) piece)
