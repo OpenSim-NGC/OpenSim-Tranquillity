@@ -11479,6 +11479,14 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             IW_OBJECT_SCRIPT_MEMORY_USED = 10001, OBJECT_UNKNOWN_DETAIL = -1, OPT_OTHER = -1, OPT_LEGACY_LINKSET = 0,
             OPT_AVATAR = 1;
 
+        // The flags past OBJECT_CLICK_ACTION that YEngine answers (LSL_Constants.cs, LSL_Api.llGetObjectDetails).
+        private const int OBJECT_OMEGA = 29, OBJECT_PRIM_COUNT = 30, OBJECT_TOTAL_INVENTORY_COUNT = 31,
+            OBJECT_REZZER_KEY = 32, OBJECT_GROUP_TAG = 33, OBJECT_TEMP_ATTACHED = 34, OBJECT_ATTACHED_SLOTS_AVAILABLE = 35,
+            OBJECT_CREATION_TIME = 36, OBJECT_SELECT_COUNT = 37, OBJECT_SIT_COUNT = 38, OBJECT_ANIMATED_COUNT = 39,
+            OBJECT_ANIMATED_SLOTS_AVAILABLE = 40, OBJECT_ACCOUNT_LEVEL = 41, OBJECT_MATERIAL = 42, OBJECT_MASS = 43,
+            OBJECT_TEXT = 44, OBJECT_REZ_TIME = 45, OBJECT_LINK_NUMBER = 46, OBJECT_SCALE = 47, OBJECT_TEXT_COLOR = 48,
+            OBJECT_TEXT_ALPHA = 49, OBJECT_LOCKED = 55, OBJECT_VOLUME_DETECT = 56;
+
         /// <summary>
         /// The script totals Halcyon adds up over an object's prims, or an avatar's attachments (GetPartScriptTotal,
         /// GetAgentTotals, LSLSystemAPI.cs:5186-5300), for scripts of either engine: running and total counts as the
@@ -11581,6 +11589,59 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     case OBJECT_BODY_SHAPE_TYPE:      ret.Add(-1f); break;
                     case OBJECT_LAST_OWNER_ID:        ret.Add(grp.LastOwnerID.ToString()); break;
                     case OBJECT_CLICK_ACTION:         ret.Add((int)part.ClickAction); break;
+                    // The later flags with the values YEngine gives an object (LSL_Api.llGetObjectDetails).
+                    case OBJECT_OMEGA:                ret.Add(part.AngularVelocity); break;
+                    case OBJECT_PRIM_COUNT:           ret.Add(grp.PrimCount); break;
+                    case OBJECT_TOTAL_INVENTORY_COUNT:
+                    {
+                        int count = 0;
+                        foreach (SceneObjectPart p2 in grp.Parts) count += p2.Inventory.Count;
+                        ret.Add(count);
+                        break;
+                    }
+                    // The rezzing prim for a script rez, the agent for one from inventory (Scene.RezObject).
+                    case OBJECT_REZZER_KEY:           ret.Add(grp.RezzerID.ToString()); break;
+                    case OBJECT_GROUP_TAG:            ret.Add(string.Empty); break;
+                    case OBJECT_TEMP_ATTACHED:        ret.Add(grp.AttachmentPoint != 0 && grp.FromItemID.IsZero() ? 1 : 0); break;
+                    case OBJECT_ATTACHED_SLOTS_AVAILABLE: ret.Add(0); break;
+                    case OBJECT_CREATION_TIME:
+                        ret.Add(Util.ToDateTime(grp.RootPart.CreationDate).ToString("yyyy-MM-ddTHH:mm:ssZ",
+                            System.Globalization.CultureInfo.InvariantCulture)); break;
+                    case OBJECT_SELECT_COUNT:         ret.Add(0); break;
+                    case OBJECT_SIT_COUNT:            ret.Add(grp.GetSittingAvatarsCount()); break;
+                    case OBJECT_ANIMATED_COUNT:       ret.Add(grp.RootPart.Shape.MeshFlagEntry ? 1 : 0); break;
+                    case OBJECT_ANIMATED_SLOTS_AVAILABLE: ret.Add(0); break;
+                    case OBJECT_ACCOUNT_LEVEL:        ret.Add(1); break;
+                    case OBJECT_MATERIAL:             ret.Add((int)part.Material); break;
+                    case OBJECT_MASS:
+                    {
+                        // An attachment weighs what its wearer does; the value is scaled by 100, as YEngine scales it.
+                        float mass;
+                        if (grp.IsAttachment)
+                            mass = World.GetScenePresence(grp.AttachedAvatar)?.GetMass() ?? 0f;
+                        else
+                            mass = grp.GetMass();
+                        ret.Add(mass * 100f);
+                        break;
+                    }
+                    case OBJECT_TEXT:                 ret.Add(part.Text ?? string.Empty); break;
+                    case OBJECT_REZ_TIME:
+                        ret.Add(part.Rezzed.ToString("yyyy-MM-ddTHH:mm:ss.ffffffZ",
+                            System.Globalization.CultureInfo.InvariantCulture)); break;
+                    case OBJECT_LINK_NUMBER:          ret.Add(part.LinkNum); break;
+                    case OBJECT_SCALE:                ret.Add(part.Scale); break;
+                    case OBJECT_TEXT_COLOR:
+                    {
+                        Color4 c = part.GetTextColor();
+                        ret.Add(new Vector3(c.R, c.G, c.B));
+                        break;
+                    }
+                    case OBJECT_TEXT_ALPHA:           ret.Add(part.GetTextAlpha()); break;
+                    // Locked when the owner may not move it, as core OpenSim and YEngine read it.
+                    case OBJECT_LOCKED:
+                        ret.Add(grp.IsDeleted ||
+                            (grp.EffectiveOwnerPerms & (uint)OpenSim.Framework.PermissionMask.Move) != 0 ? 0 : 1); break;
+                    case OBJECT_VOLUME_DETECT:        ret.Add(!grp.IsDeleted && grp.IsVolumeDetect ? 1 : 0); break;
                     // SL: "OBJECT_UNKNOWN_DETAIL is returned when passed an invalid integer parameter."
                     default:                          ret.Add(OBJECT_UNKNOWN_DETAIL); break;
                 }
@@ -11636,6 +11697,36 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     }
                     case OBJECT_LAST_OWNER_ID:        ret.Add(UUID.Zero.ToString()); break;
                     case OBJECT_CLICK_ACTION:         ret.Add(0); break;
+                    // The later flags with the values YEngine gives an avatar (LSL_Api.llGetObjectDetails); counts
+                    // are over its attachments.
+                    case OBJECT_OMEGA:                ret.Add(Vector3.Zero); break;
+                    case OBJECT_PRIM_COUNT:           ret.Add(sp.GetAttachments().Sum(a => a.PrimCount)); break;
+                    case OBJECT_TOTAL_INVENTORY_COUNT:
+                        ret.Add(sp.GetAttachments().Sum(a => a.Parts.Sum(p2 => p2.Inventory.Count))); break;
+                    case OBJECT_REZZER_KEY:           ret.Add(sp.UUID.ToString()); break;
+                    case OBJECT_GROUP_TAG:            ret.Add(sp.Grouptitle ?? string.Empty); break;
+                    case OBJECT_TEMP_ATTACHED:        ret.Add(0); break;
+                    case OBJECT_ATTACHED_SLOTS_AVAILABLE:
+                        ret.Add(Constants.MaxAgentAttachments - sp.GetAttachmentsCount()); break;
+                    case OBJECT_CREATION_TIME:        ret.Add(string.Empty); break;
+                    case OBJECT_SELECT_COUNT:         ret.Add(0); break;
+                    case OBJECT_SIT_COUNT:            ret.Add(0); break;
+                    case OBJECT_ANIMATED_COUNT:
+                        ret.Add(sp.GetAttachments().Count(a => a.RootPart.Shape.MeshFlagEntry)); break;
+                    // YEngine's fixed limit of two animated attachments.
+                    case OBJECT_ANIMATED_SLOTS_AVAILABLE:
+                        ret.Add(Math.Max(0, 2 - sp.GetAttachments().Count(a => a.RootPart.Shape.MeshFlagEntry))); break;
+                    case OBJECT_ACCOUNT_LEVEL:        ret.Add(1); break;
+                    case OBJECT_MATERIAL:             ret.Add((int)Material.Flesh); break;
+                    case OBJECT_MASS:                 ret.Add(sp.GetMass()); break;
+                    case OBJECT_TEXT:                 ret.Add(string.Empty); break;
+                    case OBJECT_REZ_TIME:             ret.Add(string.Empty); break;
+                    case OBJECT_LINK_NUMBER:          ret.Add(0); break;
+                    case OBJECT_SCALE:                ret.Add(sp.Appearance?.AvatarBoxSize ?? Vector3.Zero); break;
+                    case OBJECT_TEXT_COLOR:           ret.Add(Vector3.Zero); break;
+                    case OBJECT_TEXT_ALPHA:           ret.Add(1f); break;
+                    case OBJECT_LOCKED:
+                    case OBJECT_VOLUME_DETECT:        ret.Add(0); break;
                     default:                          ret.Add(OBJECT_UNKNOWN_DETAIL); break;
                 }
             }
