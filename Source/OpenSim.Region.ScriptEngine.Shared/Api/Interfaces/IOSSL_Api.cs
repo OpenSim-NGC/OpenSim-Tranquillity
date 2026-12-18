@@ -369,6 +369,8 @@ public interface IOSSL_Api
         string osGetPhysicsEngineType();
     //ApiDesc Returns the name of the currently enabled physics engine.
         string osGetPhysicsEngineName();
+    //ApiDesc Returns the name of the money module the region loaded (its currency), or an empty string when it has none.
+        string osGetEconomyModule();
 
     //ApiDesc Directly send a message as dataserver event to a given object by its key.
           void osMessageObject(LSL_Key objectUUID, string message);

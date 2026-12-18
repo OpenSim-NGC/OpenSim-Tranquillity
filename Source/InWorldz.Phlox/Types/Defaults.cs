@@ -6919,6 +6919,14 @@ namespace InWorldz.Phlox.Types
                 ParamNames = new string[] { },
                 TableIndex = 986
             }},
+            // The money module the region loaded, so a script knows which currency it is paid in.
+            {"osGetEconomyModule", new FunctionSig {
+                FunctionName = "osGetEconomyModule",
+                ReturnType = VarType.String,
+                ParamTypes = new VarType[] { },
+                ParamNames = new string[] { },
+                TableIndex = 987
+            }},
             // Second Life's forms of functions an older entry holds under another shape (the __2 entries), and functions
             // OpenSim's own LSL lacks. Appended above the existing indices; none of those moved.
             {"llGetAttachedListFiltered__2", new FunctionSig {

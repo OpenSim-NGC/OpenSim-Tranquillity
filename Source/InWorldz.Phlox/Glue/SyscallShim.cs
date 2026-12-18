@@ -1077,6 +1077,7 @@ private static string ConvToString(object o)
 								Shim_osSetScriptEngine,                //984
 								Shim_iwSetWeather,                     //985
 								Shim_iwGetWeather,                     //986
+								Shim_osGetEconomyModule,               //987
         };
 
         /// <summary>
@@ -7469,6 +7470,12 @@ private static string ConvToString(object o)
         static private void Shim_iwGetWeather(SyscallShim self)
         {
             LSLList ret = self._systemAPI.iwGetWeather();
+
+            self._interpreter.SafeOperandsPush(ConvToLSLType(ret));
+        }
+        static private void Shim_osGetEconomyModule(SyscallShim self)
+        {
+            string ret = self._systemAPI.osGetEconomyModule();
 
             self._interpreter.SafeOperandsPush(ConvToLSLType(ret));
         }

@@ -417,6 +417,8 @@ namespace Phlox.ScriptEngine
         LSLList iwWindVolumes();
         int iwSetWeather(string state, float intensity, float transition);
         LSLList iwGetWeather();
+        /// <summary>The name of the money module the region loaded, or an empty string when it has none.</summary>
+        string osGetEconomyModule();
         Vector3 iwGroundSurfaceNormal(Vector3 offset);
         string llGetLandOwnerAt(Vector3 pos);
         int llOverMyLand(string id);

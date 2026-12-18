@@ -98,7 +98,8 @@ public class DispatchIndexGuardTests
         // llRemoteDataSetRegion and the three llGetGameControlMode functions); the other five are overloads of names already here.
         // osSetScriptEngine adds one name.
         // The weather state adds two names (iwSetWeather, iwGetWeather).
-        Assert.Equal(946, baseline.Count);
+        // osGetEconomyModule adds one name.
+        Assert.Equal(947, baseline.Count);
     }
 
     /// <summary>
