@@ -10,6 +10,7 @@
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.CoreModules.World.Warp3DMap;
+using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using SkiaSharp;
 using Xunit;
@@ -59,6 +60,68 @@ public class Warp3DMapTileTests
         Assert.NotNull(sectioned);
         Assert.True(reference.GetPixelSpan().SequenceEqual(sectioned.GetPixelSpan()),
             "Section boundaries changed the finished map pixels.");
+    }
+
+    private sealed class CountingTerrain() : TerrainChannel(256, 256), ITerrainChannel
+    {
+        public long Samples { get; set; }
+
+        float ITerrainChannel.this[int x, int y]
+        {
+            get { Samples++; return this[x, y]; }
+            set => this[x, y] = value;
+        }
+    }
+
+    [Fact]
+    public void SectionedRenderSamplesTerrainOnceAndKeepsShorelineAndTransparentFaces()
+    {
+        Scene scene = GreyTerrainScene(Ridge);
+        var terrain = new CountingTerrain();
+        for (int y = 0; y < terrain.Height; y++)
+            for (int x = 0; x < terrain.Width; x++)
+                terrain[x, y] = Ridge(x, y) - 10f + y / 32f;
+        scene.Heightmap = terrain;
+        for (int x = 32; x < 256; x += 64)
+            for (int y = 32; y < 256; y += 64)
+                AddBox(scene, new Vector3(x, y, 22), new Vector3(9, 11, 8), UUID.Zero, new Color4(1, 0, 0, 0.5f));
+
+        var module = AddModule(scene);
+        terrain.Samples = 0;
+        using var reference = module.CreateMapTile();
+        long singlePassSamples = terrain.Samples;
+        module.MaxPartsPerPass = 2;
+        terrain.Samples = 0;
+        using var sectioned = module.CreateMapTile();
+
+        Assert.NotNull(reference);
+        Assert.NotNull(sectioned);
+        Assert.True(reference.GetPixelSpan().SequenceEqual(sectioned.GetPixelSpan()));
+        Assert.InRange(terrain.Samples, 1, singlePassSamples * 2);
+    }
+
+    [Fact]
+    public void RectangularMapKeepsEdgePixelsWhenTerrainGridDoesNotDivideHeight()
+    {
+        var scene = new OpenSim.Tests.Common.SceneHelpers().SetupScene("Map test", UUID.Random(), 1000, 1000,
+            768, 512, new Nini.Config.IniConfigSource());
+        for (int y = 0; y < 512; y++)
+            for (int x = 0; x < 768; x++)
+                scene.Heightmap[x, y] = 12f + x / 16f + 4f * MathF.Sin(y / 17f);
+        UUID texture = AddTexture(scene, SKColors.Green, SKColors.SandyBrown);
+        SetTerrain(scene, texture, texture, texture, texture);
+        foreach (int y in new[] { 3, 150, 508 })
+            foreach (int x in new[] { 12, 383, 754 })
+                AddBox(scene, new Vector3(x, y, 60), new Vector3(30, 30, 6), texture, Color4.White);
+
+        var module = AddModule(scene, ("TexturePrimSize", "8"));
+        using var reference = module.CreateMapTile();
+        module.MaxPartsPerPass = 2;
+        using var sectioned = module.CreateMapTile();
+
+        Assert.NotNull(reference);
+        Assert.NotNull(sectioned);
+        Assert.True(reference.GetPixelSpan().SequenceEqual(sectioned.GetPixelSpan()));
     }
 
     private static readonly SKColor Grey = new(128, 128, 128);

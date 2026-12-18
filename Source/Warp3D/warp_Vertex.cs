@@ -7,7 +7,7 @@ public class warp_Vertex
 {
     public warp_Object parent;
 
-    public warp_Vector pos = new warp_Vector();   //(x,y,z) Coordinate of vertex
+    public warp_Vector pos;   //(x,y,z) Coordinate of vertex
     public warp_Vector n = new warp_Vector();   //Normal Vector at vertex
     public float u = 0; // Texture x-coordinate (relative)
     public float v = 0; // Texture y-coordinate (relative)

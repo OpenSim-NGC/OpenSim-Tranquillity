@@ -335,6 +335,18 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
     // Build a dense map in sections. Every section uses the full-region camera and raster
     // coordinates, so clipped triangles, textures and transparency agree across the joins.
     internal int MaxPartsPerPass { get; set; } = 512;
+    // Mesh assets decode to the same local vertices and indices for every instance at a given LOD.
+    // Bound both the slot count and geometry retained between passes.
+    private sealed record MeshEntry(UUID Asset, DetailLevel Detail, FacetedMesh Mesh);
+    private sealed class SectionResources(warp_Material terrain)
+    {
+        public readonly warp_Material Terrain = terrain;
+        public readonly MeshEntry[] Meshes = new MeshEntry[64];
+        public readonly Dictionary<UUID, warp_Texture> Textures = new();
+    }
+
+    private SectionResources m_sectionResources;
+
     private readonly record struct MapPart(SceneObjectPart Part, SKRect Bounds);
 
     private SKBitmap RenderMap(int width, int height, int scale)
@@ -365,6 +377,7 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         try
         {
             using SKCanvas canvas = new(result);
+            m_sectionResources = new(CreateTerrainMaterial(TerrainGridWidth()));
             if (RenderSection(new SKRectI(0, 0, width, height), visible, scale, canvas))
                 return result;
         }
@@ -372,6 +385,10 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         {
             result.Dispose();
             throw;
+        }
+        finally
+        {
+            m_sectionResources = null;
         }
         result.Dispose();
         return null;
@@ -387,10 +404,11 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
                 first.Right = second.Left = area.Left + area.Width / 2;
             else
                 first.Bottom = second.Top = area.Top + area.Height / 2;
-            return RenderSection(first, parts, scale, canvas) && RenderSection(second, parts, scale, canvas);
+            return RenderSection(first, parts, scale, canvas)
+                && RenderSection(second, parts, scale, canvas);
         }
 
-        using SKBitmap pass = GenImage(parts);
+        using SKBitmap pass = GenImage(parts, area);
         if (pass is null)
             return false;
         var pixels = new SKRect(area.Left * scale, area.Top * scale, area.Right * scale, area.Bottom * scale);
@@ -398,12 +416,8 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         return true;
     }
 
-    private SKBitmap GenImage(List<MapPart> parts = null)
+    private SKBitmap GenImage(List<MapPart> parts = null, SKRectI? area = null)
     {
-        m_colors= new Dictionary<UUID, int>();
-        m_warpTextures= new Dictionary<UUID, warp_Texture>();
-        m_materials = new Dictionary<UUID, MapMaterials.BaseColor?>();
-
         WarpRenderer renderer = new WarpRenderer();
 
         if (!renderer.CreateScene(viewWidth, viewHeight))
@@ -411,6 +425,10 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
 
         try
         {
+            m_colors = new();
+            m_warpTextures = m_sectionResources?.Textures ?? new();
+            m_materials = new();
+
             #region Camera
 
             warp_Vector pos = ConvertVector(ref cameraPos);
@@ -429,7 +447,7 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
             renderer.Scene.addLight("Light1", new warp_Light(new warp_Vector(0f, 1f, 8f), warp_Color.White, 0, 200, 20));
 
             CreateWater(renderer);
-            CreateTerrain(renderer);
+            CreateTerrain(renderer, area);
             if (m_drawPrimVolume)
             {
                 if (parts is null)
@@ -518,73 +536,79 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         renderer.SetObjectMaterial("Water", "WaterMat");
     }
 
-    // Add a terrain to the renderer.
-    // Note that we create a 'low resolution' 257x257 vertex terrain rather than trying for
-    //    full resolution. This saves a lot of memory especially for very large regions.
-    private void CreateTerrain(WarpRenderer renderer)
+    private int TerrainGridWidth()
+    {
+        ITerrainChannel map = m_scene.Heightmap;
+        return 1 << Math.Min(8, Util.intLog2((uint)Math.Max(map.Width, map.Height)));
+    }
+
+    private void CreateTerrain(WarpRenderer renderer, SKRectI? section)
     {
         ITerrainChannel terrain = m_scene.Heightmap;
+        int width = (int)m_scene.RegionInfo.RegionSizeX;
+        int height = (int)m_scene.RegionInfo.RegionSizeY;
+        int gridWidth = TerrainGridWidth();
+        float step = (float)width / gridWidth;
+        int gridHeight = (int)(height / step);
+        int lastVertexRow = (int)MathF.Ceiling(height / step);
+        float invWidth = 1f / (gridWidth * step);
+        float invHeight = 1f / (gridHeight * step);
 
-        float regionsx = m_scene.RegionInfo.RegionSizeX;
-        float regionsy = m_scene.RegionInfo.RegionSizeY;
-
-        // 'diff' is the difference in scale between the real region size and the size of terrain we're buiding
-
-        int bitWidth = Util.intLog2((uint)terrain.Width);
-        int bitHeight = Util.intLog2((uint)terrain.Height);
-        if(bitHeight > bitWidth)
-            bitWidth = bitHeight;
-
-        if (bitWidth > 8) // more than 256 is very heavy :(
-            bitWidth = 8;
-
-        int twidth = 1 << bitWidth;
-
-        float diff = regionsx / twidth;
-
-        int npointsx = (int)(regionsx / diff);
-        int npointsy = (int)(regionsy / diff);
-
-        float invsx = 1.0f / (npointsx * diff);
-        float invsy = 1.0f / (npointsy * diff);
-
-        npointsx++;
-        npointsy++;
-
-        // Create all the vertices for the terrain
-        warp_Object obj = new warp_Object();
-        float x, y;
-        float tv;
-        for (y = 0; y < regionsy; y += diff)
+        int left = 0, bottom = 0, right = gridWidth, top = gridHeight;
+        if (section is SKRectI area)
         {
-            tv = y * invsy;
-            for (x = 0; x < regionsx; x += diff)
-                obj.addVertex(x, terrain[(int)x, (int)y], y, x * invsx, tv);
-            obj.addVertex(x, terrain[(int)(x - diff), (int)y], y, 1.0f, tv);
+            // One cell on either side supplies the neighbouring triangles used for vertex normals.
+            // A second covers raster rounding. Map Y runs in the opposite direction to world Y.
+            left = Math.Max(0, (int)MathF.Floor(area.Left / step) - 2);
+            right = Math.Min(gridWidth, (int)MathF.Ceiling(area.Right / step) + 2);
+            bottom = Math.Max(0, (int)MathF.Floor((height - area.Bottom) / step) - 2);
+            top = Math.Min(gridHeight, (int)MathF.Ceiling((height - area.Top) / step) + 2);
         }
 
-        int lastY = (int)(y - diff);
-        for (x = 0; x < regionsx; x += diff)
-            obj.addVertex(x, terrain[(int)x, lastY], y, x * invsx, 1.0f);
-        obj.addVertex(x, terrain[(int)(x - diff), lastY],y, 1.0f, 1.0f);
-
-        // create triangles.
-        int limx = npointsx - 1;
-        int limy = npointsy - 1;
-        for (int j = 0; j < limy; j++)
+        int stride = right - left + 1;
+        int vertexTop = section.HasValue ? top : lastVertexRow;
+        warp_Object obj = new(stride * (vertexTop - bottom + 1) + (section.HasValue ? 2 : 0),
+            2 * (right - left) * (top - bottom));
+        for (int row = bottom; row <= vertexTop; row++)
         {
-            for (int i = 0; i < limx; i++)
+            float y = row * step;
+            int sampleY = (int)(y >= height ? y - step : y);
+            float v = y >= height ? 1f : y * invHeight;
+            for (int col = left; col <= right; col++)
             {
-                int v = j * npointsx + i;
-
-                // Make two triangles for each of the squares in the grid of vertices
-                obj.addTriangle(v, v + 1, v + npointsx);
-                obj.addTriangle( v + npointsx + 1, v + npointsx, v + 1);
+                float x = col * step;
+                int sampleX = (int)(col == gridWidth ? x - step : x);
+                obj.addVertex(x, terrain[sampleX, sampleY], y, col == gridWidth ? 1f : x * invWidth, v);
             }
         }
 
-        renderer.Scene.addObject("Terrain", obj);
+        for (int row = bottom; row < top; row++)
+        {
+            for (int col = left; col < right; col++)
+            {
+                int v = (row - bottom) * stride + col - left;
+                obj.addTriangle(v, v + 1, v + stride);
+                obj.addTriangle(v + stride + 1, v + stride, v + 1);
+            }
+        }
 
+        if (section.HasValue)
+        {
+            // Warp3D selects the texture mip from the projected bounds of all vertices. Two
+            // unconnected corners retain the full terrain footprint without drawing extra faces.
+            obj.addVertex(0f, 0f, 0f);
+            obj.addVertex(width, 0f, lastVertexRow * step);
+        }
+
+        warp_Material material = m_sectionResources?.Terrain ?? CreateTerrainMaterial(gridWidth);
+        obj.setMaterial(material);
+        renderer.Scene.addObject("Terrain", obj);
+        renderer.Scene.addMaterial("TerrainMat", material);
+    }
+
+    private warp_Material CreateTerrainMaterial(int twidth)
+    {
+        ITerrainChannel terrain = m_scene.Heightmap;
         OpenSim.Framework.RegionSettings regionInfo = m_scene.RegionInfo.RegionSettings;
 
         // PBR-capable viewers only update TerrainPBRn, leaving the legacy TerrainTextureN fields
@@ -645,9 +669,7 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
             texture = new warp_Texture(skImage);
         }
 
-        warp_Material material = new warp_Material(texture);
-        obj.setMaterial(material);
-        renderer.Scene.addMaterial("TerrainMat", material);
+        return new warp_Material(texture);
     }
 
     private void CreateAllPrims(WarpRenderer renderer)
@@ -761,43 +783,8 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         FacetedMesh renderMesh = null;
         Primitive omvPrim = prim.Shape.ToOmvPrimitive(prim.OffsetPosition, prim.RotationOffset);
 
-        if (m_renderMeshes)
-        {
-            if (omvPrim.Sculpt is not null && omvPrim.Sculpt.SculptTexture.IsNotZero())
-            {
-                // Try fetchinng the asset
-                AssetBase sculptAsset = m_scene.AssetService.Get(omvPrim.Sculpt.SculptTexture.ToString());
-                if (sculptAsset is not null)
-                {
-                    // Is it a mesh?
-                    if (omvPrim.Sculpt.Type == SculptType.Mesh)
-                    {
-                        //AssetMesh meshAsset = new AssetMesh(omvPrim.Sculpt.SculptTexture, sculptAsset.Data);
-                        //FacetedMesh.TryDecodeFromAsset(omvPrim, meshAsset, lod, out renderMesh);
-                        FacetedMesh.TryDecodeFromBytes(sculptAsset.Data, lod, out renderMesh, true);
-                    }
-                    else // It's sculptie
-                    {
-                        SKBitmap sculptBitmap = J2kBytesToSKBitmap(sculptAsset.Data);
-                        if (sculptBitmap is not null)
-                        {
-                            using (sculptBitmap)
-                                renderMesh = m_primMesher.GenerateFacetedSculptMesh(omvPrim, sculptBitmap, lod);
-                        }
-                        else
-                        {
-                            m_log.LogWarning("[Warp3D] failed to decode sculpt texture {0} of prim {1} at {2}",
-                                omvPrim.Sculpt.SculptTexture.ToString(), prim.Name, prim.GetWorldPosition().ToString());
-                        }
-                    }
-                }
-                else
-                {
-                    m_log.LogWarning("[Warp3D] failed to get mesh or sculpt asset {0} of prim {1} at {2}",
-                        omvPrim.Sculpt.SculptTexture.ToString(), prim.Name, prim.GetWorldPosition().ToString());
-                }
-            }
-        }
+        if (m_renderMeshes && omvPrim.Sculpt is not null && omvPrim.Sculpt.SculptTexture.IsNotZero())
+            renderMesh = GetSculptMesh(prim, omvPrim, lod);
 
         // If not a mesh or sculptie, try the regular mesher
         renderMesh ??= m_primMesher.GenerateFacetedMesh(omvPrim, lod);
@@ -846,10 +833,9 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
             else
                 faceMaterial = GetOrCreateMaterial(renderer, faceColor);
 
-            warp_Object faceObj = new warp_Object();
-            faceObj.setMaterial(faceMaterial);
-
             Face face = renderMesh.Faces[i];
+            warp_Object faceObj = new(face.Vertices.Count, face.Indices.Count / 3);
+            faceObj.setMaterial(faceMaterial);
             if (faceMaterial.getTexture() is null)
             {
                 // uv map details dont not matter for color;
@@ -916,6 +902,44 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
 
             renderer.Scene.addObject(primID + i.ToString(), faceObj);
         }
+    }
+
+    private FacetedMesh GetSculptMesh(SceneObjectPart part, Primitive primitive, DetailLevel detail)
+    {
+        UUID id = primitive.Sculpt.SculptTexture;
+        bool meshAsset = primitive.Sculpt.Type == SculptType.Mesh;
+        int slot = 0;
+        if (meshAsset && m_sectionResources is not null)
+        {
+            slot = (int)((uint)HashCode.Combine(id, detail) % (uint)m_sectionResources.Meshes.Length);
+            if (m_sectionResources.Meshes[slot] is { } hit && hit.Asset == id && hit.Detail == detail)
+                return hit.Mesh;
+        }
+
+        AssetBase asset = m_scene.AssetService.Get(id.ToString());
+        if (asset is null)
+        {
+            m_log.LogWarning("[Warp3D] failed to get mesh or sculpt asset {0} of prim {1} at {2}",
+                id.ToString(), part.Name, part.GetWorldPosition().ToString());
+            return null;
+        }
+
+        if (meshAsset)
+        {
+            FacetedMesh.TryDecodeFromBytes(asset.Data, detail, out FacetedMesh mesh, true);
+            if (mesh is not null && m_sectionResources is not null &&
+                mesh.Faces.Count <= 256 && mesh.Faces.Sum(f => (long)f.Vertices.Count) <= 8192 &&
+                mesh.Faces.Sum(f => (long)f.Indices.Count) <= 24576)
+                m_sectionResources.Meshes[slot] = new(id, detail, mesh);
+            return mesh;
+        }
+
+        using SKBitmap bitmap = J2kBytesToSKBitmap(asset.Data);
+        if (bitmap is not null)
+            return m_primMesher.GenerateFacetedSculptMesh(primitive, bitmap, detail);
+        m_log.LogWarning("[Warp3D] failed to decode sculpt texture {0} of prim {1} at {2}",
+            id.ToString(), part.Name, part.GetWorldPosition().ToString());
+        return null;
     }
 
     private int GetFaceColor(UUID textureID)
@@ -1139,6 +1163,10 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
             m_log.LogWarning("[Warp3D]: missing texture {0} data for prim {1} at {2}",
                 id.ToString(), sop.Name, sop.GetWorldPosition().ToString());
 
+        // A section can reuse its neighbours' decoded textures. At 256x256 plus mip levels,
+        // 64 entries retain at most about 22 MiB between sections of this render.
+        if (m_sectionResources is not null && m_warpTextures.Count >= 64)
+            m_warpTextures.Clear();
         m_warpTextures[id] = ret;
         return ret;
     }

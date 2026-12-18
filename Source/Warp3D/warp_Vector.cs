@@ -115,7 +115,9 @@ public class warp_Vector
     public static warp_Vector vectorProduct(warp_Vector a, warp_Vector b, warp_Vector c)
     // returns (b-a) x (c-a)
     {
-        return vectorProduct(sub(b, a), sub(c, a));
+        float bx = b.x - a.x, by = b.y - a.y, bz = b.z - a.z;
+        float cx = c.x - a.x, cy = c.y - a.y, cz = c.z - a.z;
+        return new warp_Vector(by * cz - cy * bz, bz * cx - cz * bx, bx * cy - cx * by);
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
