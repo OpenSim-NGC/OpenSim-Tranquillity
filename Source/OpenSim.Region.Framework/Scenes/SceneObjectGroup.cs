@@ -3308,30 +3308,58 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
                         ScheduleGroupForFullUpdate();
                     }
 
-                    SceneObjectGroup backup_group = Copy(false);
-                    backup_group.RootPart.Velocity = RootPart.Velocity;
-                    backup_group.RootPart.Acceleration = RootPart.Acceleration;
-                    backup_group.RootPart.AngularVelocity = RootPart.AngularVelocity;
+                    // Clear the flags before taking the copy: a change made while the copy is stored sets
+                    // HasGroupChanged again and is written by the next backup.
+                    bool hadForeignPrims = GroupContainsForeignPrims;
                     HasGroupChanged = false;
                     GroupContainsForeignPrims = false;
 
-                    m_scene.EventManager.TriggerOnSceneObjectPreSave(backup_group, this);
-
-                    datastore.StoreObject(backup_group, m_scene.RegionInfo.RegionID);
-
-                    backup_group.ForEachPart(delegate(SceneObjectPart part)
+                    SceneObjectGroup backup_group = null;
+                    bool stored = false;
+                    try
                     {
-                        part.Inventory.ProcessInventoryBackup(datastore);
+                        backup_group = Copy(false);
+                        backup_group.RootPart.Velocity = RootPart.Velocity;
+                        backup_group.RootPart.Acceleration = RootPart.Acceleration;
+                        backup_group.RootPart.AngularVelocity = RootPart.AngularVelocity;
 
-                        if(part.KeyframeMotion is not null)
+                        m_scene.EventManager.TriggerOnSceneObjectPreSave(backup_group, this);
+
+                        datastore.StoreObject(backup_group, m_scene.RegionInfo.RegionID);
+
+                        backup_group.ForEachPart(delegate(SceneObjectPart part)
                         {
-                            part.KeyframeMotion.Delete();
-                            part.KeyframeMotion = null;
-                        }
-                    });
+                            part.Inventory.ProcessInventoryBackup(datastore);
+                        });
 
-                    backup_group.Dispose();
-                    backup_group = null;
+                        stored = true;
+                    }
+                    finally
+                    {
+                        // Not written (the store threw): mark the group changed again so the next backup, periodic
+                        // or at shutdown, writes it. Otherwise it stays unsaved until something else changes it.
+                        if (!stored)
+                        {
+                            if (hadForeignPrims)
+                                GroupContainsForeignPrims = true;
+                            HasGroupChanged = true;
+                        }
+
+                        if (backup_group is not null)
+                        {
+                            backup_group.ForEachPart(delegate(SceneObjectPart part)
+                            {
+                                if(part.KeyframeMotion is not null)
+                                {
+                                    part.KeyframeMotion.Delete();
+                                    part.KeyframeMotion = null;
+                                }
+                            });
+
+                            backup_group.Dispose();
+                            backup_group = null;
+                        }
+                    }
                 }
             }
         }
