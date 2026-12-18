@@ -622,6 +622,10 @@ public class ViewerEnvironment
         int ntracks = track.Count;
         if (i == 0 || i == ntracks)
         {
+            // Before the first keyframe the blend runs from the last keyframe of the previous day, so the time is
+            // counted from that day too; otherwise the fraction is negative and the sky stays on the last keyframe.
+            if (i == 0)
+                dayfrac += 1f;
             --ntracks;
             firstFrac = track[ntracks].time;
             first = track[ntracks].frameName;
