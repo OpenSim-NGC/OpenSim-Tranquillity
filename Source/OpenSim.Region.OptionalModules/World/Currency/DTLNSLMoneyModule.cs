@@ -1197,59 +1197,52 @@ public class DTLNSLMoneyModule : IMoneyModule, ISharedRegionModule
     public void OnObjectBuy(IClientAPI remoteClient, UUID agentID, UUID sessionID,
                             UUID groupID, UUID categoryID, uint localID, byte saleType, int salePrice)
     {
+        if (!m_sellEnabled || remoteClient == null || salePrice < 0)
+            return;
+
         m_log.LogInformation("[MONEY]: OnObjectBuy: agent = {0}, {1}", agentID, remoteClient.AgentId);
+        Scene scene = GetLocateScene(remoteClient.AgentId);
+        SceneObjectGroup vendor = scene?.GetSceneObjectPart(localID)?.ParentGroup;
+        if (vendor == null || vendor.IsDeleted || vendor.inTransit)
+        {
+            remoteClient.SendAgentAlertMessage("Unable to buy now. The object was not found", false);
+            return;
+        }
 
-        // Handle the parameters error.
-        if (!m_sellEnabled) return;
-        if (remoteClient == null || salePrice < 0) return;
+        SceneObjectPart root = vendor.RootPart;
+        if (saleType < (byte)SaleType.Original || saleType > (byte)SaleType.Contents ||
+            root.ObjectSaleType != saleType || root.SalePrice != salePrice)
+        {
+            remoteClient.SendAgentAlertMessage("The sale has changed. Please reopen Buy to see the current offer.", false);
+            return;
+        }
 
-        // Get the balance from money server.
-        int balance = QueryBalanceFromMoneyServer(remoteClient);
-        if (balance < salePrice)
+        IBuySellModule sales = scene.RequestModuleInterface<IBuySellModule>();
+        if (sales == null)
+            return;
+
+        if (salePrice == 0)
+        {
+            // No currency transfer will notify the vendor's money event for this sale.
+            if (sales.BuyObject(remoteClient, categoryID, root.LocalId, saleType, salePrice))
+                OnObjectPaid?.Invoke(root.UUID, remoteClient.AgentId, 0);
+            return;
+        }
+
+        if (QueryBalanceFromMoneyServer(remoteClient) < salePrice)
         {
             remoteClient.SendAgentAlertMessage("Unable to buy now. You don't have sufficient funds", false);
             return;
         }
 
-        Scene scene = GetLocateScene(remoteClient.AgentId);
-        if (scene != null)
+        if (!TransferMoney(remoteClient.AgentId, root.OwnerID, salePrice, (int)TransactionType.PayObject,
+                           root.UUID, root.RegionHandle, root.RegionID, "Object Buy"))
         {
-            SceneObjectPart sceneObj = scene.GetSceneObjectPart(localID);
-            if (sceneObj != null)
-            {
-                IBuySellModule mod = scene.RequestModuleInterface<IBuySellModule>();
-                if (mod != null)
-                {
-                    UUID receiverId = sceneObj.OwnerID;
-                    ulong regionHandle = sceneObj.RegionHandle;
-                    UUID regionUUID = sceneObj.RegionID;
-                    bool ret = false;
-                    //
-                    if (salePrice >= 0)
-                    {
-                        if (!string.IsNullOrEmpty(m_moneyServURL))
-                        {
-                            ret = TransferMoney(remoteClient.AgentId, receiverId, salePrice,
-                                            (int)TransactionType.PayObject, sceneObj.UUID, regionHandle, regionUUID, "Object Buy");
-                        }
-                        else if (salePrice == 0)
-                        {   // amount is 0 with No Money Server
-                            ret = true;
-                        }
-                    }
-                    if (ret)
-                    {
-                        mod.BuyObject(remoteClient, categoryID, localID, saleType, salePrice);
-                    }
-                }
-            }
-            else
-            {
-                remoteClient.SendAgentAlertMessage("Unable to buy now. The object was not found", false);
-                return;
-            }
+            remoteClient.SendAgentAlertMessage("The payment was not approved. The item has not been delivered.", false);
+            return;
         }
-        return;
+
+        sales.BuyObject(remoteClient, categoryID, root.LocalId, saleType, salePrice);
     }
 
     /// <summary>
@@ -2324,7 +2317,7 @@ public class DTLNSLMoneyModule : IMoneyModule, ISharedRegionModule
     /// <param name="reqParams">Hashtable containing parameters to the method</param>
     /// <param name="method">Method to invoke</param>
     /// <returns>Hashtable with success=>bool and other values</returns>
-    private Hashtable genericCurrencyXMLRPCRequest(Hashtable reqParams, string method)
+    protected virtual Hashtable genericCurrencyXMLRPCRequest(Hashtable reqParams, string method)
     {
         if (m_debug) m_log.LogInformation("[MONEY]: genericCurrencyXMLRPCRequest:");
 
