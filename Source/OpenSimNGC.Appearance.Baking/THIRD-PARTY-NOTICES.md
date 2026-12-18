@@ -39,6 +39,17 @@ not be confirmed against that checkout and is recorded here as a claim, not a fa
 
 **Modifications:** none. Byte-for-byte copy.
 
+## `AvatarBodySize.cs`: skeleton joint values and the body-size formula
+
+**Origin:** Linden Lab Second Life viewer. The `pos` and `scale` of the ten joints the body size reads are copied
+from `indra/newview/character/avatar_skeleton.xml`, and the computation follows `LLAvatarAppearance::computeBodySize`
+(`indra/llappearance/llavatarappearance.cpp`) and `LLPolySkeletalDistortion::apply`
+(`indra/llappearance/llpolyskeletaldistortion.cpp`). Read from the viewer tree at commit `c74c2c9`; Firestorm's copy
+of the skeleton (commit `72e1967402`) has the same values.
+
+**Author and licence:** the same as `avatar_lad.xml` above: copyright Linden Research, Inc.; the notices listed there
+cover it.
+
 ## `Data/character/*.tga` (56 files)
 
 **Origin:** Linden Lab Second Life viewer, directory `indra/newview/character/`: the parameter alpha masks,

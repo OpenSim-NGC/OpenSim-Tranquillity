@@ -102,8 +102,10 @@ public class LimitedBakeBackendTests
         var b = new LimitedBakeBackend(inner, Compositor, 2);
 
         var bakes = Enumerable.Range(0, 6).Select(_ => OnAThread(b, Outfit(UUID.Random()))).ToList();
-        WaitFor(() => b.Running == 2 && b.Waiting == 4);
-        Assert.Equal(2, inner.Calls);
+        // Running counts a bake from when it takes a slot, a moment before it calls the inner backend, so wait for
+        // the calls themselves; with the gate closed nothing moves on from there
+        WaitFor(() => inner.Calls == 2 && b.Waiting == 4);
+        Assert.Equal(2, b.Running);
         inner.Gate.Set();
         Task.WaitAll(bakes.ToArray(), TimeSpan.FromSeconds(10));
 

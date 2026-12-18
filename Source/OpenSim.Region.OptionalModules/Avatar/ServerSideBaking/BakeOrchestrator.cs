@@ -54,7 +54,20 @@ public static class BakeOrchestrator
         IReadOnlyList<ParsedWearable> Parsed,
         IReadOnlyDictionary<int, float> VisualParams,
         IReadOnlyList<InputFailure> Failures,
-        IReadOnlyList<string> Notes);
+        IReadOnlyList<string> Notes)
+    {
+        /// <summary>
+        /// The VisualParams block <see cref="VisualParams"/> is decoded from: the worn wearables' own values, the
+        /// presence's VisualParams for every parameter no worn wearable sets (<see cref="VisualParamEncoder"/>).
+        /// </summary>
+        public byte[] WornVisualParams { get; init; }
+
+        /// <summary>
+        /// Whether a shape is worn and its asset was fetched and parsed. Without one the avatar's shape is not known
+        /// here, and neither <see cref="WornVisualParams"/>' shape sliders nor a height computed from them are its own.
+        /// </summary>
+        public bool ShapeResolved { get; init; }
+    }
 
     private static readonly BakeChannel[] AllChannels = Enum.GetValues<BakeChannel>();
     private static readonly Dictionary<UUID, TextureInput> NoTextures = new();
@@ -77,6 +90,8 @@ public static class BakeOrchestrator
         ArgumentNullException.ThrowIfNull(assets);
         ArgumentNullException.ThrowIfNull(compositor);
         var inputs = new List<WearableInput>();
+        // The types whose top layer (the last worn, whose values the avatar has) was fetched and parsed.
+        var topResolved = new HashSet<WearableKind>();
         var parsed = new List<ParsedWearable>();
         var failures = new List<InputFailure>();
         var notes = new List<string>();
@@ -120,25 +135,58 @@ public static class BakeOrchestrator
                         continue;
                     }
                     inputs.Add(new WearableInput(assetId, type, text));
+                    if (j == slot.Count - 1) topResolved.Add((WearableKind)type);
                     parsed.Add(pw with { Kind = (WearableKind)type });
                 }
             }
         }
 
-        // the presence's VisualParams, decoded through the parameter table as an overlay (the wearables' own values win)
-        var overlay = new Dictionary<int, float>();
-        if (visualParams is not null)
+        // The sliders the worn wearables give the avatar. The presence's own VisualParams are stale after an outfit
+        // change, because on a region that bakes no viewer sends AgentSetAppearance with new ones. A parameter of a
+        // wearable type takes the value of the worn wearable of that type, or its default when that wearable does
+        // not store it or no wearable of the type is worn: the viewer resets a removed wearable's parameters to
+        // their defaults (LLViewerWearable::removeFromAvatar), so taking shoes off drops their heel height. The
+        // presence's byte is kept only where nothing better is known: a parameter of no wearable type, and one
+        // whose type is worn but whose top layer could not be fetched or has no asset (a failed shape must not
+        // become the default shape, and a lower layer's values are not the avatar's while the top one's are unknown). The overlay is decoded from this block, so the input hash covers the values the compositor
+        // draws with (the wearables' own values win there too) and the region sends the same.
+        //
+        // A shorter block is an older layout and is carried for the parameters it covers. The table has only grown
+        // at its end: the 218-byte block of records from before the avatar-physics parameters (and of
+        // AvatarAppearance's built-in default) is the first 218 entries of today's 253, and every parameter added
+        // since has an id of 10000 or more (physics 10000-10032, then 11000 and 11001). A longer block is not
+        // carried: there is no layout to read it by.
+        var lad = compositor.Lad;
+        var list = VisualParamEncoder.SendList(lad);
+        var carried = visualParams is not null && visualParams.Length <= list.Count ? visualParams.Length : 0;
+        if (visualParams is not null && visualParams.Length != list.Count)
+            notes.Add(carried > 0
+                ? $"VisualParams has {visualParams.Length} bytes, the parameter table {list.Count}; carried for the first {carried}"
+                : $"VisualParams has {visualParams.Length} bytes, the parameter table {list.Count}; not carried");
+        // Only the top layer of each type gives values: the viewer writes each type's parameters from its top
+        // wearable alone, and a parameter that layer does not store takes its default, not a lower layer's value.
+        // Every layer is still drawn by the compositor.
+        var top = new Dictionary<WearableKind, ParsedWearable>();
+        for (var i = 0; i < parsed.Count; i++)
+            if (!inputs[i].AssetId.IsZero() && topResolved.Contains(parsed[i].Kind)) top[parsed[i].Kind] = parsed[i];
+        var baseline = new byte[list.Count];
+        for (var i = 0; i < list.Count; i++)
         {
-            var list = VisualParamEncoder.SendList(compositor.Lad);
-            if (visualParams.Length == list.Count)
-            {
-                for (var i = 0; i < list.Count; i++)
-                    overlay[list[i].Id] = list[i].Min + visualParams[i] / 255f * (list[i].Max - list[i].Min);
-            }
-            else notes.Add($"VisualParams has {visualParams.Length} bytes, the parameter table {list.Count}; not overlaid");
+            var p = list[i];
+            var kind = p.Wearable is { Length: > 0 } owner ? WearableKinds.FromName(owner) : null;
+            var unknown = kind is null || (IsWorn(wearables, kind.Value) && !topResolved.Contains(kind.Value));
+            baseline[i] = i < carried && unknown ? visualParams[i] : Utils.FloatToByte(p.Default, p.Min, p.Max);
         }
+        var worn = VisualParamEncoder.Encode(lad, top.Values.Select(p => (p.Kind, p.Params)), baseline).Bytes;
+        var overlay = new Dictionary<int, float>(list.Count);
+        for (var i = 0; i < list.Count; i++)
+            overlay[list[i].Id] = list[i].Min + worn[i] / 255f * (list[i].Max - list[i].Min);
 
-        return new ResolvedWearables(inputs, parsed, overlay, failures, notes);
+        return new ResolvedWearables(inputs, parsed, overlay, failures, notes)
+        {
+            WornVisualParams = worn,
+            ShapeResolved = topResolved.Contains(WearableKind.Shape),
+        };
     }
 
     /// <summary>
@@ -189,6 +237,9 @@ public static class BakeOrchestrator
         failures.AddRange(texFailures);
         return new ResolvedInputs(new BakeRequest(w.Wearables, w.VisualParams, textures, bakeSize), failures, w.Notes);
     }
+
+    private static bool IsWorn(AvatarWearable[] wearables, WearableKind kind)
+        => wearables is not null && (int)kind >= 0 && (int)kind < wearables.Length && wearables[(int)kind] is { Count: > 0 };
 
     private static void Fail(List<InputFailure> failures, IEnumerable<BakeChannel> channels, string reason)
     {
@@ -483,6 +534,9 @@ public static class BakeOrchestrator
             IndexWritten = indexWritten,
             Notes = notes,
             Timings = timings,
+            // only with the shape known: an unknown shape's sliders and height are not the avatar's
+            VisualParams = w.ShapeResolved ? w.WornVisualParams : null,
+            BodySize = w.ShapeResolved ? AvatarBodySize.FromVisualParams(compositor.Lad, w.WornVisualParams) : null,
         };
     }
 }
