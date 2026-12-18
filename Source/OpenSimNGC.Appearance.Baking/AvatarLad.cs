@@ -8,6 +8,7 @@
 using System.Globalization;
 using System.Reflection;
 using System.Xml.Linq;
+using Vector3 = OpenMetaverse.Vector3;
 
 namespace OpenSimNGC.Appearance.Baking;
 
@@ -49,6 +50,12 @@ public sealed record ColorParamInfo(ColorOp Op, IReadOnlyList<Rgba> Colors);
 /// <summary>`driven`: how a driver parameter's weight maps onto one driven parameter (trapezoid min1/max1/max2/min2).</summary>
 public sealed record DrivenInfo(int Id, float Min1, float Max1, float Max2, float Min2);
 
+/// <summary>
+/// One `bone` of a `param_skeleton`: the change to the joint's scale, and to its position when the file gives an
+/// `offset`, per unit of the parameter's weight (the viewer's LLPolySkeletalBoneInfo).
+/// </summary>
+public sealed record BoneDeform(string Bone, Vector3 Scale, Vector3 Offset);
+
 /// <summary>One visual parameter as avatar_lad.xml defines it (every occurrence of the id merged).</summary>
 public sealed class ParamDef
 {
@@ -64,6 +71,8 @@ public sealed class ParamDef
     public AlphaParamInfo? Alpha;
     public ColorParamInfo? Color;
     public readonly List<DrivenInfo> Driven = new();
+    /// <summary>The joints a `param_skeleton` parameter deforms; empty for every other parameter.</summary>
+    public readonly List<BoneDeform> Bones = new();
 }
 
 /// <summary>One `layer` of a `layer_set`, in file order.</summary>
@@ -226,6 +235,11 @@ public sealed class AvatarLad
             var op = ((string?)pc.Attribute("operation"))?.ToLowerInvariant() switch { "multiply" => ColorOp.Multiply, "blend" => ColorOp.Blend, _ => ColorOp.Add };
             def.Color = new ColorParamInfo(op, pc.Elements("value").Select(v => Rgba.ParseBytes((string?)v.Attribute("color") ?? "0,0,0,0")).ToList());
         }
+        if (p.Element("param_skeleton") is { } sk && def.Bones.Count == 0)
+        {
+            foreach (var b in sk.Elements("bone"))
+                def.Bones.Add(new BoneDeform((string?)b.Attribute("name") ?? "", Vec(b.Attribute("scale")), Vec(b.Attribute("offset"))));
+        }
         if (p.Element("param_driver") is { } pd)
         {
             foreach (var d in pd.Elements("driven"))
@@ -240,4 +254,16 @@ public sealed class AvatarLad
 
     private static bool Bool(XAttribute? a, bool dflt) => a is null ? dflt : a.Value.Trim().ToLowerInvariant() is "true" or "1" or "yes";
     private static float Float(XAttribute? a, float dflt) => a is null ? dflt : float.Parse(a.Value.Trim(), CultureInfo.InvariantCulture);
+
+    /// <summary>A "x y z" attribute; absent is zero.</summary>
+    private static Vector3 Vec(XAttribute? a)
+    {
+        if (a is null) return Vector3.Zero;
+        var parts = a.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 3) throw new FormatException($"'{a.Value}' is not three numbers");
+        return new Vector3(
+            float.Parse(parts[0], CultureInfo.InvariantCulture),
+            float.Parse(parts[1], CultureInfo.InvariantCulture),
+            float.Parse(parts[2], CultureInfo.InvariantCulture));
+    }
 }

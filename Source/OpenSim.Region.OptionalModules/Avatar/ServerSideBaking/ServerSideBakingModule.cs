@@ -6,6 +6,7 @@
  */
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -57,6 +58,12 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
 
     private readonly List<Scene> m_scenes = new();
     private readonly Dictionary<Scene, ServerSideBakingRegion> m_regions = new();
+
+    /// <summary>
+    /// One gate per agent around the shape write (<see cref="ApplyWornShape"/>): the freshness check, the apply and
+    /// the save of one bake run before another bake's for the same agent may start. Held across nothing else.
+    /// </summary>
+    private readonly ConcurrentDictionary<UUID, SemaphoreSlim> m_shapeGates = new();
     private IBakeBackend m_backend;
     private AvatarBakeCompositor m_compositor;
 
@@ -120,6 +127,7 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
         scene.UnregisterModuleInterface<IServerSideBakingRegion>(region);
         scene.EventManager.OnMakeRootAgent -= OnMakeRootAgent;
         scene.EventManager.OnRemovePresence -= region.Forget;
+        scene.EventManager.OnRemovePresence -= ForgetShapeGate;
         scene.EventManager.OnAvatarAppearanceChange -= OnAvatarAppearanceChanged;
     }
 
@@ -162,6 +170,7 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
             scene.EventManager.OnRegisterCaps += (agentID, caps) => RegisterCaps(scene, agentID, caps);
             scene.EventManager.OnMakeRootAgent += OnMakeRootAgent;
             scene.EventManager.OnRemovePresence += region.Forget;
+            scene.EventManager.OnRemovePresence += ForgetShapeGate;
             scene.EventManager.OnAvatarAppearanceChange += OnAvatarAppearanceChanged;
             m_log.LogDebug(
                 "[SSB]: region {Region} has server-side baking ON: RegionProtocols bit 0 set, {Cap} advertised, "
@@ -248,7 +257,9 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
 
         // steps 2, 4-6, scene-free; the ADR-004 index in the avatar service is read for the reuse decision and
         // written back at the end of the run
-        var outcome = await Task.Run(() => BakeOrchestrator.Run(sp.UUID, reason, appearance.Wearables, appearance.VisualParams, appearance,
+        // The bake runs from a copy of the worn set, so that when it ends it can tell whether the outfit has moved on.
+        var bakedFrom = CopyWearables(appearance.Wearables);
+        var outcome = await Task.Run(() => BakeOrchestrator.Run(sp.UUID, reason, bakedFrom, appearance.VisualParams, appearance,
             scene.AssetService, scene.AvatarService, backend, m_compositor, BakeSize, cofVersion, ct), ct).ConfigureAwait(false);
 
         // The presence can also close while the bake runs. The bake itself is kept: it is stored and its index
@@ -270,16 +281,51 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
             // The baseline for the next body-part check is what a bake actually succeeded from, never what one
             // was refused for: recording a refused set would let the second attempt through unchallenged.
             region?.RecordGoodBodyParts(sp.UUID, appearance.Wearables);
+
+            // Where this region bakes for the agent, no viewer sends AgentSetAppearance, so the sliders and the
+            // size are set here or nowhere (see ApplyWornShape). Elsewhere - a flag-off region, a Hypergrid visitor,
+            // an NPC - the viewer's or the NPC's own values stay. The presence is checked again here, not only
+            // when the bake started: an agent that crossed or teleported away during the bake is a child here
+            // now, and the region it went to owns its appearance and its record.
+            if (region is not null && region.BakesFor(sp.UUID) && !sp.IsNPC && outcome.VisualParams is not null)
+            {
+                // Bakes for one agent are not serialised: a login bake and a change bake can overlap and end out of
+                // order. A bake whose worn set is no longer the presence's must not put back the older outfit's
+                // sliders and height over a newer bake's; the bake of the current set applies them. The check, the
+                // apply and the save are one step per agent, so an older bake's save cannot land after a newer one's.
+                var gate = await EnterShapeGateAsync(sp.UUID).ConfigureAwait(false);
+                try
+                {
+                    if (sp.IsChildAgent || sp.IsDeleted)
+                        m_log.LogDebug("[SSB]: bake for {Name} ({Agent}) reason={Reason}: the presence left or closed during the bake; its sliders and height are not applied",
+                            sp.Name, sp.UUID, reason);
+                    else if (!ReferenceEquals(sp.Appearance, appearance))
+                        // a crossing out and back (ScenePresence.CopyFrom) gave the presence a new appearance; this
+                        // bake's is detached, and whatever bakes the new one applies its sliders and height
+                        m_log.LogDebug("[SSB]: bake for {Name} ({Agent}) reason={Reason}: the presence's appearance was replaced during the bake; its sliders and height are not applied",
+                            sp.Name, sp.UUID, reason);
+                    else if (!SameWearables(bakedFrom, appearance.Wearables))
+                        m_log.LogDebug("[SSB]: bake for {Name} ({Agent}) reason={Reason}: the outfit changed during the bake; its sliders and height are not applied",
+                            sp.Name, sp.UUID, reason);
+                    else
+                        ApplyWornShape(sp, appearance, outcome, scene.AvatarService);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }
         }
 
         // step 7: send to everyone in view and to self. A reused channel is sent exactly like a fresh one — the
         // reason for the bake may be that nobody has seen it yet.
         //
-        // No QueueAppearanceSave here, deliberately. A bake changes only the baked faces of the TextureEntry, and
+        // No QueueAppearanceSave here, deliberately. A bake changes the baked faces of the TextureEntry, and
         // the avatar service does not persist those at all: AvatarData(AvatarAppearance) carries the serial,
         // height, wearables, visual params and attachments and nothing else (IAvatarService.cs:142-189), so a
         // save would only cost a write and set off another bake. The bake index written above IS the persistence
-        // of the baked faces; AvatarService.SetAvatar leaves its rows alone.
+        // of the baked faces; AvatarService.SetAvatar leaves its rows alone. The visual params and height a bake
+        // changes are saved on their own by ApplyWornShape, which sets off nothing.
         // A run that only reset unused slots (every other channel failed) still changed faces and is sent too.
         if ((live || outcome.Count(ChannelStatus.Cleared) > 0) && !closed)
         {
@@ -303,6 +349,114 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
                 foreach (var note in c.Fidelity.Notes) m_log.LogDebug("[SSB]: {Channel} layer {Note}", c.Channel, note);
             }
         return outcome;
+    }
+
+    /// <summary>For tests: called when a bake has to wait for the agent's shape gate because another bake holds it.</summary>
+    internal Action<UUID> ShapeGateWaiting { get; set; }
+
+    /// <summary>
+    /// Enter the agent's shape gate. A gate that <see cref="ForgetShapeGate"/> dropped while this call waited for it is
+    /// left again and the current one taken, so two bakes never hold different gates for one agent.
+    /// </summary>
+    private async Task<SemaphoreSlim> EnterShapeGateAsync(UUID agentId)
+    {
+        while (true)
+        {
+            var gate = m_shapeGates.GetOrAdd(agentId, _ => new SemaphoreSlim(1, 1));
+            if (!gate.Wait(0))
+            {
+                ShapeGateWaiting?.Invoke(agentId);
+                await gate.WaitAsync().ConfigureAwait(false);
+            }
+            if (m_shapeGates.TryGetValue(agentId, out var current) && ReferenceEquals(current, gate))
+                return gate;
+            gate.Release();
+        }
+    }
+
+    /// <summary>Drop the agent's shape gate when its presence leaves, unless a bake holds it now.</summary>
+    private void ForgetShapeGate(UUID agentId)
+    {
+        if (!m_shapeGates.TryGetValue(agentId, out var gate) || !gate.Wait(0)) return;
+        try { m_shapeGates.TryRemove(new KeyValuePair<UUID, SemaphoreSlim>(agentId, gate)); }
+        finally { gate.Release(); }
+    }
+
+    /// <summary>A copy of a worn set: the item and asset of every layer, in order.</summary>
+    private static AvatarWearable[] CopyWearables(AvatarWearable[] wearables)
+    {
+        if (wearables is null) return null;
+        var copy = new AvatarWearable[wearables.Length];
+        for (var type = 0; type < wearables.Length; type++)
+        {
+            copy[type] = new AvatarWearable();
+            var slot = wearables[type];
+            if (slot is null) continue;
+            for (var j = 0; j < slot.Count; j++) copy[type].Add(slot[j].ItemID, slot[j].AssetID);
+        }
+        return copy;
+    }
+
+    /// <summary>Whether two worn sets hold the same item and asset in every layer of every type, in the same order.</summary>
+    private static bool SameWearables(AvatarWearable[] a, AvatarWearable[] b)
+    {
+        if (a is null || b is null) return a is null && b is null;
+        var types = Math.Max(a.Length, b.Length);
+        for (var type = 0; type < types; type++)
+        {
+            var x = type < a.Length ? a[type] : null;
+            var y = type < b.Length ? b[type] : null;
+            var n = x?.Count ?? 0;
+            if (n != (y?.Count ?? 0)) return false;
+            for (var j = 0; j < n; j++)
+                if (x[j].ItemID != y[j].ItemID || x[j].AssetID != y[j].AssetID) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Put the sliders the bake composited from (<see cref="BakeOutcome.VisualParams"/>: the worn wearables' own
+    /// values) into the appearance with the body size they give, and resize the presence when its box changes, as
+    /// <c>AvatarFactoryModule.SetAppearance</c> does for <c>AgentSetAppearance</c>. A viewer does not send
+    /// <c>AgentSetAppearance</c> to a region that bakes: the Linden Lab viewer has no caller for it
+    /// (<c>LLVOAvatarSelf::sendAppearanceMessage</c> is never called), and Firestorm's
+    /// <c>LLAgent::sendAgentSetAppearance</c> returns when the region's central bake version (RegionProtocols bit 0)
+    /// is set. Without this, other viewers kept drawing the previous shape after an outfit change and the
+    /// collision height stayed the previous one.
+    ///
+    /// <para>
+    /// The two values the avatar record keeps for them, <c>VisualParams</c> and <c>AvatarHeight</c>, are saved every
+    /// time, so the next login starts with this shape. Saving only when the presence's values changed would leave a
+    /// record that a failed or overwritten write made stale wrong for good, since the next bake finds nothing
+    /// changed. They are written with <see cref="IAvatarService.SetItems"/>, which writes those two keys and nothing
+    /// else and raises no event. <c>QueueAppearanceSave</c> is not used: its save raises
+    /// <c>OnAvatarAppearanceChange</c>, which starts another bake. The caller holds the agent's shape gate.
+    /// </para>
+    /// </summary>
+    private static void ApplyWornShape(ScenePresence sp, AvatarAppearance appearance, BakeOutcome outcome, IAvatarService avatars)
+    {
+        if (outcome.VisualParams is null || outcome.BodySize is not { } size) return;
+
+        var oldBox = appearance.AvatarBoxSize;
+        var oldOffset = appearance.AvatarFeetOffset;
+        appearance.SetVisualParams(outcome.VisualParams);
+        appearance.SetSize(size);
+        if (appearance.AvatarBoxSize != oldBox || appearance.AvatarFeetOffset != oldOffset)
+            sp.SetSize(appearance.AvatarBoxSize, appearance.AvatarFeetOffset);
+
+        if (avatars is null) return;
+        try
+        {
+            // AvatarData writes both values exactly as a full appearance save does.
+            var data = new AvatarData(appearance).Data;
+            if (!avatars.SetItems(sp.UUID, ["VisualParams", "AvatarHeight"], [data["VisualParams"], data["AvatarHeight"]]))
+                m_log.LogWarning("[SSB]: could not save the shape of {Name} ({Agent}); the next login starts from the previous one until it is baked",
+                    sp.Name, sp.UUID);
+        }
+        catch (Exception ex)
+        {
+            m_log.LogWarning(ex, "[SSB]: could not save the shape of {Name} ({Agent})", sp.Name, sp.UUID);
+        }
     }
 
     /// <summary>
