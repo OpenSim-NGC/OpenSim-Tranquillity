@@ -53,6 +53,8 @@ public sealed record ChannelOutcome(BakeChannel Channel, ChannelStatus Status, U
 /// <summary>The result of one bake run for one agent.</summary>
 public sealed record BakeOutcome(UUID AgentId, BakeReason Reason, IReadOnlyList<ChannelOutcome> Channels, long ElapsedMs)
 {
+    internal (UUID Asset, IReadOnlyDictionary<int, float> Weights)? WornShape { get; init; }
+
     public int Count(ChannelStatus status)
     {
         var n = 0;

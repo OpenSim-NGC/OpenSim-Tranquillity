@@ -54,7 +54,10 @@ public static class BakeOrchestrator
         IReadOnlyList<ParsedWearable> Parsed,
         IReadOnlyDictionary<int, float> VisualParams,
         IReadOnlyList<InputFailure> Failures,
-        IReadOnlyList<string> Notes);
+        IReadOnlyList<string> Notes)
+    {
+        internal (UUID Asset, IReadOnlyDictionary<int, float> Weights)? WornShape { get; init; }
+    }
 
     private static readonly BakeChannel[] AllChannels = Enum.GetValues<BakeChannel>();
     private static readonly Dictionary<UUID, TextureInput> NoTextures = new();
@@ -78,6 +81,7 @@ public static class BakeOrchestrator
         ArgumentNullException.ThrowIfNull(compositor);
         var inputs = new List<WearableInput>();
         var parsed = new List<ParsedWearable>();
+        (UUID Asset, IReadOnlyDictionary<int, float> Weights)? shape = null;
         var failures = new List<InputFailure>();
         var notes = new List<string>();
 
@@ -121,6 +125,8 @@ public static class BakeOrchestrator
                     }
                     inputs.Add(new WearableInput(assetId, type, text));
                     parsed.Add(pw with { Kind = (WearableKind)type });
+                    if (type == (int)WearableKind.Shape && slot.Count == 1 && pw.Kind == WearableKind.Shape && pw.Params.Count > 0)
+                        shape = (assetId, pw.Params);
                 }
             }
         }
@@ -138,7 +144,7 @@ public static class BakeOrchestrator
             else notes.Add($"VisualParams has {visualParams.Length} bytes, the parameter table {list.Count}; not overlaid");
         }
 
-        return new ResolvedWearables(inputs, parsed, overlay, failures, notes);
+        return new ResolvedWearables(inputs, parsed, overlay, failures, notes) { WornShape = shape };
     }
 
     /// <summary>
@@ -479,6 +485,7 @@ public static class BakeOrchestrator
 
         return new BakeOutcome(agentId, reason, outcomes, sw.ElapsedMilliseconds)
         {
+            WornShape = w.WornShape,
             Superseded = superseded,
             IndexWritten = indexWritten,
             Notes = notes,
