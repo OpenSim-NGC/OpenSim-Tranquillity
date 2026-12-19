@@ -69,5 +69,23 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
 
             Assert.Equal(expected, hmac);
         }
+
+        /// <summary>
+        /// RFC 2104: a key longer than the hash's 64-byte block is hashed first. The expected values are from Python's hmac.
+        /// </summary>
+        [Theory]
+        [InlineData("sha224", 64, "76eee2b8788707facd37a85c8c487e3e16b16b6f441a5d63a5271c2d")]
+        [InlineData("sha224", 65, "dbe7757c47ed8fc5b0aed3aa97a5f006eaa928d002be36738ed35cbf")]
+        [InlineData("sha224", 131, "d2a5a17d131776cd9eb67705eef6662e0de83d72c84c4abe5553a851")]
+        [InlineData("sha256", 131, "bd41b9de45f1d6c37e47d8a7ac6dcb1473df814c12d7b211310228a7de9cd501")]
+        public void LlHMAC_WithAKeyOfABlockOrLonger_FollowsRfc2104(string algorithm, int keyLength, string expected)
+        {
+            TestHelpers.InMethod();
+            Setup(secondLifeHmac: false);
+
+            string hmac = m_lslApi.llHMAC(new string('k', keyLength), Message, algorithm);
+
+            Assert.Equal(expected, hmac);
+        }
     }
 }

@@ -22352,7 +22352,7 @@ public void llDetachFromAvatar()
         {
             using (SHA224 sha224 = SHA224.Create())
             {
-                byte[] hashedBytes = sha224.ComputeHash(keyBytes);
+                keyBytes = sha224.ComputeHash(keyBytes);
             }
         }
 
