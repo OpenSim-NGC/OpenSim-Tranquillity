@@ -833,6 +833,13 @@
     ;; Any of these 3 variables above can be overriden in any of the service sections.
 
 
+[LL-Functions]
+    ;# {SecondLifeHmac} {} {Make llHMAC behave as on Second Life?} {true false} false
+    ;; Off keeps llHMAC as OpenSimulator content expects it (Phlox takes the message first and the key second;
+    ;; YEngine returns lowercase hex). On, llHMAC(private_key, message, algorithm) returns the Base64 HMAC as
+    ;; Second Life does. For a region whose scripts are written for Second Life, such as a test grid.
+    ; SecondLifeHmac = false
+
 [XMLRPC]
     ;# {XmlRpcRouterModule} {} {Module used to route incoming llRemoteData calls} {XmlRpcRouterModule XmlRpcGridRouterModule} XmlRpcRouterModule
     ;; If enabled and set to XmlRpcRouterModule, this will post an event,

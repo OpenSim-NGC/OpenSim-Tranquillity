@@ -800,7 +800,7 @@ namespace Phlox.ScriptEngine
         string iwSHA256String(string src);
         string llComputeHash(string src, string algorithm);
         string llSHA256String(string src, int nonce);
-        string llHMAC(string msg, string privateKey, string algorithm);
+        string llHMAC(string privateKey, string msg, string algorithm);
         string llGenerateKey();
         string llEscapeURL(string url);
         string llUnescapeURL(string url);

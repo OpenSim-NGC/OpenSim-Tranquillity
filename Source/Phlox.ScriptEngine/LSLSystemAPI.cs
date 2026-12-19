@@ -15752,9 +15752,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // SL: SHA256 hash with nonce appended
             return llComputeHash(src + ":" + nonce.ToString(), "sha256");
         }
-        public string llHMAC(string msg, string privateKey, string algorithm)
+        public string llHMAC(string privateKey, string msg, string algorithm)
         {
-            // SL: Base64-encoded HMAC hash
+            // SL: llHMAC(private_key, message, algorithm), Base64-encoded HMAC hash (wiki llHMAC). Phlox has always
+            // used the script's first argument as the message and the second as the key; OpenSim content relies on
+            // that, so the Second Life order is opt-in ([LL-Functions] SecondLifeHmac).
+            if (m_ScriptEngine == null || !m_ScriptEngine.SecondLifeHmac) (privateKey, msg) = (msg, privateKey);
             byte[] keyBytes = System.Text.Encoding.UTF8.GetBytes(privateKey ?? string.Empty);
             byte[] msgBytes = System.Text.Encoding.UTF8.GetBytes(msg ?? string.Empty);
             byte[] hash;
