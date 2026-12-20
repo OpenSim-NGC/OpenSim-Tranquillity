@@ -95,6 +95,16 @@ Read this section before replacing an existing installation.
 10. **Rebuild locally maintained modules against 1.1.** The framework target,
     logging contracts, script-engine interfaces and region/physics integration
     surfaces have changed. See [Plugin development](PLUGIN_DEVELOPMENT.md).
+11. **Configure the authenticated legacy service channels.** Deployments using
+    the DTL/NSL MoneyServer must set the same `MoneyServerAccessKey` of at least
+    32 characters in the MoneyServer and every participating region's
+    `[Economy]` section. Deployments using the legacy grid WebRTC connector must
+    likewise set the same `GridServiceAccessKey` of at least 32 characters on
+    every participating region and grid server. Keep these values out of source
+    control. Without a valid key, the affected connector remains disabled.
+    `enabled_methods = all` no longer exposes the RemoteAdmin
+    `admin_console_command`; include that method explicitly in
+    `enabled_methods` if it is required.
 
 ## Platform, dependencies and packaging
 
@@ -348,6 +358,18 @@ for configuration, commands and limitations (#200).
   logging and fixed map-request lock release on malformed input.
 - Gloebit callbacks require random transaction callback keys; OAuth uses
   persisted one-shot state.
+- Legacy MoneyServer and grid WebRTC requests are signed and replay-protected;
+  their shared keys are required as described in the upgrade checklist.
+- Inventory, group, bake and object-purchase operations use server-side owner,
+  membership, path and sale-state checks. Failed no-copy consumption rolls back
+  the recipient copy or rezzed object.
+- Console configuration output, plugin-load errors and inventory-archive
+  command history redact or omit credential values. Remote region persistence
+  validates canonical path containment, and `admin_console_command` requires
+  explicit RemoteAdmin method enablement.
+- Web login keys are consumed atomically and authentication password updates
+  no longer replace unrelated authentication fields.
+- The ASP.NET Core Identity/EF dependency family is updated to 10.0.16.
 
 These changes are not governed by the Trusted Hypergrid feature flag. See
 [Security hardening](security/Hardening.md) for deployment requirements and
