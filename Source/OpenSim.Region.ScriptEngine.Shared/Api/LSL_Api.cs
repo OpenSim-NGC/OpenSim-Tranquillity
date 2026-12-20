@@ -5597,6 +5597,11 @@ public void llDetachFromAvatar()
 
     public void llSetHealth(LSL_String id, LSL_Float health)
     {
+        // Math.Clamp does not sanitize NaN; a non-finite target must never
+        // reach ApplyDamage, where it would corrupt Health.
+        if (!float.IsFinite((float)health))
+            return;
+
         if (!UUID.TryParse(id, out UUID agentId))
             return;
 
