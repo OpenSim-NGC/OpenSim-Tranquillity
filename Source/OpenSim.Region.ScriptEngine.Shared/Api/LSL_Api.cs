@@ -16341,7 +16341,7 @@ public void llDetachFromAvatar()
         Regex regex;
         try
         {
-            regex = new Regex(pattern);
+            regex = new Regex(pattern, RegexOptions.None, TimeSpan.FromMilliseconds(100));
         }
         catch (ArgumentException)
         {
@@ -16349,19 +16349,29 @@ public void llDetachFromAvatar()
             return ScriptBaseClass.NULL_KEY;
         }
 
+        // Returns -1 on a match timeout, so callers answer "0" instead of
+        // hanging on a pathological pattern.
         int CountMatches()
         {
-            int lineCount = NotecardCache.GetLines(assetID);
-            int count = 0;
-            for (int row = 0; row < lineCount; row++)
-                count += regex.Matches(NotecardCache.GetLine(assetID, row)).Count;
-            return count;
+            try
+            {
+                int lineCount = NotecardCache.GetLines(assetID);
+                int count = 0;
+                for (int row = 0; row < lineCount; row++)
+                    count += regex.Matches(NotecardCache.GetLine(assetID, row)).Count;
+                return count;
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return -1;
+            }
         }
 
         if (NotecardCache.IsCached(assetID))
         {
+            int count = CountMatches();
             string eid = m_AsyncCommands.DataserverPlugin.RequestWithImediatePost(
-                m_host.LocalId, m_item.ItemID, CountMatches().ToString());
+                m_host.LocalId, m_item.ItemID, count < 0 ? "0" : count.ToString());
             ScriptSleep(m_sleepMsOnGetNotecardLine);
             return eid;
         }
@@ -16380,7 +16390,8 @@ public void llDetachFromAvatar()
                 NotecardCache.Cache(assetID, a.Data);
             }
 
-            m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, CountMatches().ToString());
+            int count = CountMatches();
+            m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, count < 0 ? "0" : count.ToString());
         }
 
         UUID tid = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);

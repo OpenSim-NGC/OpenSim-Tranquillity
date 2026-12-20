@@ -35,6 +35,7 @@ public class LSL_ApiFindNotecardTextCountTests
     {
         public StubEngine(Scene world) => World = world;
         public Scene World { get; }
+        public List<EventParams> PostedEvents { get; } = new();
         public IScriptModule ScriptModule => null;
         public IConfig Config => new IniConfigSource().AddConfig("XEngine");
         public IConfigSource ConfigSource => new IniConfigSource();
@@ -46,8 +47,16 @@ public class LSL_ApiFindNotecardTextCountTests
         public ParameterInfo[] ScriptBaseClassParameters => null;
         public IScriptWorkItem QueueEventHandler(object parms) => null;
         public void CancelScriptEvent(UUID itemID, string eventName) { }
-        public bool PostScriptEvent(UUID itemID, EventParams parms) => false;
-        public bool PostObjectEvent(uint localID, EventParams parms) => false;
+        public bool PostScriptEvent(UUID itemID, EventParams parms)
+        {
+            PostedEvents.Add(parms);
+            return true;
+        }
+        public bool PostObjectEvent(uint localID, EventParams parms)
+        {
+            PostedEvents.Add(parms);
+            return true;
+        }
         public bool PostObjectLinksetDataEvent(uint localID, int action, ReadOnlySpan<char> name, ReadOnlySpan<char> value) => false;
         public DetectParams GetDetectParams(UUID item, int number) => null;
         public void SetMinEventDelay(UUID itemID, double delay) { }
@@ -62,12 +71,13 @@ public class LSL_ApiFindNotecardTextCountTests
     }
 
     [Fact]
-    public void llFindNotecardTextCount_CachedNotecard_ReturnsQueryKeyNotNull()
+    public void llFindNotecardTextCount_CachedNotecard_AnswersWithMatchCount()
     {
         Scene scene = new SceneHelpers().SetupScene();
         SceneObjectPart part = SceneHelpers.AddSceneObject(scene).RootPart;
+        var engine = new StubEngine(scene);
         var api = new LSL_Api();
-        api.Initialize(new StubEngine(scene), part, new TaskInventoryItem { ItemID = UUID.Random() });
+        api.Initialize(engine, part, new TaskInventoryItem { ItemID = UUID.Random() });
 
         UUID assetID = UUID.Random();
         string text = "apple pie\nBANANA split\napple again\n";
@@ -78,6 +88,9 @@ public class LSL_ApiFindNotecardTextCountTests
         LSL_Key result = api.llFindNotecardTextCount(assetID.ToString(), "apple", new LSL_List());
 
         Assert.NotEqual(ScriptBaseClass.NULL_KEY, result.ToString());
-        Assert.False(UUID.TryParse(result.ToString(), out UUID parsed) && parsed.IsZero());
+        Assert.Single(engine.PostedEvents);
+        Assert.Equal("dataserver", engine.PostedEvents[0].EventName);
+        Assert.Equal(result.ToString(), engine.PostedEvents[0].Params[0].ToString());
+        Assert.Equal("2", engine.PostedEvents[0].Params[1].ToString());
     }
 }
