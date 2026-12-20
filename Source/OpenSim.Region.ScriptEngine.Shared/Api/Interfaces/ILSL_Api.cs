@@ -225,6 +225,8 @@ public interface ILSL_Api
     LSL_String llGetTimestamp();
     LSL_Vector llGetTorque();
    LSL_Integer llGetUnixTime();
+   LSL_Integer llGetLocalTime();
+   LSL_String llGetGroundTexture(LSL_Integer corner);
     LSL_Vector llGetVel();
      LSL_Float llGetWallclock();
           void llGiveInventory(LSL_Key destination, LSL_String inventory);
@@ -378,6 +380,8 @@ public interface ILSL_Api
           void llSetContentType(LSL_Key id, LSL_Integer type);
           void llSetDamage(double damage);
     LSL_Float llGetHealth(LSL_String key);
+    void llSetHealth(LSL_String id, LSL_Float health);
+    LSL_Rotation llGetAgentRot();
           void llSetForce(LSL_Vector force, int local);
           void llSetForceAndTorque(LSL_Vector force, LSL_Vector torque, int local);
           void llSetVelocity(LSL_Vector vel, int local);
@@ -397,6 +401,7 @@ public interface ILSL_Api
           void llSetObjectPermMask(int mask, int value);
           void llSetParcelMusicURL(string url);
           void llSetPayPrice(int price, LSL_List quick_pay_buttons);
+    LSL_List llGetPayPrice();
           void llSetPos(LSL_Vector pos);
    LSL_Integer llSetRegionPos(LSL_Vector pos);
    LSL_Integer llSetPrimMediaParams(LSL_Integer face, LSL_List rules);
@@ -418,6 +423,7 @@ public interface ILSL_Api
           void llSetTorque(LSL_Vector torque, int local);
           void llSetTouchText(string text);
           void llSetVehicleFlags(int flags);
+    LSL_Integer llGetVehicleFlags();
           void llSetVehicleFloatParam(int param, LSL_Float value);
           void llSetVehicleRotationParam(int param, LSL_Rotation rot);
           void llSetVehicleType(int type);
