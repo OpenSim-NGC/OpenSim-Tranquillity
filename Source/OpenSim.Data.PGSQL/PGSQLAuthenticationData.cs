@@ -187,6 +187,32 @@ public class PGSQLAuthenticationData : IAuthenticationData
         return false;
     }
 
+    public bool SetPassword(UUID principalID, string passwordHash, string passwordSalt)
+    {
+        using NpgsqlConnection conn = new(m_ConnectionString);
+        using NpgsqlCommand cmd = new(
+            $"update {m_Realm} set \"passwordHash\" = :passwordHash, \"passwordSalt\" = :passwordSalt where uuid = :UUID",
+            conn);
+        cmd.Parameters.Add(m_database.CreateParameter("passwordHash", passwordHash));
+        cmd.Parameters.Add(m_database.CreateParameter("passwordSalt", passwordSalt));
+        cmd.Parameters.Add(m_database.CreateParameter("UUID", principalID));
+        conn.Open();
+        return cmd.ExecuteNonQuery() == 1;
+    }
+
+    public bool ConsumeWebLoginKey(UUID principalID, string key)
+    {
+        using NpgsqlConnection conn = new(m_ConnectionString);
+        using NpgsqlCommand cmd = new(
+            $"update {m_Realm} set \"webLoginKey\" = :cleared where uuid = :UUID and \"webLoginKey\" = :key",
+            conn);
+        cmd.Parameters.Add(m_database.CreateParameter("cleared", UUID.Zero.ToString()));
+        cmd.Parameters.Add(m_database.CreateParameter("UUID", principalID));
+        cmd.Parameters.Add(m_database.CreateParameter("key", key));
+        conn.Open();
+        return cmd.ExecuteNonQuery() == 1;
+    }
+
     public bool SetToken(UUID principalID, string token, int lifetime)
     {
         if (System.Environment.TickCount - m_LastExpire > 30000)

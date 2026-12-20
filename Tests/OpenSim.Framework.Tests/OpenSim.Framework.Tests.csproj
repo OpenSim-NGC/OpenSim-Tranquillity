@@ -10,7 +10,9 @@
 	
   
   <ItemGroup>
+    <ProjectReference Include="..\..\Source\OpenSim.Data.Null\OpenSim.Data.Null.csproj" />
     <ProjectReference Include="..\..\Source\OpenSim.Framework\OpenSim.Framework.csproj" />
+    <ProjectReference Include="..\..\Source\OpenSim.Services.AuthenticationService\OpenSim.Services.AuthenticationService.csproj" />
   </ItemGroup>
 
   <ItemGroup>
