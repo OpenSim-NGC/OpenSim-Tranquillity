@@ -21321,42 +21321,11 @@ public int llSetLinkGLTFOverrides(int link, int face, LSLList overrides)
         // ── 654: llTransferOwnership ──
         public int llTransferOwnership(string destination)
         {
-            // Transfer ownership of this object to another agent
-            // This is a newer SL function; implementation requires careful
-            // permission checking
-            if (m_host == null || World == null) return 0;
-
-            UUID destId;
-            if (!UUID.TryParse(destination, out destId)) return 0;
-
-            // Check that the object has transfer permission
-            if ((m_host.OwnerMask & (uint)OpenSim.Framework.PermissionMask.Transfer) == 0)
-                return 0;
-
-            try
-            {
-                var group = m_host.ParentGroup;
-                if (group == null) return 0;
-
-                // Must be owned by the script owner
-                if (group.OwnerID != m_host.OwnerID) return 0;
-
-                // Perform the ownership transfer
-                foreach (SceneObjectPart part in group.Parts)
-                {
-                    part.OwnerID = destId;
-                    part.LastOwnerID = group.OwnerID;
-                    part.Inventory.ChangeInventoryOwner(destId);
-                }
-                group.HasGroupChanged = true;
-                group.ScheduleGroupForFullUpdate();
-                return 1;
-            }
-            catch (Exception e)
-            {
-                m_log.LogWarning("[PhloxAPI]: llTransferOwnership error: {0}", e.Message);
-                return 0;
-            }
+            // Ownership changes need an interactive recipient-consent transaction.
+            m_log.LogDebug(
+                "[PhloxAPI]: Refused llTransferOwnership for {0}; recipient consent is not available server-side",
+                destination ?? string.Empty);
+            return 0;
         }
 
         // ── 655: llDetectedDamage ──

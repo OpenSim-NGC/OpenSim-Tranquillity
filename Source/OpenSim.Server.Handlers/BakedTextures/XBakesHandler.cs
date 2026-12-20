@@ -32,6 +32,7 @@ using OpenSim.Services.Interfaces;
 using OpenSim.Framework.ServiceAuth;
 using OpenSim.Framework.Servers.HttpServer;
 using OpenSim.Server.Handlers.Base;
+using OpenMetaverse;
 
 namespace OpenSim.Server.Handlers.BakedTextures;
 
@@ -83,10 +84,12 @@ public class BakesServerHandler : SimpleStreamHandler
         switch (httpRequest.HttpMethod)
         {
             case "GET":
-                doGet(httpRequest, httpResponse);
+                if (!doGet(httpRequest, httpResponse))
+                    return;
                 break;
             case "POST":
-                doPost(httpRequest, httpResponse);
+                if (!doPost(httpRequest, httpResponse))
+                    return;
                 break;
             default:
                 httpResponse.StatusCode = (int)HttpStatusCode.MethodNotAllowed;
@@ -95,30 +98,38 @@ public class BakesServerHandler : SimpleStreamHandler
         httpResponse.StatusCode = (int)HttpStatusCode.OK;
     }
 
-    private void doGet(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
+    private bool doGet(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
     {
         string[] p = SplitParams(httpRequest.UriPath);
         httpRequest.InputStream.Dispose();
 
-        if (p.Length == 0)
-            return;
+        if (p.Length != 1 || !UUID.TryParse(p[0], out UUID id) || id.IsZero())
+        {
+            httpResponse.StatusCode = (int)HttpStatusCode.BadRequest;
+            return false;
+        }
 
-        httpResponse.RawBuffer = m_BakesService.Get(p[0]);
+        httpResponse.RawBuffer = m_BakesService.Get(id.ToString());
+        return true;
     }
 
-    private void doPost(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
+    private bool doPost(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
     {
         string[] p = SplitParams(httpRequest.UriPath);
 
-        if (p.Length == 0)
-            return;
+        if (p.Length != 1 || !UUID.TryParse(p[0], out UUID id) || id.IsZero())
+        {
+            httpResponse.StatusCode = (int)HttpStatusCode.BadRequest;
+            return false;
+        }
         // httpRequest.InputStream is a memorystream with origin = 0
         // so no need to copy to another array
         MemoryStream ms = (MemoryStream)httpRequest.InputStream;
         int len = (int)ms.Length;
         byte[] data = ms.GetBuffer();
         httpRequest.InputStream.Dispose(); // the buffer stays in data
-        m_BakesService.Store(p[0], data, len);
+        m_BakesService.Store(id.ToString(), data, len);
+        return true;
     }
 
     public string[] SplitParams(string path)
