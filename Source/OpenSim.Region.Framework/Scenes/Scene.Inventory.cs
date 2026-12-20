@@ -1429,14 +1429,23 @@ public partial class Scene
 
         IInventoryAccessModule invAccess = RequestModuleInterface<IInventoryAccessModule>();
         invAccess?.TransferInventoryAssets(itemCopy, senderId, recipient);
-        AddInventoryItem(itemCopy, false);
+        if (!AddInventoryItem(itemCopy, false))
+        {
+            message = "Unable to add item to recipient inventory.";
+            return null;
+        }
 
         if (!Permissions.BypassPermissions())
         {
             if ((item.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
             {
                 List<UUID> items = new() { itemId };
-                InventoryService.DeleteItems(senderId, items);
+                if (!InventoryService.DeleteItems(senderId, items))
+                {
+                    InventoryService.DeleteItems(recipient, [itemCopy.ID]);
+                    message = "Unable to consume the source item.";
+                    return null;
+                }
             }
         }
 
