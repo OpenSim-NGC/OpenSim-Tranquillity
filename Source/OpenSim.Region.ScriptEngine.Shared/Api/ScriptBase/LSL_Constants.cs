@@ -1124,6 +1124,12 @@ public partial class ScriptBaseClass
     public const int ENV_VALIDATION_FAIL = -6;
     public const int ENV_NO_EXPERIENCE_LAND = -7;
     public const int ENV_THROTTLE = -8;
+    public const int ENV_OK = 1;
+    public const int ENV_NO_PERMISSIONS = -9;
+
+    public const int ENV_DAY_LENGTH = 200;
+    public const int ENV_DAY_OFFSET = 201;
+    public const int SKY_TRACKS = 15;
 
     public const int SKY_CLOUDS = 2;
     public const int SKY_CLOUD_TEXTURE = 19;
