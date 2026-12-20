@@ -200,6 +200,7 @@ public class DTLNSLMoneyModule : IMoneyModule, ISharedRegionModule
 
     private string m_moneyHelperURI = string.Empty;
     private string m_moneyServURL = string.Empty;
+    private string m_moneyServerAccessKey = string.Empty;
     private string m_moneySymbol = string.Empty;
     private bool m_entryalert = true;
     public BaseHttpServer HttpServer;
@@ -320,6 +321,12 @@ public class DTLNSLMoneyModule : IMoneyModule, ISharedRegionModule
                 m_enable_server = false;
                 return;
             }
+            m_moneyServerAccessKey = economyConfig.GetString("MoneyServerAccessKey", m_moneyServerAccessKey);
+            if (m_moneyServerAccessKey.Length < 32)
+            {
+                m_log.LogError("[MONEY]: MoneyServerAccessKey must contain at least 32 characters");
+                return;
+            }
 
             // Get the money symbol
             m_moneySymbol = economyConfig.GetString("CurrencySymbol");
@@ -427,13 +434,20 @@ public class DTLNSLMoneyModule : IMoneyModule, ISharedRegionModule
                         typeof(MainServer).Assembly.FullName,
                         httpServer.Port);
     
-                    httpServer.AddXmlRPCHandler("OnMoneyTransfered", OnMoneyTransferedHandler);
-                    httpServer.AddXmlRPCHandler("UpdateBalance", BalanceUpdateHandler);
-                    httpServer.AddXmlRPCHandler("UserAlert", UserAlertHandler);
-                    httpServer.AddXmlRPCHandler("GetBalance", GetBalanceHandler);              // added
-                    httpServer.AddXmlRPCHandler("AddBankerMoney", AddBankerMoneyHandler);      // added
-                    httpServer.AddXmlRPCHandler("SendMoney", SendMoneyHandler);                // added
-                    httpServer.AddXmlRPCHandler("MoveMoney", MoveMoneyHandler);                // added
+                    httpServer.AddXmlRPCHandler("OnMoneyTransfered",
+                        (request, endpoint) => HandleAuthenticatedServerRequest(request, endpoint, OnMoneyTransferedHandler));
+                    httpServer.AddXmlRPCHandler("UpdateBalance",
+                        (request, endpoint) => HandleAuthenticatedServerRequest(request, endpoint, BalanceUpdateHandler));
+                    httpServer.AddXmlRPCHandler("UserAlert",
+                        (request, endpoint) => HandleAuthenticatedServerRequest(request, endpoint, UserAlertHandler));
+                    httpServer.AddXmlRPCHandler("GetBalance",
+                        (request, endpoint) => HandleAuthenticatedServerRequest(request, endpoint, GetBalanceHandler));
+                    httpServer.AddXmlRPCHandler("AddBankerMoney",
+                        (request, endpoint) => HandleAuthenticatedServerRequest(request, endpoint, AddBankerMoneyHandler));
+                    httpServer.AddXmlRPCHandler("SendMoney",
+                        (request, endpoint) => HandleAuthenticatedServerRequest(request, endpoint, SendMoneyHandler));
+                    httpServer.AddXmlRPCHandler("MoveMoney",
+                        (request, endpoint) => HandleAuthenticatedServerRequest(request, endpoint, MoveMoneyHandler));
 
                     // * For land sales, buy-currency button, and the insufficent funds flows to operate,
                     // * the economy helper uri needs to be present.
@@ -1198,7 +1212,24 @@ public class DTLNSLMoneyModule : IMoneyModule, ISharedRegionModule
 
         // Handle the parameters error.
         if (!m_sellEnabled) return;
-        if (remoteClient == null || salePrice < 0) return;
+        if (remoteClient == null || salePrice < 0 || agentID != remoteClient.AgentId) return;
+
+        Scene scene = GetLocateScene(remoteClient.AgentId);
+        if (scene == null)
+            return;
+
+        SceneObjectPart sceneObj = scene.GetSceneObjectPart(localID);
+        if (sceneObj == null)
+        {
+            remoteClient.SendAgentAlertMessage("Unable to buy now. The object was not found", false);
+            return;
+        }
+
+        if (sceneObj.SalePrice != salePrice || sceneObj.ObjectSaleType != saleType)
+        {
+            remoteClient.SendAgentAlertMessage("Cannot buy at this price or sale type. Buy failed.", false);
+            return;
+        }
 
         // Get the balance from money server.
         int balance = QueryBalanceFromMoneyServer(remoteClient);
@@ -1208,10 +1239,8 @@ public class DTLNSLMoneyModule : IMoneyModule, ISharedRegionModule
             return;
         }
 
-        Scene scene = GetLocateScene(remoteClient.AgentId);
         if (scene != null)
         {
-            SceneObjectPart sceneObj = scene.GetSceneObjectPart(localID);
             if (sceneObj != null)
             {
                 IBuySellModule mod = scene.RequestModuleInterface<IBuySellModule>();
@@ -2326,6 +2355,8 @@ public class DTLNSLMoneyModule : IMoneyModule, ISharedRegionModule
         if (m_debug) m_log.LogInformation("[MONEY]: genericCurrencyXMLRPCRequest:");
 
         if (reqParams.Count <= 0 || string.IsNullOrEmpty(method)) return null;
+        if (!MoneyRequestAuth.Sign(reqParams, method, m_moneyServerAccessKey))
+            return null;
 
         if (m_checkServerCert)
         {
@@ -2376,6 +2407,26 @@ public class DTLNSLMoneyModule : IMoneyModule, ISharedRegionModule
 
         Hashtable moneyRespData = (Hashtable)moneyServResp.Value;
         return moneyRespData;
+    }
+
+    private XmlRpcResponse HandleAuthenticatedServerRequest(
+        XmlRpcRequest request, IPEndPoint remoteClient, XmlRpcMethod handler)
+    {
+        if (request.Params.Count != 1
+            || request.Params[0] is not Hashtable requestData
+            || m_moneyServerAccessKey.Length < 32
+            || !MoneyRequestAuth.Validate(requestData, request.MethodName, m_moneyServerAccessKey))
+        {
+            XmlRpcResponse response = new();
+            response.Value = new Hashtable
+            {
+                ["success"] = false,
+                ["message"] = "Request authentication failed"
+            };
+            return response;
+        }
+
+        return handler(request, remoteClient);
     }
 
     ///////////////////////////////////////////////////////////////////////////////////////////////////////////////

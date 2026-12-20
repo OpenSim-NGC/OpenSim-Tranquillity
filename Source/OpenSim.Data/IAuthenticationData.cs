@@ -46,6 +46,10 @@ public interface IAuthenticationData
 
     bool SetDataItem(UUID principalID, string item, string value);
 
+    bool SetPassword(UUID principalID, string passwordHash, string passwordSalt);
+
+    bool ConsumeWebLoginKey(UUID principalID, string key);
+
     bool SetToken(UUID principalID, string token, int lifetime);
 
     bool CheckToken(UUID principalID, string token, int lifetime);

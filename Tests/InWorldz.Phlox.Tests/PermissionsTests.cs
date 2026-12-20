@@ -37,6 +37,24 @@ public class PermissionsTests
         (tryDetach ? "llDetachFromAvatar(); " : "") +
         "llSay(0, \"perms=\" + (string)llGetPermissions()); } }";
 
+    [Fact]
+    public void TransferOwnershipWithoutRecipientConsentIsRefused()
+    {
+        using SchedulerHarness harness = new();
+        UUID oldOwner = harness.Prim.OwnerID;
+        UUID destination = UUID.Random();
+        harness.RezScript(
+            "default { state_entry() { llSay(0, \"transfer=\" + (string)llTransferOwnership(\"" +
+            destination + "\")); } }");
+
+        harness.Pump();
+        harness.PumpUntil(() => harness.Said.Contains("transfer=0"));
+
+        Assert.Contains("transfer=0", harness.Said);
+        Assert.Equal(oldOwner, harness.Prim.OwnerID);
+        Assert.NotEqual(destination, harness.Prim.OwnerID);
+    }
+
     private static TestClient Present(SchedulerHarness h, UUID id)
         => (TestClient)SceneHelpers.AddScenePresence(h.Scene, id).ControllingClient;
 

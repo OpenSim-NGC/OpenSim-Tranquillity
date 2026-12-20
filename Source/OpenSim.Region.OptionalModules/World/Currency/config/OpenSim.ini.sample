@@ -5,6 +5,8 @@
     ;CurrencyServer = "" ;;  ex.) "https://opensim.net:8008/"  Default is ""
     EconomyModule = DTLNSLMoneyModule
 	CurrencyServer = "${Const|BaseURL}:8008/"
+    ; Must match [MoneyServer] MoneyServerAccessKey on the money server; at least 32 characters.
+    MoneyServerAccessKey = ""
 	UserServer = "${Const|BaseURL}:8002/"
 	
 	CheckServerCert = false

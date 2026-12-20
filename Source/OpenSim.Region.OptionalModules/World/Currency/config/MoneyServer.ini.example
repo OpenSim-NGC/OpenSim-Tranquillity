@@ -37,6 +37,10 @@ EnableAmountZero = true
 ; If "" is specified, nobody can get money.
 BankerAvatar = "00000000-0000-0000-0000-000000000000"
 
+;; Required shared secret for requests from DTL/NSL region servers. Use the same value
+;; (at least 32 characters) for MoneyServerAccessKey in each participating RegionServer.ini.
+MoneyServerAccessKey = ""
+
 ;
 ; If you want to use llGiveMoney() function normally even when payer doesn't login to OpenSim,
 ; please set true to this valiable

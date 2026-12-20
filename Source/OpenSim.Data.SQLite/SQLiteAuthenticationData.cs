@@ -235,6 +235,26 @@ public class SQLiteAuthenticationData : SQLiteFramework, IAuthenticationData
         }
     }
 
+    public bool SetPassword(UUID principalID, string passwordHash, string passwordSalt)
+    {
+        using SQLiteCommand cmd = new(
+            "update `" + m_Realm + "` set `passwordHash` = :passwordHash, `passwordSalt` = :passwordSalt where UUID = :UUID");
+        cmd.Parameters.Add(new SQLiteParameter(":passwordHash", passwordHash));
+        cmd.Parameters.Add(new SQLiteParameter(":passwordSalt", passwordSalt));
+        cmd.Parameters.Add(new SQLiteParameter(":UUID", principalID.ToString()));
+        return ExecuteNonQuery(cmd, m_Connection) == 1;
+    }
+
+    public bool ConsumeWebLoginKey(UUID principalID, string key)
+    {
+        using SQLiteCommand cmd = new(
+            "update `" + m_Realm + "` set `webLoginKey` = :cleared where UUID = :UUID and `webLoginKey` = :key");
+        cmd.Parameters.Add(new SQLiteParameter(":cleared", UUID.Zero.ToString()));
+        cmd.Parameters.Add(new SQLiteParameter(":UUID", principalID.ToString()));
+        cmd.Parameters.Add(new SQLiteParameter(":key", key));
+        return ExecuteNonQuery(cmd, m_Connection) == 1;
+    }
+
     public bool SetToken(UUID principalID, string token, int lifetime)
     {
         if (System.Environment.TickCount - m_LastExpire > 30000)

@@ -34,7 +34,7 @@ public class TestGroupsDataPlugin : IGroupsData
 
         public override int GetHashCode()
         {
-            return base.GetHashCode();
+            return Key.GetHashCode();
         }
 
         public override string ToString()
@@ -307,17 +307,18 @@ public class TestGroupsDataPlugin : IGroupsData
     #region notices table
     public bool StoreNotice(NoticeData data)
     {
-        return false;
+        m_Notices[data.NoticeID] = data;
+        return true;
     }
 
     public NoticeData RetrieveNotice(UUID noticeID)
     {
-        return null;
+        return m_Notices.GetValueOrDefault(noticeID);
     }
 
     public NoticeData[] RetrieveNotices(UUID groupID)
     {
-        return new NoticeData[0];
+        return m_Notices.Values.Where(notice => notice.GroupID == groupID).ToArray();
     }
 
     public bool DeleteNotice(UUID noticeID)

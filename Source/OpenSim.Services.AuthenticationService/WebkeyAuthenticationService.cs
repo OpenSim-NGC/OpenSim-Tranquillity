@@ -66,7 +66,7 @@ public class WebkeyAuthenticationService :
 
     public string Authenticate(UUID principalID, string password, int lifetime)
     {
-        if (new UUID(password).IsZero())
+        if (!UUID.TryParse(password, out UUID keyId) || keyId.IsZero())
         {
             m_log.LogDebug("[AUTH SERVICE]: UUID.Zero is not a valid web_login_key on PrincipalID {0}", principalID);
         }
@@ -78,10 +78,9 @@ public class WebkeyAuthenticationService :
                 if (data.Data.ContainsKey("webLoginKey"))
                 {
                     string key = data.Data["webLoginKey"].ToString();
-                    if (key == password)
+                    if (string.Equals(key, password, StringComparison.OrdinalIgnoreCase)
+                        && m_Database.ConsumeWebLoginKey(principalID, key))
                     {
-                        data.Data["webLoginKey"] = UUID.Zero.ToString();
-                        m_Database.Store(data);
                         return GetToken(principalID, lifetime);
                     }
                     else
