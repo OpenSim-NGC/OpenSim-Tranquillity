@@ -2278,25 +2278,32 @@ public partial class Scene
     /// <summary>
     /// Move task inventory items into an existing folder in an avatar's inventory.
     /// </summary>
-    public void MoveTaskInventoryItemsToFolder(UUID destID, UUID folderID, SceneObjectPart host, List<UUID> items, IClientAPI remoteClient = null)
+    /// <returns>How many items were delivered; a no-copy source item is
+    /// removed only after its copy was added.</returns>
+    public int MoveTaskInventoryItemsToFolder(UUID destID, UUID folderID, SceneObjectPart host, List<UUID> items, IClientAPI remoteClient = null)
     {
         if (remoteClient is null && TryGetScenePresence(destID, out ScenePresence avatar))
             remoteClient = avatar.ControllingClient;
 
+        int delivered = 0;
         foreach (UUID itemID in items)
         {
             InventoryItemBase agentItem = CreateAgentInventoryItemFromTask(destID, host, itemID, out string message);
             if (agentItem is not null)
             {
                 agentItem.Folder = folderID;
-                AddInventoryItem(agentItem);
-                RemoveNonCopyTaskItemFromPrim(host, itemID);
+                if (AddInventoryItem(agentItem))
+                {
+                    delivered++;
+                    RemoveNonCopyTaskItemFromPrim(host, itemID);
+                }
             }
             else if (remoteClient is not null)
             {
                 remoteClient.SendAgentAlertMessage(message, false);
             }
         }
+        return delivered;
     }
 
     /// <summary>

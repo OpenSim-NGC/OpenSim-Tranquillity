@@ -8574,12 +8574,23 @@ public void llDetachFromAvatar()
         if (!UUID.TryParse(agent, out UUID destID) || destID.IsZero())
             return ScriptBaseClass.TRANSFER_NO_TARGET;
 
+        if (m_host.ParentGroup.IsAttachment)
+            return ScriptBaseClass.TRANSFER_NO_ATTACHMENT;
+
+        if ((m_host.OwnerMask & (uint)PermissionMask.Transfer) == 0)
+            return ScriptBaseClass.TRANSFER_NO_PERMS;
+
         // Parse [TRANSFER_DEST, "path|..."] / [TRANSFER_FLAGS, flags] pairs.
+        // LSL integers arrive boxed as LSL_Integer, which Convert.ToInt32
+        // cannot unbox, so read them through the list accessors.
+        if (options.Length % 2 != 0)
+            return ScriptBaseClass.TRANSFER_BAD_OPTS;
+
         string rootPath = null;
         for (int i = 0; i + 1 < options.Length; i += 2)
         {
             int option;
-            try { option = Convert.ToInt32(options.Data[i]); }
+            try { option = options.GetIntegerItem(i); }
             catch { return ScriptBaseClass.TRANSFER_BAD_OPTS; }
 
             switch (option)
@@ -8588,7 +8599,7 @@ public void llDetachFromAvatar()
                     rootPath = options.Data[i + 1]?.ToString();
                     break;
                 case ScriptBaseClass.TRANSFER_FLAGS:
-                    try { Convert.ToInt32(options.Data[i + 1]); }
+                    try { options.GetIntegerItem(i + 1); }
                     catch { return ScriptBaseClass.TRANSFER_BAD_OPTS; }
                     break;
                 default:
@@ -8640,6 +8651,15 @@ public void llDetachFromAvatar()
 
             foreach (string partName in pathParts)
             {
+                // System folders are not transfer destinations.
+                if (partName.Equals("Trash", StringComparison.OrdinalIgnoreCase)
+                    || partName.Equals("Lost and Found", StringComparison.OrdinalIgnoreCase)
+                    || partName.Equals("Library", StringComparison.OrdinalIgnoreCase)
+                    || partName.Equals("Library Folders", StringComparison.OrdinalIgnoreCase)
+                    || partName.Equals("Inbox", StringComparison.OrdinalIgnoreCase)
+                    || partName.Equals("Outbox", StringComparison.OrdinalIgnoreCase))
+                    return ScriptBaseClass.TRANSFER_BAD_ROOT;
+
                 InventoryCollection contents = inventoryService.GetFolderContent(destID, parentFolder.ID);
                 InventoryFolderBase next = contents?.Folders?.FirstOrDefault(
                     f => f.Name.Equals(partName, StringComparison.OrdinalIgnoreCase));
@@ -8659,7 +8679,8 @@ public void llDetachFromAvatar()
         if (!inventoryService.AddFolder(newFolder))
             return ScriptBaseClass.TRANSFER_BAD_ROOT;
 
-        World.MoveTaskInventoryItemsToFolder(destID, newFolder.ID, m_host, itemList, presence.ControllingClient);
+        if (World.MoveTaskInventoryItemsToFolder(destID, newFolder.ID, m_host, itemList, presence.ControllingClient) != itemList.Count)
+            return ScriptBaseClass.TRANSFER_NO_ITEMS;
 
         if (m_TransferModule != null)
         {
@@ -16434,7 +16455,7 @@ public void llDetachFromAvatar()
         Regex regex;
         try
         {
-            regex = new Regex(pattern);
+            regex = new Regex(pattern, RegexOptions.None, TimeSpan.FromMilliseconds(100));
         }
         catch (ArgumentException)
         {
@@ -16445,6 +16466,8 @@ public void llDetachFromAvatar()
         LSL_List result = new();
         int skipped = 0;
         int returned = 0;
+        try
+        {
         for (int row = 0; row < lines.Length && returned < count && returned < 64; row++)
         {
             foreach (Match match in regex.Matches(lines[row]))
@@ -16462,6 +16485,12 @@ public void llDetachFromAvatar()
                 if (returned >= count || returned >= 64)
                     break;
             }
+        }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            Error("llFindNotecardTextSync", "Regular expression timed out");
+            return new LSL_List();
         }
 
         return result;
