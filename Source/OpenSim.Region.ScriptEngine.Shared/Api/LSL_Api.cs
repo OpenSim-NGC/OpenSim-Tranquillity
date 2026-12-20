@@ -5597,6 +5597,9 @@ public void llDetachFromAvatar()
 
     public void llDamage(LSL_Key target, LSL_Float amount, LSL_Integer damageType)
     {
+        if (!float.IsFinite((float)amount))
+            return;
+
         if (!UUID.TryParse(target, out UUID targetId))
             return;
 
@@ -5604,7 +5607,12 @@ public void llDetachFromAvatar()
         if (presence is null || presence.IsChildAgent)
             return;
 
-        if (!World.RegionInfo.RegionSettings.AllowDamage)
+        // The source parcel must allow damage, or the region must. The
+        // target's parcel gate is the presence's Invulnerable flag, which
+        // ApplyDamage already honours.
+        LandData sourceLand = World.GetLandData(m_host.GetWorldPosition());
+        bool parcelAllows = sourceLand is not null && (sourceLand.Flags & (uint)ParcelFlags.AllowDamage) != 0;
+        if (!parcelAllows && !World.RegionInfo.RegionSettings.AllowDamage)
             return;
 
         presence.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId, (float)amount, damageType, true);
@@ -5612,6 +5620,9 @@ public void llDetachFromAvatar()
 
     public void llAdjustDamage(LSL_Integer number, LSL_Float newDamage)
     {
+        if (!float.IsFinite((float)newDamage))
+            return;
+
         DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
         if (detectedParams is null || detectedParams.AdjustDamage is null)
         {

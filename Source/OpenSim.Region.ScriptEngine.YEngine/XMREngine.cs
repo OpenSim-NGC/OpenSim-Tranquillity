@@ -1722,24 +1722,28 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
             List<XMRInstance> posted = new();
             foreach (UUID itemID in AttachmentScriptItems(presence))
             {
-                if (PostScriptEvent(itemID, new EventParams("on_damage", new object[] { batch.Count }, det))
-                    && TryGetInstance(itemID, out XMRInstance instance))
+                if (!TryGetInstance(itemID, out XMRInstance instance))
+                    continue;
+
+                instance.ArmDamageEventWait();
+                if (PostScriptEvent(itemID, new EventParams("on_damage", new object[] { batch.Count }, det)))
                     posted.Add(instance);
             }
             // Bounded wait for handlers to finish, so adjustments land
             // before ApplyDamage continues. A handler that sleeps forfeits
             // its adjustment, as in SL.
             DateTime deadline = DateTime.UtcNow.AddMilliseconds(OnDamageWaitMs);
-            while (posted.Count > 0 && DateTime.UtcNow < deadline)
+            foreach (XMRInstance instance in posted)
             {
-                bool allDone = true;
-                foreach (XMRInstance instance in posted)
-                {
-                    if (instance.eventCode != ScriptEventCode.None) { allDone = false; break; }
-                }
-                if (allDone) break;
-                Thread.Sleep(5);
+                int remaining = (int)Math.Max(0, (deadline - DateTime.UtcNow).TotalMilliseconds);
+                if (remaining == 0)
+                    break;
+                instance.DamageEventDone.WaitOne(remaining);
             }
+            // Freeze adjustments: a handler still running after the wait
+            // must not rewrite the batch once it has landed.
+            foreach (DetectParams dp in det)
+                dp.AdjustDamage = null;
         }
         catch (Exception e)
         {

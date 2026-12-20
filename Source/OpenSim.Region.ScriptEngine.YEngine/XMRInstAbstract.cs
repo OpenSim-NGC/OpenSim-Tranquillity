@@ -438,6 +438,10 @@ public abstract class XMRInstAbstract: ScriptBaseClass
     public ScriptEventCode eventCode = ScriptEventCode.None;
     // what event handler is executing (or None if not)
 
+    // Signalled when an on_damage handler finishes, so the region's
+    // ApplyDamage wait can tell a completed handler from a queued one.
+    internal ManualResetEvent DamageEventDone = new ManualResetEvent(false);
+
     public int callMode = CallMode_NORMAL;
     // to capture stack frames on stackFrames:
     //    set to CallMode_SAVE just before throwing StackSaveException()
@@ -601,8 +605,11 @@ public abstract class XMRInstAbstract: ScriptBaseClass
         }
 
         // Event no longer being processed.
+        ScriptEventCode completedEvent = eventCode;
         stackFrames = null;
         eventCode = ScriptEventCode.None;
+        if (completedEvent == ScriptEventCode.on_damage)
+            DamageEventDone.Set();
     }
 
     /**

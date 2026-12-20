@@ -5893,6 +5893,10 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         uint killerObj = 0;
         foreach (DamageEntry d in batch)
         {
+            // A non-finite amount (NaN, infinity) must never reach Health:
+            // it would corrupt every comparison that follows.
+            if (!float.IsFinite(d.Amount))
+                continue;
             Health -= d.Amount;
             if (Health <= 0.0f && d.SourceLocalId != 0)
                 killerObj = d.SourceLocalId;

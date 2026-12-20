@@ -200,6 +200,8 @@ public partial class XMRInstance: XMRInstAbstract, IDisposable
     // It will then be set again on suspend/completion
     private ManualResetEvent m_DetachReady = new ManualResetEvent(true);
 
+    internal void ArmDamageEventWait() => DamageEventDone.Reset();
+
     // llmineventdelay support
     double m_minEventDelay = 0.0;
     double m_nextEventTime = 0.0;
