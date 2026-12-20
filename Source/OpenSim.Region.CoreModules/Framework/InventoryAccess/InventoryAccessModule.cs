@@ -1139,7 +1139,14 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
             if (!attachment)
             {
                 group.AbsolutePosition = pos + veclist[i];
-                m_Scene.AddNewSceneObject(group, true, false);
+                if (!m_Scene.AddNewSceneObject(group, true, false))
+                {
+                    // The no-copy item was already removed from inventory
+                    // above; put it back rather than lose it entirely.
+                    if (item is not null && !attachment && IsSingleUse(item))
+                        m_Scene.AddInventoryItem(item);
+                    return null;
+                }
 
                 // Fire on_rez
                 group.CreateScriptInstances(0, true, m_Scene.DefaultScriptEngine, 1);
