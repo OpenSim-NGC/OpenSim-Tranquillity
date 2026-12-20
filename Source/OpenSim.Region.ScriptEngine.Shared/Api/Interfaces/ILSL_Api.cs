@@ -491,6 +491,10 @@ public interface ILSL_Api
   LSL_Integer llGetRegionDayOffset();
   LSL_Vector llGetSunDirection();
   LSL_Vector llGetRegionSunDirection();
+  LSL_Vector llGetRegionLightDir();
+  LSL_Integer llGetGameControlMode(LSL_String id);
+  LSL_List llGetGameControlModeAxes(LSL_String id);
+  LSL_Integer llGetGameControlModeButtons(LSL_String id);
   LSL_Vector llGetMoonDirection();
   LSL_Vector llGetRegionMoonDirection();
   LSL_Rotation llGetSunRotation();
@@ -535,6 +539,10 @@ public interface ILSL_Api
   LSL_String llGetExperienceErrorMessage(LSL_Integer error);
   LSL_Integer llSitOnLink(string agent_id, LSL_Integer link);
   LSL_Key llCreateKeyValue(string key, string value);
+  LSL_String llCreateKeyValueSL(LSL_String key, LSL_String value);
+  LSL_String llReadKeyValueSL(LSL_String key);
+  LSL_String llUpdateKeyValueSL(LSL_String key, LSL_String value, LSL_String check);
+  LSL_Integer llClearKeyValue();
   LSL_Key llDeleteKeyValue(string key);
   LSL_Key llReadKeyValue(string key);
   LSL_Key llUpdateKeyValue(string key, string value, LSL_Integer check, string original);
@@ -557,4 +565,6 @@ public interface ILSL_Api
            void llSetRenderMaterial(LSL_String material, LSL_Integer face);
            void llSetLinkRenderMaterial(LSL_Integer link, LSL_String material, LSL_Integer face);
            void llSetLinkGLTFOverrides(LSL_Integer link, LSL_Integer face, LSL_List options);
+  LSL_String llGetMaterialOverride(LSL_Integer face, LSL_List paramList);
+  LSL_List llGetLinkGLTFOverrides(LSL_Integer link, LSL_Integer face);
 }

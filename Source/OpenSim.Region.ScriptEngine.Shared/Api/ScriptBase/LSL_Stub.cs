@@ -2926,4 +2926,65 @@ public partial class ScriptBaseClass
     {
         m_LSL_Functions.llSetLinkGLTFOverrides(link, face, options);
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Vector llGetRegionLightDir()
+    {
+        return m_LSL_Functions.llGetRegionLightDir();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llGetGameControlMode(LSL_String id)
+    {
+        return m_LSL_Functions.llGetGameControlMode(id);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetGameControlModeAxes(LSL_String id)
+    {
+        return m_LSL_Functions.llGetGameControlModeAxes(id);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llGetGameControlModeButtons(LSL_String id)
+    {
+        return m_LSL_Functions.llGetGameControlModeButtons(id);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_String llCreateKeyValueSL(LSL_String key, LSL_String value)
+    {
+        return m_LSL_Functions.llCreateKeyValueSL(key, value);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_String llReadKeyValueSL(LSL_String key)
+    {
+        return m_LSL_Functions.llReadKeyValueSL(key);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_String llUpdateKeyValueSL(LSL_String key, LSL_String value, LSL_String check)
+    {
+        return m_LSL_Functions.llUpdateKeyValueSL(key, value, check);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llClearKeyValue()
+    {
+        return m_LSL_Functions.llClearKeyValue();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_String llGetMaterialOverride(LSL_Integer face, LSL_List paramList)
+    {
+        return m_LSL_Functions.llGetMaterialOverride(face, paramList);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetLinkGLTFOverrides(LSL_Integer link, LSL_Integer face)
+    {
+        return m_LSL_Functions.llGetLinkGLTFOverrides(link, face);
+    }
+
 }
