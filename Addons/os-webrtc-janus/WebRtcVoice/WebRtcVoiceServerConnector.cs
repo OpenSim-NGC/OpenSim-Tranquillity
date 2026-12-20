@@ -51,6 +51,7 @@ public class WebRtcVoiceServerConnector : IServiceConnector
 
     private bool m_Enabled = false;
     private bool m_MessageDetails = false;
+    private string m_gridServiceAccessKey = string.Empty;
     private IWebRtcVoiceService m_WebRtcVoiceService;
 
     public WebRtcVoiceServerConnector(IConfigSource pConfig, IHttpServer pServer, string pConfigName)
@@ -64,6 +65,13 @@ public class WebRtcVoiceServerConnector : IServiceConnector
             {
                 m_log.LogInformation("{0} WebRtcVoiceServerConnector enabled", LogHeader);
                 m_MessageDetails = moduleConfig.GetBoolean("MessageDetails", false);
+                m_gridServiceAccessKey = moduleConfig.GetString("GridServiceAccessKey", string.Empty);
+                if (m_gridServiceAccessKey.Length < 32)
+                {
+                    m_log.LogError("{0} GridServiceAccessKey must contain at least 32 characters", LogHeader);
+                    m_Enabled = false;
+                    return;
+                }
 
                 // This creates the local service that handles the requests.
                 // The local service provides  the IWebRtcVoiceService interface and directs the requests
@@ -100,9 +108,15 @@ public class WebRtcVoiceServerConnector : IServiceConnector
 
         if (pJson.ContainsKey("params") && pJson["params"] is OSDMap paramsMap)
         {
+            if (!VoiceRequestAuth.Validate(
+                    paramsMap, "provision_voice_account_request", m_gridServiceAccessKey))
+                return false;
+
             OSDMap request = paramsMap.ContainsKey("request") ? paramsMap["request"] as OSDMap : null;
             UUID userID = paramsMap.ContainsKey("userID") ? paramsMap["userID"].AsUUID() : UUID.Zero;
             UUID sceneID = paramsMap.ContainsKey("scene") ? paramsMap["scene"].AsUUID() : UUID.Zero;
+            if (request is null || userID.IsZero() || sceneID.IsZero())
+                return false;
 
             try
             {
@@ -135,12 +149,18 @@ public class WebRtcVoiceServerConnector : IServiceConnector
         bool ret = false;
         if (pJson.ContainsKey("params") && pJson["params"] is OSDMap paramsMap)
         {
+            if (!VoiceRequestAuth.Validate(
+                    paramsMap, "voice_signaling_request", m_gridServiceAccessKey))
+                return false;
+
             m_log.LogDebug("{0} Handle_VoiceSignalingRequest", LogHeader);
             if (m_MessageDetails) m_log.LogDebug("{0} VSR: req={1}", LogHeader, paramsMap.ToString());
 
             OSDMap request = paramsMap.ContainsKey("request") ? paramsMap["request"] as OSDMap : null;
             UUID userID = paramsMap.ContainsKey("userID") ? paramsMap["userID"].AsUUID() : UUID.Zero;
             UUID sceneID = paramsMap.ContainsKey("scene") ? paramsMap["scene"].AsUUID() : UUID.Zero;
+            if (request is null || userID.IsZero() || sceneID.IsZero())
+                return false;
 
             try
             {

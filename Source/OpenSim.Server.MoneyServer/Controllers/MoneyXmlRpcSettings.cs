@@ -7,6 +7,7 @@ public sealed class MoneyXmlRpcSettings
     public int DefaultBalance { get; }
     public bool ForceTransfer { get; }
     public string BankerAvatar { get; }
+    public string RegionAccessKey { get; }
 
     public bool ScriptSendMoney { get; }
     public string ScriptAccessKey { get; }
@@ -36,6 +37,7 @@ public sealed class MoneyXmlRpcSettings
         int defaultBalance,
         bool forceTransfer,
         string bankerAvatar,
+        string regionAccessKey,
         bool scriptSendMoney,
         string scriptAccessKey,
         string scriptIPAddress,
@@ -60,6 +62,7 @@ public sealed class MoneyXmlRpcSettings
         DefaultBalance = defaultBalance;
         ForceTransfer = forceTransfer;
         BankerAvatar = bankerAvatar;
+        RegionAccessKey = regionAccessKey;
         ScriptSendMoney = scriptSendMoney;
         ScriptAccessKey = scriptAccessKey;
         ScriptIPAddress = scriptIPAddress;
@@ -87,6 +90,7 @@ public sealed class MoneyXmlRpcSettings
         int defaultBalance = 1000;
         bool forceTransfer = false;
         string bankerAvatar = "";
+        string regionAccessKey = "";
 
         bool scriptSendMoney = false;
         string scriptAccessKey = "";
@@ -118,6 +122,7 @@ public sealed class MoneyXmlRpcSettings
             defaultBalance = serverConfig.GetValue<int>("DefaultBalance", defaultBalance);
             forceTransfer = serverConfig.GetValue<bool>("EnableForceTransfer", forceTransfer);
             bankerAvatar = ReadIniString(serverConfig, "BankerAvatar", bankerAvatar).ToLower();
+            regionAccessKey = ReadIniString(serverConfig, "MoneyServerAccessKey", regionAccessKey);
 
             enableAmountZero = serverConfig.GetValue<bool>("EnableAmountZero", enableAmountZero);
             scriptSendMoney = serverConfig.GetValue<bool>("EnableScriptSendMoney", scriptSendMoney);
@@ -151,6 +156,7 @@ public sealed class MoneyXmlRpcSettings
             defaultBalance,
             forceTransfer,
             bankerAvatar,
+            regionAccessKey,
             scriptSendMoney,
             scriptAccessKey,
             scriptIPAddress,
