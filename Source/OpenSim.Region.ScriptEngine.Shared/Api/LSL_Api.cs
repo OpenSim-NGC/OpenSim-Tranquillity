@@ -21385,6 +21385,11 @@ public void llDetachFromAvatar()
         return new LSL_Vector(Util.sRGBtoLinear((float)src.x), Util.sRGBtoLinear((float)src.y), Util.sRGBtoLinear((float)src.z));
     }
 
+    // SL's spelling of the same conversion; the wiki notes the name is a
+    // misnomer (LSL colour is Rec.709) but both spellings implement the
+    // sRGB formula.
+    public LSL_Vector llSRGB2Linear(LSL_Vector src) => llsRGB2Linear(src);
+
     public void llLinksetDataReset()
     {
         var rootPrim = m_host.ParentGroup.RootPart;
