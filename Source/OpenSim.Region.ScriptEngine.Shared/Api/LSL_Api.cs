@@ -20385,8 +20385,9 @@ public void llDetachFromAvatar()
 
     // Region (pos -1,-1) changes need an estate owner, manager or god; parcel
     // changes need the estate to allow parcel environments and the
-    // AllowEnvironment parcel right. A parcel must already have an
-    // environment set before a script can change it.
+    // AllowEnvironment parcel right. A parcel with no environment of its
+    // own starts from a clone of the region's, so its first override can
+    // be created.
     private int EnvironmentChangeTarget(LSL_Vector pos, out ILandObject parcel, out ViewerEnvironment env)
     {
         parcel = null;
@@ -20412,7 +20413,7 @@ public void llDetachFromAvatar()
                 || !World.Permissions.CanEditParcelProperties(m_host.OwnerID, parcel, GroupPowers.AllowEnvironment, true))
                 return ScriptBaseClass.ENV_NO_PERMISSIONS;
 
-            env = parcel.LandData.Environment?.Clone();
+            env = parcel.LandData.Environment?.Clone() ?? m_envModule.GetRegionEnvironment()?.Clone();
         }
 
         return env is null ? ScriptBaseClass.ENV_NO_ENVIRONMENT : ScriptBaseClass.ENV_OK;
@@ -20435,10 +20436,10 @@ public void llDetachFromAvatar()
             return result;
 
         Vector3 query = new((float)pos.x, (float)pos.y, (float)pos.z);
-        foreach (object item in paramList.Data)
+        for (int i = 0; i < paramList.Length; i++)
         {
             int param;
-            try { param = Convert.ToInt32(item); }
+            try { param = paramList.GetIntegerItem(i); }
             catch { continue; }
 
             switch (param)
@@ -20487,7 +20488,7 @@ public void llDetachFromAvatar()
         for (int i = 0; i + 1 < paramList.Length; i += 2)
         {
             int param;
-            try { param = Convert.ToInt32(paramList.Data[i]); }
+            try { param = paramList.GetIntegerItem(i); }
             catch { continue; }
 
             switch (param)
@@ -20495,7 +20496,7 @@ public void llDetachFromAvatar()
                 case ScriptBaseClass.ENV_DAY_LENGTH:
                     try
                     {
-                        int dayLength = Convert.ToInt32(paramList.Data[i + 1]);
+                        int dayLength = paramList.GetIntegerItem(i + 1);
                         if (dayLength >= 14400 && dayLength <= 604800)
                         {
                             env.DayLength = dayLength;
@@ -20507,7 +20508,7 @@ public void llDetachFromAvatar()
                 case ScriptBaseClass.ENV_DAY_OFFSET:
                     try
                     {
-                        env.DayOffset = Convert.ToInt32(paramList.Data[i + 1]);
+                        env.DayOffset = paramList.GetIntegerItem(i + 1);
                         changed = true;
                     }
                     catch { }
@@ -20519,13 +20520,27 @@ public void llDetachFromAvatar()
         }
 
         if (changed)
+        {
             StoreEnvironment(parcel, env);
+            return ScriptBaseClass.ENV_OK;
+        }
 
-        return ScriptBaseClass.ENV_OK;
+        // Nothing was applied: report the rule failure instead of a
+        // success that changed nothing.
+        return paramList.Length == 0 ? ScriptBaseClass.ENV_OK : ScriptBaseClass.ENV_INVALID_RULE;
     }
 
     public LSL_Integer llReplaceEnvironment(LSL_Vector pos, LSL_String environment, LSL_Integer track, LSL_Integer dayLength, LSL_Integer dayOffset)
     {
+        // Loading an EEP settings asset by name or UUID is not implemented
+        // yet, so a request that names one is refused rather than reporting
+        // success for a replacement that never happened.
+        if (!string.IsNullOrEmpty(environment) && environment != ScriptBaseClass.NULL_KEY)
+        {
+            Error("llReplaceEnvironment", "EEP settings asset loading is not yet supported");
+            return ScriptBaseClass.ENV_INVALID_RULE;
+        }
+
         int check = EnvironmentChangeTarget(pos, out ILandObject parcel, out ViewerEnvironment env);
         if (check != ScriptBaseClass.ENV_OK)
         {
@@ -20548,11 +20563,6 @@ public void llDetachFromAvatar()
 
         if (changed)
             StoreEnvironment(parcel, env);
-
-        // Loading an EEP settings asset by name or UUID is not implemented
-        // yet; day_length and day_offset are applied as above.
-        if (!string.IsNullOrEmpty(environment) && environment != ScriptBaseClass.NULL_KEY)
-            m_log.LogWarning("[LSL_Api]: llReplaceEnvironment: EEP asset '{0}' load not yet implemented", environment);
 
         return ScriptBaseClass.ENV_OK;
     }
