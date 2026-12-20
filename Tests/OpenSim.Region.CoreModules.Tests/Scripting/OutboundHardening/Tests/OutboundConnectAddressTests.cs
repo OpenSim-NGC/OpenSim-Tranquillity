@@ -299,12 +299,12 @@ public class OutboundConnectAddressTests
     }
 
     [Fact]
-    public void ADnsFailureAtTheCheckStillLetsTheRequestThrough()
+    public void ADnsFailureAtTheCheckRefusesTheRequest()
     {
         OutboundUrlFilter filter = new("Test", new IniConfigSource(),
             (host, ct) => throw new System.Net.Sockets.SocketException());
 
-        Assert.True(filter.CheckAllowed(new Uri("http://down.example.org/")));
+        Assert.False(filter.CheckAllowed(new Uri("http://down.example.org/")));
     }
 
     [Fact]
@@ -414,7 +414,7 @@ public class OutboundConnectAddressTests
     }
 
     [Fact]
-    public async Task ARequestTheProxyCarriesReachesTheProxyWithOnlyTheEarlyCheck()
+    public async Task ARequestTheProxyCarriesIsCheckedAtConnect()
     {
         Network net = new Network().Host("a.example.org", new[] { Public1 });
         List<string> proxyEndPoints = new();
@@ -424,6 +424,23 @@ public class OutboundConnectAddressTests
 
         Assert.Equal("ok", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         Assert.Equal(new[] { "proxy.example.org:3128" }, proxyEndPoints);
+        Assert.Empty(net.Connected);
+    }
+
+    [Fact]
+    public async Task AProxyTargetThatTurnsBlockedAtConnectIsRefused()
+    {
+        Network net = new Network()
+            .Host("a.example.org", new[] { Public1 }, new[] { Blocked });
+        List<string> proxyEndPoints = new();
+        using HttpClient client = ProxiedClient(Filter(net), net, Ok, proxyEndPoints);
+
+        OutboundUrlFilterRefusedException e =
+            await Assert.ThrowsAsync<OutboundUrlFilterRefusedException>(
+                () => client.GetAsync("http://a.example.org/path"));
+
+        Assert.Contains("disallowed by filter", e.Message);
+        Assert.Empty(proxyEndPoints);
         Assert.Empty(net.Connected);
     }
 

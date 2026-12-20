@@ -1167,7 +1167,7 @@ public class DefaultPermissionsModule : INonSharedRegionModule, IPermissionsModu
         DebugPermissionInformation(MethodInfo.GetCurrentMethod().Name);
         if (m_bypassPermissions) return m_bypassPermissionsValue;
 
-        return GenericParcelOwnerPermission(user, parcel, 0,true);
+        return GenericParcelOwnerPermission(user, parcel, (ulong)GroupPowers.LandRelease, true);
     }
 
     private bool CanDeedParcel(UUID user, ILandObject parcel)
