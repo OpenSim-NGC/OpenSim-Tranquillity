@@ -8541,6 +8541,83 @@ public void llDetachFromAvatar()
         ScriptSleep(3000);
     }
 
+    public LSL_Integer llTransferOwnership(LSL_Key agentId, LSL_Integer flags, LSL_List options)
+    {
+        SceneObjectGroup grp = m_host.ParentGroup;
+        if (grp is null || grp.IsDeleted)
+            return ScriptBaseClass.TRANSFER_NO_PERMS;
+
+        if (grp.IsAttachment)
+            return ScriptBaseClass.TRANSFER_NO_ATTACHMENT;
+
+        if (options is not null && options.Length > 0)
+            return ScriptBaseClass.TRANSFER_BAD_OPTS;
+
+        int flagValue = flags;
+        if ((flagValue & ~(ScriptBaseClass.TRANSFER_FLAG_TAKE | ScriptBaseClass.TRANSFER_FLAG_COPY)) != 0
+            || ((flagValue & ScriptBaseClass.TRANSFER_FLAG_TAKE) != 0 && (flagValue & ScriptBaseClass.TRANSFER_FLAG_COPY) != 0))
+            return ScriptBaseClass.TRANSFER_BAD_OPTS;
+
+        if (!UUID.TryParse(agentId, out UUID destId) || destId.IsZero())
+            return ScriptBaseClass.TRANSFER_NO_TARGET;
+
+        if (!World.TryGetScenePresence(destId, out ScenePresence presence) || presence.IsChildAgent || presence.IsInTransit)
+            return ScriptBaseClass.TRANSFER_NO_TARGET;
+
+        uint perms = grp.EffectiveOwnerPerms;
+        if (grp.OwnerID.NotEqual(m_host.OwnerID) || (perms & (uint)PermissionMask.Transfer) == 0)
+            return ScriptBaseClass.TRANSFER_NO_PERMS;
+
+        if ((flagValue & ScriptBaseClass.TRANSFER_FLAG_COPY) != 0 && (perms & (uint)PermissionMask.Copy) == 0)
+            return ScriptBaseClass.TRANSFER_NO_PERMS;
+
+        if ((flagValue & (ScriptBaseClass.TRANSFER_FLAG_TAKE | ScriptBaseClass.TRANSFER_FLAG_COPY)) == 0)
+        {
+            // Plain transfer: the object changes owner where it stands.
+            grp.SetOwner(destId, presence.ControllingClient?.ActiveGroupId ?? UUID.Zero);
+            bool propagate = World.Permissions.PropagatePermissions();
+            foreach (SceneObjectPart part in grp.Parts)
+            {
+                if (propagate)
+                    part.Inventory.ChangeInventoryOwner(destId);
+                else
+                {
+                    foreach (TaskInventoryItem inv in part.Inventory.GetInventoryItems())
+                    {
+                        inv.PermsGranter = UUID.Zero;
+                        inv.PermsMask = 0;
+                    }
+                }
+                part.TriggerScriptChangedEvent(Changed.OWNER);
+            }
+            if (propagate)
+                grp.InvalidateDeepEffectivePerms();
+            return ScriptBaseClass.TRANSFER_OK;
+        }
+
+        IInventoryAccessModule access = World.RequestModuleInterface<IInventoryAccessModule>();
+        if (access is null)
+        {
+            Error("llTransferOwnership", "This region cannot deliver an object to an inventory");
+            return ScriptBaseClass.TRANSFER_NO_PERMS;
+        }
+
+        bool take = (flagValue & ScriptBaseClass.TRANSFER_FLAG_TAKE) != 0;
+        List<InventoryItemBase> items = access.CopyToInventory(
+            take ? DeRezAction.Take : DeRezAction.TakeCopy, UUID.Zero,
+            new List<SceneObjectGroup> { grp }, presence.ControllingClient, false);
+        if (items is null || items.Count == 0 || items.Contains(null))
+        {
+            Error("llTransferOwnership", "The object could not be put in the agent's inventory");
+            return ScriptBaseClass.TRANSFER_NO_PERMS;
+        }
+
+        if (take)
+            World.DeleteSceneObject(grp, false);
+
+        return ScriptBaseClass.TRANSFER_OK;
+    }
+
     public void llSetVehicleType(int type)
     {
 

@@ -229,6 +229,7 @@ public interface ILSL_Api
      LSL_Float llGetWallclock();
           void llGiveInventory(LSL_Key destination, LSL_String inventory);
           void llGiveInventoryList(LSL_Key destination, LSL_String folderName, LSL_List inventory);
+    LSL_Integer llTransferOwnership(LSL_Key agentId, LSL_Integer flags, LSL_List options);
    LSL_Integer llGiveMoney(LSL_Key destination, LSL_Integer amount);
        LSL_Key llTransferLindenDollars(LSL_Key destination, LSL_Integer amount);
           void llGodLikeRezObject(string inventory, LSL_Vector pos);

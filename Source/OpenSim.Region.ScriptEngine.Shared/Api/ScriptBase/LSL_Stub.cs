@@ -1088,6 +1088,12 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llTransferOwnership(LSL_Key agentId, LSL_Integer flags, LSL_List options)
+    {
+        return m_LSL_Functions.llTransferOwnership(agentId, flags, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_Integer llGiveMoney(LSL_Key destination, LSL_Integer amount)
     {
         return m_LSL_Functions.llGiveMoney(destination, amount);
