@@ -7,6 +7,7 @@ using Nwc.XmlRpc;
 
 using OpenMetaverse;
 using OpenSim.Data.MySQL.MoneyData;
+using OpenSim.Framework;
 using OpenSim.Region.OptionalModules.World.Currency;
 using OpenSim.Server.MoneyServer.Models;
 
@@ -465,7 +466,9 @@ public class MoneyTransactionsXmlRpcController
         if (requestData.ContainsKey("transactionType")) transactionType = Convert.ToInt32(requestData["transactionType"]);
         if (requestData.ContainsKey("description")) description = (string)requestData["description"];
 
-        if (_settings.BankerAvatar != UUID.Zero.ToString() && _settings.BankerAvatar != bankerID)
+        if (string.IsNullOrWhiteSpace(_settings.BankerAvatar)
+            || _settings.BankerAvatar == UUID.Zero.ToString()
+            || !string.Equals(_settings.BankerAvatar, bankerID, StringComparison.OrdinalIgnoreCase))
         {
             _logger.LogError("[MONEY RPC]: handleAddBankerMoney: Not allowed add money to avatar!!");
             _logger.LogError("[MONEY RPC]: handleAddBankerMoney: Set BankerAvatar at [MoneyServer] in MoneyServer.ini");
@@ -739,6 +742,8 @@ public class MoneyTransactionsXmlRpcController
     private Hashtable genericCurrencyXMLRPCRequest(Hashtable reqParams, string method, string uri)
     {
         if (reqParams.Count <= 0 || string.IsNullOrEmpty(method)) return null;
+        if (!MoneyRequestAuth.Sign(reqParams, method, _settings.RegionAccessKey))
+            return null;
 
         ArrayList arrayParams = new ArrayList();
         arrayParams.Add(reqParams);

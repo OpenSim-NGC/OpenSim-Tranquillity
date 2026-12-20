@@ -25,6 +25,7 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+using System.Collections;
 using System.Net;
 using System.Text;
 using System.Xml;
@@ -33,6 +34,7 @@ using Microsoft.AspNetCore.Mvc;
 
 using Nwc.XmlRpc;
 
+using OpenSim.Framework;
 using OpenSim.Framework.Servers.HttpServer;
 using OpenSim.Server.MoneyServer.Models;
 
@@ -47,6 +49,7 @@ public class MoneyXmlRpcController : ControllerBase
     private readonly MoneyClientXmlRpcController _client;
     private readonly MoneyTransactionsXmlRpcController _transactions;
     private readonly MoneyWebXmlRpcController _web;
+    private readonly MoneyXmlRpcSettings _settings;
     private readonly ILogger<MoneyXmlRpcController> _logger;
 
     public MoneyXmlRpcController(
@@ -65,6 +68,7 @@ public class MoneyXmlRpcController : ControllerBase
         _logger = logger;
 
         MoneyXmlRpcSettings settings = MoneyXmlRpcSettings.Load(configuration, logger);
+        _settings = settings;
 
         _client = new MoneyClientXmlRpcController(
             settings,
@@ -89,18 +93,18 @@ public class MoneyXmlRpcController : ControllerBase
     {
         if (httpServer == null) throw new ArgumentNullException(nameof(httpServer));
 
-        httpServer.AddXmlRPCHandler("ClientLogin", _client.HandleClientLogin);
-        httpServer.AddXmlRPCHandler("ClientLogout", _client.HandleClientLogout);
-        httpServer.AddXmlRPCHandler("GetBalance", _client.HandleGetBalance);
-        httpServer.AddXmlRPCHandler("GetTransaction", _client.HandleGetTransaction);
+        httpServer.AddXmlRPCHandler("ClientLogin", Dispatch);
+        httpServer.AddXmlRPCHandler("ClientLogout", Dispatch);
+        httpServer.AddXmlRPCHandler("GetBalance", Dispatch);
+        httpServer.AddXmlRPCHandler("GetTransaction", Dispatch);
 
-        httpServer.AddXmlRPCHandler("CancelTransfer", _transactions.HandleCancelTransfer);
-        httpServer.AddXmlRPCHandler("TransferMoney", _transactions.HandleTransaction);
-        httpServer.AddXmlRPCHandler("ForceTransferMoney", _transactions.HandleForceTransaction);
-        httpServer.AddXmlRPCHandler("PayMoneyCharge", _transactions.HandlePayMoneyCharge);
-        httpServer.AddXmlRPCHandler("AddBankerMoney", _transactions.HandleAddBankerMoney);
-        httpServer.AddXmlRPCHandler("SendMoney", _transactions.HandleScriptTransaction);
-        httpServer.AddXmlRPCHandler("MoveMoney", _transactions.HandleScriptTransaction);
+        httpServer.AddXmlRPCHandler("CancelTransfer", Dispatch);
+        httpServer.AddXmlRPCHandler("TransferMoney", Dispatch);
+        httpServer.AddXmlRPCHandler("ForceTransferMoney", Dispatch);
+        httpServer.AddXmlRPCHandler("PayMoneyCharge", Dispatch);
+        httpServer.AddXmlRPCHandler("AddBankerMoney", Dispatch);
+        httpServer.AddXmlRPCHandler("SendMoney", Dispatch);
+        httpServer.AddXmlRPCHandler("MoveMoney", Dispatch);
 
         httpServer.AddXmlRPCHandler("WebLogin", _web.HandleWebLogin);
         httpServer.AddXmlRPCHandler("WebLogout", _web.HandleWebLogout);
@@ -108,11 +112,11 @@ public class MoneyXmlRpcController : ControllerBase
         httpServer.AddXmlRPCHandler("WebGetTransaction", _web.HandleWebGetTransaction);
         httpServer.AddXmlRPCHandler("WebGetTransactionNum", _web.HandleWebGetTransactionNum);
 
-        httpServer.AddXmlRPCHandler("preflightBuyLandPrep", _transactions.PreflightBuyLandPrep);
-        httpServer.AddXmlRPCHandler("buyLandPrep", _transactions.LandBuyPrep);
+        httpServer.AddXmlRPCHandler("preflightBuyLandPrep", Dispatch);
+        httpServer.AddXmlRPCHandler("buyLandPrep", Dispatch);
 
-        httpServer.AddXmlRPCHandler("getCurrencyQuote", _transactions.GetCurrencyQuote);
-        httpServer.AddXmlRPCHandler("buyCurrency", _transactions.BuyCurrency);
+        httpServer.AddXmlRPCHandler("getCurrencyQuote", Dispatch);
+        httpServer.AddXmlRPCHandler("buyCurrency", Dispatch);
     }
 
     [HttpPost]
@@ -156,6 +160,18 @@ public class MoneyXmlRpcController : ControllerBase
 
     private XmlRpcResponse Dispatch(XmlRpcRequest request, IPEndPoint remoteClient)
     {
+        if (!request.MethodName.StartsWith("Web", StringComparison.Ordinal)
+            && (request.Params.Count != 1
+                || request.Params[0] is not Hashtable requestData
+                || _settings.RegionAccessKey.Length < 32
+                || !MoneyRequestAuth.Validate(requestData, request.MethodName, _settings.RegionAccessKey)))
+        {
+            XmlRpcResponse response = new();
+            Hashtable result = new() { ["success"] = false, ["message"] = "Request authentication failed" };
+            response.Value = result;
+            return response;
+        }
+
         switch (request.MethodName)
         {
             case "ClientLogin":
