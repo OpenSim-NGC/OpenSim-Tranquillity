@@ -5595,6 +5595,59 @@ public void llDetachFromAvatar()
         return new LSL_Float(-1.0);
     }
 
+    public void llDamage(LSL_Key target, LSL_Float amount, LSL_Integer damageType)
+    {
+        if (!UUID.TryParse(target, out UUID targetId))
+            return;
+
+        ScenePresence presence = World.GetScenePresence(targetId);
+        if (presence is null || presence.IsChildAgent)
+            return;
+
+        if (!World.RegionInfo.RegionSettings.AllowDamage)
+            return;
+
+        presence.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId, (float)amount, damageType, true);
+    }
+
+    public void llAdjustDamage(LSL_Integer number, LSL_Float newDamage)
+    {
+        DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
+        if (detectedParams is null || detectedParams.AdjustDamage is null)
+        {
+            Error("llAdjustDamage", "only valid inside an on_damage handler");
+            return;
+        }
+
+        detectedParams.AdjustDamage((float)newDamage);
+    }
+
+    public LSL_List llDetectedDamage(LSL_Integer number)
+    {
+        DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
+        if (detectedParams is null || !detectedParams.DamageEvent)
+            return new LSL_List();
+
+        return new LSL_List(new object[]
+        {
+            new LSL_Float(detectedParams.Damage),
+            new LSL_Integer(detectedParams.DamageType),
+            new LSL_Float(detectedParams.OriginalDamage),
+        });
+    }
+
+    public LSL_Key llDetectedRezzer(LSL_Integer number)
+    {
+        DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
+        if (detectedParams is null || detectedParams.Key.IsZero())
+            return LSL_Key.NullKey;
+
+        if (World.TryGetSceneObjectPart(detectedParams.Key, out SceneObjectPart part) && part.ParentGroup is not null)
+            return part.ParentGroup.RezzerID.ToString();
+
+        return LSL_Key.NullKey;
+    }
+
     public void llTeleportAgentHome(string agent)
     {
         if (UUID.TryParse(agent, out UUID agentId) && agentId.IsNotZero())

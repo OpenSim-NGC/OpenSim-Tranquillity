@@ -132,6 +132,9 @@ public class DetectParams
     public int DamageType;
     public float OriginalDamage;
     public Action<float> AdjustDamage;
+    // True only for DetectParams built for on_damage / final_damage, so
+    // llDetectedDamage can refuse other events instead of reporting zeros.
+    public bool DamageEvent;
 
     private LSL_Types.Vector3 touchST;
     public LSL_Types.Vector3 TouchST { get { return touchST; } }

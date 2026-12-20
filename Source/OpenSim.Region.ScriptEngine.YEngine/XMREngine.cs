@@ -717,6 +717,9 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
         StopThreadWorkers();
 
         m_Scene.EventManager.OnFrame -= OnFrame;
+        m_Scene.EventManager.OnAvatarDamage -= OnAvatarDamage;
+        m_Scene.EventManager.OnAvatarDamageApplied -= OnAvatarDamageApplied;
+        m_Scene.EventManager.OnAvatarKilled -= OnAvatarKilled;
         m_Scene.EventManager.OnRezScript -= OnRezScript;
         m_Scene.EventManager.OnRemoveScript -= OnRemoveScript;
         m_Scene.EventManager.OnScriptReset -= OnScriptReset;
@@ -737,6 +740,9 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
         TraceCalls("[YEngine]: YEngine.RegionLoaded({0})", scene.RegionInfo.RegionName);
 
         m_Scene.EventManager.OnFrame += OnFrame;
+        m_Scene.EventManager.OnAvatarDamage += OnAvatarDamage;
+        m_Scene.EventManager.OnAvatarDamageApplied += OnAvatarDamageApplied;
+        m_Scene.EventManager.OnAvatarKilled += OnAvatarKilled;
         m_Scene.EventManager.OnRemoveScript += OnRemoveScript;
         m_Scene.EventManager.OnScriptReset += OnScriptReset;
         m_Scene.EventManager.OnStartScript += OnStartScript;
@@ -1654,6 +1660,124 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
         }
         running = false;
         return false;
+    }
+
+    // Combat 2.0: on_damage fires synchronously from ScenePresence.ApplyDamage,
+    // before the batch lands, so a handler's llAdjustDamage can still rewrite
+    // each entry's Amount. final_damage reports what landed; on_death goes to
+    // the dead avatar's attachments. Phlox posts the same events; this mirrors
+    // its shape on YEngine's queue.
+    private const int OnDamageWaitMs = 250;
+
+    private DetectParams[] DamageDetectParams(List<DamageEntry> batch, bool adjustable)
+    {
+        DetectParams[] det = new DetectParams[batch.Count];
+        for (int i = 0; i < batch.Count; i++)
+        {
+            DamageEntry entry = batch[i];
+            SceneObjectPart src = entry.SourceObject.IsZero() ? null : m_Scene.GetSceneObjectPart(entry.SourceObject);
+            DamageEntry captured = entry;
+            det[i] = new DetectParams
+            {
+                Key = entry.SourceObject,
+                Owner = entry.SourceOwner,
+                Group = src?.GroupID ?? UUID.Zero,
+                Name = src?.Name ?? string.Empty,
+                Type = src == null ? 0 : (src.ParentGroup.ContainsScripts() ? DetectParams.SCRIPTED | DetectParams.ACTIVE : DetectParams.PASSIVE),
+                Position = src == null ? new LSL_Vector() : new LSL_Vector(src.AbsolutePosition.X, src.AbsolutePosition.Y, src.AbsolutePosition.Z),
+                Damage = entry.Amount,
+                DamageType = entry.DamageType,
+                OriginalDamage = entry.OriginalDamage,
+                DamageEvent = true,
+                AdjustDamage = adjustable ? (v => captured.Amount = v) : null,
+            };
+        }
+        return det;
+    }
+
+    private List<UUID> AttachmentScriptItems(ScenePresence presence)
+    {
+        List<UUID> items = new();
+        foreach (SceneObjectGroup attachment in presence.GetAttachments())
+        {
+            if (attachment == null || attachment.IsDeleted) continue;
+            foreach (SceneObjectPart part in attachment.Parts)
+            {
+                foreach (TaskInventoryItem item in part.Inventory.GetInventoryItems())
+                {
+                    if (item.Type == 7)
+                        items.Add(item.ItemID);
+                }
+            }
+        }
+        return items;
+    }
+
+    private void OnAvatarDamage(ScenePresence presence, List<DamageEntry> batch)
+    {
+        if (presence == null || batch == null || batch.Count == 0) return;
+        try
+        {
+            DetectParams[] det = DamageDetectParams(batch, adjustable: true);
+            List<XMRInstance> posted = new();
+            foreach (UUID itemID in AttachmentScriptItems(presence))
+            {
+                if (PostScriptEvent(itemID, new EventParams("on_damage", new object[] { batch.Count }, det))
+                    && TryGetInstance(itemID, out XMRInstance instance))
+                    posted.Add(instance);
+            }
+            // Bounded wait for handlers to finish, so adjustments land
+            // before ApplyDamage continues. A handler that sleeps forfeits
+            // its adjustment, as in SL.
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(OnDamageWaitMs);
+            while (posted.Count > 0 && DateTime.UtcNow < deadline)
+            {
+                bool allDone = true;
+                foreach (XMRInstance instance in posted)
+                {
+                    if (instance.eventCode != ScriptEventCode.None) { allDone = false; break; }
+                }
+                if (allDone) break;
+                Thread.Sleep(5);
+            }
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning("[YEngine]: on_damage delivery for {0} failed: {1}", presence.UUID, e.Message);
+        }
+    }
+
+    private void OnAvatarDamageApplied(ScenePresence presence, List<DamageEntry> batch)
+    {
+        if (presence == null || batch == null || batch.Count == 0) return;
+        try
+        {
+            DetectParams[] det = DamageDetectParams(batch, adjustable: false);
+            foreach (UUID itemID in AttachmentScriptItems(presence))
+                PostScriptEvent(itemID, new EventParams("final_damage", new object[] { batch.Count }, det));
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning("[YEngine]: final_damage delivery for {0} failed: {1}", presence.UUID, e.Message);
+        }
+    }
+
+    private void OnAvatarKilled(uint killerLocalId, ScenePresence dead)
+    {
+        if (dead == null) return;
+        try
+        {
+            foreach (SceneObjectGroup attachment in dead.GetAttachments())
+            {
+                if (attachment == null || attachment.IsDeleted) continue;
+                foreach (SceneObjectPart part in attachment.Parts)
+                    PostObjectEvent(part.LocalId, new EventParams("on_death", Array.Empty<object>(), null));
+            }
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning("[YEngine]: on_death delivery for {0} failed: {1}", dead.UUID, e.Message);
+        }
     }
 
     /**
