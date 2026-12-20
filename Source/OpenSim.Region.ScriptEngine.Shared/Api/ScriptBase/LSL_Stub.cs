@@ -2926,4 +2926,71 @@ public partial class ScriptBaseClass
     {
         m_LSL_Functions.llSetLinkGLTFOverrides(link, face, options);
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llCreateCharacter(LSL_List options)
+    {
+        m_LSL_Functions.llCreateCharacter(options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llDeleteCharacter()
+    {
+        m_LSL_Functions.llDeleteCharacter();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llNavigateTo(LSL_Vector pos, LSL_List options)
+    {
+        m_LSL_Functions.llNavigateTo(pos, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llUpdateCharacter(LSL_List options)
+    {
+        m_LSL_Functions.llUpdateCharacter(options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llPursue(LSL_Key targetID, LSL_List options)
+    {
+        m_LSL_Functions.llPursue(targetID, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llEvade(LSL_Key targetID, LSL_List options)
+    {
+        m_LSL_Functions.llEvade(targetID, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llFleeFrom(LSL_Vector source, LSL_Float distance, LSL_List options)
+    {
+        m_LSL_Functions.llFleeFrom(source, distance, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llWanderWithin(LSL_Vector origin, LSL_Vector distances, LSL_List options)
+    {
+        m_LSL_Functions.llWanderWithin(origin, distances, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llPatrolPoints(LSL_List points, LSL_List options)
+    {
+        m_LSL_Functions.llPatrolPoints(points, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llExecCharacterCmd(LSL_Integer command, LSL_List parameters)
+    {
+        m_LSL_Functions.llExecCharacterCmd(command, parameters);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetClosestNavPoint(LSL_Vector point, LSL_List options)
+    {
+        return m_LSL_Functions.llGetClosestNavPoint(point, options);
+    }
+
 }

@@ -131,6 +131,17 @@ public interface ILSL_Api
    LSL_Integer llGetAttached();
       LSL_List llGetAttachedListFiltered(LSL_Key id, LSL_List options);
       LSL_List llGetAttachedList(LSL_Key id);
+    void llCreateCharacter(LSL_List options);
+    void llDeleteCharacter();
+    void llNavigateTo(LSL_Vector pos, LSL_List options);
+    void llUpdateCharacter(LSL_List options);
+    void llPursue(LSL_Key targetID, LSL_List options);
+    void llEvade(LSL_Key targetID, LSL_List options);
+    void llFleeFrom(LSL_Vector source, LSL_Float distance, LSL_List options);
+    void llWanderWithin(LSL_Vector origin, LSL_Vector distances, LSL_List options);
+    void llPatrolPoints(LSL_List points, LSL_List options);
+    void llExecCharacterCmd(LSL_Integer command, LSL_List parameters);
+    LSL_List llGetClosestNavPoint(LSL_Vector point, LSL_List options);
       LSL_List llGetBoundingBox(string obj);
     LSL_Float  llGetCameraAspect();
     LSL_Float  llGetCameraFOV();
