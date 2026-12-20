@@ -150,6 +150,8 @@ public class LocalConsole : CommandConsole
 
     private void AddToHistory(string text)
     {
+        text = RedactCredentials(text);
+
         while (m_history.Count >= 100)
             m_history.RemoveAt(0);
 
@@ -160,6 +162,32 @@ public class LocalConsole : CommandConsole
                 text = String.Format("[{0} {1}]:> {2}", DateTime.Now.ToShortDateString(), DateTime.Now.ToShortTimeString(), text);
             File.AppendAllText(m_historyPath, text + Environment.NewLine);
         }
+    }
+
+    private static string RedactCredentials(string text)
+    {
+        string[] parts = Parser.Parse(text);
+        if (parts.Length < 6
+            || !(parts[0].Equals("load", StringComparison.OrdinalIgnoreCase)
+                 || parts[0].Equals("save", StringComparison.OrdinalIgnoreCase))
+            || !parts[1].Equals("iar", StringComparison.OrdinalIgnoreCase))
+            return text;
+
+        int positional = 0;
+        for (int i = 2; i < parts.Length; i++)
+        {
+            if (parts[i].StartsWith("-", StringComparison.Ordinal))
+                continue;
+
+            positional++;
+            if (positional == 4)
+            {
+                parts[i] = "***";
+                return string.Join(" ", parts);
+            }
+        }
+
+        return text;
     }
 
     /// <summary>

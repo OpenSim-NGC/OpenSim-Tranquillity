@@ -113,17 +113,26 @@ public class AuthenticationServiceBase : ServiceBase
         string md5PasswdHash = Util.Md5Hash(Util.Md5Hash(password) + ":" + passwordSalt);
 
         AuthenticationData auth = m_Database.Get(principalID);
-        if (auth == null)
+        bool stored;
+        if (auth is null)
         {
-            auth = new AuthenticationData();
-            auth.PrincipalID = principalID;
-            auth.Data = new System.Collections.Generic.Dictionary<string, object>();
-            auth.Data["accountType"] = "UserAccount";
-            auth.Data["webLoginKey"] = UUID.Zero.ToString();
+            auth = new AuthenticationData
+            {
+                PrincipalID = principalID,
+                Data = new Dictionary<string, object>
+                {
+                    ["accountType"] = "UserAccount",
+                    ["webLoginKey"] = UUID.Zero.ToString(),
+                    ["passwordHash"] = md5PasswdHash,
+                    ["passwordSalt"] = passwordSalt
+                }
+            };
+            stored = m_Database.Store(auth);
         }
-        auth.Data["passwordHash"] = md5PasswdHash;
-        auth.Data["passwordSalt"] = passwordSalt;
-        if (!m_Database.Store(auth))
+        else
+            stored = m_Database.SetPassword(principalID, md5PasswdHash, passwordSalt);
+
+        if (!stored)
         {
             m_log.LogDebug("[AUTHENTICATION DB]: Failed to store authentication data");
             return false;

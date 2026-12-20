@@ -173,6 +173,26 @@ public class MySqlAuthenticationData : MySqlFramework, IAuthenticationData
         return false;
     }
 
+    public bool SetPassword(UUID principalID, string passwordHash, string passwordSalt)
+    {
+        using MySqlCommand cmd = new(
+            "update `" + m_Realm + "` set `passwordHash` = ?passwordHash, `passwordSalt` = ?passwordSalt where UUID = ?UUID");
+        cmd.Parameters.AddWithValue("?passwordHash", passwordHash);
+        cmd.Parameters.AddWithValue("?passwordSalt", passwordSalt);
+        cmd.Parameters.AddWithValue("?UUID", principalID.ToString());
+        return ExecuteNonQuery(cmd) == 1;
+    }
+
+    public bool ConsumeWebLoginKey(UUID principalID, string key)
+    {
+        using MySqlCommand cmd = new(
+            "update `" + m_Realm + "` set `webLoginKey` = ?cleared where UUID = ?UUID and `webLoginKey` = ?key");
+        cmd.Parameters.AddWithValue("?cleared", UUID.Zero.ToString());
+        cmd.Parameters.AddWithValue("?UUID", principalID.ToString());
+        cmd.Parameters.AddWithValue("?key", key);
+        return ExecuteNonQuery(cmd) == 1;
+    }
+
     public bool SetToken(UUID principalID, string token, int lifetime)
     {
         if (System.Environment.TickCount - m_LastExpire > 30000)
