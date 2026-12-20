@@ -56,5 +56,7 @@ public class InventoryServiceSecurityTests
         Assert.False(service.DeleteItems(other, [itemId]));
         Assert.NotNull(service.GetItem(owner, itemId));
         Assert.Equal(folderId, service.GetItem(owner, itemId).Folder);
+        Assert.True(service.DeleteItems(owner, [itemId]));
+        Assert.False(service.DeleteItems(owner, [itemId]));
     }
 }
