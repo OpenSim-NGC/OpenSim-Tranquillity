@@ -2265,28 +2265,38 @@ public partial class Scene
         InventoryFolderBase newFolder = new(newFolderID, category, destID, -1, rootFolder.ID, rootFolder.Version);
         InventoryService.AddFolder(newFolder);
 
-        foreach (UUID itemID in items)
-        {
-            InventoryItemBase agentItem = CreateAgentInventoryItemFromTask(destID, host, itemID, out string message);
-            if (agentItem is not null)
-            {
-                agentItem.Folder = newFolderID;
-                AddInventoryItem(agentItem);
-                RemoveNonCopyTaskItemFromPrim(host, itemID);
-            }
-            else
-            {
-                remoteClient.SendAgentAlertMessage(message, false);
-            }
-        }
-
-        if(sendUpdates)
+        MoveTaskInventoryItemsToFolder(destID, newFolderID, host, items, remoteClient);
+        if (sendUpdates)
         {
             SendInventoryUpdate(remoteClient, rootFolder, true, false);
             SendInventoryUpdate(remoteClient, newFolder, false, true);
         }
 
         return newFolderID;
+    }
+
+    /// <summary>
+    /// Move task inventory items into an existing folder in an avatar's inventory.
+    /// </summary>
+    public void MoveTaskInventoryItemsToFolder(UUID destID, UUID folderID, SceneObjectPart host, List<UUID> items, IClientAPI remoteClient = null)
+    {
+        if (remoteClient is null && TryGetScenePresence(destID, out ScenePresence avatar))
+            remoteClient = avatar.ControllingClient;
+
+        foreach (UUID itemID in items)
+        {
+            InventoryItemBase agentItem = CreateAgentInventoryItemFromTask(destID, host, itemID, out string message);
+            if (agentItem is not null)
+            {
+                agentItem.Folder = folderID;
+                AddInventoryItem(agentItem);
+                RemoveNonCopyTaskItemFromPrim(host, itemID);
+            }
+            else if (remoteClient is not null)
+            {
+                remoteClient.SendAgentAlertMessage(message, false);
+            }
+        }
     }
 
     /// <summary>

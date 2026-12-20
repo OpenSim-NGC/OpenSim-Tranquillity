@@ -70,6 +70,7 @@ public interface ILSL_Api
           void llBreakAllLinks();
           void llBreakLink(int linknum);
       LSL_List llCastRay(LSL_Vector start, LSL_Vector end, LSL_List options);
+      LSL_List llCastRayV3(LSL_Vector start, LSL_Vector end, LSL_List options);
    LSL_Integer llCeil(double f);
           void llClearCameraParams();
    LSL_Integer llClearLinkMedia(LSL_Integer link, LSL_Integer face);
@@ -177,6 +178,7 @@ public interface ILSL_Api
        LSL_Key llGetNotecardLine(string name, int line);
        LSL_Key llGetNumberOfNotecardLines(string name);
     LSL_String llGetNotecardLineSync(string name, int line);
+    LSL_List llFindNotecardTextSync(string name, string pattern, int start, int count, LSL_List options);
    LSL_Integer llGetNumberOfPrims();
    LSL_Integer llGetNumberOfSides();
     LSL_String llGetObjectDesc();
@@ -222,6 +224,7 @@ public interface ILSL_Api
     LSL_Vector llGetTextureScale(int side);
      LSL_Float llGetTime();
      LSL_Float llGetTimeOfDay();
+     LSL_Float llGetRegionTimeOfDay();
     LSL_String llGetTimestamp();
     LSL_Vector llGetTorque();
    LSL_Integer llGetUnixTime();
@@ -229,6 +232,7 @@ public interface ILSL_Api
      LSL_Float llGetWallclock();
           void llGiveInventory(LSL_Key destination, LSL_String inventory);
           void llGiveInventoryList(LSL_Key destination, LSL_String folderName, LSL_List inventory);
+    LSL_Integer llGiveAgentInventory(LSL_Key agent, LSL_String folder, LSL_List inventory, LSL_List options);
    LSL_Integer llGiveMoney(LSL_Key destination, LSL_Integer amount);
        LSL_Key llTransferLindenDollars(LSL_Key destination, LSL_Integer amount);
           void llGodLikeRezObject(string inventory, LSL_Vector pos);
@@ -391,6 +395,7 @@ public interface ILSL_Api
           void llSetLinkTexture(int linknumber, string texture, int face);
           void llSetLinkTextureAnim(int linknum, int mode, int face, int sizex, int sizey, double start, double length, double rate);
           void llSetLocalRot(LSL_Rotation rot);
+          void llSetAgentRot(LSL_Rotation rot, LSL_Integer flags);
    LSL_Integer llSetMemoryLimit(LSL_Integer limit);
           void llSetObjectDesc(string desc);
           void llSetObjectName(string name);
@@ -550,6 +555,8 @@ public interface ILSL_Api
   LSL_Integer llGetLinkSitFlags(LSL_Integer linknum);
          void llSetLinkSitFlags(LSL_Integer linknum, LSL_Integer flags);
    LSL_String llHMAC(LSL_String private_key, LSL_String message, LSL_String algo);
+   LSL_String llSignRSA(LSL_String private_key, LSL_String msg, LSL_String algorithm);
+   LSL_Integer llVerifyRSA(LSL_String public_key, LSL_String msg, LSL_String signature, LSL_String algorithm);
    LSL_String llComputeHash(LSL_String message, LSL_String algo);
    LSL_String llGetRenderMaterial(LSL_Integer face);
   LSL_Integer llIsLinkGLTFMaterial(LSL_Integer linknum, LSL_Integer face);

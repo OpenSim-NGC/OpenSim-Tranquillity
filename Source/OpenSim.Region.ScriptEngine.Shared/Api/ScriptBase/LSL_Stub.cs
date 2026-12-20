@@ -774,6 +774,11 @@ public partial class ScriptBaseClass
     {
         return m_LSL_Functions.llGetNotecardLineSync(name, line);
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llFindNotecardTextSync(string name, string pattern, int start, int count, LSL_List options)
+    {
+            return m_LSL_Functions.llFindNotecardTextSync(name, pattern, start, count, options);
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_Integer llGetNumberOfPrims()
@@ -1044,6 +1049,11 @@ public partial class ScriptBaseClass
     {
         return m_LSL_Functions.llGetTimeOfDay();
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Float llGetRegionTimeOfDay()
+    {
+            return m_LSL_Functions.llGetRegionTimeOfDay();
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_String llGetTimestamp()
@@ -1085,6 +1095,11 @@ public partial class ScriptBaseClass
     public void llGiveInventoryList(LSL_Key destination, LSL_String category, LSL_List inventory)
     {
         m_LSL_Functions.llGiveInventoryList(destination, category, inventory);
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llGiveAgentInventory(LSL_Key agent, LSL_String folder, LSL_List inventory, LSL_List options)
+    {
+            return m_LSL_Functions.llGiveAgentInventory(agent, folder, inventory, options);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2046,6 +2061,11 @@ public partial class ScriptBaseClass
     {
         m_LSL_Functions.llSetLocalRot(rot);
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llSetAgentRot(LSL_Rotation rot, LSL_Integer flags)
+    {
+            m_LSL_Functions.llSetAgentRot(rot, flags);
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_Integer llSetMemoryLimit(LSL_Integer limit)
@@ -2886,6 +2906,16 @@ public partial class ScriptBaseClass
     {
         return m_LSL_Functions.llHMAC(private_key, message, algo);
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_String llSignRSA(LSL_String private_key, LSL_String msg, LSL_String algorithm)
+    {
+            return m_LSL_Functions.llSignRSA(private_key, msg, algorithm);
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llVerifyRSA(LSL_String public_key, LSL_String msg, LSL_String signature, LSL_String algorithm)
+    {
+            return m_LSL_Functions.llVerifyRSA(public_key, msg, signature, algorithm);
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_String llComputeHash(LSL_String message, LSL_String algo)
@@ -2926,4 +2956,101 @@ public partial class ScriptBaseClass
     {
         m_LSL_Functions.llSetLinkGLTFOverrides(link, face, options);
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llAgentInExperience(string agent)
+    {
+        return m_LSL_Functions.llAgentInExperience(agent);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llCastRayV3(LSL_Vector start, LSL_Vector end, LSL_List options)
+    {
+        return m_LSL_Functions.llCastRayV3(start, end, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llCreateKeyValue(string key, string value)
+    {
+        return m_LSL_Functions.llCreateKeyValue(key, value);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llDataSizeKeyValue()
+    {
+        return m_LSL_Functions.llDataSizeKeyValue();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llDeleteKeyValue(string key)
+    {
+        return m_LSL_Functions.llDeleteKeyValue(key);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetExperienceDetails(string experience_key)
+    {
+        return m_LSL_Functions.llGetExperienceDetails(experience_key);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_String llGetExperienceErrorMessage(LSL_Integer error)
+    {
+        return m_LSL_Functions.llGetExperienceErrorMessage(error);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_String llGetStartString()
+    {
+        return m_LSL_Functions.llGetStartString();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llKeyCountKeyValue()
+    {
+        return m_LSL_Functions.llKeyCountKeyValue();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llKeysKeyValue(LSL_Integer first, LSL_Integer count)
+    {
+        return m_LSL_Functions.llKeysKeyValue(first, count);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llReadKeyValue(string key)
+    {
+        return m_LSL_Functions.llReadKeyValue(key);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llReplaceAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_String environment)
+    {
+        return m_LSL_Functions.llReplaceAgentEnvironment(agent_id, transition, environment);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llRequestExperiencePermissions(string agent, string unused)
+    {
+        m_LSL_Functions.llRequestExperiencePermissions(agent, unused);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llSetAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_List param_list)
+    {
+        return m_LSL_Functions.llSetAgentEnvironment(agent_id, transition, param_list);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llSitOnLink(string agent, LSL_Integer link)
+    {
+        return m_LSL_Functions.llSitOnLink(agent, link);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llUpdateKeyValue(string key, string value, LSL_Integer check, string original)
+    {
+        return m_LSL_Functions.llUpdateKeyValue(key, value, check, original);
+    }
+
 }
