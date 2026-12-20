@@ -14962,13 +14962,13 @@ public void llDetachFromAvatar()
             for (int i = 0; i < options.Length; i += 2)
             {
                 int key;
-                try { key = Convert.ToInt32(options.Data[i]); }
+                try { key = options.GetIntegerItem(i); }
                 catch { return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS; }
 
                 switch (key)
                 {
                     case ScriptBaseClass.PARCEL_SALE_PRICE:
-                        try { price = Convert.ToInt32(options.Data[i + 1]); }
+                        try { price = options.GetIntegerItem(i + 1); }
                         catch { return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS; }
                         break;
                     case ScriptBaseClass.PARCEL_SALE_AGENT:
@@ -14976,7 +14976,7 @@ public void llDetachFromAvatar()
                             return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS;
                         break;
                     case ScriptBaseClass.PARCEL_SALE_OBJECTS:
-                        try { withObjects = Convert.ToInt32(options.Data[i + 1]) != 0; }
+                        try { withObjects = options.GetIntegerItem(i + 1) != 0; }
                         catch { return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS; }
                         break;
                     default:
@@ -14988,6 +14988,13 @@ public void llDetachFromAvatar()
         LandData data = land.LandData;
         if (forSale != 0)
         {
+            // Listing needs the estate's "allow land resell", as the
+            // viewer's land update path enforces through CanResell.
+            if (!World.RegionInfo.RegionSettings.AllowLandResell
+                && !World.RegionInfo.EstateSettings.IsEstateManagerOrOwner(m_host.OwnerID)
+                && !World.Permissions.IsAdministrator(m_host.OwnerID))
+                return ScriptBaseClass.PARCEL_SALE_ERROR_NO_PERMISSIONS;
+
             if (price < 0 || (price == 0 && buyer.IsZero()))
                 return ScriptBaseClass.PARCEL_SALE_ERROR_INVALID_PRICE;
 
