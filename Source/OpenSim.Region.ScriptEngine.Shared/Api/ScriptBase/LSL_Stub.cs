@@ -764,6 +764,12 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llFindNotecardTextCount(string name, string pattern, LSL_List options)
+    {
+        return m_LSL_Functions.llFindNotecardTextCount(name, pattern, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_Key llGetNumberOfNotecardLines(string name)
     {
         return m_LSL_Functions.llGetNumberOfNotecardLines(name);
