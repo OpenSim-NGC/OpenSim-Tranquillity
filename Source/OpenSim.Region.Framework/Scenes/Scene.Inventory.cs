@@ -1429,7 +1429,12 @@ public partial class Scene
 
         IInventoryAccessModule invAccess = RequestModuleInterface<IInventoryAccessModule>();
         invAccess?.TransferInventoryAssets(itemCopy, senderId, recipient);
-        AddInventoryItem(itemCopy, false);
+        if (!AddInventoryItem(itemCopy, false))
+        {
+            // A failed or unconfirmed write must not consume a no-copy original.
+            message = "Could not confirm the inventory save. Check with the recipient before sending again.";
+            return null;
+        }
 
         if (!Permissions.BypassPermissions())
         {
