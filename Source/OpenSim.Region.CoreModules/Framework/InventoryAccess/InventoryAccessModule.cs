@@ -1125,8 +1125,13 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
 
         //group.SetGroup(remoteClient.ActiveGroupId, remoteClient);
 
-        if (item is not null)
-            DoPostRezWhenFromItem(item, attachment);
+        if (item is not null && !DoPostRezWhenFromItem(item, attachment))
+        {
+            foreach (SceneObjectGroup rezzed in objlist)
+                m_Scene.DeleteSceneObject(rezzed, false);
+            remoteClient.SendBulkUpdateInventory(item);
+            return null;
+        }
 
         return group;
     }
@@ -1313,7 +1318,7 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
     /// </summary>
     /// <param name="item"></param>
     /// <param name="isAttachment"></param>
-    private void DoPostRezWhenFromItem(InventoryItemBase item, bool isAttachment)
+    private bool DoPostRezWhenFromItem(InventoryItemBase item, bool isAttachment)
     {
         if (!m_Scene.Permissions.BypassPermissions())
         {
@@ -1321,9 +1326,17 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
             {
                 // If this is done on attachments, no
                 // copy ones will be lost, so avoid it
-                m_Scene.InventoryService.DeleteItems(item.Owner, new List<UUID>(){ item.ID });
+                if (!m_Scene.InventoryService.DeleteItems(item.Owner, [item.ID]))
+                {
+                    m_log.LogError(
+                        "[INVENTORY ACCESS]: Unable to consume no-copy item {0} for owner {1}; rolling back rez",
+                        item.ID, item.Owner);
+                    return false;
+                }
             }
         }
+
+        return true;
     }
 
     protected void AddUserData(SceneObjectGroup sog)
