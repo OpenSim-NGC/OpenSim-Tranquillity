@@ -910,7 +910,10 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
 
         if (item is null)
         {
-            item = m_Scene.LibraryService.GetItem(itemID);
+            // A concurrent rez may have just consumed a no-copy item, so the
+            // item can be gone by the time this request reads it. A scene
+            // without a library service has nothing else to fall back to.
+            item = m_Scene.LibraryService?.GetItem(itemID);
             if (item == null)
                 return null;
             fromLibrary = true;
