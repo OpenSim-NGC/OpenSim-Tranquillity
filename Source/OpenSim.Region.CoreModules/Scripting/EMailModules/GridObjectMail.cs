@@ -86,8 +86,12 @@ internal sealed class GridObjectMail : IDisposable
     {
         lock (gates[(uint)id.GetHashCode() % gates.Length])
         {
-            if (enabled == listening.ContainsKey(id) && !pending.ContainsKey(id))
+            if (enabled == listening.ContainsKey(id))
+            {
+                if (pending.ContainsKey(id))
+                    Apply(id, enabled, retry: true);
                 return;
+            }
             if (enabled)
                 listening[id] = true;
             else
@@ -97,18 +101,20 @@ internal sealed class GridObjectMail : IDisposable
         }
     }
 
-    private void Apply(UUID id, bool enabled)
+    private void Apply(UUID id, bool enabled, bool retry = false)
     {
-        if (enabled ? Register(id) : Remove(id))
+        if (enabled ? Register(id, retry) : Remove(id))
             pending.TryRemove(id, out _);
     }
 
-    private bool Register(UUID id) => WithConnection(db =>
+    private bool Register(UUID id, bool retry) => WithConnection(db =>
     {
-        using var cmd = Command(db, """
-            INSERT INTO object_mailboxes(recipient,host_id,refreshed) VALUES (@recipient,@host,UTC_TIMESTAMP())
-            ON DUPLICATE KEY UPDATE host_id=@host, refreshed=UTC_TIMESTAMP()
-            """, id);
+        // Only a fresh listener transition can take ownership at a crossing.
+        // A delayed retry may fill a missing lease, but cannot replace one.
+        const string insert = "INSERT INTO object_mailboxes(recipient,host_id,refreshed) VALUES (@recipient,@host,UTC_TIMESTAMP())";
+        using var cmd = Command(db, insert + (retry
+            ? " ON DUPLICATE KEY UPDATE refreshed=IF(host_id=@host,UTC_TIMESTAMP(),refreshed)"
+            : " ON DUPLICATE KEY UPDATE host_id=@host, refreshed=UTC_TIMESTAMP()"), id);
         cmd.ExecuteNonQuery();
     });
 
@@ -224,7 +230,7 @@ internal sealed class GridObjectMail : IDisposable
             {
                 lock (gates[(uint)id.GetHashCode() % gates.Length])
                     if (pending.TryGetValue(id, out bool enabled))
-                        Apply(id, enabled);
+                        Apply(id, enabled, retry: true);
             }
             WithConnection(db =>
             {

@@ -372,6 +372,24 @@ public class SceneObjectPart : EntityBase, IDisposable
     private Dictionary<UUID, scriptEvents> m_scriptEvents = new Dictionary<UUID, scriptEvents>();
     // Scripts that have handled email, guarded by m_scriptEvents. Null when there are none.
     private HashSet<UUID> m_mailScripts;
+    private object m_mailGate;
+
+    private void SyncMailListener()
+    {
+        // Serialize database calls separately from script events. A delayed caller
+        // must observe the latest listener set, even if another call got here first.
+        lock (LazyInitializer.EnsureInitialized(ref m_mailGate))
+        {
+            bool active;
+            lock (m_scriptEvents)
+                active = m_mailScripts is { Count: > 0 };
+            var mail = ParentGroup?.Scene?.RequestModuleInterface<IEmailModule>();
+            if (active)
+                mail?.AddPartMailBox(UUID);
+            else
+                mail?.RemovePartMailBox(UUID);
+        }
+    }
     private Quaternion m_sitTargetOrientation = Quaternion.Identity;
     private Vector3 m_sitTargetPosition;
     private bool? m_sitTargetActive; // null: derived from the offset and rotation (IsSitTargetSet)
@@ -2401,6 +2419,7 @@ public class SceneObjectPart : EntityBase, IDisposable
 
         dupe.m_scriptEvents = new Dictionary<UUID, scriptEvents>();
         dupe.m_mailScripts = null;
+        dupe.m_mailGate = null;
 
         dupe.PhysActor = null;
 
@@ -3242,7 +3261,7 @@ public class SceneObjectPart : EntityBase, IDisposable
 
         // Outside the lock: a shared mailbox is a database call.
         if (lastMailListener)
-            ParentGroup?.Scene?.RequestModuleInterface<IEmailModule>()?.RemovePartMailBox(UUID);
+            SyncMailListener();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -5520,7 +5539,7 @@ public class SceneObjectPart : EntityBase, IDisposable
 
         // Outside the lock: a shared mailbox is a database call.
         if (newMailListener)
-            ParentGroup.Scene?.RequestModuleInterface<IEmailModule>()?.AddPartMailBox(UUID);
+            SyncMailListener();
 
         uint objectflagupdate = 0;
         if ((AggregatedScriptEvents & scriptEvents.anytouch) != 0)

@@ -43,6 +43,48 @@ public class ObjectMailTests : OpenSimTestCase
         return (mail, part, script);
     }
 
+    public class PausedMailbox : System.Reflection.DispatchProxy
+    {
+        public readonly ManualResetEventSlim Removing = new();
+        public readonly ManualResetEventSlim Resume = new();
+        public bool Listening;
+        protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args)
+        {
+            if (method?.Name == "RemovePartMailBox")
+            {
+                Removing.Set();
+                Resume.Wait(TimeSpan.FromSeconds(10));
+                Listening = false;
+            }
+            if (method?.Name == "AddPartMailBox")
+                Listening = true;
+            return null;
+        }
+    }
+
+    [Fact]
+    public async Task LastRemovalCannotOvertakeNewListener()
+    {
+        var scene = new SceneHelpers().SetupScene();
+        var module = System.Reflection.DispatchProxy.Create<OpenSim.Region.Framework.Interfaces.IEmailModule, PausedMailbox>();
+        scene.RegisterModuleInterface<OpenSim.Region.Framework.Interfaces.IEmailModule>(module);
+        var mailbox = (PausedMailbox)module;
+        var part = SceneHelpers.AddSceneObject(scene).RootPart;
+        var first = UUID.Random();
+        part.SetScriptEvents(first, (ulong)scriptEvents.email);
+        var remove = Task.Run(() => part.RemoveScriptEvents(first));
+        try
+        {
+            Assert.True(mailbox.Removing.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+            var add = Task.Run(() => part.SetScriptEvents(UUID.Random(), (ulong)scriptEvents.email));
+            await Task.WhenAny(add, Task.Delay(300, TestContext.Current.CancellationToken));
+            mailbox.Resume.Set();
+            await Task.WhenAll(remove, add);
+            Assert.True(mailbox.Listening);
+        }
+        finally { mailbox.Resume.Set(); }
+    }
+
     [Fact]
     public void LocalMailHonorsSubjectWithWildcardSender()
     {
@@ -117,6 +159,24 @@ public class ObjectMailTests : OpenSimTestCase
             UUID recipient = recipientPart.UUID;
             try
             {
+                // A failed claim on A is retried only after B owns the lease.
+                var moved = UUID.Random();
+                command.CommandText = "RENAME TABLE object_mailboxes TO unavailable";
+                command.ExecuteNonQuery();
+                try { a.AddPartMailBox(moved); }
+                finally
+                {
+                    command.CommandText = "RENAME TABLE unavailable TO object_mailboxes";
+                    command.ExecuteNonQuery();
+                }
+                b.AddPartMailBox(moved);
+                command.CommandText = "SELECT host_id FROM object_mailboxes WHERE recipient=@moved";
+                command.Parameters.AddWithValue("@moved", moved.ToString());
+                var currentOwner = command.ExecuteScalar();
+                Assert.NotNull(currentOwner);
+                a.AddPartMailBox(moved);
+                Assert.Equal(currentOwner, command.ExecuteScalar());
+
                 string target = recipient + "@lsl.secondlife.com";
                 a.SendEmail(sender, sender, target, "other", "keep");
                 a.SendEmail(sender, sender, target, "update", "v2");
