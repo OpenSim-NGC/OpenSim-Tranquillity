@@ -151,6 +151,19 @@ public class GridInstantMessageSendTests : OpenSimTestCase
         protected override int SendTimeoutMilliseconds => TimeoutMilliseconds;
         protected override int MaxSendsInFlight => SendLimit;
         protected override IPresenceService PresenceService => Presence ?? base.PresenceService;
+        /// <summary>When set, stands in for the grid lookup.</summary>
+        public Func<UUID, OpenSim.Services.Interfaces.GridRegion>? Regions;
+        /// <summary>When set, stands in for the send to the far region.</summary>
+        public Func<UUID, bool>? Answer;
+        protected override OpenSim.Services.Interfaces.GridRegion FindRegion(UUID regionID) =>
+            Regions is null ? base.FindRegion(regionID) : Regions(regionID);
+        protected override Task<bool> doIMSendingAsync(OpenSim.Services.Interfaces.GridRegion reginfo, Hashtable xmlrpcdata) =>
+            Answer is null ? base.doIMSendingAsync(reginfo, xmlrpcdata) : Task.FromResult(Answer(reginfo.RegionID));
+        public bool HasCachedRegion(UUID agentID)
+        {
+            lock (m_UserRegionMap)
+                return m_UserRegionMap.ContainsKey(agentID);
+        }
         public Hashtable ToXmlRpc(GridInstantMessage im) => ConvertGridInstantMessageToXMLRPC(im);
     }
 
@@ -324,6 +337,35 @@ public class GridInstantMessageSendTests : OpenSimTestCase
 
         Assert.Equal(new[] { true }, m_results);
         Assert.Equal(1, m_undelivered);
+    }
+
+    [Fact]
+    public void ASendThatFailsInTheCachedRegionAndInTheLookedUpRegionEndsAsUndeliverable()
+    {
+        UUID cachedRegion = UUID.Random();
+        UUID foundRegion = UUID.Random();
+        TestModule module = Setup($"http://127.0.0.1:{FarSide.FreePort()}/");
+        module.Regions = id => new OpenSim.Services.Interfaces.GridRegion { RegionID = id };
+        List<UUID> tried = new();
+        bool accept = true;
+        // The stand-in gives way after 20 sends, so a retry that never ends fails the test and does not hang it.
+        module.Answer = region => { tried.Add(region); return accept || tried.Count > 20; };
+
+        module.Presence = new SlowPresence(cachedRegion, 0, new HashSet<string>());
+        Send(module, Message("first"));
+        WaitForResults(1);
+        Assert.True(module.HasCachedRegion(RecipientId));
+
+        accept = false;
+        tried.Clear();
+        module.Presence = new SlowPresence(foundRegion, 0, new HashSet<string>());
+        Send(module, Message("second"));
+        WaitForResults(2);
+
+        Assert.Equal(new[] { cachedRegion, foundRegion }, tried);
+        Assert.Equal(1, m_undelivered);
+        Assert.Equal(2, m_results.Count);
+        Assert.False(module.HasCachedRegion(RecipientId));
     }
 
     [Fact]

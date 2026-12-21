@@ -514,7 +514,7 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
         await SendSlots.WaitAsync().ConfigureAwait(false);
         try
         {
-            await Task.Run(() => SendGridInstantMessageViaXMLRPCAsync(im, result, UUID.Zero)).ConfigureAwait(false);
+            await Task.Run(() => SendGridInstantMessageViaXMLRPCAsync(im, result, new HashSet<UUID>())).ConfigureAwait(false);
         }
         finally
         {
@@ -526,38 +526,23 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
     /// Internal SendGridInstantMessage over XMLRPC method.
     /// </summary>
 
-    /// <param name="prevRegionHandle">
-    /// Pass in 0 the first time this method is called.  It will be called recursively with the last
-    /// regionhandle tried
+    /// <param name="triedRegions">
+    /// The regions this message has been sent to. Pass an empty set the first time. The method calls itself after a
+    /// failed send, and ends as undeliverable when the lookup gives a region that is already in the set.
     /// </param>
-    private async Task SendGridInstantMessageViaXMLRPCAsync(GridInstantMessage im, MessageResultNotification result, UUID prevRegionID)
+    private async Task SendGridInstantMessageViaXMLRPCAsync(GridInstantMessage im, MessageResultNotification result, HashSet<UUID> triedRegions)
     {
         UUID toAgentID = new UUID(im.toAgentID);
         PresenceInfo upd = null;
-        bool lookupAgent = false;
 
         lock (m_UserRegionMap)
         {
-            if (m_UserRegionMap.ContainsKey(toAgentID))
-            {
-                upd = new PresenceInfo();
-                upd.RegionID = m_UserRegionMap[toAgentID];
-
-                // We need to compare the current regionhandle with the previous region handle
-                // or the recursive loop will never end because it will never try to lookup the agent again
-                if (prevRegionID == upd.RegionID)
-                {
-                    lookupAgent = true;
-                }
-            }
-            else
-            {
-                lookupAgent = true;
-            }
+            if (m_UserRegionMap.TryGetValue(toAgentID, out UUID cachedRegion) && !triedRegions.Contains(cachedRegion))
+                upd = new PresenceInfo { RegionID = cachedRegion };
         }
 
         // Are we needing to look-up an agent?
-        if (lookupAgent)
+        if (upd == null)
         {
             // Non-cached user agent lookup.
             PresenceInfo[] presences = PresenceService.GetAgents(new string[] { toAgentID.ToString() });
@@ -573,19 +558,7 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
                 }
             }
 
-            if (upd != null)
-            {
-                // check if we've tried this before..
-                // This is one way to end the recursive loop
-                //
-                if (upd.RegionID == prevRegionID)
-                {
-                    // m_log.LogError("[GRID INSTANT MESSAGE]: Unable to deliver an instant message");
-                    HandleUndeliverableMessage(im, result);
-                    return;
-                }
-            }
-            else
+            if (upd == null || triedRegions.Contains(upd.RegionID))
             {
                 // m_log.LogError("[GRID INSTANT MESSAGE]: Unable to deliver an instant message");
                 HandleUndeliverableMessage(im, result);
@@ -593,52 +566,54 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
             }
         }
 
-        if (upd != null)
+        triedRegions.Add(upd.RegionID);
+
+        GridRegion reginfo = FindRegion(upd.RegionID);
+        if (reginfo == null)
         {
-            GridRegion reginfo = m_Scenes[0].GridService.GetRegionByUUID(UUID.Zero,
-                upd.RegionID);
-            if (reginfo != null)
-            {
-                Hashtable msgdata = ConvertGridInstantMessageToXMLRPC(im);
-                // Not actually used anymore, left in for compatibility
-                // Remove at next interface change
-                //
-                msgdata["region_handle"] = 0;
-                bool imresult = await doIMSendingAsync(reginfo, msgdata).ConfigureAwait(false);
-                if (imresult)
-                {
-                    // IM delivery successful, so store the Agent's location in our local cache.
-                    lock (m_UserRegionMap)
-                    {
-                        if (m_UserRegionMap.ContainsKey(toAgentID))
-                        {
-                            m_UserRegionMap[toAgentID] = upd.RegionID;
-                        }
-                        else
-                        {
-                            m_UserRegionMap.Add(toAgentID, upd.RegionID);
-                        }
-                    }
-                    result(true);
-                }
-                else
-                {
-                    // try again, but lookup user this time.
-                    // This is recursive: it ends when the lookup gives the region that was just tried.
-                    await SendGridInstantMessageViaXMLRPCAsync(im, result, upd.RegionID).ConfigureAwait(false);
-                }
-            }
-            else
-            {
-                m_log.LogWarning("[GRID INSTANT MESSAGE]: Unable to find region {0}", upd.RegionID);
-                HandleUndeliverableMessage(im, result);
-            }
+            m_log.LogWarning("[GRID INSTANT MESSAGE]: Unable to find region {0}", upd.RegionID);
+            ForgetRegion(toAgentID, upd.RegionID);
+            HandleUndeliverableMessage(im, result);
+            return;
+        }
+
+        Hashtable msgdata = ConvertGridInstantMessageToXMLRPC(im);
+        // Not actually used anymore, left in for compatibility
+        // Remove at next interface change
+        //
+        msgdata["region_handle"] = 0;
+        bool imresult = await doIMSendingAsync(reginfo, msgdata).ConfigureAwait(false);
+        if (imresult)
+        {
+            // IM delivery successful, so store the Agent's location in our local cache.
+            lock (m_UserRegionMap)
+                m_UserRegionMap[toAgentID] = upd.RegionID;
+            result(true);
         }
         else
         {
-            HandleUndeliverableMessage(im, result);
+            // try again, but lookup user this time.
+            ForgetRegion(toAgentID, upd.RegionID);
+            await SendGridInstantMessageViaXMLRPCAsync(im, result, triedRegions).ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// Drops the cached region of an agent, unless another message has since cached a different one.
+    /// </summary>
+    private void ForgetRegion(UUID agentID, UUID regionID)
+    {
+        lock (m_UserRegionMap)
+        {
+            if (m_UserRegionMap.TryGetValue(agentID, out UUID cachedRegion) && cachedRegion == regionID)
+                m_UserRegionMap.Remove(agentID);
+        }
+    }
+
+    /// <summary>
+    /// Looks up the region a message is to be sent to.
+    /// </summary>
+    protected virtual GridRegion FindRegion(UUID regionID) => m_Scenes[0].GridService.GetRegionByUUID(UUID.Zero, regionID);
 
     /// <summary>
     /// How long a message to another region may take to be answered before it counts as not delivered.
