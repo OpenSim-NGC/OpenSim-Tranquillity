@@ -243,7 +243,9 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         if (!Enabled || !WindVolumeAccess.MayChangeWind(m_scene, setter))
             return false;
 
-        SaveWeatherPreset(saved);
+        if (!SaveWeatherPreset(saved))
+            return false;
+
         ShowWeather(sky);
         ShowChangedSky(transition);
         return true;
@@ -265,7 +267,9 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         if (!Enabled || !WindVolumeAccess.MayChangeWind(m_scene, setter))
             return false;
 
-        SaveWeatherPreset(null);
+        if (!SaveWeatherPreset(null))
+            return false;
+
         m_weather = null;
         ShowChangedSky(transition);
         return true;
@@ -411,8 +415,9 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         m_weather = shown;
     }
 
-    // Removes the saved preset when given null. A store failure is logged: the sky still changes until a restart.
-    private void SaveWeatherPreset(OSDMap saved)
+    // Removes the saved preset when given null. False when the store fails: the caller then leaves the sky as it is,
+    // so that what shows is also what a restart brings back.
+    private bool SaveWeatherPreset(OSDMap saved)
     {
         try
         {
@@ -420,10 +425,12 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
                 m_scene.RemoveExtraSetting(WeatherPresetSetting);
             else
                 m_scene.StoreExtraSetting(WeatherPresetSetting, OSDParser.SerializeLLSDXmlString(saved));
+            return true;
         }
         catch (Exception e)
         {
             m_log.LogError(e, "[Environment {Region}] failed to save the weather preset", m_scene.Name);
+            return false;
         }
     }
 

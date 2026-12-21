@@ -46,19 +46,23 @@ public interface IEnvironmentModule
     /// <summary>
     /// Show viewers the caller's environment as the weather, in place of the stored region and parcel
     /// environments. Held in memory only: nothing is stored, and every environment save made through the viewer
-    /// capabilities is refused until the weather is cleared. False when the setter is not the estate owner, an
-    /// estate manager or a god.
+    /// capabilities is refused until the weather is cleared. False, with the sky left as it was, when the setter is
+    /// not the estate owner, an estate manager or a god, or when a saved preset cannot be removed.
     /// </summary>
     bool SetWeatherOverlay(UUID setter, ViewerEnvironment sky, int transition);
 
     /// <summary>
     /// Show a built-in weather preset by name, as <see cref="SetWeatherOverlay"/> does, and save the choice for the
-    /// region so that it shows again after a restart, until the weather is cleared or another sky is set. False
-    /// when there is no preset of that name or the setter lacks the rights.
+    /// region so that it shows again after a restart, until the weather is cleared or another sky is set. False,
+    /// with the sky left as it was, when there is no preset of that name, the setter lacks the rights or the choice
+    /// cannot be saved.
     /// </summary>
     bool SetWeatherPreset(UUID setter, string name, int transition);
 
-    /// <summary>Show viewers the stored environments again. Same rights as <see cref="SetWeatherOverlay"/>.</summary>
+    /// <summary>
+    /// Show viewers the stored environments again. Same rights as <see cref="SetWeatherOverlay"/>. False, with the
+    /// sky left as it was, without them or when a saved preset cannot be removed.
+    /// </summary>
     bool ClearWeatherOverlay(UUID setter, int transition);
 
     /// <summary>The parcel environment version to tell a viewer: -1 (use the region's) while weather shows.</summary>

@@ -12,6 +12,7 @@ using System.Text;
 using Nini.Config;
 using OpenMetaverse;
 using OpenMetaverse.StructuredData;
+using OpenSim.Data.Null;
 using OpenSim.Framework;
 using OpenSim.Framework.Servers.HttpServer;
 using OpenSim.Region.CoreModules.World.Land;
@@ -456,6 +457,47 @@ public class EnvironmentWeatherOverlayTests : OpenSimTestCase
         Assert.False(_env.SetWeatherPreset(_owner, "hail", 0));
 
         Assert.Contains("Weather snow", RegionRead(Restart()));
+    }
+
+    private Exception ExtraWriteFailure
+    {
+        set => ((NullDataService)_helpers.SimDataService).ExtraWriteFailure = value;
+    }
+
+    [Fact]
+    public void SetWeatherPreset_WhenSavingFails_ReturnsFalseAndLeavesTheShownSky()
+    {
+        ExtraWriteFailure = new InvalidOperationException("store unreachable");
+
+        Assert.False(_env.SetWeatherPreset(_owner, "rain", 0));
+        Assert.Contains(OwnerSky, RegionRead(_env));
+
+        ExtraWriteFailure = null;
+        Assert.True(_env.SetWeatherPreset(_owner, "snow", 0));
+        ExtraWriteFailure = new InvalidOperationException("store unreachable");
+
+        Assert.False(_env.SetWeatherPreset(_owner, "rain", 0));
+        Assert.Contains("Weather snow", RegionRead(_env));
+
+        ExtraWriteFailure = null;
+        Assert.True(_env.SetWeatherPreset(_owner, "rain", 0));
+        Assert.Contains("Weather rain", RegionRead(Restart()));
+    }
+
+    [Fact]
+    public void ClearWeatherOverlay_WhenRemovingFails_ReturnsFalseAndLeavesTheShownSky()
+    {
+        Assert.True(_env.SetWeatherPreset(_owner, "snow", 0));
+        ExtraWriteFailure = new InvalidOperationException("store unreachable");
+
+        Assert.False(_env.ClearWeatherOverlay(_owner, 0));
+        Assert.Contains("Weather snow", RegionRead(_env));
+        Assert.False(Show());
+        Assert.Contains("Weather snow", RegionRead(_env));
+
+        ExtraWriteFailure = null;
+        Assert.True(_env.ClearWeatherOverlay(_owner, 0));
+        Assert.Contains(OwnerSky, RegionRead(Restart()));
     }
 
     [Theory]
