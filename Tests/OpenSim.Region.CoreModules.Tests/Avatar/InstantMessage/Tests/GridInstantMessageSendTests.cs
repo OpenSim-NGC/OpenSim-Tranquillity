@@ -180,6 +180,8 @@ public class GridInstantMessageSendTests : OpenSimTestCase
         private int m_maxOpen;
 
         public int MaxOpen => Volatile.Read(ref m_maxOpen);
+        /// <summary>While set, a lookup throws, as when the presence service cannot be reached.</summary>
+        public volatile bool Fails;
 
         public SlowPresence(UUID region, int delayMilliseconds, HashSet<string> unknown)
         {
@@ -197,6 +199,8 @@ public class GridInstantMessageSendTests : OpenSimTestCase
             try
             {
                 Thread.Sleep(m_delayMilliseconds);
+                if (Fails)
+                    throw new InvalidOperationException("presence service unreachable");
                 if (m_unknown.Contains(userIDs[0]))
                     return Array.Empty<PresenceInfo>();
                 return new[] { new PresenceInfo { UserID = userIDs[0], RegionID = m_region } };
@@ -257,11 +261,11 @@ public class GridInstantMessageSendTests : OpenSimTestCase
         module.SendInstantMessage(im, ok => { lock (m_results) m_results.Add(ok); });
     }
 
-    private void WaitForResults(int count)
+    private void WaitForResults(int count, int capSeconds = 120)
     {
         // the send runs on another thread; wait for its result, with a generous cap
         Stopwatch watch = Stopwatch.StartNew();
-        while (watch.Elapsed < TimeSpan.FromSeconds(120))
+        while (watch.Elapsed < TimeSpan.FromSeconds(capSeconds))
         {
             lock (m_results)
                 if (m_results.Count >= count)
@@ -366,6 +370,50 @@ public class GridInstantMessageSendTests : OpenSimTestCase
         Assert.Equal(1, m_undelivered);
         Assert.Equal(2, m_results.Count);
         Assert.False(module.HasCachedRegion(RecipientId));
+    }
+
+    [Fact]
+    public void APresenceLookupThatThrowsEndsTheSendAsUndeliverableAndFreesItsSlot()
+    {
+        using FarSide far = new(SuccessReply);
+        TestModule module = Setup(far.Url);
+        module.SendLimit = 1;
+        SlowPresence presence = new(m_regionId, 0, new HashSet<string>()) { Fails = true };
+        module.Presence = presence;
+
+        Send(module, Message("first"));
+        WaitForResults(1, 30);
+        Assert.Equal(1, m_undelivered);
+
+        presence.Fails = false;
+        Send(module, Message("second"));
+        WaitForResults(2, 30);
+
+        Assert.Equal(new[] { true, true }, m_results);
+        Assert.Equal(1, m_undelivered);
+        Assert.Equal(1, far.Requests);
+    }
+
+    [Fact]
+    public void AGridLookupThatThrowsEndsTheSendAsUndeliverableAndFreesItsSlot()
+    {
+        using FarSide far = new(SuccessReply);
+        TestModule module = Setup(far.Url);
+        module.SendLimit = 1;
+        module.Presence = new SlowPresence(m_regionId, 0, new HashSet<string>());
+        module.Regions = _ => throw new InvalidOperationException("grid service unreachable");
+
+        Send(module, Message("first"));
+        WaitForResults(1, 30);
+        Assert.Equal(1, m_undelivered);
+
+        module.Regions = null;
+        Send(module, Message("second"));
+        WaitForResults(2, 30);
+
+        Assert.Equal(new[] { true, true }, m_results);
+        Assert.Equal(1, m_undelivered);
+        Assert.Equal(1, far.Requests);
     }
 
     [Fact]

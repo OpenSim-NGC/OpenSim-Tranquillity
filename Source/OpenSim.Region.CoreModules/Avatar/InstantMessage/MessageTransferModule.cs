@@ -545,7 +545,17 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
         if (upd == null)
         {
             // Non-cached user agent lookup.
-            PresenceInfo[] presences = PresenceService.GetAgents(new string[] { toAgentID.ToString() });
+            PresenceInfo[] presences;
+            try
+            {
+                presences = PresenceService.GetAgents(new string[] { toAgentID.ToString() });
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[GRID INSTANT MESSAGE]: Presence lookup for {0} failed: {1}", toAgentID, e.Message);
+                HandleUndeliverableMessage(im, result);
+                return;
+            }
             if (presences != null && presences.Length > 0)
             {
                 foreach (PresenceInfo p in presences)
@@ -568,7 +578,17 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
 
         triedRegions.Add(upd.RegionID);
 
-        GridRegion reginfo = FindRegion(upd.RegionID);
+        GridRegion reginfo;
+        try
+        {
+            reginfo = FindRegion(upd.RegionID);
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning("[GRID INSTANT MESSAGE]: Lookup of region {0} failed: {1}", upd.RegionID, e.Message);
+            HandleUndeliverableMessage(im, result);
+            return;
+        }
         if (reginfo == null)
         {
             m_log.LogWarning("[GRID INSTANT MESSAGE]: Unable to find region {0}", upd.RegionID);
