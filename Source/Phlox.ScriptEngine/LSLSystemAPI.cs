@@ -4365,9 +4365,10 @@ namespace Phlox.ScriptEngine
 
             if (HasParcelPowers(m_host.OwnerID, objectLand, (ulong)GroupPowers.LandEjectAndFreeze))
             {
-                // If avatar parcel can't be determined but script has land privs, allow it
+                // The rule requires privileges on both parcels; an
+                // unresolvable target parcel cannot be authorised.
                 if (agentLand == null)
-                    return true;
+                    return false;
                 if (HasParcelPowers(m_host.OwnerID, agentLand, (ulong)GroupPowers.LandEjectAndFreeze))
                     return true;
             }
@@ -10910,13 +10911,30 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
 
         /// <summary>
-        /// Halcyon LSLSystemAPI.cs:7348-7351: the avatar is sent home through llTeleportAgentHome, so the same
-        /// authorization (no god; group land for deeded objects or an owner with Eject and Freeze) and
-        /// the same 5 s sleep.
+        /// SL llEjectFromLand: the avatar is ejected to the nearest permitted
+        /// position on the parcel, not sent home. The script owner must own
+        /// the landed parcel; the 1 s sleep matches the Shared implementation.
         /// </summary>
         public void llEjectFromLand(string pest)
         {
-            llTeleportAgentHome(pest);
+            if (UUID.TryParse(pest, out UUID agentID) && agentID.IsNotZero())
+            {
+                ScenePresence presence = World.GetScenePresence(agentID);
+                if (presence != null)
+                {
+                    ILandObject land = World.LandChannel.GetLandObject(presence.AbsolutePosition);
+                    if (land == null)
+                        return;
+
+                    if (m_host.OwnerID.Equals(land.LandData.OwnerID))
+                    {
+                        Vector3 pos = World.GetNearestAllowedPosition(presence, land);
+                        presence.TeleportOnEject(pos);
+                        presence.ControllingClient.SendAlertMessage("You have been ejected from this land");
+                    }
+                }
+            }
+            ScriptSleep(1000);
         }
 
         public void llSetParcelMusicURL(string url)
