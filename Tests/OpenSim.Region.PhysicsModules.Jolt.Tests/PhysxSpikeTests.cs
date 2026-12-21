@@ -317,6 +317,12 @@ public partial class PhysxSpikeTests
     [MemberData(nameof(Cells))]
     public void T2_a_vehicle_driven_over_rough_ground_with_and_without_the_spike_cut(double rate, int n)
     {
+        // Jolt 2.26: at 15 m/s this case is judged over 30 nudged starts
+        // and the chaotic path moves the p90 across the tolerance between
+        // runs (see #553). It fails most CI runs without being a fixed
+        // regression, so it is skipped unless known failures are enabled.
+        KnownFailure.SkipWhen(rate == 64 && n == 3, "Jolt 2.26 #553",
+            "the 15 m/s distribution check at 64 Hz x 3 is chaotic between runs");
         Say($"[physx] T2 vehicle | {rate} Hz x {n} | runner CPU: {RunnerCpu.Description}");
         var failures = new List<string>();
         var size = new Omv.Vector3(2f, 1f, 0.5f);
