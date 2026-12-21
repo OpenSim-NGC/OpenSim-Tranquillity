@@ -14083,6 +14083,29 @@ public void llDetachFromAvatar()
         ScriptSleep(m_sleepMsOnLoadURL);
     }
 
+    public LSL_List llGetStaticPath(LSL_Vector startPos, LSL_Vector endPos, LSL_Float radius, LSL_List parameters)
+    {
+        // No navmesh in this tree: report a straight-line path, as Phlox
+        // does, with status 0 (success).
+        return new LSL_List(new object[] { startPos, endPos, new LSL_Integer(0) });
+    }
+
+    public LSL_Integer llOpenFloater(LSL_String floaterName, LSL_String url, LSL_List paramList)
+    {
+        // Viewer floaters are viewer-side. Web floaters are opened through
+        // the load-URL message to the permission granter, as Phlox does;
+        // other floater types have no server-side equivalent.
+        if (!string.IsNullOrEmpty(url) && !m_item.PermsGranter.IsZero())
+        {
+            ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
+            if (presence is not null && !presence.IsChildAgent)
+                presence.ControllingClient.SendLoadURL(floaterName, m_host.UUID, m_host.OwnerID,
+                    m_host.OwnerID.Equals(m_host.GroupID), floaterName, url);
+        }
+
+        return 0;
+    }
+
     public void llParcelMediaCommandList(LSL_List commandList)
     {
         // according to the docs, this command only works if script owner and land owner are the same

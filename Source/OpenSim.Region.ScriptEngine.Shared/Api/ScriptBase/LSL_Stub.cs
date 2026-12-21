@@ -1346,6 +1346,18 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetStaticPath(LSL_Vector startPos, LSL_Vector endPos, LSL_Float radius, LSL_List parameters)
+    {
+        return m_LSL_Functions.llGetStaticPath(startPos, endPos, radius, parameters);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llOpenFloater(LSL_String floaterName, LSL_String url, LSL_List paramList)
+    {
+        return m_LSL_Functions.llOpenFloater(floaterName, url, paramList);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_Float llLog(double val)
     {
         return m_LSL_Functions.llLog(val);
