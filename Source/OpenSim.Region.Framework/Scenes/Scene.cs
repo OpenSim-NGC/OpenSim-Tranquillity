@@ -6932,9 +6932,10 @@ Environment.Exit(1);
                 return;
         }
 
-        m_extraSettings[name] = val;
-
+        // The store first: if it throws, the setting keeps its old value and the same call writes again.
         m_SimulationDataService.SaveExtra(RegionInfo.RegionID, name, val);
+
+        m_extraSettings[name] = val;
 
         m_eventManager.TriggerExtraSettingChanged(this, name, val);
     }
@@ -6947,9 +6948,9 @@ Environment.Exit(1);
         if (!m_extraSettings.ContainsKey(name))
             return;
 
-        m_extraSettings.Remove(name);
-
         m_SimulationDataService.RemoveExtra(RegionInfo.RegionID, name);
+
+        m_extraSettings.Remove(name);
 
         m_eventManager.TriggerExtraSettingChanged(this, name, String.Empty);
     }

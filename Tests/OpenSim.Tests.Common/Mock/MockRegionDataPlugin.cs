@@ -42,6 +42,9 @@ public class NullDataService : ISimulationDataService
     /// <summary>When set, a region's extra settings are kept in this store instead of in memory.</summary>
     public ISimulationDataStore ExtraStore { get; set; }
 
+    /// <summary>While set, saving or removing an extra setting throws it, as a store that cannot be written does.</summary>
+    public Exception ExtraWriteFailure { get; set; }
+
     public NullDataService()
     {
         m_store = new NullDataStore();
@@ -144,11 +147,15 @@ public class NullDataService : ISimulationDataService
 
     public void SaveExtra(UUID regionID, string name, string value)
     {
+        if (ExtraWriteFailure is not null)
+            throw ExtraWriteFailure;
         (ExtraStore ?? m_store).SaveExtra(regionID, name, value);
     }
 
     public void RemoveExtra(UUID regionID, string name)
     {
+        if (ExtraWriteFailure is not null)
+            throw ExtraWriteFailure;
         (ExtraStore ?? m_store).RemoveExtra(regionID, name);
     }
 
