@@ -628,7 +628,11 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
             else
                AddPermissions(item, objlist[0], objlist, remoteClient);
 
-            m_Scene.AddInventoryItem(item);
+            if (!m_Scene.AddInventoryItem(item))
+            {
+                // A delivery is successful only when the item is persisted.
+                return null;
+            }
 
             if (isowner)
             {
