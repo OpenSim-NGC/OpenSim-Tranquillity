@@ -550,12 +550,16 @@ public class DynamicTextureModule : ISharedRegionModule, IDynamicTextureManager
 
         private byte[] BlendTextures(byte[] frontImage, byte[] backImage, byte newAlpha)
         {
-            // Decode front image using SkiaSharp
+            // Decode only real image data: SKBitmap.Decode throws on a
+            // null or empty buffer instead of returning null.
+            if (frontImage == null || frontImage.Length == 0)
+                return null;
+
             SKBitmap image1 = SKBitmap.Decode(frontImage);
             if (image1 == null)
                 return null;
 
-            if(backImage == null)
+            if(backImage == null || backImage.Length == 0)
             {
                 SKBitmap resultBmp = SetAlpha(image1, newAlpha);
                 byte[] result = Array.Empty<byte>();
