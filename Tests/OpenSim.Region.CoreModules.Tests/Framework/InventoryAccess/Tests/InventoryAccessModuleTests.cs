@@ -32,6 +32,7 @@ using Nini.Config;
 using Xunit;
 
 using OpenSim.Framework;
+using OpenSim.Region.CoreModules.Avatar.Attachments;
 using OpenSim.Region.CoreModules.Avatar.Inventory.Archiver;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Services.Interfaces;
@@ -181,6 +182,31 @@ public class InventoryAccessModuleTests : OpenSimTestCase
 
         InventoryItemBase? copied = Assert.Single(result);
         Assert.Null(copied);
+    }
+
+    [Fact]
+    public void AttachmentInventoryFailureKeepsExistingAttachment()
+    {
+        ScenePresence sp = SceneHelpers.AddScenePresence(m_scene, m_userId);
+        IConfigSource config = new IniConfigSource();
+        config.AddConfig("Modules").Set("InventoryAccessModule", "BasicInventoryAccessModule");
+        SceneHelpers.SetupSceneModules(m_scene, config, new AttachmentsModule());
+        SceneObjectGroup existing = SceneHelpers.AddSceneObject(m_scene, "existing", m_userId);
+        Assert.True(m_scene.AttachmentsModule.AttachObject(
+            sp, existing, (uint)AttachmentPoint.Chest, false, false, false, UUID.Zero));
+        SceneObjectGroup replacement = SceneHelpers.AddSceneObject(m_scene, "replacement", m_userId);
+        RejectingInventory rejecting = new(m_scene.InventoryService);
+        FieldInfo? inventoryField = typeof(Scene).GetField(
+            "m_InventoryService", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(inventoryField);
+        inventoryField.SetValue(m_scene, rejecting);
+
+        bool attached = m_scene.AttachmentsModule.AttachObject(
+            sp, replacement, (uint)AttachmentPoint.Chest, false, true, false, UUID.Zero);
+
+        Assert.False(attached);
+        Assert.Same(existing, Assert.Single(sp.GetAttachments()));
+        Assert.Equal(UUID.Zero, replacement.AttachedAvatar);
     }
 
     private sealed class RejectingInventory : IInventoryService

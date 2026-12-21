@@ -1933,10 +1933,7 @@ public partial class Scene
         if (group.GetInventoryItem(localID, itemID) is not null)
         {
             if (item.Type == (int)InventoryType.LSL)
-            {
                 part.RemoveScriptEvents(itemID);
-                part.ParentGroup.AddActiveScriptCount(-1);
-            }
 
             group.RemoveInventoryItem(localID, itemID);
             group.InvalidateEffectivePerms();
@@ -2039,10 +2036,7 @@ public partial class Scene
             if ((taskItem.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
             {
                 if (taskItem.Type == (int)AssetType.LSLText)
-                {
                     part.RemoveScriptEvents(itemId);
-                    part.ParentGroup.AddActiveScriptCount(-1);
-                }
 
                 part.Inventory.RemoveInventoryItem(itemId);
             }
@@ -2934,6 +2928,8 @@ public partial class Scene
                 deleteIDs.Add(localID);
                 continue;
             }
+            if (grp.IsDeletePending)
+                continue;
 
             // Can't delete child prims
             if (part != grp.RootPart)

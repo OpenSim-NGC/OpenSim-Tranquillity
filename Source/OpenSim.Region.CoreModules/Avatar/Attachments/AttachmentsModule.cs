@@ -706,6 +706,10 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
             return false;
         }
 
+        if (addToInventory && sp.PresenceType != PresenceType.Npc && group.FromItemID.IsZero() &&
+            AddSceneObjectAsNewAttachmentInInv(sp, group) is null)
+            return false;
+
         group.DetachFromBackup();
         group.AttachmentPoint = attachmentPt;
         group.RootPart.AttachedPos = attachPos;
@@ -747,10 +751,9 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
 
     private void UpdateUserInventoryWithAttachment(IScenePresence sp, SceneObjectGroup group, uint attachmentPt, bool append)
     {
-        // Add the new attachment to inventory if we don't already have it.
         UUID newAttachmentItemID = group.FromItemID;
         if (newAttachmentItemID.IsZero())
-            newAttachmentItemID = AddSceneObjectAsNewAttachmentInInv(sp, group).ID;
+            return;
 
         ShowAttachInUserInventory(sp, attachmentPt, newAttachmentItemID, group, append);
     }
@@ -1195,11 +1198,15 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
             m_log.LogDebug(
                 $"[ATTACHMENTS MODULE]: Called AddSceneObjectAsAttachment for object {grp.Name} {grp.LocalId} for {sp.Name}");
 
-        InventoryItemBase newItem = m_invAccessModule.CopyToInventory(
+        List<InventoryItemBase> items = m_invAccessModule.CopyToInventory(
                 DeRezAction.TakeCopy,
                 m_scene.InventoryService.GetFolderForType(sp.UUID, FolderType.Object).ID,
                 new List<SceneObjectGroup> { grp },
-                sp.ControllingClient, true)[0];
+                sp.ControllingClient, true);
+        if (items is null || items.Count == 0 || items[0] is null)
+            return null;
+
+        InventoryItemBase newItem = items[0];
 
         // sets itemID so client can show item as 'attached' in inventory
         grp.FromItemID = newItem.ID;

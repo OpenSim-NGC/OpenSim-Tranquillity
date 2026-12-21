@@ -25,6 +25,8 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+using System.Threading;
+using System.Threading.Tasks;
 using OpenSim.Framework;
 using OpenSim.Region.CoreModules.Framework.EntityTransfer;
 using OpenSim.Region.CoreModules.Framework.InventoryAccess;
@@ -88,15 +90,13 @@ namespace OpenSim.Region.Framework.Scenes.Tests
             localIds.Add(so.LocalId);
             scene.DeRezObjects(client, localIds, UUID.Zero, DeRezAction.Delete, UUID.Zero);
 
-            // Check that object isn't deleted until we crank the sogd handle.
+            // Without an inventory module there is no delivery, so the object stays live.
             SceneObjectPart retrievedPart = scene.GetSceneObjectPart(so.LocalId);
-//            Assert.NotNull(retrievedPart);
-//            Assert.False(retrievedPart.ParentGroup.IsDeleted);
+            Assert.Same(so, retrievedPart.ParentGroup);
 
             sogd.InventoryDeQueueAndDelete();
 
-//            SceneObjectPart retrievedPart2 = scene.GetSceneObjectPart(so.LocalId);
-            Assert.Null(retrievedPart);
+            Assert.Same(so, scene.GetSceneObjectPart(so.LocalId)?.ParentGroup);
         }
 
         [Fact]
@@ -139,15 +139,18 @@ namespace OpenSim.Region.Framework.Scenes.Tests
             TestClient other = (TestClient)SceneHelpers.AddScenePresence(scene, otherId).ControllingClient;
 
             // No inventory access module: the deleter cannot copy the object to inventory, so the group stays
-            // registered and marked deleted, as it does while a real copy to inventory is still running.
+            // registered and live rather than being marked deleted without a delivery.
             AsyncSceneObjectGroupDeleter sogd = scene.SceneObjectGroupDeleter;
             sogd.Enabled = false;
 
             SceneObjectGroup so = SceneHelpers.AddSceneObject(scene, "so1", userId);
             uint soLocalId = so.LocalId;
             scene.DeRezObjects(client, new List<uint> { soLocalId }, UUID.Zero, DeRezAction.Delete, UUID.Zero);
-            Assert.True(so.IsDeleted);
+            Assert.False(so.IsDeleted);
             Assert.Same(so, scene.SceneGraph.GetGroupByPrim(soLocalId));
+
+            // Exercise the already-deleted path explicitly after checking the failed delivery above.
+            so.DeleteGroupFromScene(false);
             client.ReceivedKills.Clear();
             other.ReceivedKills.Clear();
 
@@ -334,7 +337,7 @@ namespace OpenSim.Region.Framework.Scenes.Tests
         /// Test deleting an object asynchronously to user inventory.
         /// </summary>
         [Fact]
-        public void TestDeleteSceneObjectAsyncToUserInventory()
+        public async Task TestDeleteSceneObjectAsyncToUserInventory()
         {
             TestHelpers.InMethod();
 //            TestHelpers.EnableLogging();
@@ -347,8 +350,9 @@ namespace OpenSim.Region.Framework.Scenes.Tests
             IConfigSource configSource = new IniConfigSource();
             IConfig config = configSource.AddConfig("Modules");
             config.Set("InventoryAccessModule", "BasicInventoryAccessModule");
+            BlockingInventoryAccessModule inventoryAccess = new();
             SceneHelpers.SetupSceneModules(
-                scene, configSource, new object[] { new BasicInventoryAccessModule() });
+                scene, configSource, new object[] { inventoryAccess });
 
             SceneHelpers.SetupSceneModules(scene, new object[] { });
 
@@ -362,15 +366,26 @@ namespace OpenSim.Region.Framework.Scenes.Tests
             InventoryFolderBase folder1
                 = UserInventoryHelpers.CreateInventoryFolder(scene.InventoryService, ua.PrincipalID, "folder1", false);
 
-            IClientAPI client = SceneHelpers.AddScenePresence(scene, agentId).ControllingClient;
-            scene.DeRezObjects(client, new List<uint>() { so.LocalId }, UUID.Zero, DeRezAction.Take, folder1.ID);
+            TestClient client = (TestClient)SceneHelpers.AddScenePresence(scene, agentId).ControllingClient;
+            Task firstRequest = Task.Run(() =>
+                scene.DeRezObjects(client, new List<uint>() { so.LocalId }, UUID.Zero, DeRezAction.Take, folder1.ID),
+                TestContext.Current.CancellationToken);
+            try
+            {
+                Assert.True(inventoryAccess.Entered.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+                Assert.True(so.IsDeletePending);
 
-//            SceneObjectPart retrievedPart = scene.GetSceneObjectPart(so.LocalId);
-
-//            Assert.NotNull(retrievedPart);
-//            Assert.False(so.IsDeleted);
-
-            sogd.InventoryDeQueueAndDelete();
+                // A second request while delivery is pending must not enqueue another copy or send a kill.
+                client.ReceivedKills.Clear();
+                scene.DeRezObjects(client, new List<uint>() { so.LocalId }, UUID.Zero, DeRezAction.Take, folder1.ID);
+                Assert.Equal(1, inventoryAccess.Calls);
+                Assert.DoesNotContain(so.LocalId, client.ReceivedKills);
+            }
+            finally
+            {
+                inventoryAccess.Release.Set();
+            }
+            await firstRequest.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
             Assert.True(so.IsDeleted);
 
@@ -385,10 +400,58 @@ namespace OpenSim.Region.Framework.Scenes.Tests
 
             // Check that we now have the taken part in our inventory
             Assert.NotNull(retrievedItem);
+            Assert.Single(scene.InventoryService.GetFolderItems(ua.PrincipalID, folder1.ID));
 
             // Check that the taken part has actually disappeared
 //            SceneObjectPart retrievedPart = scene.GetSceneObjectPart(part.LocalId);
 //            Assert.Null(retrievedPart);
+        }
+
+        [Fact]
+        public void FailedInventoryCopyLeavesObjectLiveAndClearsPending()
+        {
+            UUID userId = UUID.Parse("10000000-0000-0000-0000-000000000001");
+            TestScene scene = new SceneHelpers().SetupScene();
+            IConfigSource configSource = new IniConfigSource();
+            IConfig config = configSource.AddConfig("Modules");
+            config.Set("InventoryAccessModule", "BasicInventoryAccessModule");
+            SceneHelpers.SetupSceneModules(scene, configSource, new object[] { new FailingInventoryAccessModule() });
+            TestClient client = (TestClient)SceneHelpers.AddScenePresence(scene, userId).ControllingClient;
+            scene.SceneObjectGroupDeleter.Enabled = false;
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(scene, "so1", userId);
+
+            scene.DeRezObjects(client, new List<uint> { so.LocalId }, UUID.Zero, DeRezAction.Take, UUID.Zero);
+
+            Assert.False(so.IsDeletePending);
+            Assert.False(so.IsDeleted);
+            Assert.Same(so, scene.GetSceneObjectPart(so.LocalId)?.ParentGroup);
+        }
+
+        private sealed class FailingInventoryAccessModule : BasicInventoryAccessModule
+        {
+            public override List<InventoryItemBase> CopyToInventory(
+                DeRezAction action, UUID folderID, List<SceneObjectGroup> objectGroups,
+                IClientAPI remoteClient, bool asAttachment)
+                => new() { null };
+        }
+
+        private sealed class BlockingInventoryAccessModule : BasicInventoryAccessModule
+        {
+            private int m_calls;
+
+            public readonly ManualResetEventSlim Entered = new();
+            public readonly ManualResetEventSlim Release = new();
+            public int Calls => Volatile.Read(ref m_calls);
+
+            public override List<InventoryItemBase> CopyToInventory(
+                DeRezAction action, UUID folderID, List<SceneObjectGroup> objectGroups,
+                IClientAPI remoteClient, bool asAttachment)
+            {
+                Interlocked.Increment(ref m_calls);
+                Entered.Set();
+                Release.Wait(TimeSpan.FromSeconds(30));
+                return base.CopyToInventory(action, folderID, objectGroups, remoteClient, asAttachment);
+            }
         }
     }
 }
