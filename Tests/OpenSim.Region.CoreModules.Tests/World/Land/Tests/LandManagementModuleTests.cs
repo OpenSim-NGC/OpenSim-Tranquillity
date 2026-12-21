@@ -70,6 +70,19 @@ public class LandManagementModuleTests : OpenSimTestCase
         scene.AddNewSceneObject(existing, false);
         land.EventManagerOnParcelPrimCountUpdate();
         Assert.Equal(2, neighboring.PrimCounts.Total);
+        // The viewer displays a parcel's nominal share. Enforcement uses the
+        // pooled simulator allowance, limited by other owners' usage.
+        Assert.Equal(parcelLimit, first.GetParcelMaxPrimCount());
+        if (minimum > capacity)
+            Assert.Equal(capacity - 2, first.GetSimulatorMaxPrimCount());
+        var own = SceneHelpers.CreateSceneObject(3, owner, 0x10);
+        own.AbsolutePosition = new OpenMetaverse.Vector3(6, 2, 25);
+        Assert.True(scene.AddNewSceneObject(own, false));
+        scene.EventManager.TriggerParcelPrimCountTainted();
+        land.EventManagerOnParcelPrimCountUpdate();
+        Assert.Equal(3, first.PrimCounts.Simulator);
+        if (minimum > capacity)
+            Assert.Equal(capacity - 2, first.GetSimulatorMaxPrimCount());
         Assert.Equal(minimum == 0 ? PerArea(32) : Math.Min(capacity - 2, Math.Max(minimum, PerArea(32))), first.GetSimulatorMaxPrimCount());
     }
 

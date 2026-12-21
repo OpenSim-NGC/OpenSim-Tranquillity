@@ -479,10 +479,14 @@ public class LandObject : ILandObject
         // Divide and join must leave the owner's region allowance unchanged.
         // Floor the combined area share once, then account for other owners' use.
         long remaining = m_regionInfo.ObjectCapacity;
-        foreach (var parcel in m_scene.LandChannel.AllParcels())
+        if (PrimCounts is PrimCounts counts)
+            remaining -= counts.OtherOwnersUsage(LandData.OwnerID);
+        else
         {
-            if (parcel.LandData.OwnerID != LandData.OwnerID)
-                remaining -= parcel.PrimCounts?.Total ?? 0;
+            // Legacy third-party counters expose parcel totals only.
+            foreach (var parcel in m_scene.LandChannel.AllParcels())
+                if (parcel.LandData.OwnerID != LandData.OwnerID)
+                    remaining -= parcel.PrimCounts?.Total ?? 0;
         }
         return (int)Math.Max(0, Math.Min(Math.Max(simMax, MinimumParcelPrims), remaining));
     }
