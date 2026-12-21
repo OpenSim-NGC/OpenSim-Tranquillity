@@ -175,7 +175,7 @@ public class SceneCommunicationService //one instance per region
                 {
                     m_log.LogDebug(
                         "[SCENE COMMUNICATION SERVICE]: Sending close agent ID {0} FAIL, region with handle {1} not found", agentID, regionHandle);
-                    return;
+                    continue;
                 }
 
                 m_log.LogDebug(
