@@ -2912,16 +2912,7 @@ public partial class Scene
 
         foreach (uint localID in localIDs)
         {
-            // Invalid id
-            SceneObjectPart part = GetSceneObjectPart(localID);
-            if (part is null)
-            {
-                //Client still thinks the object exists, kill it
-                deleteIDs.Add(localID);
-                continue;
-            }
-
-            SceneObjectGroup grp = part.ParentGroup;
+            SceneObjectGroup grp = GetSceneObjectGroup(localID);
             if (grp is null)
             {
                 //Client still thinks the object exists, kill it
@@ -2930,7 +2921,9 @@ public partial class Scene
             }
             if (grp.IsDeletePending)
                 continue;
-            if (grp.IsDeleted)
+
+            SceneObjectPart part = GetSceneObjectPart(localID);
+            if (part is null || grp.IsDeleted)
             {
                 //Client still thinks the object exists, kill it
                 deleteIDs.Add(localID);
