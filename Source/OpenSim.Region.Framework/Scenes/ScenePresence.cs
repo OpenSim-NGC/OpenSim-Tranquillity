@@ -6965,7 +6965,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                         goto case "sequence";
                     do
                     {
-                        index = Random.Shared.Next(spawnPoints.Length - 1);
+                        index = Random.Shared.Next(spawnPoints.Length);
 
                         spawnPosition = spawnPoints[index].GetLocation(teleHubPosition, teleHubRotation);
                         land = m_scene.LandChannel.GetLandObject(spawnPosition.X,spawnPosition.Y);
