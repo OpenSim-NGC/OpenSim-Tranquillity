@@ -392,6 +392,10 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     private float m_healRate = 1f;
     private float m_healRatePerFrame = 0.05f;
 
+    // Serializes health read-modify-write so concurrent damage batches
+    // cannot lose updates. Script events are raised outside this lock.
+    private readonly object m_healthLock = new();
+
     private static readonly Vector3[] Dir_Vectors = new Vector3[6] {
             new Vector3(1.0f, 0, 0), //FORWARD
             new Vector3(-1.0f,0,0), //BACK
@@ -5863,8 +5867,11 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     {
         if (!float.IsFinite(health))
             return;
-        Health = health;
-        ControllingClient.SendHealth(Health);
+        lock (m_healthLock)
+        {
+            Health = health;
+            ControllingClient.SendHealth(Health);
+        }
     }
 
     /// <summary>
@@ -5891,24 +5898,31 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         // 2. the adjusted amounts land; 3. final_damage sees what landed; 4. death, if Health hit 0.
         m_scene.EventManager.TriggerAvatarDamage(this, batch);
 
-        float startHealth = Health;
+        float startHealth;
         uint killerObj = 0;
-        foreach (DamageEntry d in batch)
+        bool dead;
+        lock (m_healthLock)
         {
-            // A non-finite amount (NaN, infinity) must never reach Health:
-            // it would corrupt every comparison that follows.
-            if (!float.IsFinite(d.Amount))
-                continue;
-            Health -= d.Amount;
-            if (Health <= 0.0f && d.SourceLocalId != 0)
-                killerObj = d.SourceLocalId;
-        }
+            startHealth = Health;
+            foreach (DamageEntry d in batch)
+            {
+                // A non-finite amount (NaN, infinity) must never reach Health:
+                // it would corrupt every comparison that follows.
+                if (!float.IsFinite(d.Amount))
+                    continue;
+                Health -= d.Amount;
+                if (Health <= 0.0f && d.SourceLocalId != 0)
+                    killerObj = d.SourceLocalId;
+            }
 
-        if (Health > 100.0f)
-            Health = 100.0f;
-        bool dead = Health <= 0.0f;
-        if (dead)
-            Health = 0.0f;
+            if (Health > 100.0f)
+                Health = 100.0f;
+            // Death fires only on a live-to-dead transition, not on every
+            // hit against an already-dead avatar.
+            dead = startHealth > 0.0f && Health <= 0.0f;
+            if (Health <= 0.0f)
+                Health = 0.0f;
+        }
 
         m_scene.EventManager.TriggerAvatarDamageApplied(this, batch);
 
