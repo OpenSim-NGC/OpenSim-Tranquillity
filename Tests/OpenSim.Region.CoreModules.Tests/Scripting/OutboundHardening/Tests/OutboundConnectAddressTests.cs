@@ -198,6 +198,23 @@ public class OutboundConnectAddressTests
     }
 
     [Fact]
+    public async Task ALocalScriptEndpointIsAllowedButAnotherLocalPathIsRefused()
+    {
+        Network net = new Network().Host("local.example.org", new[] { "127.0.0.1" });
+        OutboundUrlFilter filter = Filter(net);
+        using HttpClient client = Client(filter, net);
+
+        // Script-to-script traffic to a local script endpoint is allowed.
+        Assert.True(filter.CheckAllowed(new Uri("http://local.example.org/lslhttp/")));
+        Assert.True(filter.CheckAllowed(new Uri("http://local.example.org/lslhttps/")));
+        await client.GetAsync("http://local.example.org/lslhttp/", TestContext.Current.CancellationToken);
+
+        // The same local address on any other path stays refused.
+        Assert.False(filter.CheckAllowed(new Uri("http://local.example.org/")));
+        await Assert.ThrowsAnyAsync<HttpRequestException>(() => client.GetAsync("http://local.example.org/", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task AnIPv4MappedIPv6FormOfABlockedAddressIsRefused()
     {
         Network net = new Network().Host("mapped.example.org", new[] { "::ffff:10.0.0.5" });

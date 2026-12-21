@@ -344,6 +344,22 @@ public class OutboundUrlFilter
         return false;
     }
 
+    /// <summary>
+    /// A request to a script's own HTTP endpoint (/lslhttp or /lslhttps) to a
+    /// local address is script-to-script traffic, not an outbound request to
+    /// the network. The filter has no path in IsAddressAllowed, so the
+    /// exception is applied by the callers that have the URL.
+    /// </summary>
+    private static bool IsScriptEndpoint(Uri url)
+        => url is not null && url.AbsolutePath.StartsWith("/lslhttp", StringComparison.OrdinalIgnoreCase);
+
+    private bool IsLocalAddress(IPAddress addr)
+    {
+        addr = AsIPv4(addr);
+        return addr is not null && (IPAddress.IsLoopback(addr)
+            || OutboundUrlFilter.IsInNetwork(addr, 0, m_blacklistNetworks, new List<IPEndPoint>(), Name));
+    }
+
     private static string Describe(IPAddress[] addresses)
         => string.Join(", ", addresses.Select(a => a.ToString()).OrderBy(a => a, StringComparer.Ordinal));
 
@@ -456,7 +472,8 @@ public class OutboundUrlFilter
             foundIpv4Address = true;
 
             // Found at least one address in a blacklist and not a blacklist exception
-            if (!IsAddressAllowed(addr, url.Port))
+            if (!IsAddressAllowed(addr, url.Port)
+                && !(IsScriptEndpoint(url) && IsLocalAddress(addr)))
                 return false;
         }
 
@@ -585,9 +602,11 @@ public class OutboundUrlFilter
 
         Exception lastError = null;
         bool anyAllowed = false;
+        Uri requestUri = context.InitialRequestMessage?.RequestUri;
         foreach (IPAddress addr in addresses)
         {
-            if (!IsAddressAllowed(addr, endPoint.Port))
+            if (!IsAddressAllowed(addr, endPoint.Port)
+                && !(IsScriptEndpoint(requestUri) && IsLocalAddress(addr)))
                 continue;
 
             anyAllowed = true;
