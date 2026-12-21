@@ -46,6 +46,31 @@ public class Warp3DMapTileTests
     }
 
     [Fact]
+    public void CoLocatedPartsStayWithinTheGeometryAndPixelBudgets()
+    {
+        var scene = GreyTerrainScene((x, y) => 25f);
+        for (int i = 0; i < 64; i++)
+            AddBox(scene, new Vector3(117, 113, 28 + i), new Vector3(12, 12, 0.5f),
+                UUID.Zero, new Color4(i / 64f, 0, 1, 1));
+        var module = AddModule(scene);
+        var passes = new List<(int Pixels, int Parts)>();
+        module.ObservePass = (w, h, n) => passes.Add((w * h, n));
+        using var reference = module.CreateMapTile();
+        Assert.NotNull(reference);
+        int fullPixels = Assert.Single(passes).Pixels;
+        passes.Clear();
+        module.MaxPartsPerPass = 8;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        using var result = module.CreateMapTile();
+        Assert.NotNull(result);
+        Assert.NotEmpty(passes);
+        TestContext.Current.TestOutputHelper?.WriteLine($"fullPixels={fullPixels} passes={passes.Count} peakPixels={passes.Max(p => p.Pixels)} peakParts={passes.Max(p => p.Parts)} elapsedMs={clock.ElapsedMilliseconds}");
+        Assert.InRange(passes.Max(p => p.Parts), 1, 8);
+        Assert.True(passes.Max(p => p.Pixels) <= fullPixels / 2);
+        Assert.True(reference.GetPixelSpan().SequenceEqual(result.GetPixelSpan()));
+    }
+
+    [Fact]
     public void SectionedRenderPreservesTexturedPrimsAcrossBothAxes()
     {
         Scene scene = GreyTerrainScene((x, y) => 25f);

@@ -85,7 +85,7 @@ public partial class SceneObjectGroup : EntityBase
                 }
                 catch (Exception e) when (DisposedDuringScriptStart(part, e))
                 {
-                    // The part left while its scripts were being started.
+                    m_log.LogDebug(e, "[PRIM INVENTORY]: Part {0} left during script creation", part.UUID);
                 }
             }
         }
@@ -639,7 +639,7 @@ public partial class SceneObjectGroup : EntityBase
             }
             catch (Exception e) when (DisposedDuringScriptStart(part, e))
             {
-                // A return crossing can dispose this inventory during arrival.
+                m_log.LogDebug(e, "[PRIM INVENTORY]: Part {0} left during script resume", part.UUID);
             }
         }
     }

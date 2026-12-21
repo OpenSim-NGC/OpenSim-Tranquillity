@@ -24,6 +24,16 @@ public class warp_Camera
     public int halfscreenheight;
 
     internal bool isOrthographic;
+    internal int fullWidth, fullHeight, viewportX, viewportY;
+
+    // Keep projection and rounding identical to a single full-size render.
+    public void setViewport(int width, int height, int left, int top)
+    {
+        fullWidth = width;
+        fullHeight = height;
+        viewportX = left;
+        viewportY = top;
+    }
     internal float orthoViewWidth;
     internal float orthoViewHeight;
 

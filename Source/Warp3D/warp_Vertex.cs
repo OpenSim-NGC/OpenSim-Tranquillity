@@ -84,8 +84,8 @@ public class warp_Vertex
 
         if(camera.isOrthographic)
         {
-            x = (int)pos2.x;
-            y = (int)pos2.y;
+            x = (int)pos2.x - camera.viewportX;
+            y = (int)pos2.y - camera.viewportY;
             invZ = -1.0f;
             tx = -u;
             ty = -v;

@@ -335,6 +335,7 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
     // Build a dense map in sections. Every section uses the full-region camera and raster
     // coordinates, so clipped triangles, textures and transparency agree across the joins.
     internal int MaxPartsPerPass { get; set; } = 512;
+    internal Action<int, int, int> ObservePass { get; set; }
     // Mesh assets decode to the same local vertices and indices for every instance at a given LOD.
     // Bound both the slot count and geometry retained between passes.
     private sealed record MeshEntry(UUID Asset, DetailLevel Detail, FacetedMesh Mesh);
@@ -411,8 +412,8 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
         using SKBitmap pass = GenImage(parts, area);
         if (pass is null)
             return false;
-        var pixels = new SKRect(area.Left * scale, area.Top * scale, area.Right * scale, area.Bottom * scale);
-        canvas.DrawBitmap(pass, pixels, pixels);
+        using var image = SKImage.FromBitmap(pass);
+        canvas.DrawImage(image, area.Left * scale, area.Top * scale, SKSamplingOptions.Default);
         return true;
     }
 
@@ -420,7 +421,9 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
     {
         WarpRenderer renderer = new WarpRenderer();
 
-        if (!renderer.CreateScene(viewWidth, viewHeight))
+        int width = area?.Width * terrainScale ?? viewWidth;
+        int height = area?.Height * terrainScale ?? viewHeight;
+        if (!renderer.CreateScene(width, height))
             return null;
 
         try
@@ -439,6 +442,9 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
             else
                 renderer.Scene.defaultCamera.setFov(fov);
 
+            if (area is SKRectI viewport)
+                renderer.Scene.defaultCamera.setViewport(viewWidth, viewHeight,
+                    viewport.Left * terrainScale, viewport.Top * terrainScale);
             renderer.Scene.defaultCamera.setPos(pos);
             renderer.Scene.defaultCamera.lookAt(lookat);
             #endregion Camera
@@ -453,8 +459,34 @@ public class Warp3DImageModule : IMapImageGenerator, INonSharedRegionModule
                 if (parts is null)
                     CreateAllPrims(renderer);
                 else
-                    foreach (var part in parts)
+                {
+                    // Dense stacks can exceed the limit even in a single pixel.
+                    // Keep only the color and depth buffers between batches, drawing
+                    // lower layers first so upper transparent faces see their backdrop.
+                    int limit = Math.Max(1, MaxPartsPerPass);
+                    IEnumerable<MapPart> ordered = parts.Count > limit
+                        ? parts.OrderBy(p => p.Part.GetWorldPosition().Z) : parts;
+                    int count = 0;
+                    foreach (var part in ordered)
+                    {
+                        if (count == limit)
+                        {
+                            ObservePass?.Invoke(width, height, count);
+                            if (!renderer.Render())
+                                return null;
+                            renderer.Scene.renderPipeline.PreserveBuffers = true;
+                            foreach (warp_Object obj in renderer.Scene.objectData.Values)
+                                obj.destroy();
+                            renderer.Scene.removeAllObjects();
+                            renderer.Scene.materialData.Clear();
+                            m_materials.Clear();
+                            count = 0;
+                        }
                         CreateMapPart(renderer, part.Part);
+                        count++;
+                    }
+                    ObservePass?.Invoke(width, height, count);
+                }
             }
 
             bool complete = renderer.Render();
