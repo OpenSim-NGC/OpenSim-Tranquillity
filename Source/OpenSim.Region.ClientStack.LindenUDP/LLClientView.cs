@@ -645,7 +645,7 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         }
 
         // Remove ourselves from the scene
-        m_scene.RemoveClient(m_agentId, true);
+        m_scene.RemoveClient(this, true);
         SceneAgent = null;
 
         // We can't reach into other scenes and close the connection
