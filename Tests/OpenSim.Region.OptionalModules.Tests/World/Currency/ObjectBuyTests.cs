@@ -100,6 +100,48 @@ public class ObjectBuyTests : OpenSimTestCase
         Assert.Empty(notifications);
     }
 
+    [Theory]
+    [InlineData("permissions")]
+    [InlineData("price")]
+    [InlineData("owner")]
+    [InlineData("type")]
+    public void FailedDeliveryRefundsBuyerFromOriginalSellerOnce(string change)
+    {
+        var seller = vendor.OwnerID;
+        money.Balances.Add(seller, 7);
+        vendor.SalePrice = Price;
+        money.AfterPayment = () =>
+        {
+            switch (change)
+            {
+                case "price": vendor.SalePrice++; break;
+                case "owner": vendor.OwnerID = UUID.Random(); break;
+                case "type": vendor.ObjectSaleType = (byte)SaleType.Copy; break;
+                default:
+                    var item = vendor.Inventory.GetInventoryItem(Assert.Single(vendor.Inventory.GetInventoryList()));
+                    item.CurrentPermissions &= ~(uint)OpenSim.Framework.PermissionMask.Transfer;
+                    vendor.Inventory.UpdateInventoryItem(item);
+                    break;
+            }
+        };
+        Buy(Price);
+        Assert.Empty(Delivered());
+        Assert.Equal(100, money.Balances[buyer.AgentId]);
+        Assert.Equal(7, money.Balances[seller]);
+        Assert.Equal(2, money.TransferRequests);
+    }
+
+    [Fact]
+    public void ListingChangedDuringBalanceCheckIsNeverCharged()
+    {
+        money.Balances.Add(vendor.OwnerID, 7);
+        vendor.SalePrice = Price;
+        money.OnBalance = () => vendor.SalePrice++;
+        Buy(Price);
+        Assert.Empty(Delivered());
+        Assert.Equal(0, money.TransferRequests);
+    }
+
     [Fact]
     public void ChangedListingRequiresNewQuote()
     {
@@ -157,6 +199,8 @@ public class ObjectBuyTests : OpenSimTestCase
     private sealed class TestMoneyModule : DTLNSLMoneyModule
     {
         public Dictionary<UUID, int> Balances { get; } = new();
+        public Action AfterPayment { get; set; }
+        public Action OnBalance { get; set; }
         public int Requests { get; private set; }
         public int TransferRequests { get; private set; }
 
@@ -164,10 +208,13 @@ public class ObjectBuyTests : OpenSimTestCase
         {
             Requests++;
             if (method == "GetBalance")
+                OnBalance?.Invoke();
+            if (method == "GetBalance")
                 return new Hashtable { ["success"] = true, ["clientBalance"] = Balances[new UUID((string)args["clientUUID"])] };
 
-            Assert.Equal("TransferMoney", method);
-            Assert.Equal((int)TransactionType.PayObject, args["transactionType"]);
+            bool refund = method == "ForceTransferMoney";
+            Assert.True(refund || method == "TransferMoney");
+            Assert.Equal((int)(refund ? TransactionType.RefundPurchase : TransactionType.PayObject), args["transactionType"]);
             TransferRequests++;
             var sender = new UUID((string)args["senderID"]);
             var receiver = new UUID((string)args["receiverID"]);
@@ -176,6 +223,7 @@ public class ObjectBuyTests : OpenSimTestCase
                 return new Hashtable { ["success"] = false };
             Balances[sender] -= amount;
             Balances[receiver] += amount;
+            if (!refund) AfterPayment?.Invoke();
             return new Hashtable { ["success"] = true };
         }
     }

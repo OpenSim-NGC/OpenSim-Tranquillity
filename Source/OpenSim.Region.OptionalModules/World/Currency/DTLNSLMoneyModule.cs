@@ -1229,20 +1229,50 @@ public class DTLNSLMoneyModule : IMoneyModule, ISharedRegionModule
             return;
         }
 
+        UUID seller = root.OwnerID;
+        UUID objectId = root.UUID;
+        uint rootId = root.LocalId;
+        ulong handle = root.RegionHandle;
+        UUID regionId = root.RegionID;
+        bool StillListed() =>
+            !vendor.IsDeleted && !vendor.inTransit && ReferenceEquals(scene.GetSceneObjectPart(localID)?.ParentGroup, vendor) &&
+            ReferenceEquals(scene.GetSceneObjectPart(rootId), root) && ReferenceEquals(vendor.RootPart, root) &&
+            root.UUID == objectId && root.OwnerID == seller && root.ObjectSaleType == saleType && root.SalePrice == salePrice;
+
         if (QueryBalanceFromMoneyServer(remoteClient) < salePrice)
         {
             remoteClient.SendAgentAlertMessage("Unable to buy now. You don't have sufficient funds", false);
             return;
         }
 
-        if (!TransferMoney(remoteClient.AgentId, root.OwnerID, salePrice, (int)TransactionType.PayObject,
-                           root.UUID, root.RegionHandle, root.RegionID, "Object Buy"))
+        if (!StillListed() || !TransferMoney(remoteClient.AgentId, seller, salePrice, (int)TransactionType.PayObject,
+                           objectId, handle, regionId, "Object Buy", StillListed))
         {
             remoteClient.SendAgentAlertMessage("The payment was not approved. The item has not been delivered.", false);
             return;
         }
 
-        sales.BuyObject(remoteClient, categoryID, root.LocalId, saleType, salePrice);
+        // The seller may be offline or have changed the listing during either currency call.
+        // Reverse only the confirmed payment and use its original parties, even after an owner change.
+        if (StillListed() && sales.BuyObject(remoteClient, categoryID, rootId, saleType, salePrice))
+            return;
+
+        bool refunded = false;
+        try
+        {
+            refunded = ForceTransferMoney(seller, remoteClient.AgentId, salePrice, (int)TransactionType.RefundPurchase,
+                objectId, handle, regionId, "Object Buy refund");
+        }
+        catch (Exception ex)
+        {
+            m_log.LogWarning("[MONEY]: Refund request failed ({0})", ex.GetType().Name);
+        }
+        if (!refunded)
+            m_log.LogError("[MONEY]: Check failed sale refund for object {0}, buyer {1}, seller {2}, amount {3}",
+                objectId, remoteClient.AgentId, seller, salePrice);
+        remoteClient.SendAgentAlertMessage(refunded
+            ? "Delivery failed. Your payment was refunded."
+            : "Delivery failed and a refund could not be confirmed. Contact support before buying again.", false);
     }
 
     /// <summary>
@@ -1730,7 +1760,8 @@ public class DTLNSLMoneyModule : IMoneyModule, ISharedRegionModule
     /// <returns>
     /// return true, if successfully.
     /// </returns>
-    private bool TransferMoney(UUID sender, UUID receiver, int amount, int type, UUID objectID, ulong regionHandle, UUID regionUUID, string description)
+    private bool TransferMoney(UUID sender, UUID receiver, int amount, int type, UUID objectID, ulong regionHandle,
+                               UUID regionUUID, string description, Func<bool> beforePayment = null)
     {
         if (m_debug) m_log.LogInformation("[MONEY]: TransferMoney:");
 
@@ -1774,6 +1805,8 @@ public class DTLNSLMoneyModule : IMoneyModule, ISharedRegionModule
             paramTable["description"] = description;
 
             // Generate the request for transfer.
+            if (beforePayment != null && !beforePayment())
+                return false;
             Hashtable resultTable = genericCurrencyXMLRPCRequest(paramTable, "TransferMoney");
 
             // Handle the return values from Money Server.
