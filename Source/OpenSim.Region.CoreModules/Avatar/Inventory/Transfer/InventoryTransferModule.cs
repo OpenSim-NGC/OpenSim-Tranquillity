@@ -35,6 +35,8 @@ using OpenSim.Services.Interfaces;
 
 using Microsoft.Extensions.Logging;
 
+using OpenSim.Region.CoreModules.Avatar.InstantMessage;
+
 namespace OpenSim.Region.CoreModules.Avatar.Inventory.Transfer;
 
 public class InventoryTransferModule : ISharedRegionModule
@@ -240,8 +242,7 @@ public class InventoryTransferModule : ISharedRegionModule
                 // Hypergrid asset copying can outlive a session. Resolve the current
                 // viewer only after the give and route just the offer if it has left.
                 ScenePresence recipient = scene.GetScenePresence(recipientID);
-                IClientAPI viewer = recipient?.ControllingClient;
-                if (recipient is { IsDeleted: false } && viewer is { IsActive: true, IsLoggingOut: false })
+                if (MessageTransferModule.CanReceiveMessages(recipient, out IClientAPI viewer))
                 {
                     viewer.SendBulkUpdateInventory(copy);
                     viewer.SendInstantMessage(im);

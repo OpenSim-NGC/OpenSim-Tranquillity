@@ -169,6 +169,55 @@ public class InventoryTransferModuleTests : OpenSimTestCase
         Assert.False(string.IsNullOrEmpty(message));
     }
 
+    private sealed class RefusingInventory(IConfigSource config) :
+        OpenSim.Services.InventoryService.XInventoryService(config)
+    {
+        public UUID Sender;
+        public int Deletions;
+        public bool Acknowledge;
+        public bool RefuseRollback;
+        public override bool DeleteItems(UUID owner, List<UUID> ids)
+        {
+            Deletions++;
+            if (owner == Sender) return Acknowledge;
+            return !RefuseRollback && base.DeleteItems(owner, ids);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void RefusedSourceDeleteReconcilesSavedGift(bool acknowledge, bool refuseRollback)
+    {
+        var config = new IniConfigSource();
+        config.AddConfig("InventoryService").Set("StorageProvider", "OpenSim.Tests.Common.dll");
+        var inventory = new RefusingInventory(config) { Acknowledge = acknowledge, RefuseRollback = refuseRollback };
+        m_scene.SetInventoryService(inventory);
+        var sender = UserAccountHelpers.CreateUserWithInventory(m_scene, 1);
+        var recipient = UserAccountHelpers.CreateUserWithInventory(m_scene, 2);
+        inventory.Sender = sender.PrincipalID;
+        var item = UserInventoryHelpers.CreateInventoryItem(m_scene, "Box", inventory.Sender, InventoryType.Object);
+        item.CurrentPermissions &= ~(uint)OpenMetaverse.PermissionMask.Copy;
+        Assert.True(inventory.UpdateItem(item));
+        m_scene.Permissions.OnBypassPermissions += () => false;
+
+        var gift = m_scene.GiveInventoryItem(recipient.PrincipalID, inventory.Sender, item.ID, out string message);
+
+        Assert.Null(gift);
+        Assert.False(string.IsNullOrEmpty(message));
+        Assert.Equal(2, inventory.Deletions);
+        Assert.NotNull(inventory.GetItem(inventory.Sender, item.ID));
+        var copies = UserInventoryHelpers.GetInventoryItems(inventory, recipient.PrincipalID, "Objects/Box");
+        if (refuseRollback)
+        {
+            Assert.Single(copies);
+            Assert.Contains("support", message);
+        }
+        else
+            Assert.Empty(copies);
+    }
+
     [Fact]
     public void ConfirmedNoCopyGiveMovesOriginalExactlyOnce()
     {
