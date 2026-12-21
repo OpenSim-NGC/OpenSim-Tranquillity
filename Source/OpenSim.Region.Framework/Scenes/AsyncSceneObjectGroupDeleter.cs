@@ -26,6 +26,7 @@
  */
 
 using System.Collections.Concurrent;
+using System.Linq;
 //using System.Reflection;
 using OpenMetaverse;
 using OpenSim.Framework;
@@ -57,9 +58,11 @@ public class AsyncSceneObjectGroupDeleter
     public bool Enabled;
     private Scene m_scene;
 
-    static private ConcurrentQueue<DeleteToInventoryHolder> m_inventoryDeletes = new ConcurrentQueue<DeleteToInventoryHolder>();
-    static private object m_threadLock = new object();
-    static private bool m_running;
+    private readonly ConcurrentQueue<DeleteToInventoryHolder> m_inventoryDeletes = new();
+    private readonly object m_threadLock = new();
+    private readonly object m_drainLock = new();
+    private readonly object m_pendingLock = new();
+    private bool m_running;
 
     public AsyncSceneObjectGroupDeleter(Scene scene)
     {
@@ -80,30 +83,66 @@ public class AsyncSceneObjectGroupDeleter
         dtis.remoteClient = remoteClient;
         dtis.permissionToDelete = permissionToDelete;
 
-        m_inventoryDeletes.Enqueue(dtis);
+        if (m_scene.RequestModuleInterface<IInventoryAccessModule>() is null)
+            return;
 
         if (permissionToDelete)
         {
-            foreach (SceneObjectGroup g in objectGroups)
-                g.DeleteGroupFromScene(false);
-        }
-
-        if(Monitor.TryEnter(m_threadLock))
-        {
-            if(!m_running)
+            lock (m_pendingLock)
             {
-                if(Enabled)
+                foreach (SceneObjectGroup g in objectGroups)
                 {
-                    m_running = true;
-                    Util.FireAndForget(x => InventoryDeQueueAndDelete());
+                    if (g.IsDeletePending || g.IsDeleted)
+                        return;
                 }
-                else
+                foreach (SceneObjectGroup g in objectGroups)
                 {
-                    m_running = true;
-                    InventoryDeQueueAndDelete();
+                    g.IsDeleted = true;
+                    g.IsDeletePending = true;
                 }
             }
-            Monitor.Exit(m_threadLock);
+        }
+
+        m_inventoryDeletes.Enqueue(dtis);
+
+        // Deletion is deferred until the inventory copy reports success.
+        ScheduleDrain();
+    }
+
+    private void ScheduleDrain()
+    {
+        lock (m_threadLock)
+        {
+            if (m_running)
+                return;
+            m_running = true;
+        }
+
+        if (Enabled)
+            Util.FireAndForget(_ => InventoryDeQueueAndDelete());
+        else
+            InventoryDeQueueAndDelete();
+    }
+
+    private List<List<SceneObjectGroup>> Bundles(List<SceneObjectGroup> groups)
+    {
+        bool coalesce = m_scene.Config.Configs["Inventory"]?.GetBoolean("CoalesceMultipleObjectsToInventory", true) ?? true;
+        if (coalesce)
+            return groups.GroupBy(g => g.OwnerID).Select(g => g.ToList()).ToList();
+        return groups.Select(g => new List<SceneObjectGroup> { g }).ToList();
+    }
+
+    private void ClearDeletePending(IEnumerable<SceneObjectGroup> groups, bool restore)
+    {
+        lock (m_pendingLock)
+        {
+            foreach (SceneObjectGroup g in groups)
+            {
+                if (restore && g.IsDeletePending &&
+                    m_scene.SceneGraph.GetGroupByPrim(g.RootPart.LocalId) == g)
+                    g.IsDeleted = false;
+                g.IsDeletePending = false;
+            }
         }
     }
 
@@ -113,43 +152,98 @@ public class AsyncSceneObjectGroupDeleter
     /// <returns></returns>
     public void InventoryDeQueueAndDelete()
     {
-        lock (m_threadLock)
+        lock (m_drainLock)
         {
+            lock (m_threadLock)
+            {
+                if (m_inventoryDeletes.IsEmpty)
+                {
+                    m_running = false;
+                    return;
+                }
+                m_running = true;
+            }
+
             IInventoryAccessModule invAccess = m_scene.RequestModuleInterface<IInventoryAccessModule>();
             if (invAccess == null)
+            {
+                // No delivery is possible; leave the groups live and clear their pending state.
+                while (m_inventoryDeletes.TryDequeue(out DeleteToInventoryHolder pending))
+                {
+                    if (pending.permissionToDelete)
+                        ClearDeletePending(pending.objectGroups, true);
+                }
+                lock (m_threadLock)
+                    m_running = false;
                 return;
+            }
 
             int count = 0;
-            while (m_inventoryDeletes.TryDequeue(out DeleteToInventoryHolder x))
+            while (true)
             {
-                //  m_log.LogDebug(
-                //  "[ASYNC DELETER]: Sending object to user's inventory, action {1}, count {2}, {0} item(s) remaining.",
-                //  left, x.action, x.objectGroups.Count);
-                try
+                while (m_inventoryDeletes.TryDequeue(out DeleteToInventoryHolder x))
                 {
-                    invAccess.CopyToInventory(x.action, x.folderID, x.objectGroups, x.remoteClient, false);
-                    if (x.permissionToDelete)
+                    foreach (List<SceneObjectGroup> bundle in Bundles(x.objectGroups))
                     {
-                        foreach (SceneObjectGroup g in x.objectGroups)
-                            m_scene.DeleteSceneObject(g, true);
-                    }
+                        bool copied = false;
+                        try
+                        {
+                            List<InventoryItemBase> items = invAccess.CopyToInventory(
+                                x.action, x.folderID, bundle, x.remoteClient, false);
+                            copied = items is not null && items.Count > 0 && !items.Contains(null);
+                        }
+                        catch
+                        {
+                            // A failed copy must not delete the scene object.
+                        }
 
-                    count += x.objectGroups.Count;
-                    if(count > 256)
-                    {
-                        Thread.Sleep(50); // throttle
-                        count = 0;
+                        if (!copied)
+                        {
+                            if (x.permissionToDelete)
+                                ClearDeletePending(bundle, true);
+                            continue;
+                        }
+
+                        if (x.permissionToDelete)
+                        {
+                            foreach (SceneObjectGroup g in bundle)
+                            {
+                                bool deleteCompleted = false;
+                                try
+                                {
+                                    m_scene.DeleteSceneObject(g, true);
+                                    deleteCompleted = true;
+                                }
+                                catch
+                                {
+                                    // A pre-unlink failure leaves the group registered and must not be stranded hidden.
+                                }
+                                finally
+                                {
+                                    // The membership check in ClearDeletePending prevents restoring an unlinked group.
+                                    ClearDeletePending(new[] { g }, !deleteCompleted);
+                                }
+                            }
+                        }
+
+                        count += bundle.Count;
+                        if(count > 256)
+                        {
+                            Thread.Sleep(50); // throttle
+                            count = 0;
+                        }
                     }
                 }
-                catch
-                // catch (Exception e)
+
+                lock (m_threadLock)
                 {
-                    //m_log.LogError(
-                    //    "[ASYNC OBJECT DELETER]: Exception background sending object: {0}{1}", e.Message, e.StackTrace);
+                    if (m_inventoryDeletes.IsEmpty)
+                    {
+                        m_running = false;
+                        return;
+                    }
                 }
             }
-            // m_log.LogDebug("[ASYNC DELETER]: No objects left in inventory send queue.");
-            m_running = false;
         }
     }
 }

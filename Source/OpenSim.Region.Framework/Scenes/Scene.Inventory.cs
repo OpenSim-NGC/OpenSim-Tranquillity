@@ -2916,19 +2916,25 @@ public partial class Scene
         // this will do it on allowed objects
         // current viewers only ask if all allowed
 
+        HashSet<uint> processedLocalIDs = new();
+        HashSet<UUID> processedGroups = new();
         foreach (uint localID in localIDs)
         {
-            // Invalid id
-            SceneObjectPart part = GetSceneObjectPart(localID);
-            if (part is null)
+            if (!processedLocalIDs.Add(localID))
+                continue;
+
+            SceneObjectGroup grp = m_sceneGraph.GetGroupByPrim(localID);
+            if (grp is null)
             {
                 //Client still thinks the object exists, kill it
                 deleteIDs.Add(localID);
                 continue;
             }
+            if (grp.IsDeletePending)
+                continue;
 
-            SceneObjectGroup grp = part.ParentGroup;
-            if (grp is null || grp.IsDeleted)
+            SceneObjectPart part = GetSceneObjectPart(localID);
+            if (part is null || grp.IsDeleted)
             {
                 //Client still thinks the object exists, kill it
                 deleteIDs.Add(localID);
@@ -2943,6 +2949,9 @@ public partial class Scene
             // listing a group that no longer exists, and viewers don't send it. (The old test here was always true,
             // so this is what it did, but it read sp.IsGod first and threw for a request without a client.)
             if (grp.IsAttachment)
+                continue;
+
+            if (!processedGroups.Add(grp.UUID))
                 continue;
 
             // If child prims have invalid perms, fix them
