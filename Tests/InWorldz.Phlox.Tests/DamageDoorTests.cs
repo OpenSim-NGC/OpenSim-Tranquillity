@@ -103,4 +103,49 @@ public class DamageDoorTests
         Assert.Single(kills);
         Assert.Equal((sog.RootPart.LocalId, sp.UUID), kills[0]);
     }
+
+    [Theory]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    [InlineData(float.NegativeInfinity)]
+    public void NonFiniteHealthUpdatesAreIgnored(float health)
+    {
+        using var h = new SchedulerHarness();
+        var sp = Vulnerable(h);
+
+        sp.setHealthWithUpdate(health);
+
+        Assert.Equal(100f, sp.Health);
+    }
+
+    [Fact]
+    public void NonFiniteDamageDoesNotCorruptHealth()
+    {
+        using var h = new SchedulerHarness();
+        var sp = Vulnerable(h);
+        var batch = new List<DamageEntry>
+        {
+            new(UUID.Random(), UUID.Random(), 1, float.NaN, DamageEntry.TYPE_GENERIC),
+            new(UUID.Random(), UUID.Random(), 2, 10f, DamageEntry.TYPE_GENERIC)
+        };
+
+        sp.ApplyDamage(batch, true);
+
+        Assert.Equal(90f, sp.Health);
+    }
+
+    [Fact]
+    public void DamageAgainstAnAlreadyDeadAvatarDoesNotFireAnotherDeath()
+    {
+        using var h = new SchedulerHarness();
+        var sp = Vulnerable(h);
+        sp.setHealthWithUpdate(0f);
+        int kills = 0;
+        h.Scene.EventManager.OnAvatarKilled += (_, _) => kills++;
+
+        sp.ApplyDamage(UUID.Random(), UUID.Random(), 1, 10f, DamageEntry.TYPE_GENERIC, true);
+
+        Assert.Equal(0, kills);
+        Assert.Equal(0f, sp.Health);
+    }
 }
