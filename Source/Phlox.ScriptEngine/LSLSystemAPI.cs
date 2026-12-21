@@ -13329,6 +13329,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public void osCauseHealing(string avatar, float healing)
         {
             OsslCheck(TlHigh, "osCauseHealing");
+            if (!float.IsFinite(healing)) return;
             if (!UUID.TryParse(avatar, out UUID avatarId)) return;
             ScenePresence presence = World?.GetScenePresence(avatarId);
             if (presence == null) return;
@@ -13342,6 +13343,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public void osSetHealth(string avatar, float health)
         {
             OsslCheck(TlHigh, "osSetHealth");
+            if (!float.IsFinite(health)) return;
             if (World == null || m_host == null || !UUID.TryParse(avatar, out UUID avatarId)) return;
             ScenePresence presence = World.GetScenePresence(avatarId);
             if (presence == null || presence.IsChildAgent) return;

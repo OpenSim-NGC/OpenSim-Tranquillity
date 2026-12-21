@@ -5861,6 +5861,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void setHealthWithUpdate(float health)
     {
+        if (!float.IsFinite(health))
+            return;
         Health = health;
         ControllingClient.SendHealth(Health);
     }
