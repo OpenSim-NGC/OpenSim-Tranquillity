@@ -68,7 +68,7 @@ public class CallingCardModule : ISharedRegionModule, ICallingCardModule
         m_Scenes.Remove(scene);
 
         scene.EventManager.OnNewClient -= OnNewClient;
-        scene.EventManager.OnIncomingInstantMessage +=
+        scene.EventManager.OnIncomingInstantMessage -=
                 OnIncomingInstantMessage;
 
         scene.UnregisterModuleInterface<ICallingCardModule>(this);
@@ -79,6 +79,7 @@ public class CallingCardModule : ISharedRegionModule, ICallingCardModule
         if (!m_Enabled)
             return;
         scene.EventManager.OnNewClient += OnNewClient;
+        scene.EventManager.OnIncomingInstantMessage += OnIncomingInstantMessage;
     }
 
     public void PostInitialise()
