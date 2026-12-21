@@ -72,11 +72,11 @@ public class ObjectMailTests : OpenSimTestCase
         var part = SceneHelpers.AddSceneObject(scene).RootPart;
         var first = UUID.Random();
         part.SetScriptEvents(first, (ulong)scriptEvents.email);
-        var remove = Task.Run(() => part.RemoveScriptEvents(first));
+        var remove = Task.Run(() => part.RemoveScriptEvents(first), TestContext.Current.CancellationToken);
         try
         {
             Assert.True(mailbox.Removing.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
-            var add = Task.Run(() => part.SetScriptEvents(UUID.Random(), (ulong)scriptEvents.email));
+            var add = Task.Run(() => part.SetScriptEvents(UUID.Random(), (ulong)scriptEvents.email), TestContext.Current.CancellationToken);
             await Task.WhenAny(add, Task.Delay(300, TestContext.Current.CancellationToken));
             mailbox.Resume.Set();
             await Task.WhenAll(remove, add);
