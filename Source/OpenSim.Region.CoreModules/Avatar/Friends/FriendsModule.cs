@@ -600,32 +600,57 @@ public class FriendsModule : ISharedRegionModule, IFriendsModule
     /// </summary>
     /// <param name="agentID"></param>
     /// <param name="online"></param>
-    private void StatusChange(UUID agentID, bool online)
+    // Capture the recipients before logout evicts the cache. One worker per sender
+    // serializes both local and HG delivery and coalesces changes before dispatch.
+    private readonly Dictionary<UUID, (List<FriendInfo> Friends, bool Online)> m_StatusChanges = new();
+
+    protected void StatusChange(UUID agentID, bool online)
     {
-        FriendInfo[] friends = GetFriendsFromCache(agentID);
-        if (friends.Length == 0)
-            return;
-
-        List<FriendInfo> friendList = new(friends.Length);
-        foreach (FriendInfo fi in friends)
+        lock (m_Friends)
+        lock (m_StatusChanges)
         {
-            if (fi.TheirFlags != -1 && (fi.MyFlags & (int)FriendRights.CanSeeOnline) != 0)
-                friendList.Add(fi);
+            var recipients = new List<FriendInfo>();
+            foreach (var fi in GetFriendsFromCache(agentID))
+                if (fi.TheirFlags != -1 && (fi.MyFlags & (int)FriendRights.CanSeeOnline) != 0)
+                    recipients.Add(fi);
+
+            bool running = m_StatusChanges.ContainsKey(agentID);
+            if (recipients.Count == 0 && !running)
+                return;
+            m_StatusChanges[agentID] = (recipients, online);
+            if (running)
+                return;
         }
+        QueueStatusWork(() => DrainStatusChanges(agentID));
+    }
 
-        if(friendList.Count > 0)
+    protected virtual void QueueStatusWork(Action work)
+        => Util.FireAndForget(_ => work(), null, "FriendsModule.StatusChange");
+
+    private void DrainStatusChanges(UUID sender)
+    {
+        while (true)
         {
-            Util.FireAndForget(
-                delegate
+            (List<FriendInfo> Friends, bool Online) next;
+            lock (m_StatusChanges)
+            {
+                next = m_StatusChanges[sender];
+                if (next.Friends == null)
                 {
-                    //m_log.LogDebug(
-                    //    "[FRIENDS MODULE]: Notifying {0} friends of {1} of online status {2}",
-                    //    friendList.Count, agentID, online);
-
-                    // Notify about this user status
-                    StatusNotify(friendList, agentID, online);
-                }, null, "FriendsModule.StatusChange"
-            );
+                    m_StatusChanges.Remove(sender);
+                    return;
+                }
+                m_StatusChanges[sender] = default;
+            }
+            try
+            {
+                if (next.Friends.Count != 0)
+                    StatusNotify(next.Friends, sender, next.Online);
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[FRIENDS]: Status dispatch failed ({0})", e.GetType().Name);
+            }
         }
     }
 
@@ -1070,8 +1095,16 @@ public class FriendsModule : ISharedRegionModule, IFriendsModule
         {
             // The recipient's current rights apply even to a delayed status.
             // A suppressed delivery is final. Always allow clearing old status.
-            if (online && (GetRightsGrantedByFriend(friendID, userID) & (int)FriendRights.CanSeeOnline) == 0)
-                return true;
+            if (online)
+            {
+                lock (m_Friends)
+                {
+                    if (!m_Friends.TryGetValue(friendID, out var data) || data.Friends == null)
+                        return false; // Ask the connector to retry while the cache loads.
+                    if ((GetRightsGrantedByFriend(friendID, userID) & (int)FriendRights.CanSeeOnline) == 0)
+                        return true;
+                }
+            }
 
             CacheFriendOnline(friendID, userID, online);
             // the friend in this sim as root agent
