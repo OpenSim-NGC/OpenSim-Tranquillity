@@ -19907,6 +19907,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// </summary>
         public void llAdjustDamage(int number, float newDamage)
         {
+            if (!float.IsFinite(newDamage))
+                return;
+
             var state = m_thisScript?.ScriptState;
             if (state?.RunningEvent == null || state.RunningEvent.EventType != InWorldz.Phlox.Types.SupportedEventList.Events.ON_DAMAGE)
             {
@@ -19921,6 +19924,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         public void llSetHealth(string id, float health)
         {
+            // Math.Clamp does not sanitize NaN; a non-finite target must
+            // never reach ApplyDamage, where it would corrupt Health.
+            if (!float.IsFinite(health))
+                return;
+
             if (!UUID.TryParse(id, out UUID agentId))
                 return;
             ScenePresence sp = World?.GetScenePresence(agentId);
@@ -21530,6 +21538,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// </summary>
         public void llDamage(string target, float amount, int damageType)
         {
+            if (!float.IsFinite(amount)) return;
             if (World == null || m_host == null) return;
             if (!UUID.TryParse(target, out UUID targetId)) return;
             ScenePresence sp = World.GetScenePresence(targetId);

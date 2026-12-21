@@ -1875,19 +1875,30 @@ namespace Phlox.ScriptEngine
             {
                 var det = DamageDetectParams(batch, adjustable: true);
                 bool canWait = System.Threading.Thread.CurrentThread.ManagedThreadId != m_ExeScheduler.WorkerThreadId;
-                using var done = new System.Threading.CountdownEvent(1);
+                // Not disposed here: outstanding callbacks still capture it
+                // after the wait expires, so it must stay valid until they
+                // finish. The frozen flag stops late callbacks from
+                // signalling (or adjusting) after the deadline.
+                var done = new System.Threading.CountdownEvent(1);
+                bool frozen = false;
                 int posted = 0;
                 foreach (UUID itemId in AttachmentScripts(presence))
                 {
                     done.AddCount();
                     posted++;
-                    if (!PostScriptEvent(itemId, new EventParams("on_damage", new object[] { batch.Count }, det), () => done.Signal()))
+                    if (!PostScriptEvent(itemId, new EventParams("on_damage", new object[] { batch.Count }, det),
+                        () => { if (!frozen) done.Signal(); }))
                         done.Signal();
                 }
                 done.Signal();
                 if (posted > 0 && canWait && !done.Wait(OnDamageWaitMs))
                     m_log.LogWarning("[PhloxEngine]: on_damage for {0}: {1} handler(s) still running after {2} ms; applying the batch as adjusted so far",
                         presence.UUID, done.CurrentCount, OnDamageWaitMs);
+                // Freeze adjustments: a handler still running after the
+                // wait must not rewrite the batch once it has landed.
+                frozen = true;
+                foreach (DetectParams dp in det)
+                    dp.AdjustDamage = null;
             }
             catch (Exception e)
             {
