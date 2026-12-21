@@ -531,11 +531,14 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
 
             selectedEngine ??= scene.ResolveScriptEngine(engine, String.Empty, item);
             engine = selectedEngine?.ScriptEngineName ?? engine;
-            if (!TryAddScriptToActiveCountIfPresent(itemID))
-                return false;
-            m_part.ParentGroup.Scene.EventManager.TriggerRezScript(
-                m_part.LocalId, itemID, String.Empty, startParam, postOnRez, engine, stateSource, item);
-            StoreScriptErrors(itemID, null);
+            lock (m_scriptLifecycleLock)
+            {
+                if (!TryAddScriptToActiveCountIfPresent(itemID))
+                    return false;
+                m_part.ParentGroup.Scene.EventManager.TriggerRezScript(
+                    m_part.LocalId, itemID, String.Empty, startParam, postOnRez, engine, stateSource, item);
+                StoreScriptErrors(itemID, null);
+            }
             m_part.ScheduleFullUpdate();
             return true;
         }
@@ -564,11 +567,14 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
         // Resolve once: an engine may consume carried state as soon as its rez callback runs.
         selectedEngine ??= scene.ResolveScriptEngine(engine, script, item);
         engine = selectedEngine?.ScriptEngineName ?? engine;
-        if (!TryAddScriptToActiveCountIfPresent(itemID))
-            return false;
-        m_part.ParentGroup.Scene.EventManager.TriggerRezScript(
-            m_part.LocalId, itemID, script, startParam, postOnRez, engine, stateSource, item);
-        StoreScriptErrors(itemID, null);
+        lock (m_scriptLifecycleLock)
+        {
+            if (!TryAddScriptToActiveCountIfPresent(itemID))
+                return false;
+            m_part.ParentGroup.Scene.EventManager.TriggerRezScript(
+                m_part.LocalId, itemID, script, startParam, postOnRez, engine, stateSource, item);
+            StoreScriptErrors(itemID, null);
+        }
 
         return true;
     }
