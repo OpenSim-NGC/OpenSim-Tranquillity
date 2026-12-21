@@ -319,4 +319,29 @@ public class ScriptCompileTargetSelectionTests : OpenSimTestCase
         Assert.Equal(0x40000000u, (uint)stored.Flags & ~(ScriptCompileTargets.SubtypeMask | ScriptCompileTargets.LslOnLuauFlag));
         Assert.Equal(newAsset, stored.AssetID);
     }
+
+    [Fact]
+    public void RemovingAnUnstartedInstanceLeavesScriptCountAlone()
+    {
+        Rig rig = new();
+        int before = rig.Scene.SceneGraph.GetActiveScriptsCount();
+
+        rig.Part.Inventory.RemoveScriptInstance(rig.Item.ItemID, true);
+
+        Assert.Equal(before, rig.Scene.SceneGraph.GetActiveScriptsCount());
+    }
+
+    [Fact]
+    public void SecondRemovalDoesNotCountTheInstanceAgain()
+    {
+        Rig rig = new();
+        int before = rig.Scene.SceneGraph.GetActiveScriptsCount();
+        rig.Start();
+
+        rig.Part.Inventory.RemoveScriptInstance(rig.Item.ItemID, true);
+        Assert.Equal(before, rig.Scene.SceneGraph.GetActiveScriptsCount());
+        rig.Part.Inventory.RemoveScriptInstance(rig.Item.ItemID, true);
+
+        Assert.Equal(before, rig.Scene.SceneGraph.GetActiveScriptsCount());
+    }
 }
