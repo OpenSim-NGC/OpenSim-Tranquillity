@@ -1875,25 +1875,33 @@ namespace Phlox.ScriptEngine
             {
                 var det = DamageDetectParams(batch, adjustable: true);
                 bool canWait = System.Threading.Thread.CurrentThread.ManagedThreadId != m_ExeScheduler.WorkerThreadId;
-                // Not disposed here: outstanding callbacks still capture it
-                // after the wait expires, so it must stay valid until they
-                // finish. The frozen flag stops late callbacks from
-                // signalling (or adjusting) after the deadline.
-                var done = new System.Threading.CountdownEvent(1);
+                // Purely managed completion tracking: a TaskCompletionSource
+                // is safe to abandon when the wait expires, unlike a
+                // CountdownEvent whose wait handle would leak. The frozen
+                // flag stops late callbacks from completing (or adjusting)
+                // after the deadline.
+                var allDone = new System.Threading.Tasks.TaskCompletionSource<bool>(
+                    System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+                int remaining = 1;
                 bool frozen = false;
                 int posted = 0;
+                void SignalOne()
+                {
+                    if (frozen) return;
+                    if (System.Threading.Interlocked.Decrement(ref remaining) == 0)
+                        allDone.TrySetResult(true);
+                }
                 foreach (UUID itemId in AttachmentScripts(presence))
                 {
-                    done.AddCount();
+                    System.Threading.Interlocked.Increment(ref remaining);
                     posted++;
-                    if (!PostScriptEvent(itemId, new EventParams("on_damage", new object[] { batch.Count }, det),
-                        () => { if (!frozen) done.Signal(); }))
-                        done.Signal();
+                    if (!PostScriptEvent(itemId, new EventParams("on_damage", new object[] { batch.Count }, det), SignalOne))
+                        SignalOne();
                 }
-                done.Signal();
-                if (posted > 0 && canWait && !done.Wait(OnDamageWaitMs))
+                SignalOne();
+                if (posted > 0 && canWait && !allDone.Task.Wait(OnDamageWaitMs))
                     m_log.LogWarning("[PhloxEngine]: on_damage for {0}: {1} handler(s) still running after {2} ms; applying the batch as adjusted so far",
-                        presence.UUID, done.CurrentCount, OnDamageWaitMs);
+                        presence.UUID, System.Threading.Volatile.Read(ref remaining), OnDamageWaitMs);
                 // Freeze adjustments: a handler still running after the
                 // wait must not rewrite the batch once it has landed.
                 frozen = true;
