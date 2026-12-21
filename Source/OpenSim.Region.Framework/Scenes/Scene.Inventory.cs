@@ -2922,7 +2922,7 @@ public partial class Scene
             }
 
             SceneObjectGroup grp = part.ParentGroup;
-            if (grp is null || grp.IsDeleted)
+            if (grp is null)
             {
                 //Client still thinks the object exists, kill it
                 deleteIDs.Add(localID);
@@ -2930,6 +2930,12 @@ public partial class Scene
             }
             if (grp.IsDeletePending)
                 continue;
+            if (grp.IsDeleted)
+            {
+                //Client still thinks the object exists, kill it
+                deleteIDs.Add(localID);
+                continue;
+            }
 
             // Can't delete child prims
             if (part != grp.RootPart)
