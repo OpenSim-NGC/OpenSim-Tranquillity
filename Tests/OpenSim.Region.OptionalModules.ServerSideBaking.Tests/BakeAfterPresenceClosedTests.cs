@@ -10,6 +10,7 @@ using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.OptionalModules.Avatar.ServerSideBaking;
 using OpenSim.Services.Interfaces;
 using OpenSim.Tests.Common;
@@ -184,6 +185,42 @@ public class BakeAfterPresenceClosedTests
         Assert.Equal(0.42f, appearance.AvatarSize.X);
         Assert.Equal(0.56f, appearance.AvatarSize.Y);
         Assert.Equal(0.22f, appearance.AvatarPreferencesHoverZ);
+    }
+
+    public class EditingFactory : System.Reflection.DispatchProxy
+    {
+        public Action AtCommit;
+        protected override object Invoke(System.Reflection.MethodInfo method, object[] args)
+        {
+            if (method.Name == "WithAppearanceLock")
+            {
+                AtCommit();
+                ((Action)args[0])();
+            }
+            return null;
+        }
+    }
+
+    [Fact]
+    public async Task ViewerEditAtCommitWinsOverBakedShape()
+    {
+        var rig = Setup(local: true);
+        var appearance = rig.Presence.Appearance;
+        int height = VisualParamEncoder.IndexOf(new AvatarBakeCompositor().Lad, 33);
+        var edited = (byte[])appearance.VisualParams.Clone();
+        edited[height] = 17;
+        var factory = System.Reflection.DispatchProxy.Create<IAvatarFactoryModule, EditingFactory>();
+        ((EditingFactory)factory).AtCommit = () =>
+        {
+            appearance.SetVisualParams(edited);
+            appearance.SetSize(new Vector3(0.41f, 0.51f, 1.71f));
+        };
+        rig.Scene.RegisterModuleInterface<IAvatarFactoryModule>(factory);
+
+        await rig.Module.BakeAsync(rig.Presence, BakeReason.CofChanged, TestContext.Current.CancellationToken);
+
+        Assert.Equal(17, appearance.VisualParams[height]);
+        Assert.Equal(1.71f, appearance.AvatarSize.Z, 4);
     }
 
     [Fact]

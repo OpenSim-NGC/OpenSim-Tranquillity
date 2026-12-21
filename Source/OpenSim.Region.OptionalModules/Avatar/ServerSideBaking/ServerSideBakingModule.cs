@@ -269,8 +269,19 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
         // ignores the call on a flag-off region, which is what keeps a console bake there off the wire.
         if (live && !closed)
         {
-            if (!sp.IsChildAgent && ReferenceEquals(sp.Appearance, appearance) && region?.BakesFor(sp.UUID) == true)
-                ApplyWornShape(sp, appearance, outcome, startingParams, startingSize);
+            if (region?.BakesFor(sp.UUID) == true)
+            {
+                // Only the short compare-and-commit runs under the viewer update lock.
+                void Commit()
+                {
+                    if (!sp.IsDeleted && !sp.IsChildAgent && ReferenceEquals(sp.Appearance, appearance))
+                        ApplyWornShape(sp, appearance, outcome, startingParams, startingSize);
+                }
+
+                var factory = scene.RequestModuleInterface<IAvatarFactoryModule>();
+                if (factory == null) Commit();
+                else factory.WithAppearanceLock(Commit);
+            }
 
             region?.RecordBake(sp.UUID, cofVersion);
             // The baseline for the next body-part check is what a bake actually succeeded from, never what one
