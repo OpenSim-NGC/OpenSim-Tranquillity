@@ -481,12 +481,18 @@ public class TeleportHomeAndEjectTests
 
     private static readonly UUID Member = new("52525252-0000-4000-8000-000000000002");
 
-    public static IEnumerable<object[]> Functions() => new[] { new object[] { "llTeleportAgentHome" }, new object[] { "llEjectFromLand" } };
+    public static IEnumerable<object[]> Functions() => new[] { new object[] { "llTeleportAgentHome" } };
 
-    /// <summary>Allowed calls: wait for the recorder (not the 5 s sleep).</summary>
+    /// <summary>Allowed calls: wait for the recorder (not the sleep).</summary>
     private static bool SentHome(TeleportRig r, string fn, ScenePresence target)
     {
+        Vector3 before = target.AbsolutePosition;
         r.H.RezScript("default { state_entry() { " + fn + "(" + TeleportRig.Q(target.UUID) + "); llSay(0, \"done\"); } }");
+        if (fn == "llEjectFromLand")
+        {
+            // SL ejects to the nearest permitted position locally, not home.
+            return r.PumpUntil(() => target.AbsolutePosition != before, 30);
+        }
         return r.PumpUntil(() => r.Moved(target.UUID, "home"), 30);
     }
 
@@ -506,6 +512,59 @@ public class TeleportHomeAndEjectTests
             r.H.Scene.RegionInfo.EstateSettings.AddEstateManager(manager);
             Assert.True(SentHome(r, fn, r.Avatar(UUID.Random(), TeleportRig.Middle)));
         }
+    }
+
+    [Fact]
+    public void EjectFromLandEjectsAnAvatarOverTheOwnersLand()
+    {
+        using var r = new TeleportRig(_out, UUID.Zero, TeleportRig.Middle);
+        // The harness parcels have no walkable bitmap by default, which
+        // makes the nearest-point walk run off the array.
+        var strips = (StripLand)r.H.Scene.LandChannel;
+        foreach (var parcel in strips.Parcels)
+        {
+            parcel.LandBitmap = new bool[64, 64];
+            for (int x = 0; x < 64; x++)
+                for (int y = 0; y < 64; y++)
+                    parcel.LandBitmap[x, y] = true;
+        }
+        var visitor = r.Avatar(UUID.Random(), TeleportRig.Middle);
+        Vector3 expected = r.H.Scene.GetNearestAllowedPosition(visitor,
+            r.H.Scene.LandChannel.GetLandObject(visitor.AbsolutePosition));
+        r.Run($"llEjectFromLand({TeleportRig.Q(visitor.UUID)});");
+        Assert.True(expected == visitor.AbsolutePosition,
+            $"expected {expected}, got {visitor.AbsolutePosition}; errors={r.Errors}; said={string.Join("|", r.H.Said)}");
+        Assert.False(r.Moved(visitor.UUID, "home"), "eject must not send the avatar home");
+    }
+
+    [Fact]
+    public void EjectFromLandRefusesAnAvatarOverAnotherOwnersLand()
+    {
+        using var r = new TeleportRig(_out, UUID.Zero, TeleportRig.Middle);
+        var visitor = r.Avatar(UUID.Random(), TeleportRig.East);
+        r.Run($"llEjectFromLand({TeleportRig.Q(visitor.UUID)});");
+        Assert.Equal(TeleportRig.East, visitor.AbsolutePosition);
+    }
+
+    [Fact]
+    public void EjectFromLandWorksForAGroupMemberHoldingEjectAndFreeze()
+    {
+        using var r = new TeleportRig(_out, TeleportRig.DeededToGroup, TeleportRig.West, null,
+            (Member, (ulong)GroupPowers.LandEjectAndFreeze));
+        var strips = (StripLand)r.H.Scene.LandChannel;
+        foreach (var parcel in strips.Parcels)
+        {
+            parcel.LandBitmap = new bool[64, 64];
+            for (int x = 0; x < 64; x++)
+                for (int y = 0; y < 64; y++)
+                    parcel.LandBitmap[x, y] = true;
+        }
+        var visitor = r.Avatar(UUID.Random(), TeleportRig.West);
+        Vector3 expected = r.H.Scene.GetNearestAllowedPosition(visitor,
+            r.H.Scene.LandChannel.GetLandObject(visitor.AbsolutePosition));
+        r.Run($"llEjectFromLand({TeleportRig.Q(visitor.UUID)});");
+        Assert.Equal(expected, visitor.AbsolutePosition);
+        Assert.False(r.Moved(visitor.UUID, "home"), "eject must not send the avatar home");
     }
 
     [Theory]

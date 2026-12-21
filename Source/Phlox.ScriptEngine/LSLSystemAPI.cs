@@ -10912,23 +10912,29 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         /// <summary>
         /// SL llEjectFromLand: the avatar is ejected to the nearest permitted
-        /// position on the parcel, not sent home. The script owner must own
-        /// the landed parcel; the 1 s sleep matches the Shared implementation.
+        /// position, not sent home. The object owner must own the parcel under
+        /// the object (or the object is deeded to the owner's group with Eject
+        /// and Freeze), and the avatar must be over the owner's land, as
+        /// llOverMyLand checks it.
         /// </summary>
         public void llEjectFromLand(string pest)
         {
             if (UUID.TryParse(pest, out UUID agentID) && agentID.IsNotZero())
             {
                 ScenePresence presence = World.GetScenePresence(agentID);
-                if (presence != null)
+                ILandObject objectLand = World.LandChannel.GetLandObject(m_host.AbsolutePosition.X, m_host.AbsolutePosition.Y);
+                ILandObject avatarLand = presence != null ? World.LandChannel.GetLandObject(presence.AbsolutePosition) : null;
+                if (presence != null && objectLand != null && avatarLand != null)
                 {
-                    ILandObject land = World.LandChannel.GetLandObject(presence.AbsolutePosition);
-                    if (land == null)
-                        return;
-
-                    if (m_host.OwnerID.Equals(land.LandData.OwnerID))
+                    bool objectAllowed = m_host.OwnerID.Equals(objectLand.LandData.OwnerID)
+                        || (objectLand.LandData.IsGroupOwned && objectLand.LandData.GroupID.Equals(m_host.GroupID)
+                            && HasParcelPowers(m_host.OwnerID, objectLand, (ulong)GroupPowers.LandEjectAndFreeze));
+                    bool avatarAllowed = m_host.OwnerID.Equals(avatarLand.LandData.OwnerID)
+                        || (avatarLand.LandData.IsGroupOwned && avatarLand.LandData.GroupID.Equals(m_host.GroupID)
+                            && HasParcelPowers(m_host.OwnerID, avatarLand, (ulong)GroupPowers.LandEjectAndFreeze));
+                    if (objectAllowed && avatarAllowed)
                     {
-                        Vector3 pos = World.GetNearestAllowedPosition(presence, land);
+                        Vector3 pos = World.GetNearestAllowedPosition(presence, avatarLand);
                         presence.TeleportOnEject(pos);
                         presence.ControllingClient.SendAlertMessage("You have been ejected from this land");
                     }
