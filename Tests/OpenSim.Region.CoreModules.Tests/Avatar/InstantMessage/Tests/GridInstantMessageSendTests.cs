@@ -373,6 +373,25 @@ public class GridInstantMessageSendTests : OpenSimTestCase
     }
 
     [Fact]
+    public void ACachedRegionThatTheGridNoLongerKnowsIsDropped()
+    {
+        using FarSide far = new(SuccessReply);
+        TestModule module = Setup(far.Url);
+        module.Presence = new SlowPresence(m_regionId, 0, new HashSet<string>());
+
+        Send(module, Message("first"));
+        WaitForResults(1, 30);
+        Assert.True(module.HasCachedRegion(RecipientId));
+
+        module.Regions = _ => null!;
+        Send(module, Message("second"));
+        WaitForResults(2, 30);
+
+        Assert.Equal(1, m_undelivered);
+        Assert.False(module.HasCachedRegion(RecipientId));
+    }
+
+    [Fact]
     public void APresenceLookupThatThrowsEndsTheSendAsUndeliverableAndFreesItsSlot()
     {
         using FarSide far = new(SuccessReply);
