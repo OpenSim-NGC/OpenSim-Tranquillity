@@ -63,8 +63,8 @@ public static class ScriptedOwnershipTransfer
     public const int MaxOffersPerRecipient = 3;
     public const long OfferLifetimeMs = 120_000;
 
-    private static readonly ConditionalWeakTable<SceneObjectGroup, object> transferLocks = new();
-    private static readonly ConditionalWeakTable<Scene, OfferBook> offerBooks = new();
+
+    private static readonly ConditionalWeakTable<Scene, System.Lazy<OfferBook>> offerBooks = new();
 
     private sealed class Offer
     {
@@ -101,12 +101,12 @@ public static class ScriptedOwnershipTransfer
         if (!HasPermissions(group, flags)) return TRANSFER_NO_PERMS;
         if (flags == 0 && group.OwnerID == id) return TRANSFER_OK;
 
-        OfferBook book = offerBooks.GetValue(scene, s =>
+        OfferBook book = offerBooks.GetValue(scene, s => new System.Lazy<OfferBook>(() =>
         {
             var created = new OfferBook();
             s.EventManager.OnChatFromClient += (sender, chat) => Answer(s, created, chat);
             return created;
-        });
+        })).Value;
 
         int channel;
         long now = Environment.TickCount64;
@@ -166,7 +166,7 @@ public static class ScriptedOwnershipTransfer
         SceneObjectGroup group = offer.Group;
         // TAKE can stop all the scripts in this linkset. A competing script must
         // be able to finish instead of waiting for the script stopping it.
-        object gate = transferLocks.GetOrCreateValue(group);
+        object gate = group.OwnershipLock;
         if (!Monitor.TryEnter(gate))
         {
             offer.ReportError("llTransferOwnership: the object was busy when the offer was accepted");

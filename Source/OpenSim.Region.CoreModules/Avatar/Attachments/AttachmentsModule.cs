@@ -706,13 +706,36 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
             return false;
         }
 
-        group.DetachFromBackup();
-        group.AttachmentPoint = attachmentPt;
-        group.RootPart.AttachedPos = attachPos;
-
-        // If we're not appending, remove the rest as well
         lock (sp.AttachmentsSyncLock)
+        lock (group.OwnershipLock)
         {
+            if (group.IsDeleted || group.inTransit)
+                return false;
+            var previousPoint = group.AttachmentPoint;
+            var previousPosition = group.RootPart.AttachedPos;
+            bool save = addToInventory && sp.PresenceType != PresenceType.Npc;
+            group.AttachmentPoint = attachmentPt;
+            group.RootPart.AttachedPos = attachPos;
+
+            // Keep the world object backed up and existing attachments worn until
+            // the new inventory item is durable. Restore even if a provider throws.
+            if (save && group.FromItemID.IsZero())
+            {
+                try
+                {
+                    if (AddSceneObjectAsNewAttachmentInInv(sp, group) == null)
+                        return false;
+                }
+                finally
+                {
+                    if (group.FromItemID.IsZero())
+                    {
+                        group.AttachmentPoint = previousPoint;
+                        group.RootPart.AttachedPos = previousPosition;
+                    }
+                }
+            }
+            group.DetachFromBackup();
             if (toRemove.Count > 0)
             {
                 foreach (SceneObjectGroup g in toRemove)
@@ -722,8 +745,8 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
                 }
             }
 
-            if (addToInventory && sp.PresenceType != PresenceType.Npc)
-                UpdateUserInventoryWithAttachment(sp, group, attachmentPt, append);
+            if (save)
+                ShowAttachInUserInventory(sp, attachmentPt, group.FromItemID, group, append);
 
             AttachToAgent(sp, group, attachmentPt, attachPos, silent, experience);
 
@@ -743,16 +766,6 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
                 m_scene.EventManager.TriggerOnAttach(group.LocalId, group.FromItemID, sp.UUID);
         }
         return true;
-    }
-
-    private void UpdateUserInventoryWithAttachment(IScenePresence sp, SceneObjectGroup group, uint attachmentPt, bool append)
-    {
-        // Add the new attachment to inventory if we don't already have it.
-        UUID newAttachmentItemID = group.FromItemID;
-        if (newAttachmentItemID.IsZero())
-            newAttachmentItemID = AddSceneObjectAsNewAttachmentInInv(sp, group)?.ID ?? UUID.Zero;
-
-        ShowAttachInUserInventory(sp, attachmentPt, newAttachmentItemID, group, append);
     }
 
     public ISceneEntity RezSingleAttachmentFromInventory(IScenePresence sp, UUID itemID, uint AttachmentPt)
@@ -1200,10 +1213,9 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
                 m_scene.InventoryService.GetFolderForType(sp.UUID, FolderType.Object).ID,
                 new List<SceneObjectGroup> { grp },
                 sp.ControllingClient, true)?.FirstOrDefault();
-        if (newItem is null)
+        if (newItem is null || newItem.ID.IsZero())
         {
-            // The asset or inventory store refused the copy. The object stays attached
-            // without an inventory item, as when there is no inventory access module.
+            // The caller keeps the in-world object and its backup intact.
             m_log.LogWarning(
                 $"[ATTACHMENTS MODULE]: Could not add attachment {grp.Name} {grp.UUID} to the inventory of {sp.Name}");
             return null;

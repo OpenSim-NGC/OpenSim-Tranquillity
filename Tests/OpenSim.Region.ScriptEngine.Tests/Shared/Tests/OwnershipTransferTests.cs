@@ -27,10 +27,11 @@ public class OwnershipTransferTests
         public string Method = "";
         public object Failure = null!;
         public int Refusals;
+        public int Skip;
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
-            if (method!.Name != Method) return method.Invoke(Backend, args);
+            if (method!.Name != Method || Skip-- > 0) return method.Invoke(Backend, args);
             Refusals++;
             return Failure;
         }
@@ -241,6 +242,75 @@ public class OwnershipTransferTests
         r.Answer(ScriptedOwnershipTransfer.AcceptLabel);
         Assert.True(store.Refusals > 0);
         Assert.NotNull(r.Scene.GetSceneObjectGroup(r.Group.UUID));
+        Assert.Equal(r.Owner, r.Group.OwnerID);
+    }
+
+    [Fact]
+    public void FailedAttachmentStoreLeavesDurableObjectInPlace()
+    {
+        var r = Rig.Create();
+        var attachments = new OpenSim.Region.CoreModules.Avatar.Attachments.AttachmentsModule();
+        SceneHelpers.SetupSceneModules(r.Scene, new IniConfigSource(), attachments);
+        var group = SceneHelpers.AddSceneObject(r.Scene, "wear", r.Recipient);
+        group.AttachToBackup();
+        var position = group.AbsolutePosition;
+        var store = RefusingStore.Install(r.Scene, r.Scene.InventoryService, "m_InventoryService", nameof(IInventoryService.AddItem), false);
+
+        Assert.False(attachments.AttachObject(r.Presence, group, 1, false, true, false, UUID.Zero));
+        Assert.True(store.Refusals > 0);
+        Assert.Same(group, r.Scene.GetSceneObjectGroup(group.UUID));
+        Assert.True(group.Backup);
+        Assert.False(group.IsAttachment);
+        Assert.Equal(0u, group.AttachmentPoint);
+        Assert.Equal(position, group.AbsolutePosition);
+        Assert.Empty(r.Presence.GetAttachments());
+    }
+
+    [Fact]
+    public void MixedBundleFailureDeletesOnlyTheCommittedGroup()
+    {
+        var r = Rig.Create();
+        var other = SceneHelpers.AddSceneObject(r.Scene, "second", r.Recipient);
+        var firstId = r.Group.UUID;
+        var store = RefusingStore.Install(r.Scene, r.Scene.InventoryService, "m_InventoryService", nameof(IInventoryService.AddItem), false);
+        store.Skip = 1;
+        var deleter = new AsyncSceneObjectGroupDeleter(r.Scene) { Enabled = false };
+        deleter.DeleteToInventory(DeRezAction.Take, UUID.Zero, [r.Group, other], r.Presence.ControllingClient, true);
+
+        Assert.True(store.Refusals > 0);
+        Assert.Null(r.Scene.GetSceneObjectGroup(firstId));
+        Assert.Same(other, r.Scene.GetSceneObjectGroup(other.UUID));
+        Assert.False(other.IsDeleted);
+    }
+
+    [Fact]
+    public async Task CompetingTakeCannotCommitDuringAnOwnershipChange()
+    {
+        var r = Rig.Create();
+        Assert.Equal(0, r.Transfer(2));
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var token = TestContext.Current.CancellationToken;
+        var change = Task.Run(() =>
+        {
+            lock (r.Group.OwnershipLock)
+            {
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(10), token);
+            }
+        }, token);
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5), token));
+            r.Answer(ScriptedOwnershipTransfer.AcceptLabel);
+        }
+        finally
+        {
+            release.Set();
+            await change;
+        }
+        Assert.Same(r.Group, r.Scene.GetSceneObjectGroup(r.Group.UUID));
+        Assert.False(r.Group.IsDeleted);
         Assert.Equal(r.Owner, r.Group.OwnerID);
     }
 
