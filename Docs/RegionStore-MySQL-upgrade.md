@@ -12,3 +12,5 @@ After startup, check that the `migrations` table shows RegionStore 74, that the 
 ## If a step stops part way
 
 The migration runner records a step as done once it has run, even if one of its statements failed, and does not retry it. A failure in step 74 (for example the server running out of disk space while rebuilding prims) can therefore leave later statements in that step unapplied while the database already shows 74. To recover, fix the cause, restore the backup if the data is in doubt, then set the RegionStore row in `migrations` back to 73 and start the region again: every statement in step 74 checks the schema first, so running it again only applies what is missing.
+
+Step 74 repeats the three column checks from step 73 in case a previous upgrade stopped partway through. It converts only prim text columns still using an older character set, retaining their declared widths, nullability, defaults and comments.

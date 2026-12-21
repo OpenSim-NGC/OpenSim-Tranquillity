@@ -92,7 +92,7 @@ public class LandIndexMigrationTests : IDisposable
         // (columns, then text and motion). Exercise each layout with a row created before the upgrade:
         //   upstream 71 (land indexes), upstream 72 (plus thumbnails), the other 71, and the other 72 and 73.
         foreach (var (stamp, hasLandIndexes, otherSteps) in new[]
-            { (71, true, 0), (72, true, 0), (71, false, 0), (72, false, 72), (73, false, 73) })
+            { (71, true, 0), (72, true, 0), (71, false, 0), (72, false, 72), (73, false, 73), (73, false, 0) })
         {
             string conn = NewMySQLDatabase();
             Admin(new MySqlConnection(conn), $"""
@@ -131,10 +131,32 @@ public class LandIndexMigrationTests : IDisposable
                         MODIFY KeyframeMotion mediumblob;
                     """);
 
+            bool partial = stamp == 73 && otherSteps == 0;
+            if (partial)
+                Admin(new MySqlConnection(conn), """
+                    UPDATE prims SET Description='custom';
+                    ALTER TABLE prims MODIFY Description varchar(512) CHARACTER SET utf8mb3 NOT NULL DEFAULT 'custom' COMMENT 'wide';
+                    UPDATE prims SET Description=REPEAT('X',400);
+                    ALTER TABLE primitems ADD thumbnailID char(36);
+                    """);
+
             new MySQLSimulationData(conn);
             using MySqlConnection db = new(conn);
             db.Open();
             using var check = db.CreateCommand();
+            if (partial)
+            {
+                check.CommandText = "SELECT LENGTH(Description) FROM prims";
+                Assert.Equal(400, Convert.ToInt32(check.ExecuteScalar()));
+                check.CommandText = """
+                    SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE()
+                      AND table_name='prims' AND column_name='Description' AND character_maximum_length=512
+                      AND is_nullable='NO' AND column_comment='wide' AND character_set_name='utf8mb4'
+                    """;
+                Assert.Equal(1, Convert.ToInt32(check.ExecuteScalar()));
+                check.CommandText = "SELECT DEFAULT(Description) FROM prims";
+                Assert.Equal("custom", check.ExecuteScalar());
+            }
             check.CommandText = "SELECT COUNT(*) FROM prims WHERE Name='existing' AND Text='existing' AND KeyframeMotion=X'01'";
             Assert.Equal(1L, Convert.ToInt64(check.ExecuteScalar()));
             check.CommandText = "UPDATE prims SET Name=@text, Text=@text, Description=@text, SitName=@text, TouchName=@text, KeyframeMotion=@motion, SitTargetActive=1";

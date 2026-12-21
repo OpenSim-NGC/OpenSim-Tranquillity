@@ -124,10 +124,12 @@ public class RegionStoreSitTargetMigrationTests
         Assert.DoesNotContain(statements, s => Regex.IsMatch(s, @"\b(UPDATE|DELETE|DROP|INSERT)\b", RegexOptions.IgnoreCase));
     }
 
-    [Fact]
-    public void MySqlChecksTheSkippedColumnsAfterAnotherHistorysVersions()
+    [Theory]
+    [InlineData(73)]
+    [InlineData(74)]
+    public void MySqlChecksTheSkippedColumnsAfterAnotherHistorysVersions(int version)
     {
-        var step = Steps(ReadRegionStoreMigrations("MySQL")).Single(s => s.Version == 73);
+        var step = Steps(ReadRegionStoreMigrations("MySQL")).Single(s => s.Version == version);
         foreach (var (table, column) in new[] { ("prims", "SitTargetActive"), ("primitems", "experienceID"), ("primitems", "thumbnailID") })
         {
             Assert.Contains($"table_name = '{table}' AND column_name = '{column}'", step.Text);
