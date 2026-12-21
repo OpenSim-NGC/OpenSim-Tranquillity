@@ -119,6 +119,34 @@ public class DamageDoorTests
     }
 
     [Fact]
+    public void HealingDuringFinalDamageDoesNotSuppressDeath()
+    {
+        using var h = new SchedulerHarness();
+        var sp = Vulnerable(h);
+        int kills = 0;
+        h.Scene.EventManager.OnAvatarDamageApplied += (_, _) => sp.setHealthWithUpdate(100f);
+        h.Scene.EventManager.OnAvatarKilled += (_, _) => kills++;
+
+        sp.ApplyDamage(UUID.Random(), UUID.Random(), 1, 100f, DamageEntry.TYPE_GENERIC, true);
+
+        Assert.Equal(1, kills);
+    }
+
+    [Fact]
+    public void NonFiniteHealthPropertyAndHealRateAreIgnored()
+    {
+        using var h = new SchedulerHarness();
+        var sp = Vulnerable(h);
+        float healRate = sp.HealRate;
+
+        sp.Health = float.NaN;
+        sp.HealRate = float.NaN;
+
+        Assert.Equal(100f, sp.Health);
+        Assert.Equal(healRate, sp.HealRate);
+    }
+
+    [Fact]
     public void NonFiniteDamageDoesNotCorruptHealth()
     {
         using var h = new SchedulerHarness();
