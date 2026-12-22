@@ -10,13 +10,14 @@ using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Framework.Console;
 using OpenSim.Server.Handlers.BakedTextures;
+using Xunit;
 
 namespace OpenSim.Server.Handlers.Tests;
 
-[TestFixture]
+[Collection(MainConsoleCollection.Name)]
 public class BakedTextureSecurityTests
 {
-    [Test]
+    [Fact]
     public void Store_WithInvalidIdentifier_DoesNotWriteOutsideBakeRoot()
     {
         string root = Path.Combine(Path.GetTempPath(), "opensim-bakes-" + Guid.NewGuid());
@@ -32,8 +33,8 @@ public class BakedTextureSecurityTests
 
             service.Store("../outside", data, data.Length);
 
-            Assert.That(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories), Is.Empty);
-            Assert.That(File.Exists(Path.Combine(Path.GetDirectoryName(root)!, "outside")), Is.False);
+            Assert.Empty(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories));
+            Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(root)!, "outside")));
         }
         finally
         {
@@ -42,7 +43,7 @@ public class BakedTextureSecurityTests
         }
     }
 
-    [Test]
+    [Fact]
     public void Store_WithUuid_ReadsBackOnlyThatBake()
     {
         string root = Path.Combine(Path.GetTempPath(), "opensim-bakes-" + Guid.NewGuid());
@@ -59,8 +60,8 @@ public class BakedTextureSecurityTests
 
             service.Store(id.ToString(), data, data.Length);
 
-            Assert.That(service.Get(id.ToString()), Is.EqualTo(data));
-            Assert.That(service.Get(UUID.Random().ToString()), Is.Empty);
+            Assert.Equal(data, service.Get(id.ToString()));
+            Assert.Empty(service.Get(UUID.Random().ToString()));
         }
         finally
         {

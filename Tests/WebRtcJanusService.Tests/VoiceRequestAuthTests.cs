@@ -14,7 +14,7 @@ public class VoiceRequestAuthTests
 {
     private const string Secret = "0123456789abcdef0123456789abcdef";
 
-    [Test]
+    [Fact]
     public void Validate_RequiresMatchingIdentityAndSingleUseNonce()
     {
         OSDMap parameters = new()
@@ -24,12 +24,12 @@ public class VoiceRequestAuthTests
             ["scene"] = OSD.FromString(Guid.NewGuid().ToString())
         };
 
-        Assert.That(VoiceRequestAuth.Sign(parameters, "voice_signaling_request", Secret), Is.True);
-        Assert.That(VoiceRequestAuth.Validate(parameters, "voice_signaling_request", Secret), Is.True);
-        Assert.That(VoiceRequestAuth.Validate(parameters, "voice_signaling_request", Secret), Is.False);
+        Assert.True(VoiceRequestAuth.Sign(parameters, "voice_signaling_request", Secret));
+        Assert.True(VoiceRequestAuth.Validate(parameters, "voice_signaling_request", Secret));
+        Assert.False(VoiceRequestAuth.Validate(parameters, "voice_signaling_request", Secret));
     }
 
-    [Test]
+    [Fact]
     public void Validate_RejectsIdentityTampering()
     {
         OSDMap parameters = new()
@@ -38,10 +38,10 @@ public class VoiceRequestAuthTests
             ["userID"] = OSD.FromString(Guid.NewGuid().ToString()),
             ["scene"] = OSD.FromString(Guid.NewGuid().ToString())
         };
-        Assert.That(VoiceRequestAuth.Sign(parameters, "voice_signaling_request", Secret), Is.True);
+        Assert.True(VoiceRequestAuth.Sign(parameters, "voice_signaling_request", Secret));
 
         parameters["userID"] = OSD.FromString(Guid.NewGuid().ToString());
 
-        Assert.That(VoiceRequestAuth.Validate(parameters, "voice_signaling_request", Secret), Is.False);
+        Assert.False(VoiceRequestAuth.Validate(parameters, "voice_signaling_request", Secret));
     }
 }

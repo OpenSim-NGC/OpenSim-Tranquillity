@@ -445,9 +445,9 @@ public class XInventoryService : ServiceBase, IInventoryService
 
     public virtual InventoryCollection GetFolderContent(UUID principalID, UUID folderID)
     {
-                InventoryFolderBase folder = GetFolder(principalID, folderID);
-                if (folder is null)
-                    return null;
+        InventoryFolderBase folder = GetFolder(principalID, folderID);
+        if (folder is null)
+            return null;
 
         InventoryCollection inventory = new()
         {
