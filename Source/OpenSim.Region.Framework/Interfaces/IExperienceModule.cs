@@ -1,4 +1,5 @@
-﻿using OpenMetaverse;
+﻿using System.Collections.Generic;
+using OpenMetaverse;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Services.Interfaces;
 
@@ -15,6 +16,11 @@ public interface IExperienceModule
     UUID[] GetBlockedExperiences(UUID avatar_id);
 
     UUID[] GetAgentExperiences(UUID agent_id);
+
+    /// <summary>Every permission row for an avatar: experience to allowed (true) or blocked (false).
+    /// Distinct from <see cref="GetAgentExperiences"/>, which returns the experiences the avatar owns.</summary>
+    Dictionary<UUID, bool> FetchExperiencePermissions(UUID agent_id);
+
     UUID[] GetAdminExperiences(UUID agent_id);
     UUID[] GetConributorExperiences(UUID agent_id);
 

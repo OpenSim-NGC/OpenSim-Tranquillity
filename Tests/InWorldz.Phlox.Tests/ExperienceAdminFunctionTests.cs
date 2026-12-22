@@ -38,7 +38,7 @@ public class ExperienceAdminFunctionTests
 
         public readonly HashSet<(UUID, UUID)> Admins = new();
         public readonly List<(UUID, UUID)> Forgotten = new();
-        public readonly Dictionary<UUID, UUID[]> AgentExperiences = new();
+        public readonly Dictionary<UUID, Dictionary<UUID, bool>> Permissions = new();
         public readonly Dictionary<UUID, ExperienceInfo> Infos = new();
         public readonly HashSet<UUID> Enabled = new();
 
@@ -48,7 +48,7 @@ public class ExperienceAdminFunctionTests
             {
                 "IsExperienceAdmin" => Admins.Contains(((UUID)a[0], (UUID)a[1])),
                 "ForgetExperiencePermissions" => Forget((UUID)a[0], (UUID)a[1]),
-                "GetAgentExperiences" => AgentExperiences.TryGetValue((UUID)a[0], out UUID[] ids) ? ids : Array.Empty<UUID>(),
+                "FetchExperiencePermissions" => Permissions.TryGetValue((UUID)a[0], out Dictionary<UUID, bool> rows) ? rows : new Dictionary<UUID, bool>(),
                 "GetExperienceInfos" => Array.ConvertAll((UUID[])a[0], id => Infos.TryGetValue(id, out ExperienceInfo info) ? info : null),
                 "IsExperienceEnabled" => Enabled.Contains((UUID)a[0]),
                 _ => null
@@ -117,7 +117,8 @@ public class ExperienceAdminFunctionTests
         UUID itemID = AddScriptItem(h.Prim);
         LSLSystemAPI api = Api(h, itemID, out UUID owner);
         UUID agent = UUID.Random(), mine = UUID.Random(), theirs = UUID.Random();
-        fake.AgentExperiences[agent] = new[] { mine, theirs };
+        // mine is allowed, theirs is blocked: clearing walks every permission row, not the owned list.
+        fake.Permissions[agent] = new Dictionary<UUID, bool> { [mine] = true, [theirs] = false };
         fake.Admins.Add((owner, mine));
         h.Scene.RegisterModuleInterface<IExperienceModule>(fake.Create());
 
@@ -133,10 +134,16 @@ public class ExperienceAdminFunctionTests
         var fake = new FakeModule();
         UUID itemID = AddScriptItem(h.Prim);
         LSLSystemAPI api = Api(h, itemID, out _);
-        UUID agent = UUID.Random(), x = UUID.Random(), y = UUID.Random();
-        fake.AgentExperiences[agent] = new[] { x, y, UUID.Random() };
+        UUID agent = UUID.Random(), x = UUID.Random(), y = UUID.Random(), blocked = UUID.Random();
+        // x and y are allowed, blocked is blocked, and one allowed row has no record: only allowed
+        // rows with a record appear, in permission-row order.
+        fake.Permissions[agent] = new Dictionary<UUID, bool>
+        {
+            [x] = true, [y] = true, [blocked] = false, [UUID.Random()] = true
+        };
         fake.Infos[x] = new ExperienceInfo { public_id = x, name = "First" };
         fake.Infos[y] = new ExperienceInfo { public_id = y, name = "Second" };
+        fake.Infos[blocked] = new ExperienceInfo { public_id = blocked, name = "Blocked" };
         h.Scene.RegisterModuleInterface<IExperienceModule>(fake.Create());
 
         LSLList list = api.llGetExperienceList(agent.ToString());

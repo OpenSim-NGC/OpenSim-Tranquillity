@@ -22102,7 +22102,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         /// <summary>
         /// Revokes, for <paramref name="agentid"/>, only the experiences the script's owner administers.
-        /// A bad key or no experience module is a silent no-op, as in YEngine.
+        /// Enumerates the avatar's permission rows, not the experiences it owns. A bad key or no
+        /// experience module is a silent no-op, as in YEngine.
         /// </summary>
         public void llClearExperiencePermissions(string agentid)
         {
@@ -22115,7 +22116,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 return;
 
             UUID owner = m_host.ParentGroup.RootPart.OwnerID;
-            foreach (UUID experienceID in expService.GetAgentExperiences(agentID))
+            foreach (UUID experienceID in expService.FetchExperiencePermissions(agentID).Keys)
             {
                 if (expService.IsExperienceAdmin(owner, experienceID))
                     expService.ForgetExperiencePermissions(agentID, experienceID);
@@ -22123,8 +22124,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
 
         /// <summary>
-        /// The experiences <paramref name="agentid"/> holds, as [key, name] pairs. A bad key, no experience
-        /// module, or an agent with none returns an empty list, as in YEngine.
+        /// The experiences <paramref name="agentid"/> has allowed, as [key, name] pairs. Enumerates the
+        /// avatar's permission rows (allowed only, not blocked), not the experiences it owns. A bad key,
+        /// no experience module, or an agent with none returns an empty list, as in YEngine.
         /// </summary>
         public LSLList llGetExperienceList(string agentid)
         {
@@ -22136,12 +22138,13 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (expService == null)
                 return new LSLList();
 
-            UUID[] experienceIDs = expService.GetAgentExperiences(agentID);
-            if (experienceIDs == null || experienceIDs.Length == 0)
+            List<UUID> allowed = expService.FetchExperiencePermissions(agentID)
+                .Where(pair => pair.Value).Select(pair => pair.Key).ToList();
+            if (allowed.Count == 0)
                 return new LSLList();
 
             var members = new List<object>();
-            foreach (ExperienceInfo info in expService.GetExperienceInfos(experienceIDs) ?? Array.Empty<ExperienceInfo>())
+            foreach (ExperienceInfo info in expService.GetExperienceInfos(allowed.ToArray()) ?? Array.Empty<ExperienceInfo>())
             {
                 if (info == null)
                     continue;

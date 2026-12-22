@@ -294,9 +294,10 @@ namespace Phlox.ScriptEngine
         public bool ForgetExperiencePermissions(UUID avatarId, UUID experienceId)
             => m_module?.ForgetExperiencePermissions(avatarId, experienceId) ?? false;
 
-        /// <summary>Experiences <paramref name="agentId"/> has granted or been granted; empty without a module.</summary>
-        public UUID[] GetAgentExperiences(UUID agentId)
-            => m_module?.GetAgentExperiences(agentId) ?? Array.Empty<UUID>();
+        /// <summary>Every permission row for <paramref name="agentId"/>: experience to allowed or blocked.
+        /// Empty without a module. (GetAgentExperiences returns the experiences the avatar owns instead.)</summary>
+        public Dictionary<UUID, bool> FetchExperiencePermissions(UUID agentId)
+            => m_module?.FetchExperiencePermissions(agentId) ?? new Dictionary<UUID, bool>();
 
         /// <summary>Records for <paramref name="experienceIds"/>; null without a module.</summary>
         public ExperienceInfo[] GetExperienceInfos(UUID[] experienceIds)
