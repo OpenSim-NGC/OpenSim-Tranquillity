@@ -91,4 +91,19 @@ public class ModernSkiaRenderingTests
             module.Close();
         }
     }
+
+    [Theory]
+    [InlineData(128)]
+    [InlineData(255)]
+    public void Overlay_CoversTheBackgroundDimensions(byte alpha)
+    {
+        using var small = new SKBitmap(4, 4);
+        using var large = new SKBitmap(8, 8);
+        small.Erase(SKColors.Red);
+        large.Erase(SKColors.Blue);
+
+        using var result = new DynamicTextureModule.DynamicTextureUpdater().MergeBitMaps(small, large, alpha);
+
+        Assert.InRange((int)result.GetPixel(7, 7).Red, alpha - 1, alpha + 1);
+    }
 }
