@@ -8,7 +8,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using OpenMetaverse;
+using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Services.Interfaces;
+using OpenSim.Tests.Common;
 using Xunit;
 
 namespace InWorldz.Phlox.Tests;
@@ -35,6 +37,8 @@ public class KeyValueSlFormTests
         public int ServiceQuota = int.MaxValue;         // NGC's MAX_QUOTA
         public int ExtraReportedSize;                   // added to GetSize, to reach Phlox's 128 MiB check
         public bool Throw;
+        public bool FailDeletes;
+        public bool NullKeys;
         public ManualResetEventSlim ReadGate;           // a read waits here when set
         public readonly ManualResetEventSlim ReadEntered = new(false);
 
@@ -82,6 +86,7 @@ public class KeyValueSlFormTests
         public string DeleteKey(UUID experience, string key)
         {
             var d = Of(experience);
+            if (FailDeletes) return "failed";
             lock (d) return d.Remove(key) ? "success" : "missing";
         }
 
@@ -90,6 +95,7 @@ public class KeyValueSlFormTests
         public string[] GetKeys(UUID experience, int start, int count)
         {
             var d = Of(experience);
+            if (NullKeys) return null;
             lock (d) return d.Keys.Skip(start).Take(count).ToArray();
         }
 
@@ -144,10 +150,11 @@ default
     private static UUID Exp = new("63636363-0000-4000-8000-00000000e001");
 
     /// <summary>Rez, give the script its Experience, touch, and wait for <paramref name="answers"/> answers.</summary>
-    private Run Ask(FakeStore store, string calls, int answers, UUID? experience = null, string deferral = "auto")
+    private Run Ask(FakeStore store, string calls, int answers, UUID? experience = null, string deferral = "auto", IExperienceModule module = null)
     {
         var r = new Run { H = new SchedulerHarness(cfg => cfg.Configs["InWorldz.Phlox"].Set("ServiceCallDeferral", deferral)) };
         if (store != null) r.H.Scene.RegisterModuleInterface<IExperienceService>(store);
+        if (module != null) r.H.Scene.RegisterModuleInterface(module);
         r.Item = r.H.RezScript(Script(calls));
         r.H.Prim.Inventory.GetInventoryItem(r.Item).ExperienceID = experience ?? Exp;
         Assert.True(r.H.PumpUntil(() => r.H.InterpreterFor(r.Item) != null), "not loaded: " + r.H.Diagnose(r.Item));
@@ -547,6 +554,128 @@ default
         Assert.Equal("0,14", r.Answer("miss"));
         Assert.Equal("0", r.Answer("clear"));
         Assert.Equal("0,14", r.Answer("gone"));
+    }
+
+    [Fact]
+    public void SlReadPreservesAnEmptyValue()
+    {
+        var store = new FakeStore();
+        using var r = Ask(store, @"
+        llSay(0, ""create|"" + llCreateKeyValueSL(""e"", """"));
+        llSay(0, ""read|"" + llReadKeyValueSL(""e""));", 2);
+
+        Assert.Equal("1,", r.Answer("create"));
+        Assert.Equal("1,", r.Answer("read"));
+    }
+
+    [Fact]
+    public void SlUpdateCreatesAMissingKey()
+    {
+        var store = new FakeStore();
+        using var r = Ask(store, @"
+        llSay(0, ""update|"" + llUpdateKeyValueSL(""new"", ""value"", """"));
+        llSay(0, ""checked|"" + llUpdateKeyValueSL(""checked"", ""value"", ""whatever""));
+        llSay(0, ""read|"" + llReadKeyValueSL(""new""));
+        llSay(0, ""checkedRead|"" + llReadKeyValueSL(""checked""));", 4);
+
+        Assert.Equal("1,value", r.Answer("update"));
+        Assert.Equal("1,value", r.Answer("checked"));
+        Assert.Equal("1,value", r.Answer("read"));
+        Assert.Equal("1,value", r.Answer("checkedRead"));
+    }
+
+    [Fact]
+    public void SlSuffixedNamesValidateKeysAsUtf8Bytes()
+    {
+        var store = new FakeStore();
+        using var r = Ask(store, @"
+        string wide = """"; integer i; for (i = 0; i < 506; i++) wide += ""é"";
+        llSay(0, ""create|"" + llCreateKeyValueSL(wide, ""v""));
+        llSay(0, ""update|"" + llUpdateKeyValueSL(wide, ""v"", """"));", 2);
+
+        Assert.Equal("0,3", r.Answer("create"));
+        Assert.Equal("0,3", r.Answer("update"));
+    }
+
+    [Fact]
+    public void SlSuffixedNamesReportStorageFailures()
+    {
+        var store = new FakeStore { Throw = true };
+        using var r = Ask(store, @"
+        llSay(0, ""create|"" + llCreateKeyValueSL(""a"", ""1""));
+        llSay(0, ""read|"" + llReadKeyValueSL(""a""));
+        llSay(0, ""update|"" + llUpdateKeyValueSL(""a"", ""2"", """"));", 3);
+
+        Assert.Equal("0,13", r.Answer("create"));
+        Assert.Equal("0,13", r.Answer("read"));
+        Assert.Equal("0,13", r.Answer("update"));
+    }
+
+    [Fact]
+    public void ClearKeyValueDeletesEveryPage()
+    {
+        var store = new FakeStore();
+        var data = store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal));
+        for (int i = 0; i < 10001; i++) data[$"k{i:D5}"] = "v";
+        using var r = Ask(store, @"llSay(0, ""clear|"" + (string)llClearKeyValue());", 1);
+
+        Assert.Equal("0", r.Answer("clear"));
+        Assert.Empty(store.Data[Exp]);
+    }
+
+    [Fact]
+    public void ClearKeyValueReportsDeleteFailure()
+    {
+        var store = new FakeStore { FailDeletes = true };
+        store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal))["a"] = "v";
+        using var r = Ask(store, @"llSay(0, ""clear|"" + (string)llClearKeyValue());", 1);
+
+        Assert.Equal("-1", r.Answer("clear"));
+        Assert.Equal("v", store.Data[Exp]["a"]);
+    }
+
+    [Fact]
+    public void SlSuffixedNamesReportStoreDisabled()
+    {
+        using var r = Ask(null, @"
+        llSay(0, ""create|"" + llCreateKeyValueSL(""a"", ""1""));
+        llSay(0, ""read|"" + llReadKeyValueSL(""a""));
+        llSay(0, ""update|"" + llUpdateKeyValueSL(""a"", ""2"", """"));
+        llSay(0, ""clear|"" + (string)llClearKeyValue());", 4);
+
+        Assert.Equal("0,12", r.Answer("create"));
+        Assert.Equal("0,12", r.Answer("read"));
+        Assert.Equal("0,12", r.Answer("update"));
+        Assert.Equal("-1", r.Answer("clear"));
+    }
+
+    [Fact]
+    public void SlSuffixedNamesReportStoreDisabledWithModuleOnly()
+    {
+        IExperienceModule module = StubProxy.Create<IExperienceModule>();
+        using var r = Ask(null, @"
+        llSay(0, ""create|"" + llCreateKeyValueSL(""a"", ""1""));
+        llSay(0, ""read|"" + llReadKeyValueSL(""a""));
+        llSay(0, ""update|"" + llUpdateKeyValueSL(""a"", ""2"", """"));
+        llSay(0, ""clear|"" + (string)llClearKeyValue());", 4, module: module);
+
+        Assert.Equal("0,12", r.Answer("create"));
+        Assert.Equal("0,12", r.Answer("read"));
+        Assert.Equal("0,12", r.Answer("update"));
+        Assert.Equal("-1", r.Answer("clear"));
+    }
+
+    [Fact]
+    public void NullKeyListIsAStorageFailure()
+    {
+        var store = new FakeStore { NullKeys = true };
+        store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal))["a"] = "v";
+        using var r = Ask(store, @"
+        ask(llKeysKeyValue(0, 1), ""keys"");
+        llSay(0, ""clear|"" + (string)llClearKeyValue());", 2);
+
+        Assert.Equal("0,13", r.Answer("keys"));
+        Assert.Equal("-1", r.Answer("clear"));
     }
 
     /// <summary>
