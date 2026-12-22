@@ -7814,17 +7814,18 @@ public void llDetachFromAvatar()
         return m_host.ParentGroup.AttachmentPoint;
     }
 
+    // SL spells the two errors with spaces: "NOT FOUND" and "NOT ON REGION" (as Phlox does).
     public LSL_List llGetAttachedList(LSL_Key id)
     {
         if(!UUID.TryParse(id, out UUID avID) || avID.IsZero())
-            return new LSL_List("NOT_FOUND");
+            return new LSL_List("NOT FOUND");
 
         ScenePresence av = World.GetScenePresence(avID);
         if (av is null || av.IsDeleted)
-            return new LSL_List("NOT_FOUND");
+            return new LSL_List("NOT FOUND");
 
         if (av.IsChildAgent || av.IsInTransit)
-            return new LSL_List("NOT_ON_REGION");
+            return new LSL_List("NOT ON REGION");
 
         LSL_List AttachmentsList = new();
         List<SceneObjectGroup> Attachments = av.GetAttachments();
