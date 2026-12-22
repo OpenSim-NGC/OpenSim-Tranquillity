@@ -125,6 +125,37 @@ public class SmallCorrectnessTests
         Assert.Equal((uint)PermissionMask.Copy, item.NextPermissions & (uint)(PermissionMask.Copy | PermissionMask.Modify | PermissionMask.Transfer));
     }
 
+    [Fact]
+    public void SetInventoryPermMaskAfterASaveHasTheNextSaveWriteTheContents()
+    {
+        using var h = new SchedulerHarness(c => c.Configs["InWorldz.Phlox"].Set("AllowGodFunctions", "true"));
+        var owner = h.Prim.OwnerID;
+        h.Scene.Permissions.OnIsAdministrator += id => id == owner;
+        AddTexture(h);
+        var written = new List<uint>();   // the texture's next-owner mask at each write of the prim's contents
+        var store = OpenSim.Tests.Common.StubProxy.Create<ISimulationDataService>((method, args) =>
+        {
+            if (method.Name == nameof(ISimulationDataService.StorePrimInventory))
+                written.Add(((ICollection<TaskInventoryItem>)args[1]).Single(i => i.Name == "tex").NextPermissions);
+            return (true, null);
+        });
+        void Save()
+        {
+            h.Prim.ParentGroup.HasGroupChanged = true;
+            h.Prim.ParentGroup.ProcessBackup(store, true);
+        }
+        h.RezScript(SetNextToCopyOnly);   // adds the script item; the script does not run until pumped
+        Save();
+        Save();
+        Assert.Single(written);   // unchanged contents are not written again
+
+        Assert.True(PumpUntil(h, () => h.Said.Contains("done"), TestWait.Default), Said(h));
+        Save();
+
+        Assert.Equal(2, written.Count);
+        Assert.Equal((uint)PermissionMask.Copy, written[1] & (uint)(PermissionMask.Copy | PermissionMask.Modify | PermissionMask.Transfer));
+    }
+
     // The MASK_* number alone picks the category (SL: "Sets the given permission category to the new value
     // on the inventory item"; Halcyon's and Phlox's llSetObjectPermMask). YEngine's limit ANDed the MASK_* number with
     // the item's PERM_* bits, so with a base mask that is not full every category but MASK_BASE collapsed to 0, the base.
