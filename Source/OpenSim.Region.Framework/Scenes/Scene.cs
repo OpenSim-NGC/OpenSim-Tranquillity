@@ -3598,13 +3598,12 @@ public partial class Scene : SceneBase
         try
         {
             ScenePresence sp = WaitGetScenePresence(agentID);
-            if (sp is not null)
+            if (sp?.ControllingClient is { } client && MatchesCircuit(client, aCircuit))
             {
-                PresenceService.LogoutAgent(sp.ControllingClient.SessionId);
-                CloseAgent(sp.UUID, false);
+                PresenceService.LogoutAgent(aCircuit.SessionID);
+                CloseAgent(agentID, false, aCircuit);
             }
-            // BANG! SLASH!
-            m_authenticateHandler.RemoveCircuit(agentID);
+            m_authenticateHandler.RemoveCircuit(aCircuit);
         }
         catch (Exception e)
         {
@@ -4028,8 +4027,20 @@ public partial class Scene : SceneBase
     private readonly object m_removeClientPrivLock = new();
 
     public void RemoveClient(UUID agentID, bool closeChildAgents)
+        => RemoveClient(agentID, closeChildAgents, null);
+
+    private static bool MatchesCircuit(IClientAPI client, AgentCircuitData circuit)
+        => circuit != null && client.AgentId == circuit.AgentID && client.CircuitCode == circuit.circuitcode
+            && client.SessionId == circuit.SessionID && client.SecureSessionId == circuit.SecureSessionID;
+
+    public void RemoveClient(IClientAPI client, bool closeChildAgents)
+        => RemoveClient(client.AgentId, closeChildAgents, client);
+
+    private void RemoveClient(UUID agentID, bool closeChildAgents, IClientAPI closingClient)
     {
         AgentCircuitData acd = m_authenticateHandler.GetAgentCircuitData(agentID);
+        if (closingClient != null && !MatchesCircuit(closingClient, acd))
+            return;
 
         // Shouldn't be necessary since RemoveClient() is currently only called by IClientAPI.Close() which
         // in turn is only called by Scene.IncomingCloseAgent() which checks whether the presence exists or not
@@ -4048,6 +4059,9 @@ public partial class Scene : SceneBase
             bool isChildAgent = false;
 
             ScenePresence avatar = GetScenePresence(agentID);
+            if (!ReferenceEquals(acd, m_authenticateHandler.GetAgentCircuitData(agentID)) ||
+                (closingClient != null && avatar?.ControllingClient is { } active && !ReferenceEquals(active, closingClient)))
+                return;
 
             // Shouldn't be necessary since RemoveClient() is currently only called by IClientAPI.Close() which
             // in turn is only called by Scene.IncomingCloseAgent() which checks whether the presence exists or not
@@ -4056,7 +4070,7 @@ public partial class Scene : SceneBase
             {
                 m_log.LogError(
                     "[SCENE]: Called RemoveClient() with agent ID {0} but no such presence is in the scene.", agentID);
-                m_authenticateHandler.RemoveCircuit(agentID);
+                m_authenticateHandler.RemoveCircuit(acd);
 
                 return;
             }
@@ -5321,7 +5335,7 @@ Label_GroupsDone:
 
         if (acd.SessionID.ToString() == auth_token)
         {
-            return CloseAgent(agentID, force);
+            return CloseAgent(agentID, force, acd);
         }
         else
         {
@@ -5429,13 +5443,20 @@ Label_GroupsDone:
     /// force unless you are absolutely sure that the agent is dead and a normal close is not working.
     /// </param>
     public override bool CloseAgent(UUID agentID, bool force)
+        => CloseAgent(agentID, force, m_authenticateHandler?.GetAgentCircuitData(agentID));
+
+    private bool CloseAgent(UUID agentID, bool force, AgentCircuitData expected)
     {
         ScenePresence sp;
         IClientAPI spClient;
 
         lock (m_removeClientLock)
         {
+            if (!ReferenceEquals(expected, m_authenticateHandler?.GetAgentCircuitData(agentID)))
+                return false;
             sp = GetScenePresence(agentID);
+            if (expected != null && sp?.ControllingClient is { } current && !MatchesCircuit(current, expected))
+                return false;
 
             if (sp is null || sp.IsDeleted)
             {
@@ -5447,15 +5468,21 @@ Label_GroupsDone:
                 bool ret = false;
                 if (m_clientManager.TryGetValue(agentID, out IClientAPI client))
                 {
+                    if (expected != null && !MatchesCircuit(client, expected))
+                        return false;
                     client.Close(force, force);
                     m_log.LogDebug( "[SCENE]: Dead client for agent ID {0} was cleaned up in {1}", agentID, Name);
                     ret = true;
                 }
 
                 // need to try this again, bc client close may had not done it
-                m_authenticateHandler?.RemoveCircuit(agentID);
-                m_clientManager?.Remove(agentID);
-                m_capsModule?.RemoveCaps(agentID, 0);
+                if (expected != null)
+                    m_authenticateHandler.RemoveCircuit(expected);
+                if (m_authenticateHandler?.GetAgentCircuitData(agentID) == null)
+                {
+                    m_clientManager?.Remove(agentID);
+                    m_capsModule?.RemoveCaps(agentID, expected?.circuitcode ?? 0);
+                }
 
                 return ret;
             }

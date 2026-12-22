@@ -21,6 +21,26 @@ namespace OpenSim.Region.Framework.Scenes.Tests
     [Collection("process-logger")]
     public class CloseAgentCredentialLogTests : OpenSimTestCase
     {
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void LateClientClosePreservesNewSession(bool sameCode)
+        {
+            var scene = new SceneHelpers().SetupScene();
+            var old = SceneHelpers.GenerateAgentData(UUID.Random());
+            var client = new TestClient(old, scene);
+            var replacement = SceneHelpers.GenerateAgentData(old.AgentID);
+            replacement.circuitcode = sameCode ? old.circuitcode : old.circuitcode + 1;
+            replacement.SessionID = UUID.Random();
+            scene.AuthenticateHandler.AddNewCircuit(old);
+            scene.AuthenticateHandler.AddNewCircuit(replacement);
+
+            client.Close();
+
+            Assert.Same(replacement, scene.AuthenticateHandler.GetAgentCircuitData(old.AgentID));
+            Assert.Same(replacement, scene.AuthenticateHandler.GetAgentCircuitData(replacement.circuitcode));
+        }
+
         [Fact]
         public void CloseAgentWithWrongTokenDoesNotLogTheToken()
         {

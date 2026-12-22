@@ -1128,7 +1128,7 @@ public class TestClient : IClientAPI, IClientCore
         if (OnConnectionClosed != null)
             OnConnectionClosed(this);
 
-        m_scene.RemoveClient(AgentId, true);
+        m_scene.RemoveClient(this, true);
     }
 
     public void Start()
