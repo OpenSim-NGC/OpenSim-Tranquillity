@@ -859,7 +859,9 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     }
 
 
-    // These need to be added to the existing AccessList enum!
+    // Legacy parcel allow marker: a ParcelAccessList entry whose AgentID is an Experience and whose
+    // Flags is 8 allowed that Experience on the parcel. Kept as a read-only alias alongside
+    // LandData.AllowedExperiences; new parcel lists live on LandData.
     public const int ACCESS_LIST_ALLOWED = 8;
 
     /// <summary>
@@ -875,11 +877,21 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
         var estate_experiences = scene.RegionInfo.EstateSettings.AllowedExperiences.Union(scene.RegionInfo.EstateSettings.KeyExperiences);
 
-        var parcel_experiences = land.LandData.ParcelAccessList.Where(x => (int)x.Flags == ACCESS_LIST_ALLOWED).Select(x => x.AgentID);
+        // Parcel allows: the parcel's own list, plus legacy flag-8 access-list entries kept as an alias.
+        IEnumerable<UUID> parcel_experiences = land?.LandData.AllowedExperiences ?? Array.Empty<UUID>();
+        if (land?.LandData.ParcelAccessList != null)
+            parcel_experiences = parcel_experiences.Union(
+                land.LandData.ParcelAccessList.Where(x => (int)x.Flags == ACCESS_LIST_ALLOWED).Select(x => x.AgentID));
+
+        // Block-wins: an estate or parcel block removes the Experience even when an allow list names it.
+        IEnumerable<UUID> blocked = scene.RegionInfo.EstateSettings.BlockedExperiences ?? Array.Empty<UUID>();
+        if (land?.LandData.BlockedExperiences != null)
+            blocked = blocked.Union(land.LandData.BlockedExperiences);
 
         var agent_allowed = m_ExperiencePermissions.ContainsKey(avatar.UUID) ? m_ExperiencePermissions[avatar.UUID].Where(x => x.Value == true).Select(x => x.Key) : Enumerable.Empty<UUID>();
 
-        var allowed = estate_experiences.Union(parcel_experiences).Where(x => agent_allowed.Contains(x)).ToHashSet();
+        var allowed = estate_experiences.Union(parcel_experiences)
+            .Except(blocked).Where(x => agent_allowed.Contains(x)).ToHashSet();
 
         scene.ForEachSOG(sog =>
         {
