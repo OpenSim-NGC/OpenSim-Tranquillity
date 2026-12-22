@@ -59,6 +59,7 @@ public class PendingPermissionRequestTests
     internal class RecordingEstate : ExperienceWithdrawnTests.ChangingEstate
     {
         public readonly List<string> Writes = new();
+        public bool FailWrites { get; set; }
 
         public static RecordingEstate Create(UUID experience, out IExperienceModule module)
         {
@@ -74,6 +75,9 @@ public class PendingPermissionRequestTests
         {
             if (m.Name.StartsWith("Set", StringComparison.Ordinal))
                 lock (Writes) Writes.Add(m.Name);
+            if (m.Name == nameof(IExperienceModule.SetExperiencePermissions) ||
+                m.Name == nameof(IExperienceModule.SetExperiencePermission))
+                return !FailWrites;
             return base.Invoke(m, a);
         }
     }
@@ -129,6 +133,9 @@ public class PendingPermissionRequestTests
     private static bool Answered(IEnumerable<string> said)
         => said.Any(s => s.StartsWith("rtp=", StringComparison.Ordinal) || s.StartsWith("xp", StringComparison.Ordinal));
 
+    private static bool ExperienceAnswered(IEnumerable<string> said)
+        => said.Any(s => s.StartsWith("xp=", StringComparison.Ordinal) || s.StartsWith("xpdenied=", StringComparison.Ordinal));
+
     /// <summary>The late answer is given; nothing may come of it within the window.</summary>
     private static void AnswerLate(Rig r, bool experience)
     {
@@ -153,6 +160,41 @@ public class PendingPermissionRequestTests
         string expect = experience ? "xp=" + r.Client.AgentId : "rtp=" + TriggerAnimation;
         Assert.True(r.H.PumpUntil(() => r.H.Said.Contains(expect)), SavedStateRig.SaidText(r.H));
         Assert.Equal(experience ? ExperiencePerms : TriggerAnimation, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
+        Assert.False(Waiting(r.Api));
+    }
+
+    [Fact]
+    public void AFailedExperienceGrantIsDeniedAndNotInstalled()
+    {
+        using var r = new Rig();
+        r.Estate.FailWrites = true;
+        r.Ask(true);
+        r.Answer(true);
+
+        string agent = r.Client.AgentId.ToString();
+        string denied = "xpdenied=" + agent + " 13";
+        Assert.True(r.H.PumpUntil(() => ExperienceAnswered(r.H.Said)), SavedStateRig.SaidText(r.H));
+        Assert.Contains(denied, r.H.Said);
+        Assert.DoesNotContain(r.H.Said, s => s == "xp=" + agent);
+        Assert.Equal(0, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
+        Assert.False(Waiting(r.Api));
+    }
+
+    [Fact]
+    public void AnAcceptedAnswerWithoutABackendIsDeniedAsNotFound()
+    {
+        using var r = new Rig();
+        r.Ask(true);
+        IExperienceModule module = (IExperienceModule)r.Estate;
+        r.H.Scene.UnregisterModuleInterface(module);
+        r.Answer(true);
+
+        string agent = r.Client.AgentId.ToString();
+        string denied = "xpdenied=" + agent + " 6";
+        Assert.True(r.H.PumpUntil(() => ExperienceAnswered(r.H.Said)), SavedStateRig.SaidText(r.H));
+        Assert.Contains(denied, r.H.Said);
+        Assert.DoesNotContain(r.H.Said, s => s == "xp=" + agent);
+        Assert.Equal(0, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
         Assert.False(Waiting(r.Api));
     }
 

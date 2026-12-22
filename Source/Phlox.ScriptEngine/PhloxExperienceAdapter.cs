@@ -123,7 +123,12 @@ namespace Phlox.ScriptEngine
         public bool IsAgentGranted(UUID experienceId, UUID agentId)
         {
             if (m_module != null)
-                return m_module.GetExperiencePermission(agentId, experienceId) == ExperiencePermission.Allowed;
+            {
+                ExperiencePermission permission = m_module.GetExperiencePermission(agentId, experienceId);
+                if (permission == ExperiencePermission.Allowed) return true;
+                if (permission == ExperiencePermission.Blocked) return false;
+                // A cache miss is not a denial: the service may hold the authoritative grant.
+            }
             if (m_service != null)
                 return m_service.FetchExperiencePermissions(agentId).TryGetValue(experienceId, out bool granted) && granted;
             return false;
