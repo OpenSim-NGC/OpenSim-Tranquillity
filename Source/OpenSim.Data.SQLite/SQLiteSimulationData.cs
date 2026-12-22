@@ -1114,10 +1114,33 @@ public class SQLiteSimulationData : ISimulationDataStore
             HashSet<(UUID, AccessList)> stored = new HashSet<(UUID, AccessList)>();
             foreach (LandAccessEntry entry in parcel.LandData.ParcelAccessList)
             {
+                // Parcel experience lists live on LandData, not in ParcelAccessList. Legacy flag-8 / flag-16
+                // entries written before the move are migrated into the lists below, never stored twice.
+                if ((uint)entry.Flags == 8u || (uint)entry.Flags == 0x10u)
+                    continue;
                 if (!stored.Add((entry.AgentID, entry.Flags)))
                     continue;
                 DataRow newAccessRow = landaccesslist.NewRow();
                 fillLandAccessRow(newAccessRow, entry, parcel.LandData.GlobalID);
+                landaccesslist.Rows.Add(newAccessRow);
+            }
+
+            // Persist the parcel experience lists as landaccesslist rows (Flags 8 = allowed, 16 = blocked),
+            // the same encoding the viewer uses; LoadLandObjects splits them back out.
+            foreach (UUID experience in ExperienceListEntries(parcel.LandData.AllowedExperiences))
+            {
+                if (!stored.Add((experience, (AccessList)8u)))
+                    continue;
+                DataRow newAccessRow = landaccesslist.NewRow();
+                fillLandAccessRow(newAccessRow, new LandAccessEntry { AgentID = experience, Flags = (AccessList)8u }, parcel.LandData.GlobalID);
+                landaccesslist.Rows.Add(newAccessRow);
+            }
+            foreach (UUID experience in ExperienceListEntries(parcel.LandData.BlockedExperiences))
+            {
+                if (!stored.Add((experience, (AccessList)0x10u)))
+                    continue;
+                DataRow newAccessRow = landaccesslist.NewRow();
+                fillLandAccessRow(newAccessRow, new LandAccessEntry { AgentID = experience, Flags = (AccessList)0x10u }, parcel.LandData.GlobalID);
                 landaccesslist.Rows.Add(newAccessRow);
             }
             Commit();
@@ -1143,10 +1166,28 @@ public class SQLiteSimulationData : ISimulationDataStore
                 LandData newLand = buildLandData(rawDataLand);
                 string accessListSearchExp = "LandUUID = '" + newLand.GlobalID + "'";
                 DataRow[] rawDataForLandAccessList = landaccesslist.Select(accessListSearchExp);
+                List<UUID> allowedExperiences = new();
+                List<UUID> blockedExperiences = new();
                 foreach (DataRow rawDataLandAccess in rawDataForLandAccessList)
                 {
-                    newLand.ParcelAccessList.Add(buildLandAccessData(rawDataLandAccess));
+                    LandAccessEntry entry = buildLandAccessData(rawDataLandAccess);
+                    if ((uint)entry.Flags == 8u)
+                    {
+                        if (!allowedExperiences.Contains(entry.AgentID))
+                            allowedExperiences.Add(entry.AgentID);
+                    }
+                    else if ((uint)entry.Flags == 0x10u)
+                    {
+                        if (!blockedExperiences.Contains(entry.AgentID))
+                            blockedExperiences.Add(entry.AgentID);
+                    }
+                    else
+                    {
+                        newLand.ParcelAccessList.Add(entry);
+                    }
                 }
+                newLand.AllowedExperiences = allowedExperiences.ToArray();
+                newLand.BlockedExperiences = blockedExperiences.ToArray();
 
                 landDataForRegion.Add(newLand);
             }
@@ -2203,6 +2244,19 @@ public class SQLiteSimulationData : ISimulationDataStore
         entry.Flags = (AccessList)row["Flags"];
         entry.Expires = 0;
         return entry;
+    }
+
+    // Parcel experience lists persist as landaccesslist rows, split back out on load by flag.
+    // On store, only flag 8 (allowed) and flag 16 (blocked) rows are experience rows; every
+    // other flag stays a ParcelAccessList entry. Store helpers below share the same split.
+    private static IEnumerable<UUID> ExperienceListEntries(UUID[] ids)
+    {
+        HashSet<UUID> seen = new();
+        foreach (UUID id in ids ?? Array.Empty<UUID>())
+        {
+            if (id.IsNotZero() && seen.Add(id))
+                yield return id;
+        }
     }
 
 
