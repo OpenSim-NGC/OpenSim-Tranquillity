@@ -141,6 +141,17 @@ have some of the fixes below.
     (`mycertpass`). Most are used only when their feature is on. Before a
     server can be reached from other machines, set your own values: the list
     is in [Settings to set before going live](security/Hardening.md#settings-to-set-before-going-live).
+16. **Configure authenticated legacy service channels.** Deployments using
+    the DTL/NSL MoneyServer must set the same `MoneyServerAccessKey` of at
+    least 32 characters in the MoneyServer's `[MoneyServer]` section and
+    every participating region's `[Economy]` section. Deployments using the
+    legacy grid WebRTC connector must set the same `GridServiceAccessKey` of
+    at least 32 characters in `[WebRtcVoice]` on every participating region
+    and grid server. Keep these values out of source control. Without a valid
+    key, the affected connector is disabled.
+    `enabled_methods = all` no longer exposes the RemoteAdmin
+    `admin_console_command`; include it explicitly in `enabled_methods` if
+    required.
 
 ### Database migrations
 
@@ -326,6 +337,17 @@ list of switches and defaults.
   login, status-page output, HTTP error handling and landmark teleports.
 - Improved startup and deployment behavior for Docker images and CI workflows.
   The solution remains on .NET 10.
+- Legacy MoneyServer and grid WebRTC requests require authenticated,
+  replay-protected service channels. See the upgrade checklist for their keys.
+- Inventory, group, bake and object-purchase operations use server-side owner,
+  membership, path and sale-state checks. Failed no-copy consumption rolls back
+  the recipient copy or rezzed object.
+- Console configuration output, plugin-load errors and inventory-archive
+  command history redact or omit credential values. Remote region persistence
+  validates canonical path containment, and `admin_console_command` requires
+  explicit RemoteAdmin method enablement.
+- Web login keys are consumed atomically and authentication password updates
+  no longer replace unrelated authentication fields.
 
 ### Fixes after the first release candidate
 

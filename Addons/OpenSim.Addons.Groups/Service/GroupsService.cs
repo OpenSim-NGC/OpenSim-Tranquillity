@@ -915,7 +915,7 @@ public class GroupsService : GroupsServiceBase
     {
         NoticeData data = m_Database.RetrieveNotice(noticeID);
 
-        if (data == null)
+        if (data == null || m_Database.RetrieveMember(data.GroupID, RequestingAgentID) == null)
             return null;
 
         return _NoticeDataToInfo(data);
@@ -923,9 +923,11 @@ public class GroupsService : GroupsServiceBase
 
     public List<ExtendedGroupNoticeData> GetGroupNotices(string RequestingAgentID, UUID groupID)
     {
-        NoticeData[] data = m_Database.RetrieveNotices(groupID);
         List<ExtendedGroupNoticeData> infos = new List<ExtendedGroupNoticeData>();
+        if (m_Database.RetrieveMember(groupID, RequestingAgentID) == null)
+            return infos;
 
+        NoticeData[] data = m_Database.RetrieveNotices(groupID);
         if (data == null || (data != null && data.Length == 0))
             return infos;
 

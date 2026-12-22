@@ -95,15 +95,13 @@ public class ServiceBase
         }
         catch (Exception e)
         {
-            List<string> strArgs = new List<string>();
-            foreach (Object arg in args)
-                strArgs.Add(arg.ToString());
-
             m_log.LogError(
-                    "[SERVICE BASE]: Failed to load plugin {0} from {1} with args {2}: {3}",
-                    interfaceName, dllName, string.Join(", ", strArgs.ToArray()), e);
+                    "[SERVICE BASE]: Failed to load plugin {0} from {1} with {2} constructor argument(s): {3}",
+                    interfaceName, dllName, args?.Length ?? 0, e.GetType().Name);
             if (e.InnerException != null)
-                m_log.LogError($"[SERVICE BASE]: inner exception {e.InnerException.Message}");
+                m_log.LogError(
+                    "[SERVICE BASE]: Inner plugin exception type: {0}",
+                    e.InnerException.GetType().Name);
 
             return null;
         }

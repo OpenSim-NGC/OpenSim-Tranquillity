@@ -257,7 +257,7 @@ public class HGGroupsService : GroupsService
         }
 
         // check that there isn't already a notice with the same ID
-        if (GetGroupNotice(RequestingAgentID, noticeID) != null)
+        if (m_Database.RetrieveNotice(noticeID) != null)
         {
             m_log.LogDebug($"[Groups.HGGroupsService]: a notice with the same ID already exists at {grec.ServiceLocation}");
             return false;
@@ -289,15 +289,8 @@ public class HGGroupsService : GroupsService
 
     public bool VerifyNotice(UUID noticeID, UUID groupID)
     {
-        GroupNoticeInfo notice = GetGroupNotice(string.Empty, noticeID);
-
-        if (notice == null)
-            return false;
-
-        if (notice.GroupID != groupID)
-            return false;
-
-        return true;
+        NoticeData notice = m_Database.RetrieveNotice(noticeID);
+        return notice != null && notice.GroupID == groupID;
     }
 
     #endregion

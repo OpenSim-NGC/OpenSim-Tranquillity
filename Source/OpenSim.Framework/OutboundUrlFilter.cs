@@ -440,15 +440,23 @@ public class OutboundUrlFilter
 
         try
         {
-            addresses = m_resolver(url.Host, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+            addresses = IPAddress.TryParse(url.IdnHost, out IPAddress literal)
+                ? [literal]
+                : m_resolver(url.Host, CancellationToken.None).AsTask().GetAwaiter().GetResult();
         }
-        catch
+        catch (OperationCanceledException)
         {
-            // If there is a DNS error, we can't stop the script!
-            return true;
+            return false;
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning(
+                "[OUTBOUND URL FILTER]: Lookup of request host {0} for {1} failed: {2}",
+                url.Host, Name, e.Message);
+            return false;
         }
 
-        foreach (IPAddress addr in addresses)
+        foreach (IPAddress addr in addresses ?? Array.Empty<IPAddress>())
         {
             if (AsIPv4(addr) is null)
                 continue;
@@ -524,10 +532,8 @@ public class OutboundUrlFilter
     }
 
     /// <summary>
-    /// Makes a handler connect only to addresses this filter allows, whenever the connection goes straight to the
-    /// request's own host. A connection to a proxy is left alone: the proxy looks the target up itself, so there is
-    /// no target address to judge, and the early <see cref="CheckAllowed"/> check is all that applies to a request
-    /// the proxy carries. See <see cref="ConnectToAllowedAddress"/>.
+    /// Makes a handler validate every target at connect time. Direct connections use the checked address; proxied
+    /// requests validate the target again before connecting to the proxy.
     /// </summary>
     public void ApplyTo(SocketsHttpHandler handler)
     {
@@ -538,7 +544,7 @@ public class OutboundUrlFilter
     /// A handler for a script's request, to be placed under an <see cref="OutboundUrlFilterRedirectHandler"/>. It
     /// uses <paramref name="proxy"/> (none if null), which chooses per request, so a redirect hop is routed by the
     /// proxy's own rules like the first request; and it has the connect step, which judges each connection that
-    /// goes straight to its target.
+    /// goes straight to its target, and validates a proxied target again before the proxy is contacted.
     /// </summary>
     /// <param name="proxy">The proxy that would apply by default, such as <see cref="HttpClient.DefaultProxy"/>.</param>
     public SocketsHttpHandler CreateHandler(IWebProxy proxy)
@@ -551,11 +557,9 @@ public class OutboundUrlFilter
     }
 
     /// <summary>
-    /// A <see cref="SocketsHttpHandler.ConnectCallback"/> that looks the host up when it connects and connects only
-    /// to an address <see cref="IsAddressAllowed"/> accepts, so the address that was judged is the address used,
-    /// on the first request and on every redirect. The handler still uses the host name for TLS and the Host header.
-    /// A host with several answers is tried in order, skipping those that are refused. If none is allowed the
-    /// connection fails with an <see cref="HttpRequestException"/>.
+    /// A <see cref="SocketsHttpHandler.ConnectCallback"/> that validates the request target whenever a connection is
+    /// opened. Direct connections use an address the filter accepted; proxied requests are checked again immediately
+    /// before the proxy connection. Every redirect receives the same treatment.
     /// </summary>
     /// <param name="connector">Opens the connection to one address; a socket connect by default.</param>
     /// <param name="proxyConnector">Opens the connection to a proxy; a socket connect by default.</param>
@@ -577,7 +581,51 @@ public class OutboundUrlFilter
 
         DnsEndPoint endPoint = context.DnsEndPoint;
         if (!GoesToTarget(context))
+        {
+            Uri target = context.InitialRequestMessage?.RequestUri;
+            if (target is null || !target.IsAbsoluteUri)
+                throw new OutboundUrlFilterRefusedException("Proxy request target is unavailable");
+
+            IPAddress[] proxyTargetAddresses;
+            try
+            {
+                proxyTargetAddresses = IPAddress.TryParse(target.IdnHost, out IPAddress literal)
+                    ? [literal]
+                    : await m_resolver(target.IdnHost, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning(
+                    "[OUTBOUND URL FILTER]: Lookup of proxy target {0} for {1} failed: {2}",
+                    target.Host, Name, e.Message);
+                throw new OutboundUrlFilterRefusedException(
+                    $"Request to {target.Host} disallowed by filter");
+            }
+
+            bool foundAllowedAddress = false;
+            foreach (IPAddress address in proxyTargetAddresses ?? Array.Empty<IPAddress>())
+            {
+                IPAddress ipv4 = AsIPv4(address);
+                if (ipv4 is null)
+                    continue;
+
+                if (!IsAddressAllowed(ipv4, target.Port))
+                    throw new OutboundUrlFilterRefusedException(
+                        $"Request to {target.Host} disallowed by filter");
+
+                foundAllowedAddress = true;
+            }
+
+            if (!foundAllowedAddress)
+                throw new OutboundUrlFilterRefusedException(
+                    $"Request to {target.Host} disallowed by filter");
+
             return await (proxyConnector ?? ConnectProxy)(endPoint, cancellationToken).ConfigureAwait(false);
+        }
 
         await RefreshHostExceptions(cancellationToken).ConfigureAwait(false);
 

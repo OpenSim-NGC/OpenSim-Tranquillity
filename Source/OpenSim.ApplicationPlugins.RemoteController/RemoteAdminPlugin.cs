@@ -168,18 +168,17 @@ public class RemoteAdminPlugin : IApplicationPlugin
                 // Either enable full remote functionality or just selected features
                 string enabledMethods = m_config.GetString("enabled_methods", "all");
 
-                // To get this, you must explicitly specify "all" or
-                // mention it in a whitelist. It won't be available
-                // If you just leave the option out!
-                //
-                if (!String.IsNullOrEmpty(enabledMethods))
+                bool consoleExplicitlyEnabled = enabledMethods
+                    .Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Contains("admin_console_command", StringComparer.OrdinalIgnoreCase);
+                if (consoleExplicitlyEnabled)
                     availableMethods["admin_console_command"] = (req, ep) => InvokeXmlRpcMethod(req, ep, XmlRpcConsoleCommandMethod);
 
                 // The assumption here is that simply enabling Remote Admin as before will produce the same
                 // behavior - enable all methods unless the whitelist is in place for backward-compatibility.
                 if (enabledMethods.Trim().ToLower() == "all" || String.IsNullOrEmpty(enabledMethods))
                 {
-                    foreach (string method in availableMethods.Keys)
+                    foreach (string method in availableMethods.Keys.Where(name => name != "admin_console_command"))
                     {
                         m_httpServer.AddXmlRPCHandler(method, availableMethods[method], false);
                     }
@@ -823,11 +822,14 @@ public class RemoteAdminPlugin : IApplicationPlugin
                 {
                     // Make sure that the file to be created is in a subdirectory of the region storage directory.
                     string requestedFilePath = Path.Combine(regionConfigPath, (string) requestData["region_file"]);
-                    string requestedDirectory = Path.GetDirectoryName(Path.GetFullPath(requestedFilePath));
-                    if (requestedDirectory.StartsWith(Path.GetFullPath(regionConfigPath)))
-                        regionIniPath = requestedFilePath;
-                    else
+                    string fullRegionConfigPath = Path.GetFullPath(regionConfigPath);
+                    string fullRequestedPath = Path.GetFullPath(requestedFilePath);
+                    string relativePath = Path.GetRelativePath(fullRegionConfigPath, fullRequestedPath);
+                    if (Path.IsPathRooted(relativePath)
+                        || relativePath == ".."
+                        || relativePath.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
                         throw new Exception("Invalid location for region file.");
+                    regionIniPath = fullRequestedPath;
                 }
                 else
                 {

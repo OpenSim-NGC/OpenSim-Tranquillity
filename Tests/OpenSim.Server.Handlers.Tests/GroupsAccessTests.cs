@@ -207,7 +207,7 @@ public class GroupsAccessTests
     [Fact]
     public void ANoticeIsTakenOnlyWhenItsGridConfirmsIt()
     {
-        UUID group = NewProxy(out _);
+        UUID group = NewProxy(out string member);
         HGGroupsService hg = s_hg.Value;
         var asked = new List<(string, UUID, UUID)>();
         Func<string, UUID, UUID, bool> before = hg.NoticeIsFromOrigin;
@@ -218,19 +218,23 @@ public class GroupsAccessTests
 
             UUID forged = UUID.Random();
             Assert.False(hg.AddNotice(Visitor(), group, forged, "Someone", "Forged", "body", false, 0, "", UUID.Zero, ""));
-            Assert.Null(hg.GetGroupNotice(string.Empty, forged));
+            Assert.Null(hg.GetGroupNotice(member, forged));
             Assert.Equal((Origin, forged, group), Assert.Single(asked));
 
             confirm = true;
             UUID real = UUID.Random();
             Assert.True(hg.AddNotice(Visitor(), group, real, "Someone", "Real", "body", false, 0, "", UUID.Zero, ""));
-            Assert.NotNull(hg.GetGroupNotice(string.Empty, real));
+            Assert.NotNull(hg.GetGroupNotice(member, real));
+            Assert.True(hg.VerifyNotice(real, group));
+            Assert.False(hg.VerifyNotice(real, UUID.Random()));
+            Assert.False(hg.VerifyNotice(UUID.Random(), group));
+            Assert.False(hg.AddNotice(Visitor(), group, real, "Someone", "Duplicate", "body", false, 0, "", UUID.Zero, ""));
 
             // a grid that cannot be asked confirms nothing
             hg.NoticeIsFromOrigin = (_, _, _) => throw new WebException("unreachable");
             UUID unasked = UUID.Random();
             Assert.False(hg.AddNotice(Visitor(), group, unasked, "Someone", "Unasked", "body", false, 0, "", UUID.Zero, ""));
-            Assert.Null(hg.GetGroupNotice(string.Empty, unasked));
+            Assert.Null(hg.GetGroupNotice(member, unasked));
         }
         finally
         {

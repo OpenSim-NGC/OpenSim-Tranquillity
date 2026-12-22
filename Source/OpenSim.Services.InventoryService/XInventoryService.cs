@@ -445,11 +445,10 @@ public class XInventoryService : ServiceBase, IInventoryService
 
     public virtual InventoryCollection GetFolderContent(UUID principalID, UUID folderID)
     {
-        // This method doesn't receive a valud principal id from the
-        // connector. So we disregard the principal and look
-        // by ID.
-        //
-        //m_log.LogDebug("[XINVENTORY SERVICE]: Fetch contents for folder {0}", folderID.ToString());
+        InventoryFolderBase folder = GetFolder(principalID, folderID);
+        if (folder is null)
+            return null;
+
         InventoryCollection inventory = new()
         {
             OwnerID = principalID,
@@ -457,9 +456,13 @@ public class XInventoryService : ServiceBase, IInventoryService
             Items = []
         };
 
-        XInventoryFolder[] folders = m_Database.GetFolders(
-                ["parentFolderID"],
-                [folderID.ToString()]);
+        string[] folderFields = principalID.IsZero()
+            ? ["parentFolderID"]
+            : ["parentFolderID", "agentID"];
+        string[] folderValues = principalID.IsZero()
+            ? [folderID.ToString()]
+            : [folderID.ToString(), principalID.ToString()];
+        XInventoryFolder[] folders = m_Database.GetFolders(folderFields, folderValues);
 
         foreach (XInventoryFolder x in folders)
         {
@@ -467,9 +470,13 @@ public class XInventoryService : ServiceBase, IInventoryService
             inventory.Folders.Add(ConvertToOpenSim(x));
         }
 
-        XInventoryItem[] items = m_Database.GetItems(
-                ["parentFolderID"],
-                [folderID.ToString()]);
+        string[] itemFields = principalID.IsZero()
+            ? ["parentFolderID"]
+            : ["parentFolderID", "avatarID"];
+        string[] itemValues = principalID.IsZero()
+            ? [folderID.ToString()]
+            : [folderID.ToString(), principalID.ToString()];
+        XInventoryItem[] items = m_Database.GetItems(itemFields, itemValues);
 
         foreach (XInventoryItem i in items)
         {
@@ -477,12 +484,8 @@ public class XInventoryService : ServiceBase, IInventoryService
             inventory.Items.Add(ConvertToOpenSim(i));
         }
 
-        InventoryFolderBase f = GetFolder(principalID, folderID);
-        if (f != null)
-        {
-            inventory.Version = f.Version;
-            inventory.OwnerID = f.Owner;
-        }
+        inventory.Version = folder.Version;
+        inventory.OwnerID = folder.Owner;
         inventory.FolderID = folderID;
 
         return inventory;
@@ -500,15 +503,18 @@ public class XInventoryService : ServiceBase, IInventoryService
 
     public virtual List<InventoryItemBase> GetFolderItems(UUID principalID, UUID folderID)
     {
-//            m_log.LogDebug("[XINVENTORY]: Fetch items for folder {0}", folderID);
-
-        // Since we probably don't get a valid principal here, either ...
-        //
         List<InventoryItemBase> invItems = new();
 
-        XInventoryItem[] items = m_Database.GetItems(
-                ["parentFolderID"],
-                [folderID.ToString()]);
+        if (GetFolder(principalID, folderID) is null)
+            return invItems;
+
+        string[] fields = principalID.IsZero()
+            ? ["parentFolderID"]
+            : ["parentFolderID", "avatarID"];
+        string[] values = principalID.IsZero()
+            ? [folderID.ToString()]
+            : [folderID.ToString(), principalID.ToString()];
+        XInventoryItem[] items = m_Database.GetItems(fields, values);
 
         foreach (XInventoryItem i in items)
             invItems.Add(ConvertToOpenSim(i));
@@ -660,6 +666,18 @@ public class XInventoryService : ServiceBase, IInventoryService
 
     public virtual bool AddItem(InventoryItemBase item)
     {
+        if (item is null || item.Folder.IsZero())
+            return false;
+
+        InventoryFolderBase folder = GetFolder(item.Owner, item.Folder);
+        if (folder is null)
+            return false;
+
+        if (item.Owner.IsZero())
+            item.Owner = folder.Owner;
+        else if (item.Owner != folder.Owner)
+            return false;
+
 //            m_log.LogDebug(
 //                "[XINVENTORY SERVICE]: Adding item {0} {1} to folder {2} for {3}", item.Name, item.ID, item.Folder, item.Owner);
 
@@ -729,11 +747,20 @@ public class XInventoryService : ServiceBase, IInventoryService
 
     public virtual bool MoveItems(UUID principalID, List<InventoryItemBase> items)
     {
-        // Principal is b0rked. *sigh*
-        //
+        if (principalID.IsZero() || items is null)
+            return false;
+
         foreach (InventoryItemBase i in items)
         {
-            m_Database.MoveItem(i.ID.ToString(), i.Folder.ToString());
+            if (i is null || i.Owner != principalID || GetItem(principalID, i.ID) is null
+                || GetFolder(principalID, i.Folder) is null)
+                return false;
+        }
+
+        foreach (InventoryItemBase i in items)
+        {
+            if (!m_Database.MoveItem(i.ID.ToString(), i.Folder.ToString()))
+                return false;
         }
 
         return true;
@@ -741,6 +768,15 @@ public class XInventoryService : ServiceBase, IInventoryService
 
     public virtual bool DeleteItems(UUID principalID, List<UUID> itemIDs)
     {
+        if (principalID.IsZero() || itemIDs is null)
+            return false;
+
+        foreach (UUID id in itemIDs)
+        {
+            if (GetItem(principalID, id) is null)
+                return false;
+        }
+
         if (!m_AllowDelete)
         {
             // We must still allow links and links to folders to be deleted, otherwise they will build up
@@ -750,21 +786,24 @@ public class XInventoryService : ServiceBase, IInventoryService
             foreach (UUID id in itemIDs)
             {
                 if (!m_Database.DeleteItems(
-                    ["inventoryID", "assetType"],
-                    [id.ToString(), ((sbyte)AssetType.Link).ToString()]))
+                    ["inventoryID", "avatarID", "assetType"],
+                    [id.ToString(), principalID.ToString(), ((sbyte)AssetType.Link).ToString()]))
                 {
                     m_Database.DeleteItems(
-                        ["inventoryID", "assetType"],
-                        [id.ToString(), ((sbyte)AssetType.LinkFolder).ToString()]);
+                        ["inventoryID", "avatarID", "assetType"],
+                        [id.ToString(), principalID.ToString(), ((sbyte)AssetType.LinkFolder).ToString()]);
                 }
             }
         }
         else
         {
-            // Just use the ID... *facepalms*
-            //
             foreach (UUID id in itemIDs)
-                m_Database.DeleteItems("inventoryID", id.ToString());
+            {
+                if (!m_Database.DeleteItems(
+                    ["inventoryID", "avatarID"],
+                    [id.ToString(), principalID.ToString()]))
+                    return false;
+            }
         }
 
         return true;
@@ -772,7 +811,13 @@ public class XInventoryService : ServiceBase, IInventoryService
 
     public virtual InventoryItemBase GetItem(UUID principalID, UUID itemID)
     {
-        XInventoryItem[] items = m_Database.GetItems(["inventoryID"], [itemID.ToString()]);
+        string[] fields = principalID.IsZero()
+            ? ["inventoryID"]
+            : ["inventoryID", "avatarID"];
+        string[] values = principalID.IsZero()
+            ? [itemID.ToString()]
+            : [itemID.ToString(), principalID.ToString()];
+        XInventoryItem[] items = m_Database.GetItems(fields, values);
 
         if (items.Length == 0)
             return null;
@@ -792,9 +837,13 @@ public class XInventoryService : ServiceBase, IInventoryService
 
     public virtual InventoryFolderBase GetFolder(UUID principalID, UUID folderID)
     {
-        XInventoryFolder[] folders = m_Database.GetFolders(
-                new string[] { "folderID"},
-                new string[] { folderID.ToString() });
+        string[] fields = principalID.IsZero()
+            ? ["folderID"]
+            : ["folderID", "agentID"];
+        string[] values = principalID.IsZero()
+            ? [folderID.ToString()]
+            : [folderID.ToString(), principalID.ToString()];
+        XInventoryFolder[] folders = m_Database.GetFolders(fields, values);
 
         if (folders.Length == 0)
             return null;

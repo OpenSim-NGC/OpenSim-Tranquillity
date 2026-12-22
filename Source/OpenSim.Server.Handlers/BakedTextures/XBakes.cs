@@ -31,6 +31,7 @@ using OpenSim.Services.Base;
 using OpenSim.Services.Interfaces;
 using Nini.Config;
 using Microsoft.Extensions.Logging;
+using OpenMetaverse;
 
 namespace OpenSim.Server.Handlers.BakedTextures;
 
@@ -65,8 +66,8 @@ public class XBakes : ServiceBase, IBakedTextureService
 
     public byte[] Get(string id)
     {
-        string file = HashToFile(id);
-        string diskFile = Path.Combine(m_FSBase, file);
+        if (!TryGetDiskFile(id, out string diskFile))
+            return Array.Empty<byte>();
 
         try
         {
@@ -81,8 +82,9 @@ public class XBakes : ServiceBase, IBakedTextureService
 
     public void Store(string id, byte[] data, int dataLength)
     {
-        string file = HashToFile(id);
-        string diskFile = Path.Combine(m_FSBase, file);
+        if (!TryGetDiskFile(id, out string diskFile) || data is null
+            || dataLength < 0 || dataLength > data.Length)
+            return;
 
         Directory.CreateDirectory(Path.GetDirectoryName(diskFile));
 
@@ -99,8 +101,11 @@ public class XBakes : ServiceBase, IBakedTextureService
             return;
         }
 
-        string file = HashToFile(args[2]);
-        string diskFile = Path.Combine(m_FSBase, file);
+        if (!TryGetDiskFile(args[2], out string diskFile))
+        {
+            MainConsole.Instance.Output("Invalid bake ID");
+            return;
+        }
 
         if (File.Exists(diskFile))
         {
@@ -122,5 +127,19 @@ public class XBakes : ServiceBase, IBakedTextureService
     public string HashToFile(string hash)
     {
         return Path.Combine(HashToPath(hash), hash);
+    }
+
+    private bool TryGetDiskFile(string id, out string diskFile)
+    {
+        diskFile = null;
+        if (!UUID.TryParse(id, out UUID parsed) || parsed.IsZero())
+            return false;
+
+        string canonicalBase = Path.GetFullPath(m_FSBase);
+        diskFile = Path.GetFullPath(Path.Combine(canonicalBase, HashToFile(parsed.ToString())));
+        string relative = Path.GetRelativePath(canonicalBase, diskFile);
+        return !Path.IsPathRooted(relative)
+            && relative != ".."
+            && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
 }

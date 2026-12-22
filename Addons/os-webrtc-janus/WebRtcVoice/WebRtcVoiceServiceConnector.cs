@@ -46,6 +46,7 @@ public class WebRtcVoiceServiceConnector : IWebRtcVoiceService
     private static readonly string LogHeader = "[WEBRTC VOICE SERVICE CONNECTOR]";
     private bool m_Enabled = false;
     private bool m_MessageDetails = false;
+    private string m_gridServiceAccessKey = string.Empty;
     private IConfigSource m_Config;
 
     string m_serverURI = "http://localhost:8080";
@@ -72,6 +73,12 @@ public class WebRtcVoiceServiceConnector : IWebRtcVoiceService
                 }
 
                 m_MessageDetails = moduleConfig.GetBoolean("MessageDetails", false);
+                m_gridServiceAccessKey = moduleConfig.GetString("GridServiceAccessKey", string.Empty);
+                if (m_gridServiceAccessKey.Length < 32)
+                {
+                    m_log.LogError($"{LogHeader} GridServiceAccessKey must contain at least 32 characters");
+                    m_Enabled = false;
+                }
             }
         }
     }
@@ -138,6 +145,9 @@ public class WebRtcVoiceServiceConnector : IWebRtcVoiceService
 
     public OSDMap JsonRpcRequest(string method, string uri, OSDMap pParams)
     {
+        if (!m_Enabled || !VoiceRequestAuth.Sign(pParams, method, m_gridServiceAccessKey))
+            return new OSDMap { { "error", OSD.FromString("WebRTC grid service authentication is not configured") } };
+
         string jsonId = UUID.Random().ToString();
 
         if(string.IsNullOrWhiteSpace(uri))

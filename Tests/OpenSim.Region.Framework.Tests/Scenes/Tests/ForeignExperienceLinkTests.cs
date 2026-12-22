@@ -245,8 +245,10 @@ public class ForeignExperienceLinkTests : OpenSimTestCase
     public void AnItemAnotherGridAddsHasNoExperienceAndAnUpdateKeepsTheStoredOne()
     {
         ForeignWrittenInventoryService hg = new ForeignWrittenInventoryService(InventoryConfig("InventoryService"));
+        Assert.True(hg.CreateUserInventory(s_owner));
 
         InventoryItemBase added = ScriptItem(s_experience);
+        added.Folder = hg.GetRootFolder(s_owner).ID;
         Assert.True(hg.AddItem(added));
         Assert.Equal(UUID.Zero, hg.GetItem(s_owner, added.ID).ExperienceID);
 

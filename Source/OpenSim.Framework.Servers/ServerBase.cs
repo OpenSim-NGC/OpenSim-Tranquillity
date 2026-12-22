@@ -541,7 +541,9 @@ public class ServerBase : IServerBase
                             c.Set(cmd[3], _value);
                             Config.Merge(source);
 
-                            Notice("In section [{0}], set {1} = {2}", c.Name, cmd[3], _value);
+                            Notice(
+                                "In section [{0}], set {1} = {2}",
+                                c.Name, cmd[3], GetDisplayConfigValue(cmd[3], _value));
                         }
                     }
                     break;
@@ -555,7 +557,7 @@ public class ServerBase : IServerBase
                             Notice("[{0}]", config.Name);
                             string[] keys = config.GetKeys();
                             foreach (string key in keys)
-                                Notice("  {0} = {1}", key, config.GetString(key));
+                                Notice("  {0} = {1}", key, GetDisplayConfigValue(key, config.GetString(key)));
                         }
                     }
                     else if (cmd.Length == 3 || cmd.Length == 4)
@@ -572,13 +574,13 @@ public class ServerBase : IServerBase
                             {
                                 Notice("[{0}]", config.Name);
                                 foreach (string key in config.GetKeys())
-                                    Notice("  {0} = {1}", key, config.GetString(key));
+                                    Notice("  {0} = {1}", key, GetDisplayConfigValue(key, config.GetString(key)));
                             }
                             else
                             {
                                 Notice(
                                     "config get {0} {1} : {2}",
-                                    cmd[2], cmd[3], config.GetString(cmd[3]));
+                                    cmd[2], cmd[3], GetDisplayConfigValue(cmd[3], config.GetString(cmd[3])));
                             }
                         }
                     }
@@ -614,6 +616,23 @@ public class ServerBase : IServerBase
                     break;
             }
         }
+    }
+
+    private static string GetDisplayConfigValue(string key, string value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return value;
+
+        if (key.Contains("connectionstring", StringComparison.OrdinalIgnoreCase))
+            return Util.GetDisplayConnectionString(value);
+
+        string[] sensitiveMarkers =
+        [
+            "password", "secret", "token", "accesskey", "privatekey", "apikey", "credential"
+        ];
+        return sensitiveMarkers.Any(marker => key.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            ? "***"
+            : value;
     }
 
     private void HandleSetLogLevel(string module, string[] cmd)

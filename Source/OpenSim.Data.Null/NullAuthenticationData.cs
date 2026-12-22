@@ -60,6 +60,33 @@ public class NullAuthenticationData : IAuthenticationData
         return false;
     }
 
+    public bool SetPassword(UUID principalID, string passwordHash, string passwordSalt)
+    {
+        lock (s_lock)
+        {
+            if (!m_DataByUUID.TryGetValue(principalID, out AuthenticationData data))
+                return false;
+
+            data.Data["passwordHash"] = passwordHash;
+            data.Data["passwordSalt"] = passwordSalt;
+            return true;
+        }
+    }
+
+    public bool ConsumeWebLoginKey(UUID principalID, string key)
+    {
+        lock (s_lock)
+        {
+            if (!m_DataByUUID.TryGetValue(principalID, out AuthenticationData data)
+                || !data.Data.TryGetValue("webLoginKey", out object stored)
+                || !string.Equals(stored?.ToString(), key, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            data.Data["webLoginKey"] = UUID.Zero.ToString();
+            return true;
+        }
+    }
+
     public bool SetToken(UUID principalID, string token, int lifetime)
     {
         lock (s_lock)

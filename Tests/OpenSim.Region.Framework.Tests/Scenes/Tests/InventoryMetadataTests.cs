@@ -24,13 +24,18 @@ namespace OpenSim.Region.Framework.Tests;
 
 public class InventoryMetadataTests : OpenSimTestCase
 {
-    private static XInventoryService Service()
+    private sealed class TestInventoryService(IConfigSource config) : XInventoryService(config)
+    {
+        public bool SeedItem(InventoryItemBase item) => m_Database.StoreItem(ConvertFromOpenSim(item));
+    }
+
+    private static TestInventoryService Service()
     {
         var config = new IniConfigSource();
         var inventory = config.AddConfig("InventoryService");
         inventory.Set("StorageProvider", "OpenSim.Tests.Common.dll");
         inventory.Set("ConnectionString", string.Empty);
-        return new XInventoryService(config);
+        return new TestInventoryService(config);
     }
 
     [Theory]
@@ -316,8 +321,12 @@ public class InventoryMetadataTests : OpenSimTestCase
         var missing = Item(owner, UUID.Random());
         var zero = Item(owner, UUID.Zero);
         var foreignParent = Item(owner, service.GetRootFolder(other).ID);
-        foreach (var item in new[] { Item(owner, root.ID), missing, zero, foreignParent, Item(other, UUID.Random()) })
-            Assert.True(service.AddItem(item));
+        Assert.True(service.AddItem(Item(owner, root.ID)));
+        foreach (var item in new[] { missing, zero, foreignParent, Item(other, UUID.Random()) })
+        {
+            Assert.False(service.AddItem(item));
+            Assert.True(service.SeedItem(item));
+        }
 
         var orphans = ((OpenSim.Services.Interfaces.IInventoryService)service).GetOrphanedItems(owner);
 
