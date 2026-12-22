@@ -393,26 +393,37 @@ public class LSL_Api : ILSL_Api, IScriptApi
         if (World.ExperienceModule == null)
             return false;
 
-        if (World.RegionInfo.EstateSettings.KeyExperiences.Contains(experience))
-            return true;
+        EstateSettings estate = World.RegionInfo.EstateSettings;
 
-        if (World.RegionInfo.EstateSettings.AllowedExperiences.Contains(experience))
-            return true;
-
-        var land = World.LandChannel?.GetLandObject(pos);
-        if (land?.LandData?.ParcelAccessList is null)
+        // Block wins over every allow, at both estate and parcel scope (Phlox parity).
+        if (estate.BlockedExperiences.Contains(experience))
             return false;
 
-        int idx = land.LandData.ParcelAccessList.FindIndex(
-                        delegate (LandAccessEntry e)
-                        {
-                            // It's not actually an AgentID
-                            if (e.AgentID == experience && (uint)e.Flags == 8u /*AccessList.Allowed*/) // todo: replace with AccessList.Allowed
-                                return true;
-                            return false;
-                        });
+        LandData data = World.LandChannel?.GetLandObject(pos)?.LandData;
+        if (data?.BlockedExperiences.Contains(experience) == true)
+            return false;
 
-        return idx != -1;
+        if (estate.KeyExperiences.Contains(experience))
+            return true;
+
+        if (estate.AllowedExperiences.Contains(experience))
+            return true;
+
+        if (data is null)
+            return false;
+
+        if (data.AllowedExperiences.Contains(experience))
+            return true;
+
+        // Legacy flag-8 ParcelAccessList entries written before the lists moved onto LandData.
+        foreach (LandAccessEntry e in data.ParcelAccessList)
+        {
+            // It's not actually an AgentID
+            if (e.AgentID == experience && (uint)e.Flags == 8u /*AccessList.Allowed*/)
+                return true;
+        }
+
+        return false;
     }
 
     private void SendExperienceEvent(ExperienceEvent action)
