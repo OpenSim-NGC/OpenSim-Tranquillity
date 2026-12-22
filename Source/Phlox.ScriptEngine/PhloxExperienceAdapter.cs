@@ -202,6 +202,36 @@ namespace Phlox.ScriptEngine
             return blocked != null ? new List<UUID>(blocked) : new List<UUID>();
         }
 
+        // ────────────────────────── Parcel allow / block lists ──────────────────────────
+
+        private LandData LandAt(Vector3 pos)
+            => m_scene?.LandChannel?.GetLandObject(pos)?.LandData;
+
+        /// <summary>Experiences the parcel at <paramref name="pos"/> allows, on top of the estate lists.</summary>
+        public List<UUID> GetParcelAllowedExperiences(Vector3 pos)
+            => new List<UUID>(LandAt(pos)?.AllowedExperiences ?? Array.Empty<UUID>());
+
+        /// <summary>Experiences the parcel at <paramref name="pos"/> blocks; a parcel block wins over estate allow.</summary>
+        public List<UUID> GetParcelBlockedExperiences(Vector3 pos)
+            => new List<UUID>(LandAt(pos)?.BlockedExperiences ?? Array.Empty<UUID>());
+
+        /// <summary>Block-wins at a position: estate-blocked or parcel-blocked.</summary>
+        public bool IsBlockedAt(Vector3 pos, UUID experienceId)
+        {
+            UUID regionId = m_scene?.RegionInfo?.RegionID ?? UUID.Zero;
+            return GetBlockedExperiences(regionId).Contains(experienceId)
+                || GetParcelBlockedExperiences(pos).Contains(experienceId);
+        }
+
+        /// <summary>Admitted at a position: estate allow, estate trusted, or parcel allow.</summary>
+        public bool IsAdmittedAt(Vector3 pos, UUID experienceId)
+        {
+            UUID regionId = m_scene?.RegionInfo?.RegionID ?? UUID.Zero;
+            return GetAllowedExperiences(regionId).Contains(experienceId)
+                || GetTrustedExperiences(regionId).Contains(experienceId)
+                || GetParcelAllowedExperiences(pos).Contains(experienceId);
+        }
+
         // ────────────────────────── Experience metadata ──────────────────────────
 
         /// <summary>

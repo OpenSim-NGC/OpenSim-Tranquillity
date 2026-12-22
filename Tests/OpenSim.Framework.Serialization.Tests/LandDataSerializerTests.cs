@@ -153,5 +153,28 @@ namespace OpenSim.Framework.Serialization.Tests
             Assert.Equal(2, ld.ParcelAccessList.Count);
             Assert.Equal(UUID.Parse("62d65d45-c91a-4f77-862c-46557d978b6c"), ld.ParcelAccessList[0].AgentID);
         }
+
+        [Fact]
+        public void ParcelExperienceListsSurviveSerializeDeserialize()
+        {
+            LandData land = new LandData();
+            UUID allowed = UUID.Random(), blocked = UUID.Random();
+            land.AllowedExperiences = new[] { allowed };
+            land.BlockedExperiences = new[] { blocked };
+
+            LandData back = LandDataSerializer.Deserialize(
+                LandDataSerializer.Serialize(land, new Dictionary<string, object>()));
+
+            Assert.Equal(new[] { allowed }, back.AllowedExperiences);
+            Assert.Equal(new[] { blocked }, back.BlockedExperiences);
+        }
+
+        [Fact]
+        public void ParcelExperienceListsDefaultEmptyForOldData()
+        {
+            LandData back = LandDataSerializer.Deserialize(LandDataSerializerTest.preSerializedWithParcelAccessList);
+            Assert.Empty(back.AllowedExperiences);
+            Assert.Empty(back.BlockedExperiences);
+        }
     }
 }

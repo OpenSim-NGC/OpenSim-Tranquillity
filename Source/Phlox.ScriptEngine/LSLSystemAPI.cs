@@ -21985,25 +21985,16 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             }
         }
 
-        // Admission — the portable subset of the port source's ladder (IsExperienceAdmittedAt): an experience
-        // is admitted on this land if the estate ALLOWS it OR it is region-TRUSTED (estate KeyExperiences).
-        // The port source's grid-wide + parcel-ALLOW admission tiers and the region/parcel BLOCK-wins tier have no
-        // NGC source and are not represented here.
+        // Admission — the port source's ladder (IsExperienceAdmittedAt), at the script's parcel:
+        // admitted if the estate ALLOWS it, it is region-TRUSTED (estate KeyExperiences), or the parcel
+        // ALLOWS it. Parcel lists live on LandData; a parcel with no lists falls back to estate alone.
         private bool IsExperienceAdmitted(PhloxExperienceAdapter expService, UUID experienceId)
-        {
-            UUID regionId = World.RegionInfo.RegionID;
-            return expService.GetAllowedExperiences(regionId).Contains(experienceId)
-                || expService.GetTrustedExperiences(regionId).Contains(experienceId);
-        }
+            => expService.IsAdmittedAt(m_host?.AbsolutePosition ?? Vector3.Zero, experienceId);
 
-        // Block-wins tier (the port source's IsExperienceBlockedInRegion): an experience on the estate
-        // BlockedExperiences list is denied regardless of allow/trusted/prior-grant. Region granularity
-        // only — the port source also has a parcel-block tier with no NGC parcel-experience source (deferred).
+        // Block-wins tier (the port source's IsExperienceBlockedInRegion): denied if the estate or the
+        // script's parcel BLOCKS it, regardless of allow/trusted/prior-grant.
         private bool IsExperienceBlockedInRegion(PhloxExperienceAdapter expService, UUID experienceId)
-        {
-            UUID regionId = World.RegionInfo.RegionID;
-            return expService.GetBlockedExperiences(regionId).Contains(experienceId);
-        }
+            => expService.IsBlockedAt(m_host?.AbsolutePosition ?? Vector3.Zero, experienceId);
 
         /// <summary>
         /// The land refuses <paramref name="experienceId"/> as llRequestExperiencePermissions does with
@@ -22027,9 +22018,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
             // The target agent
             // must be PARTICIPATING here — a ROOT presence in this region — with block-wins over grant, AND
-            // the experience must not be region-BLOCKED and must be ADMITTED on this land (estate allow OR
-            // trusted). The port source's HasExperiencePermission also applies a parcel BLOCK-wins tier, which has no
-            // NGC source — deferred to a separate project (region granularity only here).
+            // the experience must not be estate- or parcel-BLOCKED and must be ADMITTED on this land
+            // (estate allow, trusted, or parcel allow).
             ScenePresence sp = World?.GetScenePresence(agentId);
             if (sp == null || sp.IsChildAgent) return 0;
             if (IsExperienceBlockedInRegion(expService, experienceId)) return 0; // region block wins
