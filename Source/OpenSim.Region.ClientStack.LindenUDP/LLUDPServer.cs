@@ -232,6 +232,9 @@ public class LLUDPServerShim : INonSharedRegionModule
 /// </summary>
 public class LLUDPServer : OpenSimUDPBase
 {
+    // Leave time for a missed heartbeat and scheduling delays on an idle simulator.
+    internal const int InboundIdleWaitMs = Watchdog.DEFAULT_WATCHDOG_TIMEOUT_MS / 3;
+
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
     /// <summary>Maximum transmission unit, or UDP packet size, for the LLUDP protocol</summary>
@@ -1848,7 +1851,7 @@ public class LLUDPServer : OpenSimUDPBase
             Scene.ThreadAlive(1);
             try
             {
-                if (packetInbox.TryTake(out IncomingPacket incomingPacket, 4500) && IsRunningInbound)
+                if (packetInbox.TryTake(out IncomingPacket incomingPacket, InboundIdleWaitMs) && IsRunningInbound)
                 {
                     if (incomingPacket.Client.IsActive)
                     {
@@ -1869,7 +1872,7 @@ public class LLUDPServer : OpenSimUDPBase
                 m_log.LogError(e, $"[LLUDPSERVER]: IncomingPacketHandler threw ");
             }
 
-        Watchdog.UpdateThread();
+            Watchdog.UpdateThread();
         }
 
         if (packetInbox.Count > 0)
