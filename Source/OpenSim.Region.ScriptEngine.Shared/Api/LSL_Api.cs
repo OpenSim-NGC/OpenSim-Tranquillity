@@ -13686,6 +13686,9 @@ public void llDetachFromAvatar()
 
             m_host.ParentGroup.InvalidateDeepEffectivePerms();
             m_host.ParentGroup.AggregatePerms();
+            // The item was changed in place: have the next backup write the contents.
+            m_host.Inventory.ForceInventoryPersistence();
+            m_host.ParentGroup.HasGroupChanged = true;
         }
     }
 
