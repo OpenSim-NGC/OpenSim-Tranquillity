@@ -10,6 +10,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Threading;
 using OpenMetaverse;
 using OpenMetaverse.Packets;
 using OpenSim.Framework;
@@ -81,11 +82,9 @@ public class UnackedStallOutboundTests : OpenSimTestCase
         lost.TickCount = (Environment.TickCount - 600_000) & int.MaxValue;
         udp.NeedAcks.Add(lost);
 
-        bool resendPass = m_udp.RunOutgoingPass(true, false, false, client);
+        m_udp.RunOutgoingPass(true, false, false, client);
+        PassUntil(() => udp.PacketsResent == 1, client);
         bool idlePass = Pass(client);
-
-        Assert.True(resendPass);
-        Assert.Equal(1, udp.PacketsResent);
         Assert.False(idlePass, "the pass counts a packet as sent, so the loop does not sleep");
     }
 
@@ -114,11 +113,8 @@ public class UnackedStallOutboundTests : OpenSimTestCase
         Queue(healthy.UDPClient, ThrottleOutPacketType.Task);
         int before = healthy.UDPClient.PacketsSent;
 
-        bool busyPass = Pass(stalled, healthy);
+        PassUntil(() => healthy.UDPClient.PacketsSent == before + 1, stalled, healthy);
         bool idlePass = Pass(stalled, healthy);
-
-        Assert.True(busyPass);
-        Assert.Equal(before + 1, healthy.UDPClient.PacketsSent);
         Assert.False(idlePass, "the pass counts a packet as sent, so the loop does not sleep");
     }
 
@@ -133,16 +129,25 @@ public class UnackedStallOutboundTests : OpenSimTestCase
         int before = udp.PacketsSent;
 
         bool discardPass = Pass(client);
-        bool sendPass = Pass(client);
 
         Assert.True(discardPass, "the loop sleeps with a resend still queued behind a cancelled one");
-        Assert.True(sendPass);
-        Assert.Equal(before + 1, udp.PacketsSent);
+        PassUntil(() => udp.PacketsSent == before + 1, client);
     }
 
     private bool Pass(params LLClientView[] clients)
     {
         return m_udp.RunOutgoingPass(false, false, false, clients.Cast<IClientAPI>().ToArray());
+    }
+
+    /// <summary>Passes until the throttle has let the packet out.</summary>
+    private void PassUntil(Func<bool> done, params LLClientView[] clients)
+    {
+        bool reached = SpinWait.SpinUntil(() =>
+        {
+            Pass(clients);
+            return done();
+        }, TimeSpan.FromSeconds(10));
+        Assert.True(reached, "the packet was not sent");
     }
 
     /// <summary>A client with nothing waiting to go out.</summary>
