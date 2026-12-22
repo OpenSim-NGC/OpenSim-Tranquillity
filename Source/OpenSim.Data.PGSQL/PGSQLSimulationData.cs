@@ -370,6 +370,10 @@ public class PGSQLSimulationData : ISimulationDataStore
                     _Log.LogInformation("[REGION DB]: Rollback of SceneObjectGroup store transaction failed with error: {0}", ex2.Message);
 
                 }
+
+                // The object was not written: let the caller know, so the scene keeps it marked as changed and
+                // stores it again at the next backup.
+                throw;
             }
         }
     }
