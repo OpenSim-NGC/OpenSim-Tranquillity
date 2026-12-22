@@ -1251,12 +1251,17 @@ public partial class Scene
             return null;
         }
 
-        // A notice can be opened much later. Recheck the rights on the item we are about to copy.
-        const uint noticePermissions = (uint)(PermissionMask.Copy | PermissionMask.Transfer);
-        if (noticeAttachment && (item.CurrentPermissions & noticePermissions) != noticePermissions)
+        if (noticeAttachment)
         {
-            message = "This notice attachment requires both Copy and Transfer permissions.";
-            return null;
+            // Notices may be opened later. Keep a private snapshot so the same Copy and Transfer
+            // rights govern delivery and the no-copy check after a potentially slow asset transfer.
+            item = (InventoryItemBase)item.Clone();
+            const uint required = (uint)(PermissionMask.Copy | PermissionMask.Transfer);
+            if ((item.CurrentPermissions & required) != required)
+            {
+                message = "This notice attachment requires both Copy and Transfer permissions.";
+                return null;
+            }
         }
 
         IUserManagement uman = RequestModuleInterface<IUserManagement>();
@@ -1452,7 +1457,7 @@ public partial class Scene
         invAccess?.TransferInventoryAssets(itemCopy, senderId, recipient);
         AddInventoryItem(itemCopy, false);
 
-        if (!noticeAttachment && !Permissions.BypassPermissions())
+        if (!Permissions.BypassPermissions())
         {
             if ((item.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
             {
