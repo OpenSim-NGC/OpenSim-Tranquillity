@@ -1,0 +1,168 @@
+/*
+ * Copyright (c) 2026 Legion Builds
+ *
+ * This Source Code Form is subject to the terms of the
+ * Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed
+ * with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ */
+
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using InWorldz.Phlox.Types;
+using OpenMetaverse;
+using OpenSim.Framework;
+using OpenSim.Region.Framework.Interfaces;
+using OpenSim.Region.Framework.Scenes;
+using OpenSim.Services.Interfaces;
+using Phlox.ScriptEngine;
+using Xunit;
+
+namespace InWorldz.Phlox.Tests;
+
+/// <summary>
+/// llClearExperience, llClearExperiencePermissions, llGetExperienceList and llSetExperienceKey, ported from
+/// YEngine's Shared implementations: admin-gated clears over IExperienceModule, the experience list as
+/// [key, name] pairs, and experience-key assignment for admins of enabled experiences. All refuse cleanly
+/// without an experience module.
+/// </summary>
+public class ExperienceAdminFunctionTests
+{
+    private sealed class FakeModule
+    {
+        private bool Forget(UUID agent, UUID experience)
+        {
+            Forgotten.Add((agent, experience));
+            return true;
+        }
+
+        public readonly HashSet<(UUID, UUID)> Admins = new();
+        public readonly List<(UUID, UUID)> Forgotten = new();
+        public readonly Dictionary<UUID, UUID[]> AgentExperiences = new();
+        public readonly Dictionary<UUID, ExperienceInfo> Infos = new();
+        public readonly HashSet<UUID> Enabled = new();
+
+        public IExperienceModule Create()
+        {
+            return Fake<IExperienceModule>.Create((MethodInfo m, object[] a) => m.Name switch
+            {
+                "IsExperienceAdmin" => Admins.Contains(((UUID)a[0], (UUID)a[1])),
+                "ForgetExperiencePermissions" => Forget((UUID)a[0], (UUID)a[1]),
+                "GetAgentExperiences" => AgentExperiences.TryGetValue((UUID)a[0], out UUID[] ids) ? ids : Array.Empty<UUID>(),
+                "GetExperienceInfos" => Array.ConvertAll((UUID[])a[0], id => Infos.TryGetValue(id, out ExperienceInfo info) ? info : null),
+                "IsExperienceEnabled" => Enabled.Contains((UUID)a[0]),
+                _ => null
+            });
+        }
+    }
+
+    private static LSLSystemAPI Api(SchedulerHarness h, UUID itemID, out UUID owner)
+    {
+        owner = UUID.Random();
+        h.Prim.OwnerID = owner;
+        return new LSLSystemAPI(h.Engine, h.Prim, h.Prim.LocalId, itemID);
+    }
+
+    private static UUID AddScriptItem(SceneObjectPart prim)
+    {
+        var item = new TaskInventoryItem
+        {
+            ItemID = UUID.Random(), AssetID = UUID.Random(), Name = "script",
+            Type = (int)AssetType.LSLText, InvType = (int)InventoryType.LSL
+        };
+        prim.Inventory.AddInventoryItem(item, false);
+        return item.ItemID;
+    }
+
+    [Fact]
+    public void NoExperienceModule_AllRefuseCleanly()
+    {
+        using var h = new SchedulerHarness();
+        UUID itemID = AddScriptItem(h.Prim);
+        LSLSystemAPI api = Api(h, itemID, out _);
+
+        Assert.Equal(0, api.llSetExperienceKey(UUID.Random().ToString()));
+        Assert.Equal(0, api.llGetExperienceList(UUID.Random().ToString()).Length);
+        var error = Record.Exception(() =>
+        {
+            api.llClearExperience(UUID.Random().ToString(), UUID.Random().ToString());
+            api.llClearExperiencePermissions(UUID.Random().ToString());
+        });
+        Assert.Null(error);
+    }
+
+    [Fact]
+    public void LlClearExperience_OnlyAnAdminClears()
+    {
+        using var h = new SchedulerHarness();
+        var fake = new FakeModule();
+        UUID itemID = AddScriptItem(h.Prim);
+        LSLSystemAPI api = Api(h, itemID, out UUID owner);
+        UUID agent = UUID.Random(), experience = UUID.Random();
+        h.Scene.RegisterModuleInterface<IExperienceModule>(fake.Create());
+
+        api.llClearExperience(agent.ToString(), experience.ToString());
+        Assert.Empty(fake.Forgotten);
+
+        fake.Admins.Add((owner, experience));
+        api.llClearExperience(agent.ToString(), experience.ToString());
+        Assert.Equal(new[] { (agent, experience) }, fake.Forgotten);
+    }
+
+    [Fact]
+    public void LlClearExperiencePermissions_ClearsOnlyAdministeredExperiences()
+    {
+        using var h = new SchedulerHarness();
+        var fake = new FakeModule();
+        UUID itemID = AddScriptItem(h.Prim);
+        LSLSystemAPI api = Api(h, itemID, out UUID owner);
+        UUID agent = UUID.Random(), mine = UUID.Random(), theirs = UUID.Random();
+        fake.AgentExperiences[agent] = new[] { mine, theirs };
+        fake.Admins.Add((owner, mine));
+        h.Scene.RegisterModuleInterface<IExperienceModule>(fake.Create());
+
+        api.llClearExperiencePermissions(agent.ToString());
+
+        Assert.Equal(new[] { (agent, mine) }, fake.Forgotten);
+    }
+
+    [Fact]
+    public void LlGetExperienceList_ReturnsKeyNamePairsAndSkipsUnknown()
+    {
+        using var h = new SchedulerHarness();
+        var fake = new FakeModule();
+        UUID itemID = AddScriptItem(h.Prim);
+        LSLSystemAPI api = Api(h, itemID, out _);
+        UUID agent = UUID.Random(), x = UUID.Random(), y = UUID.Random();
+        fake.AgentExperiences[agent] = new[] { x, y, UUID.Random() };
+        fake.Infos[x] = new ExperienceInfo { public_id = x, name = "First" };
+        fake.Infos[y] = new ExperienceInfo { public_id = y, name = "Second" };
+        h.Scene.RegisterModuleInterface<IExperienceModule>(fake.Create());
+
+        LSLList list = api.llGetExperienceList(agent.ToString());
+
+        Assert.Equal(4, list.Length);
+        Assert.Equal(x.ToString(), list.GetLSLStringItem(0));
+        Assert.Equal("First", list.GetLSLStringItem(1));
+        Assert.Equal(y.ToString(), list.GetLSLStringItem(2));
+        Assert.Equal("Second", list.GetLSLStringItem(3));
+    }
+
+    [Fact]
+    public void LlSetExperienceKey_OnlyAdminOfEnabledExperience()
+    {
+        using var h = new SchedulerHarness();
+        var fake = new FakeModule();
+        UUID itemID = AddScriptItem(h.Prim);
+        LSLSystemAPI api = Api(h, itemID, out UUID owner);
+        UUID experience = UUID.Random();
+        h.Scene.RegisterModuleInterface<IExperienceModule>(fake.Create());
+
+        Assert.Equal(0, api.llSetExperienceKey(experience.ToString())); // not an admin
+        fake.Admins.Add((owner, experience));
+        Assert.Equal(0, api.llSetExperienceKey(experience.ToString())); // disabled
+        fake.Enabled.Add(experience);
+        Assert.Equal(1, api.llSetExperienceKey(experience.ToString()));
+        Assert.Equal(experience, h.Prim.Inventory.GetInventoryItem(itemID).ExperienceID);
+    }
+}

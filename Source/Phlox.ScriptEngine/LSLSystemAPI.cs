@@ -22075,6 +22075,104 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             });
         }
 
+        // ── Experience admin functions (987–990) ──
+
+        /// <summary>
+        /// Revokes every grant of <paramref name="experienceid"/> held by <paramref name="agentid"/>. Only an
+        /// experience admin may do this; as in YEngine (LSL_Api llClearExperience), a non-admin, a bad key, or
+        /// no experience module is a silent no-op.
+        /// </summary>
+        public void llClearExperience(string agentid, string experienceid)
+        {
+            if (m_host == null || World == null
+                || !UUID.TryParse(agentid, out UUID agentID)
+                || !UUID.TryParse(experienceid, out UUID experienceID)
+                || agentID.IsZero() || experienceID.IsZero())
+                return;
+
+            PhloxExperienceAdapter expService = GetExperienceAdapter();
+            if (expService == null)
+                return;
+
+            if (!expService.IsExperienceAdmin(m_host.ParentGroup.RootPart.OwnerID, experienceID))
+                return;
+
+            expService.ForgetExperiencePermissions(agentID, experienceID);
+        }
+
+        /// <summary>
+        /// Revokes, for <paramref name="agentid"/>, only the experiences the script's owner administers.
+        /// A bad key or no experience module is a silent no-op, as in YEngine.
+        /// </summary>
+        public void llClearExperiencePermissions(string agentid)
+        {
+            if (m_host == null || World == null
+                || !UUID.TryParse(agentid, out UUID agentID) || agentID.IsZero())
+                return;
+
+            PhloxExperienceAdapter expService = GetExperienceAdapter();
+            if (expService == null)
+                return;
+
+            UUID owner = m_host.ParentGroup.RootPart.OwnerID;
+            foreach (UUID experienceID in expService.GetAgentExperiences(agentID))
+            {
+                if (expService.IsExperienceAdmin(owner, experienceID))
+                    expService.ForgetExperiencePermissions(agentID, experienceID);
+            }
+        }
+
+        /// <summary>
+        /// The experiences <paramref name="agentid"/> holds, as [key, name] pairs. A bad key, no experience
+        /// module, or an agent with none returns an empty list, as in YEngine.
+        /// </summary>
+        public LSLList llGetExperienceList(string agentid)
+        {
+            if (m_host == null || World == null
+                || !UUID.TryParse(agentid, out UUID agentID) || agentID.IsZero())
+                return new LSLList();
+
+            PhloxExperienceAdapter expService = GetExperienceAdapter();
+            if (expService == null)
+                return new LSLList();
+
+            UUID[] experienceIDs = expService.GetAgentExperiences(agentID);
+            if (experienceIDs == null || experienceIDs.Length == 0)
+                return new LSLList();
+
+            var members = new List<object>();
+            foreach (ExperienceInfo info in expService.GetExperienceInfos(experienceIDs) ?? Array.Empty<ExperienceInfo>())
+            {
+                if (info == null)
+                    continue;
+                members.Add(info.public_id.ToString());
+                members.Add(info.name ?? string.Empty);
+            }
+            return new LSLList(members);
+        }
+
+        /// <summary>
+        /// Binds this script to <paramref name="experienceid"/> and returns 1. Only an experience admin of an
+        /// enabled experience may do this; anything else (including no experience module) returns 0, as in
+        /// YEngine. The binding is the script item's ExperienceID, the same field GetScriptExperience reads.
+        /// </summary>
+        public int llSetExperienceKey(string experienceid)
+        {
+            if (m_host == null || World == null
+                || !UUID.TryParse(experienceid, out UUID experienceID) || experienceID.IsZero())
+                return 0;
+
+            PhloxExperienceAdapter expService = GetExperienceAdapter();
+            if (expService == null)
+                return 0;
+
+            if (!expService.IsExperienceAdmin(m_host.ParentGroup.RootPart.OwnerID, experienceID)
+                || !expService.IsExperienceEnabled(experienceID))
+                return 0;
+
+            return expService.SetScriptExperience(m_itemID, experienceID) ? 1 : 0;
+        }
+
         // ══════════════════════════════════════════════════════════════════════
         // Phase 33: 5 new functions (TableIndex 662–666)
         // + 2 fixes (llDetectedGroup, llGetUsedMemory)

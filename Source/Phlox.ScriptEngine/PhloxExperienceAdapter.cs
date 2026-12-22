@@ -279,5 +279,37 @@ namespace Phlox.ScriptEngine
             // Intentionally a no-op — must NOT call ForgetExperiencePermissions (that would REVOKE
             // the grant rather than just drop a cache entry).
         }
+
+        // ────────────────────────── Admin functions (llClearExperience, llSetExperienceKey) ──────────────────────────
+
+        /// <summary>Whether <paramref name="agentId"/> administers <paramref name="experienceId"/>; false without a module.</summary>
+        public bool IsExperienceAdmin(UUID agentId, UUID experienceId)
+            => m_module?.IsExperienceAdmin(agentId, experienceId) ?? false;
+
+        /// <summary>Whether <paramref name="experienceId"/> may run; false without a module.</summary>
+        public bool IsExperienceEnabled(UUID experienceId)
+            => m_module?.IsExperienceEnabled(experienceId) ?? false;
+
+        /// <summary>Revokes every grant of <paramref name="experienceId"/> held by <paramref name="avatarId"/>.</summary>
+        public bool ForgetExperiencePermissions(UUID avatarId, UUID experienceId)
+            => m_module?.ForgetExperiencePermissions(avatarId, experienceId) ?? false;
+
+        /// <summary>Experiences <paramref name="agentId"/> has granted or been granted; empty without a module.</summary>
+        public UUID[] GetAgentExperiences(UUID agentId)
+            => m_module?.GetAgentExperiences(agentId) ?? Array.Empty<UUID>();
+
+        /// <summary>Records for <paramref name="experienceIds"/>; null without a module.</summary>
+        public ExperienceInfo[] GetExperienceInfos(UUID[] experienceIds)
+            => m_module?.GetExperienceInfos(experienceIds);
+
+        /// <summary>Binds the script's task item to <paramref name="experienceId"/> (llSetExperienceKey).</summary>
+        public bool SetScriptExperience(UUID scriptItemId, UUID experienceId)
+        {
+            TaskInventoryItem item = m_host?.Inventory?.GetInventoryItem(scriptItemId);
+            if (item == null)
+                return false;
+            item.ExperienceID = experienceId;
+            return true;
+        }
     }
 }

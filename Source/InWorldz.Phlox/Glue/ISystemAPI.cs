@@ -1101,6 +1101,10 @@ namespace InWorldz.Phlox.Glue
         void llRequestExperiencePermissions(string agent, string name);
         int llAgentInExperience(string agent);
         LSLList llGetExperienceDetails(string experienceId);
+        void llClearExperience(string agentid, string experienceid);
+        void llClearExperiencePermissions(string agentid);
+        LSLList llGetExperienceList(string agentid);
+        int llSetExperienceKey(string experienceid);
 
         // ── Phase 33: 5 new functions (TableIndex 662–666) ──
         LSLList llGetPayPrice();
