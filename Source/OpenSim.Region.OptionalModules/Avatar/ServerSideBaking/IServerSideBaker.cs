@@ -71,6 +71,16 @@ public sealed record BakeOutcome(UUID AgentId, BakeReason Reason, IReadOnlyList<
 
     /// <summary>Where the time went: asset fetch, J2K decode, composite, J2K encode, asset store (Ledger Q-10).</summary>
     public BakeTimings Timings { get; init; } = new();
+
+    /// <summary>
+    /// The VisualParams the bake composited from: the worn wearables' own values, the presence's for the rest
+    /// (<see cref="BakeOrchestrator.ResolvedWearables.WornVisualParams"/>). Null when no bake ran, and when no shape
+    /// was resolved (<see cref="BakeOrchestrator.ResolvedWearables.ShapeResolved"/>).
+    /// </summary>
+    public byte[] VisualParams { get; init; }
+
+    /// <summary>The body size <see cref="VisualParams"/> give (<see cref="AvatarBodySize"/>). Null with it.</summary>
+    public Vector3? BodySize { get; init; }
 }
 
 /// <summary>

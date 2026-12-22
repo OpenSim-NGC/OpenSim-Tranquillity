@@ -34,6 +34,10 @@
     <ProjectReference Include="../../Source/OpenSimNGC.Appearance.Baking/OpenSimNGC.Appearance.Baking.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="OpenSim.Region.OptionalModules.ServerSideBaking.Tests" />
+  </ItemGroup>
+
 <ItemGroup>
     <PackageReference Include="System.Configuration.ConfigurationManager" Version="10.0.15" />
     <!-- System.Data.SQLite (+ native SQLite/e_sqlite3) backs both WebStats and the Phlox bot persistence DB -->
