@@ -1210,8 +1210,12 @@ public class TestClient : IClientAPI, IClientCore
         OnSentLandProperties?.Invoke(sequence_id, lo);
     }
 
+    /// <summary>Test seam: the access-list replies sent to this client, in order.</summary>
+    public List<(List<LandAccessEntry> Entries, uint Flag, int LocalID)> SentAccessLists { get; } = new();
+
     public void SendLandAccessListData(List<LandAccessEntry> accessList, uint accessFlag, int localLandID)
     {
+        SentAccessLists.Add((new List<LandAccessEntry>(accessList), accessFlag, localLandID));
     }
 
     public void SendForceClientSelectObjects(List<uint> objectIDs)
