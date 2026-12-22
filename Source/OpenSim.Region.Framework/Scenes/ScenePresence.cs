@@ -4231,34 +4231,16 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void SendTerseUpdateToAgent(ScenePresence p)
     {
-        IClientAPI remoteClient = p.ControllingClient;
-
-        if (!remoteClient.IsActive)
+        if (ParcelHideThisAvatar && p.currentParcelUUID.NotEqual(currentParcelUUID) && !p.IsViewerUIGod)
             return;
 
-        if (ParcelHideThisAvatar && p.currentParcelUUID.NotEqual(currentParcelUUID )&& !p.IsViewerUIGod)
-            return;
-
-        //m_log.LogDebug("[SCENE PRESENCE]: " + Name + " sending TerseUpdate to " + remoteClient.Name + " : Pos={0} Rot={1} Vel={2}", m_pos, Rotation, m_velocity);
-        remoteClient.SendEntityUpdate(
-            this,
-            PrimUpdateFlags.Position | PrimUpdateFlags.Rotation | PrimUpdateFlags.Velocity
-            | PrimUpdateFlags.Acceleration | PrimUpdateFlags.AngularVelocity);
-
-        m_scene.StatsReporter.AddAgentUpdates(1);
+        SendTerseUpdateToAgentNF(p);
     }
 
     public void SendTerseUpdateToAgentNF(ScenePresence p)
     {
-        IClientAPI remoteClient = p.ControllingClient;
-        if (remoteClient.IsActive)
-        {
-            //m_log.LogDebug("[SCENE PRESENCE]: " + Name + " sending TerseUpdate to " + remoteClient.Name + " : Pos={0} Rot={1} Vel={2}", m_pos, Rotation, m_velocity);
-            remoteClient.SendEntityUpdate(this,
-                PrimUpdateFlags.Position | PrimUpdateFlags.Rotation | PrimUpdateFlags.Velocity
-                | PrimUpdateFlags.Acceleration | PrimUpdateFlags.AngularVelocity);
-            m_scene.StatsReporter.AddAgentUpdates(1);
-        }
+        if (!p.IsDeleted && p.ControllingClient is { } client)
+            SendTerseUpdateToClient(client);
     }
 
     /// <summary>
@@ -6130,18 +6112,31 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     // for now they are checked in several places down the line...
     public void SendAttachmentsToAgentNF(ScenePresence p)
     {
-        SendTerseUpdateToAgentNF(p);
-        //SendAvatarDataToAgentNF(this);
+        // A presence in the movement snapshot can close while updates are being sent.
+        // Keep all parts on the same circuit, even if the recipient reconnects.
+        if (p.IsDeleted || p.ControllingClient is not { IsActive: true } client)
+            return;
+
+        SendTerseUpdateToClient(client);
         lock (m_attachments)
         {
             foreach (SceneObjectGroup sog in m_attachments)
             {
-                SendAttachmentFullUpdateToAgentNF(sog, p);
+                if (p.IsDeleted || p.ControllingClient != client || !client.IsActive)
+                    return;
+
+                SendAttachmentFullUpdateToAgentNF(sog, p, client);
             }
         }
     }
 
     public void SendAttachmentFullUpdateToAgentNF(SceneObjectGroup sog, ScenePresence p)
+    {
+        if (!p.IsDeleted && p.ControllingClient is { IsActive: true } client)
+            SendAttachmentFullUpdateToAgentNF(sog, p, client);
+    }
+
+    private void SendAttachmentFullUpdateToAgentNF(SceneObjectGroup sog, ScenePresence p, IClientAPI client)
     {
         if (p != this && sog.HasPrivateAttachmentPoint)
             return;
@@ -6153,14 +6148,16 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         if (rootpart.Shape.MeshFlagEntry)
             update = PrimUpdateFlags.FullUpdatewithAnim;
 
-        p.ControllingClient.SendEntityUpdate(rootpart, update);
+        client.SendEntityUpdate(rootpart, update);
 
         for (int i = 0; i < parts.Length; i++)
         {
             SceneObjectPart part = parts[i];
             if (part == rootpart)
                 continue;
-            p.ControllingClient.SendEntityUpdate(part, update);
+            if (p.IsDeleted || p.ControllingClient != client || !client.IsActive)
+                return;
+            client.SendEntityUpdate(part, update);
         }
     }
 
