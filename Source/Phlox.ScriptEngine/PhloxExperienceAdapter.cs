@@ -169,7 +169,9 @@ namespace Phlox.ScriptEngine
             // TODO(sl-semantics): the port source's allow-list is per-REGION. NGC exposes estate-scoped
             // (GetEstateAllowedExperiences) and avatar-scoped lists, not a direct per-region list.
             // Estate scope is the closest analogue for gating an experience inside the region.
-            UUID[] allowed = m_module?.GetEstateAllowedExperiences();
+            UUID[] allowed = m_module is IRegionExperienceModule regional
+                ? regional.GetEstateAllowedExperiences(regionId)
+                : m_module?.GetEstateAllowedExperiences();
             return allowed != null ? new List<UUID>(allowed) : new List<UUID>();
         }
 
@@ -181,7 +183,9 @@ namespace Phlox.ScriptEngine
         /// </summary>
         public List<UUID> GetTrustedExperiences(UUID regionId)
         {
-            UUID[] trusted = m_module?.GetEstateKeyExperiences();
+            UUID[] trusted = m_module is IRegionExperienceModule regional
+                ? regional.GetEstateKeyExperiences(regionId)
+                : m_module?.GetEstateKeyExperiences();
             return trusted != null ? new List<UUID>(trusted) : new List<UUID>();
         }
 
@@ -192,7 +196,9 @@ namespace Phlox.ScriptEngine
         /// </summary>
         public List<UUID> GetBlockedExperiences(UUID regionId)
         {
-            UUID[] blocked = m_module?.GetEstateBlockedExperiences();
+            UUID[] blocked = m_module is IRegionExperienceModule regional
+                ? regional.GetEstateBlockedExperiences(regionId)
+                : m_module?.GetEstateBlockedExperiences();
             return blocked != null ? new List<UUID>(blocked) : new List<UUID>();
         }
 
