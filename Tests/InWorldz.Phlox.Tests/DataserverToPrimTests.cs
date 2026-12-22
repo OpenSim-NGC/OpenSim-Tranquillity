@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Linq;
 using OpenMetaverse;
 using OpenSim.Framework;
+using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Services.Interfaces;
 using OpenSim.Tests.Common;
@@ -190,6 +191,8 @@ public class DataserverToPrimTests
         store.Data[exp] = new SortedDictionary<string, string>(StringComparer.Ordinal) { ["colour"] = "teal" };
         using var r = new Rig();
         r.H.Scene.RegisterModuleInterface<IExperienceService>(store);
+        ExperienceWithdrawnTests.ChangingEstate.Create(exp, UUID.Random(), out IExperienceModule module);
+        r.H.Scene.RegisterModuleInterface(module);
         var (a, _, _, _) = Prim(r, @"llReadKeyValue(""colour"")");
         r.H.Prim.Inventory.GetInventoryItem(a).ExperienceID = exp;
         r.Say("ask");

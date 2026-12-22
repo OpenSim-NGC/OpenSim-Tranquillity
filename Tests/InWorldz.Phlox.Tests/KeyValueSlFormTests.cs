@@ -150,10 +150,18 @@ default
     private static UUID Exp = new("63636363-0000-4000-8000-00000000e001");
 
     /// <summary>Rez, give the script its Experience, touch, and wait for <paramref name="answers"/> answers.</summary>
-    private Run Ask(FakeStore store, string calls, int answers, UUID? experience = null, string deferral = "auto", IExperienceModule module = null)
+    private Run Ask(FakeStore store, string calls, int answers, UUID? experience = null, string deferral = "auto", IExperienceModule module = null, bool serviceOnly = false)
     {
         var r = new Run { H = new SchedulerHarness(cfg => cfg.Configs["InWorldz.Phlox"].Set("ServiceCallDeferral", deferral)) };
-        if (store != null) r.H.Scene.RegisterModuleInterface<IExperienceService>(store);
+        if (store != null)
+        {
+            r.H.Scene.RegisterModuleInterface<IExperienceService>(store);
+            if (!serviceOnly && module == null)
+            {
+                UUID admissionId = experience == UUID.Zero ? r.H.Prim.OwnerID : experience ?? Exp;
+                ExperienceWithdrawnTests.ChangingEstate.Create(admissionId, UUID.Random(), out module);
+            }
+        }
         if (module != null) r.H.Scene.RegisterModuleInterface(module);
         r.Item = r.H.RezScript(Script(calls));
         r.H.Prim.Inventory.GetInventoryItem(r.Item).ExperienceID = experience ?? Exp;
@@ -678,6 +686,34 @@ default
         Assert.Equal("-1", r.Answer("clear"));
     }
 
+    [Fact]
+    public void ServiceOnlyKvsIsDeniedWhenAdmissionIsUnknown()
+    {
+        var store = new FakeStore();
+        store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal))["a"] = "v";
+        using var r = Ask(store, @"
+        ask(llReadKeyValue(""a""), ""read"");
+        llSay(0, ""sync|"" + llReadKeyValueSL(""a""));", 2, serviceOnly: true);
+
+        Assert.Equal("0,17", r.Answer("read"));
+        Assert.Equal("0,17", r.Answer("sync"));
+    }
+
+    [Fact]
+    public void ServiceOnlyNoExperienceIsDeniedWithoutTouchingStore()
+    {
+        var store = new FakeStore();
+        using var r = Ask(store, @"
+        llSay(0, ""read|"" + llReadKeyValueSL(""a""));
+        llSay(0, ""update|"" + llUpdateKeyValueSL(""a"", ""v"", """"));
+        llSay(0, ""clear|"" + (string)llClearKeyValue());", 3, experience: UUID.Zero, serviceOnly: true);
+
+        Assert.Equal("0,17", r.Answer("read"));
+        Assert.Equal("0,17", r.Answer("update"));
+        Assert.Equal("-1", r.Answer("clear"));
+        Assert.Empty(store.ExperiencesSeen);
+    }
+
     /// <summary>
     /// The reset rule: an answer owed to a script that was reset in between is dropped. The read is held in the store
     /// while the script is reset; after it is let go, a second script's read (same store) is answered, and the reset
@@ -690,6 +726,8 @@ default
         store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal))["a"] = "held";
         using var h = new SchedulerHarness(cfg => cfg.Configs["InWorldz.Phlox"].Set("ServiceCallDeferral", "always"));
         h.Scene.RegisterModuleInterface<IExperienceService>(store);
+        ExperienceWithdrawnTests.ChangingEstate.Create(Exp, UUID.Random(), out IExperienceModule module);
+        h.Scene.RegisterModuleInterface(module);
         UUID id = h.RezScript(@"
 integer started;
 default

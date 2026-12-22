@@ -20229,6 +20229,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             UUID expId = GetScriptExperienceId();
             if (expId == UUID.Zero)
                 expId = m_host.OwnerID;
+            if (ExperienceCannotRunOnThisLand(expId))
+                return new KeyValueSyncResult(null, XP_ERROR_NOT_PERMITTED_LAND);
             try
             {
                 value ??= string.Empty;
@@ -20265,6 +20267,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             UUID expId = GetScriptExperienceId();
             if (expId == UUID.Zero)
                 expId = m_host.OwnerID;
+            if (ExperienceCannotRunOnThisLand(expId))
+                return new KeyValueSyncResult(null, XP_ERROR_NOT_PERMITTED_LAND);
             try
             {
                 string val = expService.ReadKeyValue(expId, key);
@@ -20291,6 +20295,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             UUID expId = GetScriptExperienceId();
             if (expId == UUID.Zero)
                 expId = m_host.OwnerID;
+            if (ExperienceCannotRunOnThisLand(expId))
+                return new KeyValueSyncResult(null, XP_ERROR_NOT_PERMITTED_LAND);
             try
             {
                 value ??= string.Empty;
@@ -20351,6 +20357,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 reply = "0," + XP_ERROR_STORE_DISABLED;
             else if ((expId = GetScriptExperienceId()) == UUID.Zero)
                 reply = "0," + XP_ERROR_NO_EXPERIENCE;
+            else if (ExperienceCannotRunOnThisLand(expId))
+                reply = "0," + XP_ERROR_NOT_PERMITTED_LAND;
             else
             {
                 try
@@ -20499,6 +20507,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             UUID expId = GetScriptExperienceId();
             if (expId == UUID.Zero)
                 expId = m_host.OwnerID;
+            if (ExperienceCannotRunOnThisLand(expId))
+                return -1;
             try
             {
                 while (true)
@@ -21675,11 +21685,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             var expService = GetExperienceAdapter();
             if (expService == null) return false;
 
-            // Check region allows this experience
-            var allowed = expService.GetAllowedExperiences(World.RegionInfo.RegionID);
-            if (!allowed.Contains(experienceId)) return false;
+            // Use the same block-wins and admission ladder as llAgentInExperience. Checking only the
+            // allowed list would admit trusted-only experiences and ignore region or avatar blocks.
+            if (IsExperienceBlockedInRegion(expService, experienceId)) return false;
+            if (expService.IsAgentBlocked(experienceId, agentId)) return false;
+            if (!IsExperienceAdmitted(expService, experienceId)) return false;
 
-            // Check agent has granted permission
             return expService.IsAgentGranted(experienceId, agentId);
         }
 
