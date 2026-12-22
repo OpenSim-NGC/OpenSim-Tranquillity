@@ -343,6 +343,34 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Empty(m_revoked);
         }
 
+        [Fact]
+        public void IsExperienceAllowedAtFollowsEstateParcelAndConsent()
+        {
+            UseSingleParcel();
+            Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true));
+
+            // Consented, but no allow list names it anywhere.
+            Assert.False(m_module.IsExperienceAllowedAt(m_scene, m_avatar.UUID, m_blocked, m_avatar.AbsolutePosition));
+
+            // Estate allow admits.
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            Assert.True(m_module.IsExperienceAllowedAt(m_scene, m_avatar.UUID, m_blocked, m_avatar.AbsolutePosition));
+
+            // Parcel allow admits even with the estate list empty.
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = Array.Empty<UUID>();
+            LandAtAvatar().AllowedExperiences = new[] { m_blocked };
+            Assert.True(m_module.IsExperienceAllowedAt(m_scene, m_avatar.UUID, m_blocked, m_avatar.AbsolutePosition));
+
+            // A parcel block wins over the parcel allow.
+            LandAtAvatar().BlockedExperiences = new[] { m_blocked };
+            Assert.False(m_module.IsExperienceAllowedAt(m_scene, m_avatar.UUID, m_blocked, m_avatar.AbsolutePosition));
+
+            // Without the avatar's consent nothing admits.
+            LandAtAvatar().BlockedExperiences = Array.Empty<UUID>();
+            Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
+            Assert.False(m_module.IsExperienceAllowedAt(m_scene, m_avatar.UUID, m_blocked, m_avatar.AbsolutePosition));
+        }
+
         public class RecordingAttachments : DispatchProxy
         {
             public readonly List<SceneObjectGroup> Detached = new();

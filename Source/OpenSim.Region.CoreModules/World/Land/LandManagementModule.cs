@@ -500,7 +500,14 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
             if (over is null)
                 return;
 
+            // Arrival (login, teleport, region crossing) sets the parcel directly, bypassing the
+            // movement handler that raises OnAvatarEnteringNewParcel. Raise it here, so Experience
+            // grants and Land-scope attachments are re-checked for the parcel the avatar arrived
+            // on. (CompleteMovement already set currentParcelUUID, so the check cannot be a
+            // parcel-changed comparison; the handler above sees it as already current and only
+            // the experience checks run.)
             avatar.currentParcelUUID = over.LandData.GlobalID;
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(avatar, over.LandData.LocalID, m_scene.RegionInfo.RegionID);
             over.SendLandUpdateToClient(avatar.ControllingClient);
         }
         if (overlay)

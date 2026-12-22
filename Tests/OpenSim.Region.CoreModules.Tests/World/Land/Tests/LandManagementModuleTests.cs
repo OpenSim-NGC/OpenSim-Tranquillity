@@ -254,6 +254,28 @@ public class LandManagementModuleTests : OpenSimTestCase
         Assert.True(f.Stores > 0, "the cleared list was not stored");
     }
 
+    // Arrival (login, teleport, region crossing) sets the parcel directly, bypassing the movement
+    // handler that raises OnAvatarEnteringNewParcel. sendClientInitialLandInfo must raise it when
+    // the parcel changed, or Experience grants and Land-scope attachments are never re-checked
+    // for the parcel the avatar arrived on.
+    [Fact]
+    public void TestInitialLandInfoRaisesParcelEntryOnArrival()
+    {
+        TestHelpers.InMethod();
+        ParcelFixture f = new ParcelFixture();
+        ScenePresence avatar = SceneHelpers.AddScenePresence(f.Scene, f.OwnerId);
+        int entries = 0;
+        f.Scene.EventManager.OnAvatarEnteringNewParcel += (_, _, _) => entries++;
+
+        f.Module.sendClientInitialLandInfo(f.Client, false);
+        Assert.Equal(1, entries);
+
+        // Initial land info is an arrival signal each time it is sent (login, teleport, crossing),
+        // not a parcel-changed signal: the presence already carries the arrival parcel.
+        f.Module.sendClientInitialLandInfo(f.Client, false);
+        Assert.Equal(2, entries);
+    }
+
     private static LandUpdateArgs PropertiesSave(LandData data, uint parcelFlags)
     {
         return new LandUpdateArgs

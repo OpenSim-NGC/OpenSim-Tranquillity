@@ -613,6 +613,20 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
     private bool AttachObjectInternal(IScenePresence sp, SceneObjectGroup group, uint attachmentPt,
             bool silent, bool addToInventory, bool resumeScripts, bool append, UUID experience)
     {
+        // A Land-scope Experience attachment must not come on where its Experience cannot run:
+        // the wearer may have arrived by teleport or region crossing, after the parcel-entry
+        // check, and the parcel-entry check only sees attachments already worn. Refuse before
+        // anything is moved or written to inventory.
+        if (experience.IsNotZero()
+            && m_scene.RequestModuleInterface<IExperienceModule>() is { } experienceModule
+            && !experienceModule.IsExperienceAllowedAt(m_scene, sp.UUID, experience, sp.AbsolutePosition))
+        {
+            m_log.LogDebug(
+                "[ATTACHMENTS MODULE]: Refusing attachment {0} to {1}: experience {2} cannot run here",
+                group.Name, sp.Name, experience);
+            return false;
+        }
+
         //m_log.LogDebug(
         //      "[ATTACHMENTS MODULE]: Attaching object {0} {1} to {2} point {3} from ground (silent = {4})",
         //      group.Name, group.LocalId, sp.Name, attachmentPt, silent);
