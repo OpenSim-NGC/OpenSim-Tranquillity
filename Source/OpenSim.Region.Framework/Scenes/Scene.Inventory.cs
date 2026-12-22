@@ -1206,8 +1206,21 @@ public partial class Scene
     public virtual InventoryItemBase GiveInventoryItem(
         UUID recipient, UUID senderId, UUID itemId, UUID recipientFolderId, out string message)
     {
-        //Console.WriteLine("Scene.Inventory.cs: GiveInventoryItem");
+        return GiveInventoryItemCore(recipient, senderId, itemId, recipientFolderId, false, out message);
+    }
 
+    /// <summary>
+    /// Deliver a copy from a notice without consuming the sender's or group's source item.
+    /// </summary>
+    public InventoryItemBase GiveGroupNoticeAttachment(
+        UUID recipient, UUID senderId, UUID itemId, UUID recipientFolderId, out string message)
+    {
+        return GiveInventoryItemCore(recipient, senderId, itemId, recipientFolderId, true, out message);
+    }
+
+    private InventoryItemBase GiveInventoryItemCore(
+        UUID recipient, UUID senderId, UUID itemId, UUID recipientFolderId, bool noticeAttachment, out string message)
+    {
         if (!Permissions.CanTransferUserInventory(itemId, senderId, recipient))
         {
             message = "Not allowed to transfer this item.";
@@ -1235,6 +1248,14 @@ public partial class Scene
                 "[AGENT INVENTORY]: Attempt to send item {0} {1} to {2} failed because sender {3} did not match item owner {4}",
                 item.Name, item.ID, recipient, senderId, item.Owner);
             message = "Sender did not match item owner.";
+            return null;
+        }
+
+        // A notice can be opened much later. Recheck the rights on the item we are about to copy.
+        const uint noticePermissions = (uint)(PermissionMask.Copy | PermissionMask.Transfer);
+        if (noticeAttachment && (item.CurrentPermissions & noticePermissions) != noticePermissions)
+        {
+            message = "This notice attachment requires both Copy and Transfer permissions.";
             return null;
         }
 
@@ -1431,7 +1452,7 @@ public partial class Scene
         invAccess?.TransferInventoryAssets(itemCopy, senderId, recipient);
         AddInventoryItem(itemCopy, false);
 
-        if (!Permissions.BypassPermissions())
+        if (!noticeAttachment && !Permissions.BypassPermissions())
         {
             if ((item.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
             {
