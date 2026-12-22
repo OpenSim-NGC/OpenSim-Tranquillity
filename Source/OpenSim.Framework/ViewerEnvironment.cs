@@ -589,6 +589,12 @@ public class ViewerEnvironment
             if (track != null && track.Count > 0)
                 break;
         }
+        // An empty track uses the one below it, down to the ground track. The loop stopped
+        // at the lowest upper track and returned null (or an empty list) there, so a cycle with only a ground sky -
+        // every legacy WindLight and single-sky environment - had no sky above Altitudes[0]: the sun and moon
+        // position queries (getPositions*, behind llGetSunDirection/llGetMoonDirection and friends) failed there.
+        if (track == null || track.Count == 0)
+            track = Cycle.skyTrack0;
         return track;
     }
 
