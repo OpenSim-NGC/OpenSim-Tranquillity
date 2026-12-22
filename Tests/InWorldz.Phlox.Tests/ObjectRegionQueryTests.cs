@@ -20,7 +20,8 @@ namespace InWorldz.Phlox.Tests;
 /// Object and region queries. Script memory from the VM's MemInfo (Halcyon EngineInterface.GetFreeMemory /
 /// GetUsedMemory); llGetScriptState from the engine (Halcyon EngineInterface.GetScriptState). llGetObjectDetails' script
 /// totals (Halcyon GetPartScriptTotal), the seven flags SL lists past OBJECT_TEMP_ON_REZ, OBJECT_UNKNOWN_DETAIL (-1) for
-/// an unknown flag (SL wiki llGetObjectDetails), a seated avatar's OBJECT_ROOT and the part's costs (YEngine).
+/// an unknown flag (SL wiki llGetObjectDetails), a seated avatar's OBJECT_ROOT, the part's costs and the flags past
+/// OBJECT_CLICK_ACTION (YEngine).
 /// llRequestSimulatorData's SL values for an unknown region; llGetEnv's keys; llGetAgentList's NULL_KEY for an agent
 /// in god mode (SL wiki llGetAgentList); iwGetAgentList's details and box (Halcyon :14360-14454). llDie in an
 /// attachment and after llDie; rez errors; iwRezPrim; iwLinkStandTarget saving.
@@ -33,6 +34,9 @@ public class ObjectRegionQueryTests
         OBJECT_ROOT = 18, OBJECT_PATHFINDING_TYPE = 20, OBJECT_RENDER_WEIGHT = 24, OBJECT_HOVER_HEIGHT = 25,
         OBJECT_BODY_SHAPE_TYPE = 26, OBJECT_LAST_OWNER_ID = 27, OBJECT_CLICK_ACTION = 28,
         IW_OBJECT_SCRIPT_MEMORY_USED = 10001, OBJECT_NAME = 1, OBJECT_POS = 3;
+    private const int OBJECT_OMEGA = 29, OBJECT_PRIM_COUNT = 30, OBJECT_TOTAL_INVENTORY_COUNT = 31,
+        OBJECT_REZZER_KEY = 32, OBJECT_GROUP_TAG = 33, OBJECT_ATTACHED_SLOTS_AVAILABLE = 35, OBJECT_SIT_COUNT = 38,
+        OBJECT_TEXT = 44, OBJECT_LINK_NUMBER = 46, OBJECT_SCALE = 47, OBJECT_TEXT_ALPHA = 49, OBJECT_VOLUME_DETECT = 56;
     private const int AGENT_LIST_REGION = 4;
 
     // ---------------------------------------------------------------- memory, script state
@@ -141,6 +145,64 @@ public class ObjectRegionQueryTests
         Assert.Equal(r.H.Prim.StreamingCost, d.Data[0]);
         Assert.Equal(r.H.Prim.PhysicsCost, d.Data[1]);
         Assert.NotEqual(0f, (float)d.Data[0] + (float)d.Data[1]);
+    }
+
+    [Fact]
+    public void LlGetObjectDetails_ObjectRezzedByAScript_RezzerKeyIsTheRezzingPrim()
+    {
+        using var h = new SchedulerHarness();
+        TaskInventoryHelpers.AddSceneObject(h.Scene.AssetService, h.Prim, "child", UUID.Random(), h.Prim.OwnerID);
+        h.RezScript("default { state_entry() { llRezObject(\"child\", llGetPos() + <0,0,1>, ZERO_VECTOR, ZERO_ROTATION, 0); } "
+            + "object_rez(key id) { llSay(0, \"rezzer=\" + llList2String(llGetObjectDetails(id, [OBJECT_REZZER_KEY]), 0)); } }");
+
+        Assert.True(h.PumpUntil(() => h.Said.Any(s => s.StartsWith("rezzer=")), TestWait.Default));
+
+        Assert.Contains("rezzer=" + h.Prim.UUID, h.Said);
+    }
+
+    [Fact]
+    public void LlGetObjectDetails_Linkset_PrimAndInventoryCountsAreTheWholeObjects()
+    {
+        using var r = new ApiCallRig();
+        SceneObjectGroup g = SceneHelpers.AddSceneObject(r.H.Scene, 3, UUID.Random(), "linkset", 0x40);
+        SceneObjectPart child = g.Parts.First(p => p != g.RootPart);
+        TaskInventoryHelpers.AddNotecard(r.H.Scene.AssetService, g.RootPart, "a", UUID.Random(), UUID.Random(), "a");
+        TaskInventoryHelpers.AddNotecard(r.H.Scene.AssetService, child, "b", UUID.Random(), UUID.Random(), "b");
+
+        var d = r.Api.llGetObjectDetails(child.UUID.ToString(), ApiCallRig.L(OBJECT_PRIM_COUNT, OBJECT_TOTAL_INVENTORY_COUNT));
+
+        Assert.Equal(new object[] { 3, 2 }, d.Data);
+    }
+
+    [Fact]
+    public void LlGetObjectDetails_LaterObjectFlags_AnswerAsYEngine()
+    {
+        using var r = new ApiCallRig();
+        SceneObjectPart prim = r.H.Prim;
+        prim.SetText("hello", new Vector3(1, 0, 0), 0.5);
+
+        var d = r.Api.llGetObjectDetails(prim.UUID.ToString(), ApiCallRig.L(OBJECT_OMEGA, OBJECT_SIT_COUNT, OBJECT_TEXT,
+            OBJECT_LINK_NUMBER, OBJECT_SCALE, OBJECT_TEXT_ALPHA, OBJECT_VOLUME_DETECT, OBJECT_GROUP_TAG));
+
+        Assert.Equal(new object[] { prim.AngularVelocity, 0, "hello", prim.LinkNum, prim.Scale, prim.GetTextAlpha(), 0,
+            string.Empty }, d.Data);
+    }
+
+    [Fact]
+    public void LlGetObjectDetails_Avatar_GroupTagAndFreeAttachmentSlots()
+    {
+        using var r = new ApiCallRig();
+        ScenePresence sp = r.AddAvatar();
+        sp.Grouptitle = "Builders";
+        SceneObjectGroup g = r.H.Prim.ParentGroup;
+        g.AttachedAvatar = sp.UUID;
+        g.IsAttachment = true;
+        sp.AddAttachment(g);
+
+        var d = r.Api.llGetObjectDetails(sp.UUID.ToString(), ApiCallRig.L(OBJECT_GROUP_TAG,
+            OBJECT_ATTACHED_SLOTS_AVAILABLE, OBJECT_PRIM_COUNT, OBJECT_REZZER_KEY));
+
+        Assert.Equal(new object[] { "Builders", Constants.MaxAgentAttachments - 1, 1, sp.UUID.ToString() }, d.Data);
     }
 
     // ---------------------------------------------------------------- llRequestSimulatorData, llGetEnv
