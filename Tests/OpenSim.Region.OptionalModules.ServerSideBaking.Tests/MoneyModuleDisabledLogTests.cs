@@ -57,7 +57,11 @@ public class MoneyModuleDisabledLogTests
         var source = new IniConfigSource();
         IConfig economy = source.AddConfig("Economy");
         economy.Set("EconomyModule", economyModule);
-        if (currencyServer != null) economy.Set("CurrencyServer", currencyServer);
+        if (currencyServer != null)
+        {
+            economy.Set("CurrencyServer", currencyServer);
+            economy.Set("MoneyServerAccessKey", new string('x', 32));
+        }
         return source;
     }
 

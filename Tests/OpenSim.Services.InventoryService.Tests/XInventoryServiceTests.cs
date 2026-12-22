@@ -69,12 +69,13 @@ namespace OpenSim.Services.InventoryService.Tests
             UUID ownerId = TestHelpers.ParseTail(0x2);
             UUID itemId = TestHelpers.ParseTail(0x10);
             UUID assetId = TestHelpers.ParseTail(0x20);
-            UUID folderId = TestHelpers.ParseTail(0x30);
             int invType = (int)InventoryType.Animation;
             int assetType = (int)AssetType.Animation;
             string itemName = "item1";
 
             IInventoryService xis = CreateXInventoryService();
+            Assert.True(xis.CreateUserInventory(ownerId));
+            UUID folderId = xis.GetRootFolder(ownerId).ID;
 
             InventoryItemBase itemToStore
                 = new InventoryItemBase(itemId, ownerId)
@@ -111,13 +112,14 @@ namespace OpenSim.Services.InventoryService.Tests
             UUID ownerId = TestHelpers.ParseTail(0x2);
             UUID itemId = TestHelpers.ParseTail(0x10);
             UUID assetId = TestHelpers.ParseTail(0x20);
-            UUID folderId = TestHelpers.ParseTail(0x30);
             int invType = (int)InventoryType.Animation;
             int assetType = (int)AssetType.Animation;
             string itemName = "item1";
             string itemName2 = "item2";
 
             IInventoryService xis = CreateXInventoryService();
+            Assert.True(xis.CreateUserInventory(ownerId));
+            UUID folderId = xis.GetRootFolder(ownerId).ID;
 
             InventoryItemBase itemToStore
                 = new InventoryItemBase(itemId, ownerId)
