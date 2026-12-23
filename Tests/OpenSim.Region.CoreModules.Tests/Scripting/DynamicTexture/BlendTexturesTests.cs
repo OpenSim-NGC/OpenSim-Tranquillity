@@ -62,4 +62,12 @@ public class BlendTexturesTests
 
         Assert.Null(InvokeBlend(module, null, Png()));
     }
+
+    [Fact]
+    public void BlendTextures_EmptyFrontImage_ReturnsNull()
+    {
+        var module = new DynamicTextureModule.DynamicTextureUpdater();
+
+        Assert.Null(InvokeBlend(module, Array.Empty<byte>(), Png()));
+    }
 }
