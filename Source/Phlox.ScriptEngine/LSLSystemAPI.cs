@@ -22200,15 +22200,13 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (expService == null)
                 return new LSLList();
 
-            // Another avatar's allowed experiences are private consent data: only the avatar
-            // itself, or a script whose owner administers the script's own Experience, may list.
-            UUID scriptExperience = GetScriptExperienceId();
-            if (agentID != m_host.OwnerID
-                && (scriptExperience.IsZero() || !expService.IsExperienceAdmin(m_host.OwnerID, scriptExperience)))
-                return new LSLList();
-
+            // Another avatar's allowed experiences are private consent data: the avatar
+            // itself may list all of them, but a third party sees only the experiences
+            // the script's owner administers.
             List<UUID> allowed = expService.FetchExperiencePermissions(agentID)
                 .Where(pair => pair.Value).Select(pair => pair.Key).ToList();
+            if (agentID != m_host.OwnerID)
+                allowed = allowed.Where(id => expService.IsExperienceAdmin(m_host.OwnerID, id)).ToList();
             if (allowed.Count == 0)
                 return new LSLList();
 

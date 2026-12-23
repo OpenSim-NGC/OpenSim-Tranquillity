@@ -134,13 +134,11 @@ public class ExperienceAdminFunctionTests
         var fake = new FakeModule();
         UUID itemID = AddScriptItem(h.Prim);
         LSLSystemAPI api = Api(h, itemID, out UUID owner);
-        // Listing another avatar requires administering the script's own Experience.
-        UUID scriptExperience = UUID.Random();
-        h.Prim.Inventory.GetInventoryItem(itemID).ExperienceID = scriptExperience;
-        fake.Admins.Add((owner, scriptExperience));
         UUID agent = UUID.Random(), x = UUID.Random(), y = UUID.Random(), blocked = UUID.Random();
-        // x and y are allowed, blocked is blocked, and one allowed row has no record: only allowed
-        // rows with a record appear, in permission-row order.
+        // A third party sees only experiences its owner administers: x only.
+        fake.Admins.Add((owner, x));
+        // x and y are allowed, blocked is blocked, and one allowed row has no record: only
+        // allowed rows with a record appear, in permission-row order.
         fake.Permissions[agent] = new Dictionary<UUID, bool>
         {
             [x] = true, [y] = true, [blocked] = false, [UUID.Random()] = true
@@ -152,11 +150,29 @@ public class ExperienceAdminFunctionTests
 
         LSLList list = api.llGetExperienceList(agent.ToString());
 
-        Assert.Equal(4, list.Length);
+        Assert.Equal(2, list.Length);
         Assert.Equal(x.ToString(), list.GetLSLStringItem(0));
         Assert.Equal("First", list.GetLSLStringItem(1));
+    }
+
+    [Fact]
+    public void LlGetExperienceList_SelfQueryReturnsAllAllowedExperiences()
+    {
+        using var h = new SchedulerHarness();
+        var fake = new FakeModule();
+        UUID itemID = AddScriptItem(h.Prim);
+        LSLSystemAPI api = Api(h, itemID, out UUID owner);
+        UUID x = UUID.Random(), y = UUID.Random();
+        fake.Permissions[owner] = new Dictionary<UUID, bool> { [x] = true, [y] = true };
+        fake.Infos[x] = new ExperienceInfo { public_id = x, name = "First" };
+        fake.Infos[y] = new ExperienceInfo { public_id = y, name = "Second" };
+        h.Scene.RegisterModuleInterface<IExperienceModule>(fake.Create());
+
+        LSLList list = api.llGetExperienceList(owner.ToString());
+
+        Assert.Equal(4, list.Length);
+        Assert.Equal(x.ToString(), list.GetLSLStringItem(0));
         Assert.Equal(y.ToString(), list.GetLSLStringItem(2));
-        Assert.Equal("Second", list.GetLSLStringItem(3));
     }
 
     [Fact]
