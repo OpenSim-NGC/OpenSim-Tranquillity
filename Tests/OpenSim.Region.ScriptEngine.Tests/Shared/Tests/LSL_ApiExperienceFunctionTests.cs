@@ -114,13 +114,17 @@ public class LSL_ApiExperienceFunctionTests
     }
 
     private static (LSL_Api api, FakeExperienceModule module, UUID owner) MakeApiWithModule()
+        => MakeApiWithModule(UUID.Random());
+
+    private static (LSL_Api api, FakeExperienceModule module, UUID owner) MakeApiWithModule(UUID scriptExperience)
     {
         Scene scene = new SceneHelpers().SetupScene();
         SceneObjectPart part = SceneHelpers.AddSceneObject(scene).RootPart;
         var module = new FakeExperienceModule();
         scene.RegisterModuleInterface<IExperienceModule>(module);
         var api = new LSL_Api();
-        api.Initialize(new StubEngine(scene), part, new TaskInventoryItem { ItemID = UUID.Random() });
+        api.Initialize(new StubEngine(scene), part,
+            new TaskInventoryItem { ItemID = UUID.Random(), ExperienceID = scriptExperience });
         return (api, module, part.OwnerID);
     }
 
@@ -166,7 +170,10 @@ public class LSL_ApiExperienceFunctionTests
     [Fact]
     public void llGetExperienceList_ReturnsAllowedRowsAsKeyNamePairs()
     {
-        (LSL_Api api, FakeExperienceModule module, UUID owner) = MakeApiWithModule();
+        UUID scriptExperience = UUID.Random();
+        (LSL_Api api, FakeExperienceModule module, UUID owner) = MakeApiWithModule(scriptExperience);
+        // Listing another avatar requires administering the script's own Experience.
+        module.Admins.Add((owner, scriptExperience));
         UUID agent = UUID.Random(), x = UUID.Random(), y = UUID.Random(), blocked = UUID.Random();
         module.Permissions[agent] = new Dictionary<UUID, bool>
         {

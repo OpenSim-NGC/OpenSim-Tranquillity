@@ -387,19 +387,15 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
 
     public bool ForgetExperiencePermissions(UUID avatar_id, UUID experience_id)
     {
-        if (m_ExperiencePermissions.ContainsKey(avatar_id))
-        {
-            if (m_ExperiencePermissions[avatar_id].ContainsKey(experience_id))
-            {
-                bool updated = m_ExperienceService.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.None);
-                if(updated)
-                {
-                    m_ExperiencePermissions[avatar_id].Remove(experience_id);
-                }
-                return updated;
-            }
-        }
-        return false;
+        // The store is authoritative: forgetting must reach it even when this avatar is not in
+        // the local cache (a bulk clear walks persisted rows, most of which are uncached).
+        if (m_ExperienceService == null)
+            return false;
+
+        bool updated = m_ExperienceService.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.None);
+        if (updated && m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> cached))
+            cached.Remove(experience_id);
+        return updated;
     }
 
     public UUID[] GetAllowedExperiences(UUID avatar_id)
