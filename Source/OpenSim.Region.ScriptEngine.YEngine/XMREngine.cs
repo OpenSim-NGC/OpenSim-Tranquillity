@@ -1669,33 +1669,19 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
     // its shape on YEngine's queue.
     private const int OnDamageWaitMs = 250;
 
-    private DetectParams[] DamageDetectParams(List<DamageEntry> batch, bool adjustable)
+    // The engine whose scripts the current thread runs; null on every other thread.
+    [ThreadStatic]
+    private static Yengine t_WorkerOf;
+
+    private static DetectParams[] DamageDetectParams(List<DamageEntry> batch, Func<DamageEntry, float, bool> adjust)
     {
         DetectParams[] det = new DetectParams[batch.Count];
         for (int i = 0; i < batch.Count; i++)
-        {
-            DamageEntry entry = batch[i];
-            SceneObjectPart src = entry.SourceObject.IsZero() ? null : m_Scene.GetSceneObjectPart(entry.SourceObject);
-            DamageEntry captured = entry;
-            det[i] = new DetectParams
-            {
-                Key = entry.SourceObject,
-                Owner = entry.SourceOwner,
-                Group = src?.GroupID ?? UUID.Zero,
-                Name = src?.Name ?? string.Empty,
-                Type = src == null ? 0 : (src.ParentGroup.ContainsScripts() ? DetectParams.SCRIPTED | DetectParams.ACTIVE : DetectParams.PASSIVE),
-                Position = src == null ? new LSL_Vector() : new LSL_Vector(src.AbsolutePosition.X, src.AbsolutePosition.Y, src.AbsolutePosition.Z),
-                Damage = entry.Amount,
-                DamageType = entry.DamageType,
-                OriginalDamage = entry.OriginalDamage,
-                DamageEvent = true,
-                AdjustDamage = adjustable ? (v => captured.Amount = v) : null,
-            };
-        }
+            det[i] = DetectParams.FromDamage(batch[i], adjust);
         return det;
     }
 
-    private List<UUID> AttachmentScriptItems(ScenePresence presence)
+    private static List<UUID> AttachmentScriptItems(ScenePresence presence)
     {
         List<UUID> items = new();
         foreach (SceneObjectGroup attachment in presence.GetAttachments())
@@ -1703,11 +1689,8 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
             if (attachment == null || attachment.IsDeleted) continue;
             foreach (SceneObjectPart part in attachment.Parts)
             {
-                foreach (TaskInventoryItem item in part.Inventory.GetInventoryItems())
-                {
-                    if (item.Type == 7)
-                        items.Add(item.ItemID);
-                }
+                foreach (TaskInventoryItem item in part.Inventory.GetInventoryItems(InventoryType.LSL))
+                    items.Add(item.ItemID);
             }
         }
         return items;
@@ -1716,38 +1699,63 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
     private void OnAvatarDamage(ScenePresence presence, List<DamageEntry> batch)
     {
         if (presence == null || batch == null || batch.Count == 0) return;
+
+        // Checked and written under one lock, so no adjustment can land once the batch has.
+        object gate = new();
+        bool frozen = false;
         try
         {
-            DetectParams[] det = DamageDetectParams(batch, adjustable: true);
-            List<XMRInstance> posted = new();
+            DetectParams[] det = DamageDetectParams(batch, (entry, value) =>
+            {
+                lock (gate)
+                {
+                    if (frozen)
+                        return false;
+                    entry.Amount = value;
+                    return true;
+                }
+            });
+
+            // A task, not a wait handle: a handler may finish long after the wait is given up.
+            TaskCompletionSource allDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            int pending = 1;
+            void Finished()
+            {
+                if (Interlocked.Decrement(ref pending) == 0)
+                    allDone.TrySetResult();
+            }
+
+            bool posted = false;
             foreach (UUID itemID in AttachmentScriptItems(presence))
             {
-                if (!TryGetInstance(itemID, out XMRInstance instance))
+                // A stopped script answers a post with true but never runs it.
+                if (!TryGetInstance(itemID, out XMRInstance instance) || !instance.Running)
                     continue;
 
-                instance.ArmDamageEventWait();
-                if (PostScriptEvent(itemID, new EventParams("on_damage", new object[] { batch.Count }, det)))
-                    posted.Add(instance);
+                Interlocked.Increment(ref pending);
+                if (instance.PostEvent(new DamageEventParams("on_damage", new object[] { batch.Count }, det, Finished)))
+                    posted = true;
+                else
+                    Finished();
             }
+            Finished();
+
             // Bounded wait for handlers to finish, so adjustments land
             // before ApplyDamage continues. A handler that sleeps forfeits
-            // its adjustment, as in SL.
-            DateTime deadline = DateTime.UtcNow.AddMilliseconds(OnDamageWaitMs);
-            foreach (XMRInstance instance in posted)
-            {
-                int remaining = (int)Math.Max(0, (deadline - DateTime.UtcNow).TotalMilliseconds);
-                if (remaining == 0)
-                    break;
-                instance.DamageEventDone.WaitOne(remaining);
-            }
-            // Freeze adjustments: a handler still running after the wait
-            // must not rewrite the batch once it has landed.
-            foreach (DetectParams dp in det)
-                dp.AdjustDamage = null;
+            // its adjustment, as in SL. A script's llDamage holds its worker
+            // thread here: with only one, no handler could run meanwhile.
+            bool canWait = t_WorkerOf != this || numThreadScriptWorkers > 1;
+            if (posted && canWait)
+                allDone.Task.Wait(OnDamageWaitMs);
         }
         catch (Exception e)
         {
             m_log.LogWarning("[YEngine]: on_damage delivery for {0} failed: {1}", presence.UUID, e.Message);
+        }
+        finally
+        {
+            lock (gate)
+                frozen = true;
         }
     }
 
@@ -1756,7 +1764,7 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
         if (presence == null || batch == null || batch.Count == 0) return;
         try
         {
-            DetectParams[] det = DamageDetectParams(batch, adjustable: false);
+            DetectParams[] det = DamageDetectParams(batch, null);
             foreach (UUID itemID in AttachmentScriptItems(presence))
                 PostScriptEvent(itemID, new EventParams("final_damage", new object[] { batch.Count }, det));
         }
@@ -2353,5 +2361,17 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
     public static void MyThreadExiting()
     {
         Watchdog.RemoveThread(true);
+    }
+}
+
+/// <summary>An on_damage event, with what to call once a script is finished with it.</summary>
+internal sealed class DamageEventParams : EventParams
+{
+    public readonly Action Finished;
+
+    public DamageEventParams(string eventName, object[] eventParams, DetectParams[] detectParams, Action finished)
+        : base(eventName, eventParams, detectParams)
+    {
+        Finished = finished;
     }
 }

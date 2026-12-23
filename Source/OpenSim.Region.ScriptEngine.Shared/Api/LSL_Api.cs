@@ -5610,9 +5610,7 @@ public void llDetachFromAvatar()
         // The source parcel must allow damage, or the region must. The
         // target's parcel gate is the presence's Invulnerable flag, which
         // ApplyDamage already honours.
-        LandData sourceLand = World.GetLandData(m_host.GetWorldPosition());
-        bool parcelAllows = sourceLand is not null && (sourceLand.Flags & (uint)ParcelFlags.AllowDamage) != 0;
-        if (!parcelAllows && !World.RegionInfo.RegionSettings.AllowDamage)
+        if (!World.AllowsDamageAt(m_host.GetWorldPosition()))
             return;
 
         presence.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId, (float)amount, damageType, true);
@@ -5623,14 +5621,15 @@ public void llDetachFromAvatar()
         if (!float.IsFinite((float)newDamage))
             return;
 
-        DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
-        if (detectedParams is null || detectedParams.AdjustDamage is null)
+        // on_damage always has an entry 0; final_damage's entries cannot be adjusted
+        if (m_ScriptEngine.GetDetectParams(m_item.ItemID, 0)?.AdjustDamage is null)
         {
             Error("llAdjustDamage", "only valid inside an on_damage handler");
             return;
         }
 
-        detectedParams.AdjustDamage((float)newDamage);
+        // An index outside the batch is ignored without an error, as in SL
+        m_ScriptEngine.GetDetectParams(m_item.ItemID, number)?.AdjustDamage((float)newDamage);
     }
 
     public LSL_List llDetectedDamage(LSL_Integer number)
@@ -5656,7 +5655,7 @@ public void llDetachFromAvatar()
         if (World.TryGetSceneObjectPart(detectedParams.Key, out SceneObjectPart part) && part.ParentGroup is not null)
             return part.ParentGroup.RezzerID.ToString();
 
-        return LSL_Key.NullKey;
+        return detectedParams.Rezzer.ToString();   // gone since: a bullet dies on contact
     }
 
     public void llTeleportAgentHome(string agent)

@@ -438,9 +438,11 @@ public abstract class XMRInstAbstract: ScriptBaseClass
     public ScriptEventCode eventCode = ScriptEventCode.None;
     // what event handler is executing (or None if not)
 
-    // Signalled when an on_damage handler finishes, so the region's
-    // ApplyDamage wait can tell a completed handler from a queued one.
-    internal ManualResetEvent DamageEventDone = new ManualResetEvent(false);
+    // What to call once the event now being handled is finished with: its handler returned or threw, or this
+    // state has none. Only on_damage sets it; the region waits for it before the damage lands.
+    protected Action m_EventFinished;
+
+    protected void SignalEventFinished() => Interlocked.Exchange(ref m_EventFinished, null)?.Invoke();
 
     public int callMode = CallMode_NORMAL;
     // to capture stack frames on stackFrames:
@@ -562,6 +564,7 @@ public abstract class XMRInstAbstract: ScriptBaseClass
                         newState = scse.newState;
                     }
                 }
+                SignalEventFinished();
                 ehArgs = null;  // we are done with them and no args for
                                      // exit_state()/enter_state() anyway
 
@@ -605,11 +608,8 @@ public abstract class XMRInstAbstract: ScriptBaseClass
         }
 
         // Event no longer being processed.
-        ScriptEventCode completedEvent = eventCode;
         stackFrames = null;
         eventCode = ScriptEventCode.None;
-        if (completedEvent == ScriptEventCode.on_damage)
-            DamageEventDone.Set();
     }
 
     /**
