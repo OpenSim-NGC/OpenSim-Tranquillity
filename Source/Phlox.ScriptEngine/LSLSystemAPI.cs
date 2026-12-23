@@ -21649,6 +21649,13 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (expService.IsAgentBlocked(experienceId, agentId)) return false;
             if (!IsExperienceAdmitted(expService, experienceId)) return false;
 
+            // The agent's own parcel counts as well: standing on land that blocks or does not admit
+            // the experience ends the permission even when the script sits on allowed land.
+            ScenePresence sp = World?.GetScenePresence(agentId);
+            if (sp != null && (expService.IsBlockedAt(sp.AbsolutePosition, experienceId)
+                || !expService.IsAdmittedAt(sp.AbsolutePosition, experienceId)))
+                return false;
+
             return expService.IsAgentGranted(experienceId, agentId);
         }
 
@@ -21811,6 +21818,16 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (sp == null || sp.IsChildAgent)
             {
                 denial = XP_ERROR_NOT_PERMITTED;
+                return ExperienceAnswer.Denied;
+            }
+
+            // The agent's own parcel counts too (Shared checks both positions): an avatar standing on
+            // land that blocks or does not admit the experience cannot hold a grant from this script,
+            // even when the script itself sits on allowed land.
+            if (expService.IsBlockedAt(sp.AbsolutePosition, experienceId)
+                || !expService.IsAdmittedAt(sp.AbsolutePosition, experienceId))
+            {
+                denial = XP_ERROR_NOT_PERMITTED_LAND;
                 return ExperienceAnswer.Denied;
             }
 

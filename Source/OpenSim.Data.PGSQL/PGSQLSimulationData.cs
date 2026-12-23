@@ -890,14 +890,14 @@ public class PGSQLSimulationData : ISimulationDataStore
 
             // Parcel experience lists persist as landaccesslist rows (Flags 8 = allowed,
             // 16 = blocked); LoadLandObjects splits them back out.
-            foreach (UUID experience in ExperienceListEntries(parcel.LandData.AllowedExperiences))
+            foreach (UUID experience in ExperienceListEntries(parcel.LandData.AllowedExperiences, parcel.LandData.ParcelAccessList, 8u))
             {
                 cmd.Parameters.AddRange(CreateLandAccessParameters(
                     new LandAccessEntry { AgentID = experience, Flags = (AccessList)8u }, parcel.LandData.GlobalID));
                 cmd.ExecuteNonQuery();
                 cmd.Parameters.Clear();
             }
-            foreach (UUID experience in ExperienceListEntries(parcel.LandData.BlockedExperiences))
+            foreach (UUID experience in ExperienceListEntries(parcel.LandData.BlockedExperiences, parcel.LandData.ParcelAccessList, 0x10u))
             {
                 cmd.Parameters.AddRange(CreateLandAccessParameters(
                     new LandAccessEntry { AgentID = experience, Flags = (AccessList)0x10u }, parcel.LandData.GlobalID));
@@ -1327,6 +1327,24 @@ public class PGSQLSimulationData : ISimulationDataStore
         {
             if (id.IsNotZero() && seen.Add(id))
                 yield return id;
+        }
+    }
+
+    // Store-side merge: legacy flag-8 / flag-16 ParcelAccessList entries are skipped from
+    // the access-list write, so they must be folded into the experience rows here or a
+    // legacy allowance vanishes on the next save.
+    private static IEnumerable<UUID> ExperienceListEntries(UUID[] ids, IEnumerable<LandAccessEntry> accessList, uint legacyFlag)
+    {
+        HashSet<UUID> seen = new();
+        foreach (UUID id in ids ?? Array.Empty<UUID>())
+        {
+            if (id.IsNotZero() && seen.Add(id))
+                yield return id;
+        }
+        foreach (LandAccessEntry entry in accessList ?? Array.Empty<LandAccessEntry>())
+        {
+            if ((uint)entry.Flags == legacyFlag && entry.AgentID.IsNotZero() && seen.Add(entry.AgentID))
+                yield return entry.AgentID;
         }
     }
 

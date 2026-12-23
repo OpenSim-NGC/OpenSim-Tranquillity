@@ -1180,15 +1180,19 @@ public class LandObject : ILandObject
         if (accessFlags == 0)
             return;
 
-        // get a work copy of lists
-        List<LandAccessEntry> parcelAccessList = new(LandData.ParcelAccessList);
-
-        // first packet on a transaction clears before adding
-        // we need to this way because viewer protocol does not seem reliable
+        // The whole read-modify-write runs under the lock: releasing it between the
+        // first-packet clear and the append let concurrent updates lose entries or
+        // overwrite a newer transaction, and let readers see a transiently empty list.
         lock (m_listTransactionsLock)
         {
+            // get a work copy of lists
+            List<LandAccessEntry> parcelAccessList = new(LandData.ParcelAccessList);
+
+            // first packet on a transaction clears before adding
+            // we need to this way because viewer protocol does not seem reliable
             if ((!m_listTransactions.TryGetValue(accessFlags, out UUID flagsID)) || flagsID.NotEqual(transactionID))
             {
+                m_listTransactions.Remove(accessFlags);
                 m_listTransactions.Add(accessFlags, transactionID);
 
                 List<LandAccessEntry> toRemove = new();
@@ -1212,25 +1216,25 @@ public class LandObject : ILandObject
                     return;
                 }
             }
-        }
 
-        foreach (LandAccessEntry entry in entries)
-        {
-            LandAccessEntry temp = new()
+            foreach (LandAccessEntry entry in entries)
             {
-                AgentID = entry.AgentID,
-                Expires = entry.Expires,
-                Flags = (AccessList)accessFlags
-            };
+                LandAccessEntry temp = new()
+                {
+                    AgentID = entry.AgentID,
+                    Expires = entry.Expires,
+                    Flags = (AccessList)accessFlags
+                };
 
-            parcelAccessList.Add(temp);
+                parcelAccessList.Add(temp);
+            }
+
+            LandData.ParcelAccessList = parcelAccessList;
+            if ((accessFlags & (uint)AccessList.Access) != 0)
+                LandData.Flags |= (uint)ParcelFlags.UseAccessList;
+            if ((accessFlags & (uint)AccessList.Ban) != 0)
+                LandData.Flags |= (uint)ParcelFlags.UseBanList;
         }
-
-        LandData.ParcelAccessList = parcelAccessList;
-        if ((accessFlags & (uint)AccessList.Access) != 0)
-            LandData.Flags |= (uint)ParcelFlags.UseAccessList;
-        if ((accessFlags & (uint)AccessList.Ban) != 0)
-            LandData.Flags |= (uint)ParcelFlags.UseBanList;
     }
 
     /// <summary>
@@ -1242,43 +1246,45 @@ public class LandObject : ILandObject
     private void UpdateParcelExperienceList(uint flag, UUID transactionID,
                                             List<LandAccessEntry> entries, bool allowed)
     {
-        bool firstPacket;
+        // Hold the lock for the whole clear-read-append-replace: releasing it after the
+        // first-packet clear let a concurrent update append onto a stale copy (losing
+        // entries) and let readers observe a transiently empty list.
         lock (m_listTransactionsLock)
         {
-            firstPacket = !m_listTransactions.TryGetValue(flag, out UUID seen)
-                          || seen.NotEqual(transactionID);
+            bool firstPacket = !m_listTransactions.TryGetValue(flag, out UUID seen)
+                               || seen.NotEqual(transactionID);
             if (firstPacket)
             {
+                m_listTransactions.Remove(flag);
                 m_listTransactions.Add(flag, transactionID);
                 if (allowed)
                     LandData.AllowedExperiences = Array.Empty<UUID>();
                 else
                     LandData.BlockedExperiences = Array.Empty<UUID>();
             }
-        }
 
-        // A delete-all command: a single zero entry on the first packet.
-        if (firstPacket && entries.Count == 1 && entries[0].AgentID.IsZero())
-        {
-            lock (m_listTransactionsLock)
+            // A delete-all command: a single zero entry on the first packet.
+            if (firstPacket && entries.Count == 1 && entries[0].AgentID.IsZero())
+            {
                 m_listTransactions.Remove(flag);
-            return;
-        }
+                return;
+            }
 
-        List<UUID> current = new(allowed ? LandData.AllowedExperiences : LandData.BlockedExperiences);
-        foreach (LandAccessEntry entry in entries)
-        {
-            if (entry.AgentID.IsZero() || current.Contains(entry.AgentID))
-                continue;
-            if (current.Count >= MaxParcelExperienceList)
-                break;
-            current.Add(entry.AgentID);
-        }
+            List<UUID> current = new(allowed ? LandData.AllowedExperiences : LandData.BlockedExperiences);
+            foreach (LandAccessEntry entry in entries)
+            {
+                if (entry.AgentID.IsZero() || current.Contains(entry.AgentID))
+                    continue;
+                if (current.Count >= MaxParcelExperienceList)
+                    break;
+                current.Add(entry.AgentID);
+            }
 
-        if (allowed)
-            LandData.AllowedExperiences = current.ToArray();
-        else
-            LandData.BlockedExperiences = current.ToArray();
+            if (allowed)
+                LandData.AllowedExperiences = current.ToArray();
+            else
+                LandData.BlockedExperiences = current.ToArray();
+        }
     }
 
     #endregion

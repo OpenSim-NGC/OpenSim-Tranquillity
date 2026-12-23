@@ -209,11 +209,36 @@ namespace Phlox.ScriptEngine
 
         /// <summary>Experiences the parcel at <paramref name="pos"/> allows, on top of the estate lists.</summary>
         public List<UUID> GetParcelAllowedExperiences(Vector3 pos)
-            => new List<UUID>(LandAt(pos)?.AllowedExperiences ?? Array.Empty<UUID>());
+            => ParcelExperienceList(pos, allowed: true);
 
         /// <summary>Experiences the parcel at <paramref name="pos"/> blocks; a parcel block wins over estate allow.</summary>
         public List<UUID> GetParcelBlockedExperiences(Vector3 pos)
-            => new List<UUID>(LandAt(pos)?.BlockedExperiences ?? Array.Empty<UUID>());
+            => ParcelExperienceList(pos, allowed: false);
+
+        // Dedicated LandData lists first, then legacy flag-8 / flag-16 ParcelAccessList
+        // entries written before the move (Shared and the core module honor both).
+        private List<UUID> ParcelExperienceList(Vector3 pos, bool allowed)
+        {
+            LandData land = LandAt(pos);
+            if (land == null)
+                return new List<UUID>();
+
+            uint legacyFlag = allowed ? 8u : 0x10u;
+            HashSet<UUID> seen = new();
+            List<UUID> result = new();
+            foreach (UUID id in allowed ? land.AllowedExperiences ?? Array.Empty<UUID>()
+                                        : land.BlockedExperiences ?? Array.Empty<UUID>())
+            {
+                if (id.IsNotZero() && seen.Add(id))
+                    result.Add(id);
+            }
+            foreach (LandAccessEntry entry in land.ParcelAccessList ?? new List<LandAccessEntry>())
+            {
+                if ((uint)entry.Flags == legacyFlag && entry.AgentID.IsNotZero() && seen.Add(entry.AgentID))
+                    result.Add(entry.AgentID);
+            }
+            return result;
+        }
 
         /// <summary>Block-wins at a position: estate-blocked or parcel-blocked.</summary>
         public bool IsBlockedAt(Vector3 pos, UUID experienceId)
