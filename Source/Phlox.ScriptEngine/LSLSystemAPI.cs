@@ -10925,7 +10925,10 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 ILandObject objectLand = World.LandChannel.GetLandObject(m_host.AbsolutePosition.X, m_host.AbsolutePosition.Y);
                 ILandObject avatarLand = presence != null ? World.LandChannel.GetLandObject(presence.AbsolutePosition) : null;
                 // Scripts cannot eject gods, unless the god owns the script (Halcyon's
-                // IsTeleportAuthorized rule, as in llTeleportAgentHome).
+                // IsTeleportAuthorized rule, as in llTeleportAgentHome), and child
+                // agents are not local to this region.
+                if (presence != null && presence.IsChildAgent)
+                    presence = null;
                 if (presence != null && IsGodTarget(presence) && presence.UUID != m_host.OwnerID)
                     presence = null;
                 if (presence != null && objectLand != null && avatarLand != null)
@@ -13378,7 +13381,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             health = Math.Clamp(health, 1f, 100f);
             if (health < presence.Health)
             {
-                try { presence.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId, presence.Health - health, DamageEntry.TYPE_GENERIC, true); }
+                try { presence.SetHealthAbsolute(m_host.UUID, m_host.OwnerID, m_host.LocalId, health); }
                 catch (Exception e) { m_log.LogWarning(e, "[Phlox] osSetHealth from {Prim} to {Avatar} threw", m_host.UUID, avatarId); }
             }
             else presence.setHealthWithUpdate(health);
@@ -19970,7 +19973,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             health = Math.Clamp(health, 0f, 100f);
             // An absolute set is a damage of (current - target) through the one door - a heal is
             // a negative amount. Invulnerable / god presences keep their health, as the door rules.
-            sp.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId, sp.Health - health, DamageEntry.TYPE_GENERIC, true);
+            // The delta is computed under the health lock inside SetHealthAbsolute.
+            sp.SetHealthAbsolute(m_host.UUID, m_host.OwnerID, m_host.LocalId, health);
         }
 
 		// -- Tier 4: Pathfinding / Character System (606-628) --

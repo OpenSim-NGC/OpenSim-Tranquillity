@@ -1871,10 +1871,24 @@ namespace Phlox.ScriptEngine
         private void OnAvatarDamage(ScenePresence presence, List<DamageEntry> batch)
         {
             if (presence == null || batch == null || batch.Count == 0 || m_ExeScheduler == null) return;
+            // The freeze flag is checked and the entry write performed under the same
+            // lock, so a handler cannot slip an adjustment in between the check and
+            // the write once the wait has expired.
+            object freezeGate = new();
+            int frozenFlag = 0;
+            DetectParams[] det = null;
             try
             {
-                bool frozen = false;
-                var det = DamageDetectParams(batch, adjustable: true, isFrozen: () => frozen);
+                det = DamageDetectParams(batch, adjustable: true, onAdjust: (entry, value) =>
+                {
+                    // Check and write under one lock: no adjustment can slip in
+                    // between the freeze check and the write.
+                    lock (freezeGate)
+                    {
+                        if (frozenFlag == 0)
+                            entry.Amount = value;
+                    }
+                });
                 bool canWait = System.Threading.Thread.CurrentThread.ManagedThreadId != m_ExeScheduler.WorkerThreadId;
                 // Purely managed completion tracking: a TaskCompletionSource
                 // is safe to abandon when the wait expires, unlike a
@@ -1887,7 +1901,7 @@ namespace Phlox.ScriptEngine
                 int posted = 0;
                 void SignalOne()
                 {
-                    if (frozen) return;
+                    if (System.Threading.Volatile.Read(ref frozenFlag) != 0) return;
                     if (System.Threading.Interlocked.Decrement(ref remaining) == 0)
                         allDone.TrySetResult(true);
                 }
@@ -1902,15 +1916,21 @@ namespace Phlox.ScriptEngine
                 if (posted > 0 && canWait && !allDone.Task.Wait(OnDamageWaitMs))
                     m_log.LogWarning("[PhloxEngine]: on_damage for {0}: {1} handler(s) still running after {2} ms; applying the batch as adjusted so far",
                         presence.UUID, System.Threading.Volatile.Read(ref remaining), OnDamageWaitMs);
-                // Freeze adjustments: a handler still running after the
-                // wait must not rewrite the batch once it has landed.
-                frozen = true;
-                foreach (DetectParams dp in det)
-                    dp.AdjustDamage = null;
             }
             catch (Exception e)
             {
                 m_log.LogWarning("[PhloxEngine]: on_damage delivery for {0} failed: {1}", presence.UUID, e.Message);
+            }
+            finally
+            {
+                // Freeze adjustments on every exit, including exceptional ones: a
+                // handler still running after the wait must not rewrite the batch
+                // once it has landed.
+                lock (freezeGate)
+                    frozenFlag = 1;
+                if (det != null)
+                    foreach (DetectParams dp in det)
+                        dp.AdjustDamage = null;
             }
         }
 
@@ -1930,7 +1950,7 @@ namespace Phlox.ScriptEngine
             }
         }
 
-        private DetectParams[] DamageDetectParams(List<DamageEntry> batch, bool adjustable, Func<bool> isFrozen = null)
+        private DetectParams[] DamageDetectParams(List<DamageEntry> batch, bool adjustable, Action<DamageEntry, float> onAdjust = null)
         {
             var det = new DetectParams[batch.Count];
             for (int i = 0; i < batch.Count; i++)
@@ -1951,7 +1971,7 @@ namespace Phlox.ScriptEngine
                     // The delegate itself must refuse once frozen: ConvertDetectParams has
                     // already copied it into VM events, so nulling dp.AdjustDamage after the
                     // wait cannot stop a late handler from rewriting the landed batch.
-                    AdjustDamage = adjustable ? (v => { if (isFrozen == null || !isFrozen()) entry.Amount = v; }) : null,
+                    AdjustDamage = adjustable && onAdjust != null ? (v => onAdjust(entry, v)) : null,
                 };
             }
             return det;

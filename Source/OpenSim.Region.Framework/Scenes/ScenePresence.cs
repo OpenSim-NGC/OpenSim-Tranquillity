@@ -1910,6 +1910,11 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void TeleportOnEject(Vector3 pos)
     {
+        // Child agents are not local to this region; ejecting one would move a
+        // presence owned by another region's scene.
+        if (IsChildAgent)
+            return;
+
         if (IsSitting )
             StandUp(false);
 
@@ -5891,6 +5896,19 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     /// change is more than 1.0, the collision path's rule against per-frame spam.</param>
     public void ApplyDamage(UUID sourceObject, UUID sourceOwner, uint sourceLocalId, float amount, int damageType, bool announce)
         => ApplyDamage(new List<DamageEntry> { new DamageEntry(sourceObject, sourceOwner, sourceLocalId, amount, damageType) }, announce);
+
+    /// <summary>
+    /// Sets Health to an absolute value as a damage of (current - target) through
+    /// <see cref="ApplyDamage"/>. The delta is computed under <see cref="m_healthLock"/>
+    /// together with the application, so concurrent sets cannot both compute their
+    /// delta from the same stale Health and overshoot. The lock is reentrant, so the
+    /// nested <see cref="ApplyDamage"/> call is safe.
+    /// </summary>
+    public void SetHealthAbsolute(UUID sourceObject, UUID sourceOwner, uint sourceLocalId, float targetHealth)
+    {
+        lock (m_healthLock)
+            ApplyDamage(sourceObject, sourceOwner, sourceLocalId, Health - targetHealth, DamageEntry.TYPE_GENERIC, true);
+    }
 
     public void ApplyDamage(List<DamageEntry> batch, bool announce)
     {
