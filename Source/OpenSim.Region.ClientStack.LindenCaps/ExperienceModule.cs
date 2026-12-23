@@ -25,13 +25,18 @@ internal interface ISceneExperienceModule
     bool IsExperienceAdmin(Scene scene, UUID agent_id, UUID experience_id);
     bool IsExperienceContributor(Scene scene, UUID agent_id, UUID experience_id);
     bool SetExperiencePermissions(Scene scene, UUID avatar_id, UUID experience_id, bool allow);
+    ExperienceInfo GetExperienceInfo(Scene scene, UUID experience_id, bool fetch = false);
+    ExperienceInfo UpdateExperienceInfo(Scene scene, ExperienceInfo info);
 }
 
 public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionExperienceModule, ISceneExperienceModule
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
-    // Dictionary of Agent IDs, with a dictionary of experience permissions and their bools
+    // Dictionary of Agent IDs, with a dictionary of experience permissions and their bools.
+    // Several scenes share this module, and clients can connect concurrently, so every
+    // access goes through m_permissionsLock (the nested dictionaries are not thread-safe).
+    private readonly object m_permissionsLock = new();
     private Dictionary<UUID, Dictionary<UUID, bool>> m_ExperiencePermissions = new Dictionary<UUID, Dictionary<UUID, bool>>();
 
     private ExpiringCache<UUID, ExperienceInfo> m_ExperienceInfoCache = new ExpiringCache<UUID, ExperienceInfo>();
@@ -196,7 +201,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
         Dictionary<UUID, bool> permissions = service.FetchExperiencePermissions(client.AgentId);
         if (permissions != null)
-            m_ExperiencePermissions[client.AgentId] = permissions;
+        {
+            lock (m_permissionsLock)
+                m_ExperiencePermissions[client.AgentId] = permissions;
+        }
     }
 
     public void PostInitialise() {}
@@ -386,7 +394,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                     name = string.Empty,
                     properties = (int)ExperienceFlags.Grid
                 };
-                ExperienceInfo stored = UpdateExperienceInfo(created);
+                ExperienceInfo stored = ((ISceneExperienceModule)this).UpdateExperienceInfo(scene, created);
                 if (stored != null)
                     m_log.LogInformation("[EXPERIENCE]: agent {0} acquired experience {1} (policy={2})",
                         agentID, created.public_id, m_AcquirePolicy);
@@ -445,12 +453,11 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
     public ExperiencePermission GetExperiencePermission(UUID avatar_id, UUID experience_id)
     {
-        if(m_ExperiencePermissions.ContainsKey(avatar_id))
+        lock (m_permissionsLock)
         {
-            if(m_ExperiencePermissions[avatar_id].ContainsKey(experience_id))
-            {
-                return m_ExperiencePermissions[avatar_id][experience_id] ? ExperiencePermission.Allowed : ExperiencePermission.Blocked;
-            }
+            if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms)
+                && perms.TryGetValue(experience_id, out bool allowed))
+                return allowed ? ExperiencePermission.Allowed : ExperiencePermission.Blocked;
         }
         return ExperiencePermission.None;
     }
@@ -470,10 +477,12 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         bool updated = service.UpdateExperiencePermissions(avatar_id, experience_id, allow ? ExperiencePermission.Allowed : ExperiencePermission.Blocked);
         if(updated)
         {
-            if (m_ExperiencePermissions.ContainsKey(avatar_id) == false)
-                m_ExperiencePermissions.Add(avatar_id, new Dictionary<UUID, bool>());
-
-            m_ExperiencePermissions[avatar_id][experience_id] = allow;
+            lock (m_permissionsLock)
+            {
+                if (!m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                    m_ExperiencePermissions[avatar_id] = perms = new Dictionary<UUID, bool>();
+                perms[experience_id] = allow;
+            }
 
             if (!allow && scene != null)
             {
@@ -489,51 +498,40 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
     public bool ForgetExperiencePermissions(UUID avatar_id, UUID experience_id)
     {
-        if (m_ExperiencePermissions.ContainsKey(avatar_id))
+        // The store is authoritative: forgetting must reach it even when this avatar is not in
+        // the local cache (a bulk clear walks persisted rows, most of which are uncached).
+        IExperienceService service = ServiceFor(GetLegacyScene());
+        if (service == null)
+            return false;
+
+        bool updated = service.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.None);
+        if (updated)
         {
-            if (m_ExperiencePermissions[avatar_id].ContainsKey(experience_id))
+            lock (m_permissionsLock)
             {
-                bool updated = m_ExperienceService.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.None);
-                if(updated)
-                {
-                    m_ExperiencePermissions[avatar_id].Remove(experience_id);
-                }
-                return updated;
+                if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                    perms.Remove(experience_id);
             }
         }
-        return false;
+        return updated;
     }
 
     public UUID[] GetAllowedExperiences(UUID avatar_id)
     {
-        if (m_ExperiencePermissions.ContainsKey(avatar_id))
+        lock (m_permissionsLock)
         {
-            List<UUID> allowed_experiences = new List<UUID>();
-            foreach(var x in m_ExperiencePermissions[avatar_id])
-            {
-                if(x.Value)
-                {
-                    allowed_experiences.Add(x.Key);
-                }
-            }
-            return allowed_experiences.ToArray();
+            if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                return perms.Where(x => x.Value).Select(x => x.Key).ToArray();
         }
         return new UUID[0];
     }
 
     public UUID[] GetBlockedExperiences(UUID avatar_id)
     {
-        if (m_ExperiencePermissions.ContainsKey(avatar_id))
+        lock (m_permissionsLock)
         {
-            List<UUID> allowed_experiences = new List<UUID>();
-            foreach (var x in m_ExperiencePermissions[avatar_id])
-            {
-                if (x.Value == false)
-                {
-                    allowed_experiences.Add(x.Key);
-                }
-            }
-            return allowed_experiences.ToArray();
+            if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                return perms.Where(x => !x.Value).Select(x => x.Key).ToArray();
         }
         return new UUID[0];
     }
@@ -544,7 +542,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     }
 
     public ExperienceInfo GetExperienceInfo(UUID experience_id, bool fetch)
-        => GetExperienceInfo(m_ExperienceService, experience_id, fetch);
+        => ((ISceneExperienceModule)this).GetExperienceInfo(GetLegacyScene(), experience_id, fetch);
+
+    ExperienceInfo ISceneExperienceModule.GetExperienceInfo(Scene scene, UUID experience_id, bool fetch)
+        => GetExperienceInfo(ServiceFor(scene), experience_id, fetch);
 
     private ExperienceInfo GetExperienceInfo(IExperienceService service, UUID experience_id, bool fetch)
     {
@@ -619,12 +620,17 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     }
 
     public ExperienceInfo UpdateExperienceInfo(ExperienceInfo info)
+        => ((ISceneExperienceModule)this).UpdateExperienceInfo(GetLegacyScene(), info);
+
+    ExperienceInfo ISceneExperienceModule.UpdateExperienceInfo(Scene scene, ExperienceInfo info)
     {
-        ExperienceInfo updated = m_ExperienceService.UpdateExperienceInfo(info);
-        if(updated != null)
-        {
+        IExperienceService service = ServiceFor(scene);
+        if (service == null)
+            return null;
+
+        ExperienceInfo updated = service.UpdateExperienceInfo(info);
+        if (updated != null)
             m_ExperienceInfoCache.AddOrUpdate(updated.public_id, updated, CacheTimeout);
-        }
         return updated;
     }
 
@@ -877,7 +883,11 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
         var parcel_experiences = land.LandData.ParcelAccessList.Where(x => (int)x.Flags == ACCESS_LIST_ALLOWED).Select(x => x.AgentID);
 
-        var agent_allowed = m_ExperiencePermissions.ContainsKey(avatar.UUID) ? m_ExperiencePermissions[avatar.UUID].Where(x => x.Value == true).Select(x => x.Key) : Enumerable.Empty<UUID>();
+        HashSet<UUID> agent_allowed;
+        lock (m_permissionsLock)
+            agent_allowed = m_ExperiencePermissions.TryGetValue(avatar.UUID, out Dictionary<UUID, bool> perms)
+                ? perms.Where(x => x.Value).Select(x => x.Key).ToHashSet()
+                : new HashSet<UUID>();
 
         var allowed = estate_experiences.Union(parcel_experiences).Where(x => agent_allowed.Contains(x)).ToHashSet();
 
@@ -1293,7 +1303,9 @@ public class UpdateExperiencePostHandler : ReadBaseStreamHandler
         UUID logo = extended["logo"].AsUUID();
         string marketplace = extended["marketplace"].AsString();
 
-        ExperienceInfo currentInfo = m_ExperienceModule.GetExperienceInfo(public_id);
+        ExperienceInfo currentInfo = m_ExperienceModule is ISceneExperienceModule scopedRead && m_Scene != null
+            ? scopedRead.GetExperienceInfo(m_Scene, public_id)
+            : m_ExperienceModule.GetExperienceInfo(public_id);
 
         // GATE: only an experience admin (owner OR group ExperienceAdmin) may edit. When NOT
         // an admin, the update block is skipped and the UNCHANGED experience is echoed back below
@@ -1333,7 +1345,9 @@ public class UpdateExperiencePostHandler : ReadBaseStreamHandler
                 currentInfo.properties &= ~(int)ExperienceFlags.Disabled;
             }
 
-            var updated_info = m_ExperienceModule.UpdateExperienceInfo(currentInfo);
+            var updated_info = m_ExperienceModule is ISceneExperienceModule scopedWrite && m_Scene != null
+                ? scopedWrite.UpdateExperienceInfo(m_Scene, currentInfo)
+                : m_ExperienceModule.UpdateExperienceInfo(currentInfo);
             if(updated_info != null)
             {
                 currentInfo = updated_info;
