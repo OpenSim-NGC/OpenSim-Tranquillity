@@ -81,6 +81,10 @@ public class ExperienceWithdrawnTests
                 if (m.Name == nameof(IExperienceModule.GetEstateBlockedExperiences)) return Blocked.ToArray();
                 if (m.Name == nameof(IExperienceModule.GetExperienceInfo))   // known to the service, and enabled
                     return (UUID)a[0] == Experience ? new ExperienceInfo { public_id = Experience, name = "Example Experience" } : null;
+                // A grant persists: the acceptance path reports denial 13 when the
+                // store returns false, and the default false would deny every grant.
+                if (m.Name == nameof(IExperienceModule.SetExperiencePermissions))
+                    return true;
             }
             var rt = m.ReturnType;
             return rt == typeof(void) || !rt.IsValueType ? null : Activator.CreateInstance(rt);
