@@ -51,7 +51,7 @@ class DeleteToInventoryHolder
 /// </summary>
 public class AsyncSceneObjectGroupDeleter
 {
-    //private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
+    private static readonly ILogger m_log = LoggerProvider.CreateLogger(typeof(AsyncSceneObjectGroupDeleter));
     /// <value>
     /// Is the deleter currently enabled?
     /// </value>
@@ -92,7 +92,7 @@ public class AsyncSceneObjectGroupDeleter
             {
                 foreach (SceneObjectGroup g in objectGroups)
                 {
-                    if (g.IsDeletePending)
+                    if (g.IsDeletePending || g.IsDeleted)
                         return;
                 }
                 foreach (SceneObjectGroup g in objectGroups)
@@ -132,13 +132,14 @@ public class AsyncSceneObjectGroupDeleter
         return groups.Select(g => new List<SceneObjectGroup> { g }).ToList();
     }
 
-    private void ClearDeletePending(List<SceneObjectGroup> groups, bool restore)
+    private void ClearDeletePending(IEnumerable<SceneObjectGroup> groups, bool restore)
     {
         lock (m_pendingLock)
         {
             foreach (SceneObjectGroup g in groups)
             {
-                if (restore)
+                if (restore && g.IsDeletePending &&
+                    m_scene.SceneGraph.GetGroupByPrim(g.RootPart.LocalId) == g)
                     g.IsDeleted = false;
                 g.IsDeletePending = false;
             }
@@ -168,7 +169,10 @@ public class AsyncSceneObjectGroupDeleter
             {
                 // No delivery is possible; leave the groups live and clear their pending state.
                 while (m_inventoryDeletes.TryDequeue(out DeleteToInventoryHolder pending))
-                    ClearDeletePending(pending.objectGroups, true);
+                {
+                    if (pending.permissionToDelete)
+                        ClearDeletePending(pending.objectGroups, true);
+                }
                 lock (m_threadLock)
                     m_running = false;
                 return;
@@ -181,33 +185,58 @@ public class AsyncSceneObjectGroupDeleter
                 {
                     foreach (List<SceneObjectGroup> bundle in Bundles(x.objectGroups))
                     {
+                        bool copied = false;
                         try
                         {
                             List<InventoryItemBase> items = invAccess.CopyToInventory(
                                 x.action, x.folderID, bundle, x.remoteClient, false);
-                            if (items is null || items.Count == 0 || items.Contains(null))
-                            {
-                                ClearDeletePending(bundle, true);
-                                continue;
-                            }
+                            copied = items is not null && items.Count > 0 && !items.Contains(null);
+                        }
+                        catch (Exception ex)
+                        {
+                            // A failed copy must not delete the scene object.
+                            m_log.LogWarning("[AsyncSceneObjectGroupDeleter]: CopyToInventory failed for {0} group(s): {1}",
+                                bundle.Count, ex.Message);
+                        }
 
+                        if (!copied)
+                        {
                             if (x.permissionToDelete)
-                            {
-                                foreach (SceneObjectGroup g in bundle)
-                                    m_scene.DeleteSceneObject(g, true);
-                            }
-                            ClearDeletePending(bundle, false);
+                                ClearDeletePending(bundle, true);
+                            continue;
+                        }
 
-                            count += bundle.Count;
-                            if(count > 256)
+                        if (x.permissionToDelete)
+                        {
+                            foreach (SceneObjectGroup g in bundle)
                             {
-                                Thread.Sleep(50); // throttle
-                                count = 0;
+                                bool deleteCompleted = false;
+                                try
+                                {
+                                    // Non-silent: the inventory copy succeeded, and viewers must
+                                    // receive the kill message or they keep a ghost object.
+                                    m_scene.DeleteSceneObject(g, false);
+                                    deleteCompleted = true;
+                                }
+                                catch (Exception ex)
+                                {
+                                    // A pre-unlink failure leaves the group registered and must not be stranded hidden.
+                                    m_log.LogWarning("[AsyncSceneObjectGroupDeleter]: DeleteSceneObject failed for {0}: {1}",
+                                        g.UUID, ex.Message);
+                                }
+                                finally
+                                {
+                                    // The membership check in ClearDeletePending prevents restoring an unlinked group.
+                                    ClearDeletePending(new[] { g }, !deleteCompleted);
+                                }
                             }
                         }
-                        catch
+
+                        count += bundle.Count;
+                        if(count > 256)
                         {
-                            ClearDeletePending(bundle, true);
+                            Thread.Sleep(50); // throttle
+                            count = 0;
                         }
                     }
                 }

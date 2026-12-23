@@ -2910,9 +2910,16 @@ public partial class Scene
         // this will do it on allowed objects
         // current viewers only ask if all allowed
 
+        HashSet<uint> processedLocalIDs = new();
+        HashSet<UUID> processedGroups = new();
         foreach (uint localID in localIDs)
         {
-            SceneObjectGroup grp = GetSceneObjectGroup(localID);
+            if (!processedLocalIDs.Add(localID))
+                continue;
+
+            // A child prim's local ID resolves to its group; GetSceneObjectGroup only
+            // searches roots, so a valid child was treated as a ghost and killed.
+            SceneObjectGroup grp = m_sceneGraph.GetGroupByPrim(localID);
             if (grp is null)
             {
                 //Client still thinks the object exists, kill it
@@ -2932,6 +2939,9 @@ public partial class Scene
 
             // Can't delete child prims
             if (part != grp.RootPart)
+                continue;
+
+            if (!processedGroups.Add(grp.UUID))
                 continue;
 
             // Attachments are never derezzed here, by gods included: deleting one would leave the wearer's presence

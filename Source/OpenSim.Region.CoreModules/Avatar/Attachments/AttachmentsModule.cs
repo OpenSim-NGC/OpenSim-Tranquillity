@@ -706,13 +706,16 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
             return false;
         }
 
+        // Set the attachment point and offset before the inventory copy: its
+        // serialization reads them, and copying first saved stale metadata.
+        group.AttachmentPoint = attachmentPt;
+        group.RootPart.AttachedPos = attachPos;
+
         if (addToInventory && sp.PresenceType != PresenceType.Npc && group.FromItemID.IsZero() &&
             AddSceneObjectAsNewAttachmentInInv(sp, group) is null)
             return false;
 
         group.DetachFromBackup();
-        group.AttachmentPoint = attachmentPt;
-        group.RootPart.AttachedPos = attachPos;
 
         // If we're not appending, remove the rest as well
         lock (sp.AttachmentsSyncLock)
@@ -1198,9 +1201,13 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
             m_log.LogDebug(
                 $"[ATTACHMENTS MODULE]: Called AddSceneObjectAsAttachment for object {grp.Name} {grp.LocalId} for {sp.Name}");
 
+        InventoryFolderBase objectsFolder = m_scene.InventoryService.GetFolderForType(sp.UUID, FolderType.Object);
+        if (objectsFolder is null)
+            return null;
+
         List<InventoryItemBase> items = m_invAccessModule.CopyToInventory(
                 DeRezAction.TakeCopy,
-                m_scene.InventoryService.GetFolderForType(sp.UUID, FolderType.Object).ID,
+                objectsFolder.ID,
                 new List<SceneObjectGroup> { grp },
                 sp.ControllingClient, true);
         if (items is null || items.Count == 0 || items[0] is null)

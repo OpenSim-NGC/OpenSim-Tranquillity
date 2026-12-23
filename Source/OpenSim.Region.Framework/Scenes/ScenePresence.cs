@@ -5918,6 +5918,9 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         float finalHealth;
         uint killerObj = 0;
         bool dead;
+        // final_damage must see only what landed: nonfinite entries are skipped here
+        // and must not be reported as applied amounts.
+        List<DamageEntry> landed = new();
         lock (m_healthLock)
         {
             if (Invulnerable)
@@ -5928,6 +5931,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                 // Invalid amounts are ignored so they cannot invalidate Health.
                 if (!float.IsFinite(d.Amount))
                     continue;
+                landed.Add(d);
                 Health -= d.Amount;
                 if (Health <= 0.0f && d.SourceLocalId != 0)
                     killerObj = d.SourceLocalId;
@@ -5943,7 +5947,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             finalHealth = Health;
         }
 
-        m_scene.EventManager.TriggerAvatarDamageApplied(this, batch);
+        m_scene.EventManager.TriggerAvatarDamageApplied(this, landed);
 
         if (dead)
         {
