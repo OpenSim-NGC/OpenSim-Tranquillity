@@ -1879,14 +1879,16 @@ namespace Phlox.ScriptEngine
             DetectParams[] det = null;
             try
             {
-                det = DamageDetectParams(batch, adjustable: true, onAdjust: (entry, value) =>
+                det = DamageDetectParams(batch, (entry, value) =>
                 {
                     // Check and write under one lock: no adjustment can slip in
                     // between the freeze check and the write.
                     lock (freezeGate)
                     {
-                        if (frozenFlag == 0)
-                            entry.Amount = value;
+                        if (frozenFlag != 0)
+                            return false;
+                        entry.Amount = value;
+                        return true;
                     }
                 });
                 bool canWait = System.Threading.Thread.CurrentThread.ManagedThreadId != m_ExeScheduler.WorkerThreadId;
@@ -1940,7 +1942,7 @@ namespace Phlox.ScriptEngine
             if (presence == null || batch == null || batch.Count == 0) return;
             try
             {
-                var det = DamageDetectParams(batch, adjustable: false);
+                var det = DamageDetectParams(batch, null);
                 foreach (UUID itemId in AttachmentScripts(presence))
                     PostScriptEvent(itemId, new EventParams("final_damage", new object[] { batch.Count }, det));
             }
@@ -1950,30 +1952,11 @@ namespace Phlox.ScriptEngine
             }
         }
 
-        private DetectParams[] DamageDetectParams(List<DamageEntry> batch, bool adjustable, Action<DamageEntry, float> onAdjust = null)
+        private static DetectParams[] DamageDetectParams(List<DamageEntry> batch, Func<DamageEntry, float, bool> adjust)
         {
             var det = new DetectParams[batch.Count];
             for (int i = 0; i < batch.Count; i++)
-            {
-                DamageEntry entry = batch[i];
-                SceneObjectPart src = entry.SourceObject.IsZero() ? null : World?.GetSceneObjectPart(entry.SourceObject);
-                det[i] = new DetectParams
-                {
-                    Key = entry.SourceObject,
-                    Owner = entry.SourceOwner,
-                    Group = src?.GroupID ?? UUID.Zero,
-                    Name = src?.Name ?? string.Empty,
-                    Type = src == null ? 0 : (src.ParentGroup.ContainsScripts() ? DetectParams.SCRIPTED | DetectParams.ACTIVE : DetectParams.PASSIVE),
-                    Position = src == null ? new LSL_Types.Vector3() : new LSL_Types.Vector3(src.AbsolutePosition.X, src.AbsolutePosition.Y, src.AbsolutePosition.Z),
-                    Damage = entry.Amount,
-                    DamageType = entry.DamageType,
-                    OriginalDamage = entry.OriginalDamage,
-                    // The delegate itself must refuse once frozen: ConvertDetectParams has
-                    // already copied it into VM events, so nulling dp.AdjustDamage after the
-                    // wait cannot stop a late handler from rewriting the landed batch.
-                    AdjustDamage = adjustable && onAdjust != null ? (v => onAdjust(entry, v)) : null,
-                };
-            }
+                det[i] = DetectParams.FromDamage(batch[i], adjust);
             return det;
         }
 
@@ -2545,6 +2528,7 @@ namespace Phlox.ScriptEngine
                     DamageType   = parms[i].DamageType,
                     OriginalDamage = parms[i].OriginalDamage,
                     AdjustDamage = parms[i].AdjustDamage,
+                    Rezzer       = parms[i].Rezzer.IsZero() ? null : parms[i].Rezzer.ToString(),
                     // Halcyon copied the bot flag of every entry: the scanning bot's key, NULL_KEY for anything else
                     BotID        = (parms[i] is BotDetectParams b ? b.BotID : UUID.Zero).ToString(),
                 };

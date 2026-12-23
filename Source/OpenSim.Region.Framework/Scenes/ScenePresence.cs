@@ -5835,6 +5835,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         if (coldata.Count > 0)
         {
             List<DamageEntry> batch = null;
+            HashSet<SceneObjectGroup> spent = null;   // Damage-bearing objects that hit; each deals its damage once
             SceneObjectPart part;
             float rvel; // relative velocity, negative on approch
             foreach (uint localid in coldata.Keys)
@@ -5856,9 +5857,9 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                         if (part.ParentGroup.Damage > 0.0f)
                         {
                             // Something with damage...
-                            (batch ??= new List<DamageEntry>()).Add(new DamageEntry(
-                                part.UUID, part.OwnerID, localid, part.ParentGroup.Damage, DamageEntry.TYPE_IMPACT));
-                            part.ParentGroup.Scene.DeleteSceneObject(part.ParentGroup, false);
+                            if ((spent ??= new HashSet<SceneObjectGroup>()).Add(part.ParentGroup))
+                                (batch ??= new List<DamageEntry>()).Add(new DamageEntry(
+                                    part.UUID, part.OwnerID, localid, part.ParentGroup.Damage, DamageEntry.TYPE_IMPACT));
                         }
                         else
                         {
@@ -5872,8 +5873,24 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                 }
             }
 
-            if (batch != null)
-                ApplyDamage(batch, false);
+            try
+            {
+                if (batch != null)
+                    ApplyDamage(batch, false);
+            }
+            finally
+            {
+                // Deleted only now, so on_damage and the kill message can still find what hit the avatar.
+                if (spent != null)
+                {
+                    foreach (SceneObjectGroup bullet in spent)
+                    {
+                        // Its own collision script may have called llDie meanwhile.
+                        if (!bullet.IsDeleted)
+                            bullet.Scene?.DeleteSceneObject(bullet, false);
+                    }
+                }
+            }
         }
     }
 
@@ -5932,6 +5949,17 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             ApplyDamage(sourceObject, sourceOwner, sourceLocalId, Health - targetHealth, DamageEntry.TYPE_GENERIC, true);
     }
 
+    /// <summary>The source is an attachment this avatar wears, or the object it sits on.</summary>
+    private bool IsOwnDamage(DamageEntry entry)
+    {
+        if (!entry.SourceCaptured)
+            return false;
+        if (entry.SourceWearer == UUID)
+            return true;
+        SceneObjectPart seat = ParentPart;
+        return seat?.ParentGroup is not null && seat.ParentGroup.RootPart.UUID == entry.SourceRoot;
+    }
+
     public void ApplyDamage(List<DamageEntry> batch, bool announce)
     {
         if (batch == null || batch.Count == 0)
@@ -5939,9 +5967,15 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         if (Invulnerable || IsViewerUIGod)
             return;
 
+        foreach (DamageEntry d in batch)
+            d.CaptureSource(m_scene);
+
         // SL order (wiki: on_damage, final_damage): 1. on_damage sees the batch and may adjust it;
         // 2. the adjusted amounts land; 3. final_damage sees what landed; 4. death, if Health hit 0.
-        m_scene.EventManager.TriggerAvatarDamage(this, batch);
+        // on_damage is not raised for damage from the avatar's own attachment or its seat (wiki, llDamage);
+        // the script that dealt it could otherwise be waiting for its own handler.
+        if (!batch.TrueForAll(IsOwnDamage))
+            m_scene.EventManager.TriggerAvatarDamage(this, batch);
 
         float startHealth;
         uint killerObj = 0;

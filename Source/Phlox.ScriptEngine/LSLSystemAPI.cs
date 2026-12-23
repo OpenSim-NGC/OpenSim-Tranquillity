@@ -5270,7 +5270,7 @@ namespace Phlox.ScriptEngine
             SceneObjectPart sop = World?.GetSceneObjectPart(detKey);
             if (sop?.ParentGroup != null)
                 return sop.ParentGroup.RezzerID.ToString();
-            return UUID.Zero.ToString();
+            return dv.Rezzer ?? UUID.Zero.ToString();   // gone since: a bullet dies on contact
         }
 
         // ── Sensor ─────────────────────────────────────────────────────────────
@@ -13349,9 +13349,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (presence == null || presence.IsChildAgent) return;
             // upstream admits the call on the parcel flag alone; here the region's AllowDamage (the rule
             // llDamage applies in this tree) admits it as well, so a damage-enabled region needs no per-parcel flag
-            LandData land = World.GetLandData(m_host.GetWorldPosition());
-            bool parcelAllows = land != null && (land.Flags & (uint)ParcelFlags.AllowDamage) != 0;
-            if (!parcelAllows && !World.RegionInfo.RegionSettings.AllowDamage) return;
+            if (!World.AllowsDamageAt(m_host.GetWorldPosition())) return;
             try { presence.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId, damage, DamageEntry.TYPE_GENERIC, true); }
             catch (Exception e) { m_log.LogWarning(e, "[Phlox] osCauseDamage from {Prim} to {Avatar} threw", m_host.UUID, avatarId); }
         }
@@ -19967,7 +19965,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             ScenePresence sp = World?.GetScenePresence(agentId);
             if (sp == null || sp.IsChildAgent)
                 return;
-            if (!World.RegionInfo.RegionSettings.AllowDamage)
+            if (!World.AllowsDamageAt(m_host.GetWorldPosition()))
                 return;
 
             health = Math.Clamp(health, 0f, 100f);
@@ -21567,7 +21565,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// llDamage(key target, float damage, integer damage_type): damage through the one door,
         /// this prim as the source, so the target's attachments get on_damage (llDetectedKey == this prim)
         /// and final_damage. Avatars only here (the wiki also allows tasks and redirects seated avatars to
-        /// their seat - not done); region damage must be on; no throttle yet. Runs as an async syscall so
+        /// their seat - not done); the region or the parcel this prim is on must allow damage; no throttle yet. Runs as an async syscall so
         /// the region's wait on on_damage never blocks the script thread that issued it.
         /// </summary>
         public void llDamage(string target, float amount, int damageType)
@@ -21577,7 +21575,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (!UUID.TryParse(target, out UUID targetId)) return;
             ScenePresence sp = World.GetScenePresence(targetId);
             if (sp == null || sp.IsChildAgent) return;
-            if (!World.RegionInfo.RegionSettings.AllowDamage) return;
+            if (!World.AllowsDamageAt(m_host.GetWorldPosition())) return;
             try
             {
                 sp.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId, amount, damageType, true);
