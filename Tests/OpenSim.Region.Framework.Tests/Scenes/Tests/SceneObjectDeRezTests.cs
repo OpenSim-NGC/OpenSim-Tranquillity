@@ -481,8 +481,11 @@ namespace OpenSim.Region.Framework.Scenes.Tests
         }
 
         [Fact]
-        public void DeRezObjects_PreUnlinkDeletionFailureRestoresLiveGroup()
+        public void DeRezObjects_PreUnlinkDeletionFailureStillCompletesDeletion()
         {
+            // A physics failure during dismantle must not strand a registered,
+            // script-less group next to its persisted inventory copy: deletion
+            // completes (logged) and the group leaves the scene graph.
             UUID userId = UUID.Parse("10000000-0000-0000-0000-000000000001");
             TestScene scene = new SceneHelpers().SetupScene();
             scene.PhysicsScene = new ThrowingPhysicsScene();
@@ -499,8 +502,8 @@ namespace OpenSim.Region.Framework.Scenes.Tests
             scene.DeRezObjects(client, new List<uint> { so.LocalId }, UUID.Zero, DeRezAction.Take, UUID.Zero);
 
             Assert.False(so.IsDeletePending);
-            Assert.False(so.IsDeleted);
-            Assert.Same(so, scene.SceneGraph.GetGroupByPrim(so.LocalId));
+            Assert.True(so.IsDeleted);
+            Assert.Null(scene.SceneGraph.GetGroupByPrim(so.LocalId));
         }
 
         [Fact]

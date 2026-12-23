@@ -657,8 +657,18 @@ public partial class Scene
 
             if (originalFolder.IsNotZero())
             {
-                // Tell the viewer that the item didn't go there
-                ChangePlacement(item, f);
+                // Tell the viewer that the item didn't go there. The item is already
+                // persisted, so a notification failure must not report delivery as
+                // failed (the derez worker would restore the original and duplicate
+                // a no-copy object).
+                try
+                {
+                    ChangePlacement(item, f);
+                }
+                catch (Exception ex)
+                {
+                    m_log.LogWarning("[AGENT INVENTORY]: ChangePlacement notification failed for item {0}: {1}", item.ID, ex.Message);
+                }
             }
 
             return true;

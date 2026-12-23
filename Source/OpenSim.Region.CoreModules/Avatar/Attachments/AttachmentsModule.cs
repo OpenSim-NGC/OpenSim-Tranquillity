@@ -708,12 +708,20 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
 
         // Set the attachment point and offset before the inventory copy: its
         // serialization reads them, and copying first saved stale metadata.
+        // Roll back on failure, or a refused attach leaves the live group marked
+        // as an attachment (and forgotten by parcel tracking).
+        uint previousPoint = group.AttachmentPoint;
+        Vector3 previousPos = group.RootPart.AttachedPos;
         group.AttachmentPoint = attachmentPt;
         group.RootPart.AttachedPos = attachPos;
 
         if (addToInventory && sp.PresenceType != PresenceType.Npc && group.FromItemID.IsZero() &&
             AddSceneObjectAsNewAttachmentInInv(sp, group) is null)
+        {
+            group.AttachmentPoint = previousPoint;
+            group.RootPart.AttachedPos = previousPos;
             return false;
+        }
 
         group.DetachFromBackup();
 
