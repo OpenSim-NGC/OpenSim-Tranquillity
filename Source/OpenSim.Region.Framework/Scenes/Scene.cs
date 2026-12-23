@@ -2977,7 +2977,16 @@ public partial class Scene : SceneBase
                 continue;
 
             if (removeScripts)
-                part.Inventory?.SendReleaseScriptsControl();
+            {
+                try
+                {
+                    part.Inventory?.SendReleaseScriptsControl();
+                }
+                catch (Exception ex)
+                {
+                    m_log.LogWarning("[SCENE]: SendReleaseScriptsControl for part {0} failed: {1}", part.UUID, ex.Message);
+                }
+            }
 
             if (part.KeyframeMotion is not null)
             {
@@ -2994,8 +3003,15 @@ public partial class Scene : SceneBase
 
             if ((part.AggregatedScriptEvents & scriptEvents.email) != 0)
             {
-                IEmailModule imm = RequestModuleInterface<IEmailModule>();
-                imm?.RemovePartMailBox(part.UUID);
+                try
+                {
+                    IEmailModule imm = RequestModuleInterface<IEmailModule>();
+                    imm?.RemovePartMailBox(part.UUID);
+                }
+                catch (Exception ex)
+                {
+                    m_log.LogWarning("[SCENE]: RemovePartMailBox for part {0} failed: {1}", part.UUID, ex.Message);
+                }
             }
             if (part.PhysActor is not null)
             {
