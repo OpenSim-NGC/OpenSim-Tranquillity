@@ -351,13 +351,30 @@ public class OutboundUrlFilter
     /// exception is applied by the callers that have the URL.
     /// </summary>
     private static bool IsScriptEndpoint(Uri url)
-        => url is not null && url.AbsolutePath.StartsWith("/lslhttp", StringComparison.OrdinalIgnoreCase);
-
-    private bool IsLocalAddress(IPAddress addr)
     {
-        addr = AsIPv4(addr);
-        return addr is not null && (IPAddress.IsLoopback(addr)
-            || OutboundUrlFilter.IsInNetwork(addr, 0, m_blacklistNetworks, new List<IPEndPoint>(), Name));
+        if (url is null)
+            return false;
+        string path = url.AbsolutePath;
+        // Exactly /lslhttp or /lslhttps, optionally followed by a key segment - not any
+        // path that merely starts with those letters.
+        foreach (string prefix in new[] { "/lslhttps", "/lslhttp" })
+        {
+            if (path.Equals(prefix, StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsLocalAddress(IPAddress addr)
+    {
+        // Loopback only. The blacklist networks are private ranges on other hosts too;
+        // treating them as local would let any /lslhttp URL to any internal address
+        // bypass the outbound restrictions.
+        if (IPAddress.IsLoopback(addr))
+            return true;
+        IPAddress v4 = AsIPv4(addr);
+        return v4 is not null && IPAddress.IsLoopback(v4);
     }
 
     private static string Describe(IPAddress[] addresses)
