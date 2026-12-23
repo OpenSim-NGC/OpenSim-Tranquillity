@@ -625,14 +625,9 @@ public class ExperienceService : ExperienceServiceBase, IExperienceService
         if (current_size + key.Length + value.Length > MAX_QUOTA)
             return "full";
 
-        string get = m_Database.GetKeyValue(experience, key);
-        if (get == null)
-        {
-            if (m_Database.SetKeyValue(experience, key, value))
-                return "success";
-            else return "error";
-        }
-        else return "exists";
+        // Atomic insert-if-absent: the old check-then-SetKeyValue pair let two
+        // concurrent creators both report success and overwrite each other.
+        return m_Database.CreateKeyValueIfAbsent(experience, key, value) ? "success" : "exists";
     }
 
     public string UpdateKeyValue(UUID experience, string key, string val, bool check, string original)

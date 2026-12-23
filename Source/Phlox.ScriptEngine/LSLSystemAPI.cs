@@ -20217,6 +20217,19 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             }
         }
 
+        // Resolves the store namespace for the *SL sync forms and llClearKeyValue: a script
+        // bound to an Experience uses it (and must be admitted on this land); a script with
+        // no Experience falls back to the owner's id, which is a namespace, not an
+        // Experience - land admission must not be checked against it.
+        private bool ResolveKvExperience(out UUID expId)
+        {
+            expId = GetScriptExperienceId();
+            if (expId != UUID.Zero)
+                return !ExperienceCannotRunOnThisLand(expId);
+            expId = m_host.OwnerID;
+            return true;
+        }
+
         private KeyValueSyncResult SyncCreateKeyValue(string key, string value)
         {
             if (BadKvKey(key) || BadKvValue(value))
@@ -20226,10 +20239,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (expService == null || !expService.HasKeyValueStore)
                 return new KeyValueSyncResult(null, XP_ERROR_STORE_DISABLED);
 
-            UUID expId = GetScriptExperienceId();
-            if (expId == UUID.Zero)
-                expId = m_host.OwnerID;
-            if (ExperienceCannotRunOnThisLand(expId))
+            if (!ResolveKvExperience(out UUID expId))
                 return new KeyValueSyncResult(null, XP_ERROR_NOT_PERMITTED_LAND);
             try
             {
@@ -20264,10 +20274,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (expService == null || !expService.HasKeyValueStore)
                 return new KeyValueSyncResult(null, XP_ERROR_STORE_DISABLED);
 
-            UUID expId = GetScriptExperienceId();
-            if (expId == UUID.Zero)
-                expId = m_host.OwnerID;
-            if (ExperienceCannotRunOnThisLand(expId))
+            if (!ResolveKvExperience(out UUID expId))
                 return new KeyValueSyncResult(null, XP_ERROR_NOT_PERMITTED_LAND);
             try
             {
@@ -20292,10 +20299,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (expService == null || !expService.HasKeyValueStore)
                 return new KeyValueSyncResult(null, XP_ERROR_STORE_DISABLED);
 
-            UUID expId = GetScriptExperienceId();
-            if (expId == UUID.Zero)
-                expId = m_host.OwnerID;
-            if (ExperienceCannotRunOnThisLand(expId))
+            if (!ResolveKvExperience(out UUID expId))
                 return new KeyValueSyncResult(null, XP_ERROR_NOT_PERMITTED_LAND);
             try
             {
@@ -20504,13 +20508,14 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (expService == null || !expService.HasKeyValueStore)
                 return -1;
 
-            UUID expId = GetScriptExperienceId();
-            if (expId == UUID.Zero)
-                expId = m_host.OwnerID;
-            if (ExperienceCannotRunOnThisLand(expId))
+            if (!ResolveKvExperience(out UUID expId))
                 return -1;
             try
             {
+                // Bounded: a namespace under concurrent writes can keep refilling pages, so
+                // cap total deletions rather than loop until the store is empty.
+                const int MaxClearKeys = 1_000_000;
+                int deleted = 0;
                 while (true)
                 {
                     // Always start at zero: deleting a page shifts the next page into its place.
@@ -20519,11 +20524,14 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                         return -1;
                     if (keys.Count == 0)
                         return 0;
+                    if (deleted + keys.Count > MaxClearKeys)
+                        return -1;
 
                     foreach (string key in keys)
                     {
                         if (expService.DeleteKeyValueStatus(expId, key) != "success")
                             return -1;
+                        deleted++;
                     }
                 }
             }

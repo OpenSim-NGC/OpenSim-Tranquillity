@@ -303,6 +303,26 @@ public class MySqlExperienceData : MySqlFramework, IExperienceData
         }
     }
 
+    public bool CreateKeyValueIfAbsent(UUID experience, string key, string val)
+    {
+        using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
+        {
+            dbcon.Open();
+
+            // INSERT IGNORE is atomic: it inserts only when (experience, key) is absent
+            // and reports 0 affected rows when the key already exists, so concurrent
+            // creators cannot both succeed.
+            using (MySqlCommand cmd = new MySqlCommand("INSERT IGNORE INTO `experience_kv` (`experience`, `key`, `value`) VALUES (?experience, ?key, ?value)", dbcon))
+            {
+                cmd.Parameters.AddWithValue("?experience", experience.ToString());
+                cmd.Parameters.AddWithValue("?key", key);
+                cmd.Parameters.AddWithValue("?value", val);
+
+                return (cmd.ExecuteNonQuery() > 0);
+            }
+        }
+    }
+
     public string GetKeyValue(UUID experience, string key)
     {
         using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))

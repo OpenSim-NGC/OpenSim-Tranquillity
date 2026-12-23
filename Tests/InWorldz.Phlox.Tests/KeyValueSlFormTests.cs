@@ -700,18 +700,23 @@ default
     }
 
     [Fact]
-    public void ServiceOnlyNoExperienceIsDeniedWithoutTouchingStore()
+    public void NoExperienceFallsBackToOwnerNamespaceWithoutLandAdmission()
     {
+        // The *SL sync forms and llClearKeyValue keep the owner-id namespace for a script with no
+        // Experience; the owner id is a namespace, not an Experience, so land admission (unknown
+        // with a service-only backend) must not deny these calls.
         var store = new FakeStore();
         using var r = Ask(store, @"
         llSay(0, ""read|"" + llReadKeyValueSL(""a""));
         llSay(0, ""update|"" + llUpdateKeyValueSL(""a"", ""v"", """"));
         llSay(0, ""clear|"" + (string)llClearKeyValue());", 3, experience: UUID.Zero, serviceOnly: true);
 
-        Assert.Equal("0,17", r.Answer("read"));
-        Assert.Equal("0,17", r.Answer("update"));
-        Assert.Equal("-1", r.Answer("clear"));
-        Assert.Empty(store.ExperiencesSeen);
+        Assert.Equal("0,14", r.Answer("read")); // XP_ERROR_KEY_NOT_FOUND: the store was reached
+        Assert.Equal("1,v", r.Answer("update"));
+        Assert.Equal("0", r.Answer("clear"));
+        UUID[] seen = store.ExperiencesSeen.ToArray();
+        Assert.NotEmpty(seen);
+        Assert.All(seen, id => Assert.Equal(seen[0], id));
     }
 
     /// <summary>
