@@ -1335,8 +1335,12 @@ public class TestClient : IClientAPI, IClientCore
     {
     }
 
+    /// <summary>Raised for each calling card offer sent to this client: who it is from, and the card's item id.</summary>
+    public event Action<UUID, UUID> OnReceivedOfferCallingCard;
+
     public void SendOfferCallingCard (UUID destID, UUID transactionID)
     {
+        OnReceivedOfferCallingCard?.Invoke(destID, transactionID);
     }
 
     public void SendAcceptCallingCard (UUID transactionID)

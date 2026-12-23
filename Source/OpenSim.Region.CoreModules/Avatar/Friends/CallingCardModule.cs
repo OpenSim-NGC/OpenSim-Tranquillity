@@ -148,6 +148,10 @@ public class CallingCardModule : ISharedRegionModule, ICallingCardModule
     {
         UUID itemID = CreateCallingCard(dest.AgentId, from, UUID.Zero, false);
 
+        // No card could be made (no account here for the sender, or nowhere to put it): there is nothing to offer.
+        if (itemID.IsZero())
+            return;
+
         dest.SendOfferCallingCard(from, itemID);
     }
 
