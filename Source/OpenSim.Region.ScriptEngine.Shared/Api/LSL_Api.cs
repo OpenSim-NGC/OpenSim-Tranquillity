@@ -19302,16 +19302,15 @@ public void llDetachFromAvatar()
         if (World.ExperienceModule is null || !UUID.TryParse(agentid, out UUID agentID) || agentID.IsZero())
             return result;
 
-        // Another avatar's allowed experiences are private consent data: only the avatar
-        // itself, or a script whose owner administers the script's own Experience, may list.
-        if (agentID != m_host.OwnerID
-            && (m_item.ExperienceID.IsZero()
-                || !World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, m_item.ExperienceID)))
-            return result;
-
+        // Another avatar's allowed experiences are private consent data: the avatar
+        // itself may list all of them, but a third party sees only the experiences
+        // the script's owner administers.
         // The experiences the agent has allowed, from its permission rows (not the ones it owns).
         List<UUID> experienceIDs = World.ExperienceModule.FetchExperiencePermissions(agentID)
             .Where(pair => pair.Value).Select(pair => pair.Key).ToList();
+        if (agentID != m_host.OwnerID)
+            experienceIDs = experienceIDs
+                .Where(id => World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, id)).ToList();
         if (experienceIDs.Count == 0)
             return result;
 

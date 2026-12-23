@@ -170,11 +170,10 @@ public class LSL_ApiExperienceFunctionTests
     [Fact]
     public void llGetExperienceList_ReturnsAllowedRowsAsKeyNamePairs()
     {
-        UUID scriptExperience = UUID.Random();
-        (LSL_Api api, FakeExperienceModule module, UUID owner) = MakeApiWithModule(scriptExperience);
-        // Listing another avatar requires administering the script's own Experience.
-        module.Admins.Add((owner, scriptExperience));
+        (LSL_Api api, FakeExperienceModule module, UUID owner) = MakeApiWithModule();
+        // A third party sees only experiences its owner administers: x only.
         UUID agent = UUID.Random(), x = UUID.Random(), y = UUID.Random(), blocked = UUID.Random();
+        module.Admins.Add((owner, x));
         module.Permissions[agent] = new Dictionary<UUID, bool>
         {
             [x] = true, [y] = true, [blocked] = false, [UUID.Random()] = true
@@ -185,10 +184,24 @@ public class LSL_ApiExperienceFunctionTests
 
         LSL_List list = api.llGetExperienceList(new LSL_String(agent.ToString()));
 
-        Assert.Equal(4, list.Length);
+        Assert.Equal(2, list.Length);
         Assert.Equal(x.ToString(), list[0].ToString());
         Assert.Equal("First", list[1].ToString());
+    }
+
+    [Fact]
+    public void llGetExperienceList_SelfQueryReturnsAllAllowedExperiences()
+    {
+        (LSL_Api api, FakeExperienceModule module, UUID owner) = MakeApiWithModule();
+        UUID x = UUID.Random(), y = UUID.Random();
+        module.Permissions[owner] = new Dictionary<UUID, bool> { [x] = true, [y] = true };
+        module.Infos[x] = new ExperienceInfo { public_id = x, name = "First" };
+        module.Infos[y] = new ExperienceInfo { public_id = y, name = "Second" };
+
+        LSL_List list = api.llGetExperienceList(new LSL_String(owner.ToString()));
+
+        Assert.Equal(4, list.Length);
+        Assert.Equal(x.ToString(), list[0].ToString());
         Assert.Equal(y.ToString(), list[2].ToString());
-        Assert.Equal("Second", list[3].ToString());
     }
 }
