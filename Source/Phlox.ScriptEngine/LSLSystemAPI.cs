@@ -17303,6 +17303,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
         public void llLoadURL(string avatar_id, string message, string url)
         {
+            // Group-owned scripts do not send load-URL messages, as in the Shared API.
+            if (m_host.OwnerID.Equals(m_host.GroupID))
+                return;
             IDialogModule dm = World?.RequestModuleInterface<IDialogModule>();
             if (dm != null)
                 if (UUID.TryParse(avatar_id, out UUID avatar))
@@ -20968,6 +20971,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // Firestorm/OpenSim may not support all floater types.
             // For web-based floaters, send a LoadURL to the permission granter, as the
             // Shared API does; 0 on success, -1 when nothing was sent (LSL wiki).
+            // Group-owned scripts do not send load-URL messages, as llLoadURL does.
+            if (m_host.OwnerID.Equals(m_host.GroupID))
+                return -1;
             if (string.IsNullOrEmpty(url))
                 return -1;
             try

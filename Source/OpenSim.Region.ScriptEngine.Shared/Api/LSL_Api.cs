@@ -14095,8 +14095,10 @@ public void llDetachFromAvatar()
         // Viewer floaters are viewer-side. Web floaters are opened through
         // the load-URL message to the permission granter, as Phlox does;
         // other floater types have no server-side equivalent. Like llLoadURL,
-        // only http/https URLs are sent; 0 on success, -1 when nothing was sent.
-        if (string.IsNullOrEmpty(url) || m_item.PermsGranter.IsZero())
+        // only http/https URLs are sent and group-owned scripts send nothing;
+        // 0 on success, -1 when nothing was sent.
+        if (string.IsNullOrEmpty(url) || m_item.PermsGranter.IsZero()
+            || m_host.OwnerID.Equals(m_host.GroupID))
             return -1;
         try
         {
@@ -14112,7 +14114,7 @@ public void llDetachFromAvatar()
         if (presence is null || presence.IsChildAgent)
             return -1;
         presence.ControllingClient.SendLoadURL(floaterName, m_host.UUID, m_host.OwnerID,
-            m_host.OwnerID.Equals(m_host.GroupID), floaterName, url);
+            false, floaterName, url);
         return 0;
     }
 
