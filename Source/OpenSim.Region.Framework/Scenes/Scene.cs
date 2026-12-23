@@ -3042,9 +3042,27 @@ public partial class Scene : SceneBase
                 // database update, because RemoveObject() works by searching on the SceneGroupID.
                 // This is an expensive thing to do so only do it if absolutely necessary.
                 if (so.GroupContainsForeignPrims)
-                    ForceSceneObjectBackup(so);
+                {
+                    try
+                    {
+                        ForceSceneObjectBackup(so);
+                    }
+                    catch (Exception ex)
+                    {
+                        // The group is already unlinked from the scene graph; a backup
+                        // failure must not stop DeleteGroupFromScene sending the kill.
+                        m_log.LogWarning("[SCENE]: ForceSceneObjectBackup for {0} failed: {1}", so.UUID, ex.Message);
+                    }
+                }
 
-                so.DetachFromBackup();
+                try
+                {
+                    so.DetachFromBackup();
+                }
+                catch (Exception ex)
+                {
+                    m_log.LogWarning("[SCENE]: DetachFromBackup for {0} failed: {1}", so.UUID, ex.Message);
+                }
                 try
                 {
                     SimulationDataService.RemoveObject(so.UUID, RegionInfo.RegionID);

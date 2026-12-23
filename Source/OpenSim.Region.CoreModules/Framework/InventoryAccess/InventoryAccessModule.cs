@@ -548,22 +548,29 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
 
         string itemXml;
 
-        // If we're being called from a script, then trying to serialize that same script's state will not complete
-        // in any reasonable time period.  Therefore, we'll avoid it.  The worst that can happen is that if
-        // the client/server crashes rather than logging out normally, the attachment's scripts will resume
-        // without state on relog.  Arguably, this is what we want anyway.
-        if (objlist.Count > 1)
-            itemXml = CoalescedSceneObjectsSerializer.ToXml(coa, !asAttachment);
-        else
-            itemXml = SceneObjectSerializer.ToOriginalXmlFormat(objlist[0], !asAttachment);
-
-        // Restore the position of each group now that it has been stored to inventory.
-        foreach (SceneObjectGroup objectGroup in objlist)
+        try
         {
-            objectGroup.AbsolutePosition = originalPositions[objectGroup.UUID];
-            objectGroup.RootPart.RotationOffset = originalRotations[objectGroup.UUID];
-            //objectGroup.RootPart.KeyframeMotion = originalKeyframes[objectGroup.UUID];
-            objectGroup.RootPart.KeyframeMotion?.Resume();
+            // If we're being called from a script, then trying to serialize that same script's state will not complete
+            // in any reasonable time period.  Therefore, we'll avoid it.  The worst that can happen is that if
+            // the client/server crashes rather than logging out normally, the attachment's scripts will resume
+            // without state on relog.  Arguably, this is what we want anyway.
+            if (objlist.Count > 1)
+                itemXml = CoalescedSceneObjectsSerializer.ToXml(coa, !asAttachment);
+            else
+                itemXml = SceneObjectSerializer.ToOriginalXmlFormat(objlist[0], !asAttachment);
+        }
+        finally
+        {
+            // Restore the position of each group now that it has been stored to inventory -
+            // on every exit, including a serialization failure, or the live group is left
+            // at the stored attach position with a suspended keyframe motion.
+            foreach (SceneObjectGroup objectGroup in objlist)
+            {
+                objectGroup.AbsolutePosition = originalPositions[objectGroup.UUID];
+                objectGroup.RootPart.RotationOffset = originalRotations[objectGroup.UUID];
+                //objectGroup.RootPart.KeyframeMotion = originalKeyframes[objectGroup.UUID];
+                objectGroup.RootPart.KeyframeMotion?.Resume();
+            }
         }
 
         InventoryItemBase item = CreateItemForObject(action, remoteClient, objlist[0], folderID);
