@@ -15,16 +15,25 @@ COPY . .
 RUN dotnet restore "Source/OpenSim.Server.GridServer/OpenSim.Server.GridServer.csproj"
 
 FROM build AS publish
+
 ARG configuration=Release
-RUN dotnet publish "Source/OpenSim.Server.GridServer/OpenSim.Server.GridServer.csproj" --no-restore -c $configuration -o /app/publish /p:UseAppHost=false
+ARG APP_VERSION=0.0.0-local
+ARG GIT_COMMIT=unknown
+
+# Pass the version to dotnet publish
+RUN dotnet publish "Source/OpenSim.Server.GridServer/OpenSim.Server.GridServer.csproj" \
+    --no-restore \
+    -c $configuration \
+    -o /app/publish \
+    -p:InformationalVersion="${APP_VERSION}+${GIT_COMMIT}" \
+    /p:UseAppHost=false
 
 FROM base AS opensim.server.gridserver
 
 WORKDIR /app
 
-USER root
-
 # Install additional apt packages and clean up cache
+USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     libgdiplus \
@@ -32,7 +41,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 USER app
-
 COPY --from=publish /app/publish .
+
+# Re-declare ARGs after the new FROM instruction
+ARG APP_VERSION
+ARG GIT_COMMIT
+
+# Expose as OCI labels and runtime environment variables
+LABEL org.opencontainers.image.version="$APP_VERSION"
+LABEL org.opencontainers.image.revision="$GIT_COMMIT"
+ENV APP_VERSION="$APP_VERSION"
+
 ENTRYPOINT [ "dotnet", "OpenSim.Server.GridServer.dll" ]
 
