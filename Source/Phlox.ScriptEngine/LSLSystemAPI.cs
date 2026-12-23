@@ -21844,9 +21844,21 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         // trusted-bypass path and the accepted-answer path.
         private void GrantExperienceAndNotify(PhloxExperienceAdapter expService, UUID experienceId, UUID agentId, string agent)
         {
-            if (!expService.GrantPermission(experienceId, agentId))
+            bool persisted;
+            try
             {
-                m_log.LogWarning("[PhloxAPI]: Could not persist experience permission for agent={0} experience={1}", agentId, experienceId);
+                persisted = expService.GrantPermission(experienceId, agentId);
+            }
+            catch (Exception ex)
+            {
+                // A store exception (e.g. DB down) must not escape: the pending request is
+                // already resolved, and ResolveExperiencePerm still has to unhook the client.
+                // Report it the same way as a false return - denial 13.
+                m_log.LogWarning("[PhloxAPI]: Could not persist experience permission for agent={0} experience={1}: {2}", agentId, experienceId, ex.Message);
+                persisted = false;
+            }
+            if (!persisted)
+            {
                 m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                     "experience_permissions_denied", new object[] { agent, XP_ERROR_STORAGE_EXCEPTION }, new DetectParams[0]));
                 return;
