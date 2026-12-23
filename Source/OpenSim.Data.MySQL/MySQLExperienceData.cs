@@ -309,16 +309,24 @@ public class MySqlExperienceData : MySqlFramework, IExperienceData
         {
             dbcon.Open();
 
-            // INSERT IGNORE is atomic: it inserts only when (experience, key) is absent
-            // and reports 0 affected rows when the key already exists, so concurrent
-            // creators cannot both succeed.
-            using (MySqlCommand cmd = new MySqlCommand("INSERT IGNORE INTO `experience_kv` (`experience`, `key`, `value`) VALUES (?experience, ?key, ?value)", dbcon))
+            // Plain INSERT, not INSERT IGNORE: IGNORE suppresses conversion errors and
+            // can substitute characters the latin1_bin key column cannot hold, reporting
+            // success under a different key. A duplicate (experience, key) is the only
+            // failure mapped to false; other errors propagate.
+            using (MySqlCommand cmd = new MySqlCommand("INSERT INTO `experience_kv` (`experience`, `key`, `value`) VALUES (?experience, ?key, ?value)", dbcon))
             {
                 cmd.Parameters.AddWithValue("?experience", experience.ToString());
                 cmd.Parameters.AddWithValue("?key", key);
                 cmd.Parameters.AddWithValue("?value", val);
 
-                return (cmd.ExecuteNonQuery() > 0);
+                try
+                {
+                    return (cmd.ExecuteNonQuery() > 0);
+                }
+                catch (MySqlException ex) when (ex.ErrorCode == MySqlErrorCode.DuplicateKeyEntry)
+                {
+                    return false;
+                }
             }
         }
     }
