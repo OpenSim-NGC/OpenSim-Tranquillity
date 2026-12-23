@@ -486,11 +486,13 @@ public class ExperienceServicesConnector : BaseServiceConnector, IExperienceServ
             !string.Equals(result.ToString(), "success", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Experience service returned an invalid KVS keys response");
 
-        // A well-formed envelope with no result is only a legitimate empty key list when it
-        // carries nothing at all (<ServerResponse />). An envelope with payload but no result
-        // (e.g. an <error> element) is not an empty list; treating it as one would make a
-        // clear report success without deleting anything.
-        if (!TryGetResult(replyData, out _) && replyData.Count > 0)
+        // The only legitimate fields are `result` and `key_*`. The production server emits
+        // just key_N fields (no result), so a result-less envelope is valid only when every
+        // field is a key; an envelope carrying anything else (e.g. an <error> element) is
+        // not an empty key list, and filtering it down to zero keys would make a clear
+        // report success without deleting anything.
+        if (replyData.Keys.Any(k => !k.StartsWith("key_", StringComparison.OrdinalIgnoreCase)
+                                    && !k.Equals("result", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Experience service returned an invalid KVS keys response");
 
         return replyData.Where(pair => pair.Key.StartsWith("key_", StringComparison.OrdinalIgnoreCase))
@@ -546,6 +548,12 @@ public class ExperienceServicesConnector : BaseServiceConnector, IExperienceServ
                 }
                 else
                     data[XmlConvert.DecodeName(xr.Name)] = xr.ReadElementContentAsString();
+            }
+            else if (xr.NodeType == XmlNodeType.Text && !string.IsNullOrWhiteSpace(xr.Value))
+            {
+                // Bare text in the envelope is not a KVS field; do not let it
+                // masquerade as an empty response.
+                throw new InvalidOperationException("Experience service returned an invalid response");
             }
             else
                 xr.Read();

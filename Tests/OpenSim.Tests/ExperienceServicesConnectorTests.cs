@@ -170,6 +170,35 @@ public class ExperienceServicesConnectorTests
     }
 
     [Fact]
+    public async Task GetKeysAcceptsProductionShapeWithoutResult()
+    {
+        // The production server emits only key_N fields, no result element.
+        await using var server = new TestServer(_ =>
+            (200, "<ServerResponse><key_0>alpha</key_0><key_1>beta</key_1></ServerResponse>"));
+        var connector = Connector(server);
+
+        Assert.Equal(new[] { "alpha", "beta" }, connector.GetKeys(Experience, 0, 10));
+    }
+
+    [Fact]
+    public async Task GetKeysRejectsErrorPayloads()
+    {
+        await using var server = new TestServer(_ =>
+            (200, "<ServerResponse><error>unavailable</error></ServerResponse>"));
+        var connector = Connector(server);
+        Assert.Throws<InvalidOperationException>(() => connector.GetKeys(Experience, 0, 10));
+
+        await using var server2 = new TestServer(_ =>
+            (200, "<ServerResponse><result>success</result><error>bad</error></ServerResponse>"));
+        var connector2 = Connector(server2);
+        Assert.Throws<InvalidOperationException>(() => connector2.GetKeys(Experience, 0, 10));
+
+        await using var server3 = new TestServer(_ => (200, "<ServerResponse>bad</ServerResponse>"));
+        var connector3 = Connector(server3);
+        Assert.Throws<InvalidOperationException>(() => connector3.GetKeys(Experience, 0, 10));
+    }
+
+    [Fact]
     public async Task MalformedAndTransportFailuresAreInvalidOperationExceptions()
     {
         await using (var server = new TestServer(_ => (200, "not xml")))
