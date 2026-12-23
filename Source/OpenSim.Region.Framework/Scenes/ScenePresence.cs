@@ -1345,19 +1345,24 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             }
         }
 
-        if(m_healRatePerFrame != 0f && Health != 100.0f)
+        // Same lock as ApplyDamage: healing must not read-modify-write Health
+        // while a damage batch is landing.
+        lock (m_healthLock)
         {
-            Health += m_healRatePerFrame;
-            if(Health > 100.0f)
+            if (m_healRatePerFrame != 0f && Health != 100.0f)
             {
-                Health = 100.0f;
-                lastHealthSent = Health;
-                ControllingClient.SendHealth(Health);
-            }
-            else if(Math.Abs(Health - lastHealthSent) > 1.0)
-            {
-                lastHealthSent = Health;
-                ControllingClient.SendHealth(Health);
+                Health += m_healRatePerFrame;
+                if (Health > 100.0f)
+                {
+                    Health = 100.0f;
+                    lastHealthSent = Health;
+                    ControllingClient.SendHealth(Health);
+                }
+                else if (Math.Abs(Health - lastHealthSent) > 1.0)
+                {
+                    lastHealthSent = Health;
+                    ControllingClient.SendHealth(Health);
+                }
             }
         }
     }

@@ -10924,6 +10924,10 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 ScenePresence presence = World.GetScenePresence(agentID);
                 ILandObject objectLand = World.LandChannel.GetLandObject(m_host.AbsolutePosition.X, m_host.AbsolutePosition.Y);
                 ILandObject avatarLand = presence != null ? World.LandChannel.GetLandObject(presence.AbsolutePosition) : null;
+                // Scripts cannot eject gods, unless the god owns the script (Halcyon's
+                // IsTeleportAuthorized rule, as in llTeleportAgentHome).
+                if (presence != null && IsGodTarget(presence) && presence.UUID != m_host.OwnerID)
+                    presence = null;
                 if (presence != null && objectLand != null && avatarLand != null)
                 {
                     bool objectAllowed = m_host.OwnerID.Equals(objectLand.LandData.OwnerID)

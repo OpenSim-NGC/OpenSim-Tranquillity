@@ -538,6 +538,15 @@ public class TeleportHomeAndEjectTests
     }
 
     [Fact]
+    public void EjectFromLandRefusesAGodTarget()
+    {
+        using var r = new TeleportRig(_out, UUID.Zero, TeleportRig.Middle);
+        var god = r.Avatar(UUID.Random(), TeleportRig.Middle, god: true);
+        r.Run($"llEjectFromLand({TeleportRig.Q(god.UUID)});");
+        Assert.Equal(TeleportRig.Middle, god.AbsolutePosition);
+    }
+
+    [Fact]
     public void EjectFromLandRefusesAnAvatarOverAnotherOwnersLand()
     {
         using var r = new TeleportRig(_out, UUID.Zero, TeleportRig.Middle);

@@ -1873,7 +1873,8 @@ namespace Phlox.ScriptEngine
             if (presence == null || batch == null || batch.Count == 0 || m_ExeScheduler == null) return;
             try
             {
-                var det = DamageDetectParams(batch, adjustable: true);
+                bool frozen = false;
+                var det = DamageDetectParams(batch, adjustable: true, isFrozen: () => frozen);
                 bool canWait = System.Threading.Thread.CurrentThread.ManagedThreadId != m_ExeScheduler.WorkerThreadId;
                 // Purely managed completion tracking: a TaskCompletionSource
                 // is safe to abandon when the wait expires, unlike a
@@ -1883,7 +1884,6 @@ namespace Phlox.ScriptEngine
                 var allDone = new System.Threading.Tasks.TaskCompletionSource<bool>(
                     System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
                 int remaining = 1;
-                bool frozen = false;
                 int posted = 0;
                 void SignalOne()
                 {
@@ -1930,7 +1930,7 @@ namespace Phlox.ScriptEngine
             }
         }
 
-        private DetectParams[] DamageDetectParams(List<DamageEntry> batch, bool adjustable)
+        private DetectParams[] DamageDetectParams(List<DamageEntry> batch, bool adjustable, Func<bool> isFrozen = null)
         {
             var det = new DetectParams[batch.Count];
             for (int i = 0; i < batch.Count; i++)
@@ -1948,7 +1948,10 @@ namespace Phlox.ScriptEngine
                     Damage = entry.Amount,
                     DamageType = entry.DamageType,
                     OriginalDamage = entry.OriginalDamage,
-                    AdjustDamage = adjustable ? (v => entry.Amount = v) : null,
+                    // The delegate itself must refuse once frozen: ConvertDetectParams has
+                    // already copied it into VM events, so nulling dp.AdjustDamage after the
+                    // wait cannot stop a late handler from rewriting the landed batch.
+                    AdjustDamage = adjustable ? (v => { if (isFrozen == null || !isFrozen()) entry.Amount = v; }) : null,
                 };
             }
             return det;
