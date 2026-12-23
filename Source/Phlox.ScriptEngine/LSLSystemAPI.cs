@@ -20962,25 +20962,37 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             sp.SendTerseUpdateToAllClients();
         }
 
-        public void llOpenFloater(string name, string url, LSLList paramList)
+        public int llOpenFloater(string name, string url, LSLList paramList)
         {
             // Opens a viewer-side floater window. This is viewer-dependent.
             // Firestorm/OpenSim may not support all floater types.
-            // For now, log and attempt to send a LoadURL for web-based floaters.
-            if (!string.IsNullOrEmpty(url))
+            // For web-based floaters, send a LoadURL to the permission granter, as the
+            // Shared API does; 0 on success, -1 when nothing was sent (LSL wiki).
+            if (string.IsNullOrEmpty(url))
+                return -1;
+            try
             {
-                TaskInventoryItem item = GetInventorySelf();
-                UUID agentID = item != null ? item.PermsGranter : UUID.Zero;
-                if (agentID != UUID.Zero)
+                Uri check = new(url);
+                if (check.Scheme != Uri.UriSchemeHttp && check.Scheme != Uri.UriSchemeHttps)
+                    return -1;
+            }
+            catch
+            {
+                return -1;
+            }
+            TaskInventoryItem item = GetInventorySelf();
+            UUID agentID = item != null ? item.PermsGranter : UUID.Zero;
+            if (agentID != UUID.Zero)
+            {
+                ScenePresence sp = World.GetScenePresence(agentID);
+                if (sp != null && !sp.IsChildAgent)
                 {
-                    ScenePresence sp = World.GetScenePresence(agentID);
-                    if (sp != null && !sp.IsChildAgent)
-                    {
-                        sp.ControllingClient.SendLoadURL(name, m_host.UUID,
-                            m_host.OwnerID, false, name, url);
-                    }
+                    sp.ControllingClient.SendLoadURL(name, m_host.UUID,
+                        m_host.OwnerID, false, name, url);
+                    return 0;
                 }
             }
+            return -1;
         }
 
         public void llCloseFloater(string name)

@@ -1067,7 +1067,7 @@ namespace InWorldz.Phlox.Glue
         // ── Tier 8: Remaining SL Gaps ──
         string llGetExperienceErrorMessage(int error);
         void llSetAgentRot(Quaternion rot, int relative);
-        void llOpenFloater(string name, string url, LSLList paramList);
+        int llOpenFloater(string name, string url, LSLList paramList);
         void llCloseFloater(string name);
         int llSitOnLink(string agentID, int link);
         string llRezObjectWithParams(string inventory, LSLList paramList);

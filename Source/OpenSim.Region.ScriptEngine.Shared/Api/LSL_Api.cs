@@ -14094,15 +14094,25 @@ public void llDetachFromAvatar()
     {
         // Viewer floaters are viewer-side. Web floaters are opened through
         // the load-URL message to the permission granter, as Phlox does;
-        // other floater types have no server-side equivalent.
-        if (!string.IsNullOrEmpty(url) && !m_item.PermsGranter.IsZero())
+        // other floater types have no server-side equivalent. Like llLoadURL,
+        // only http/https URLs are sent; 0 on success, -1 when nothing was sent.
+        if (string.IsNullOrEmpty(url) || m_item.PermsGranter.IsZero())
+            return -1;
+        try
         {
-            ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
-            if (presence is not null && !presence.IsChildAgent)
-                presence.ControllingClient.SendLoadURL(floaterName, m_host.UUID, m_host.OwnerID,
-                    m_host.OwnerID.Equals(m_host.GroupID), floaterName, url);
+            Uri check = new(url);
+            if (check.Scheme != Uri.UriSchemeHttp && check.Scheme != Uri.UriSchemeHttps)
+                return -1;
         }
-
+        catch
+        {
+            return -1;
+        }
+        ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
+        if (presence is null || presence.IsChildAgent)
+            return -1;
+        presence.ControllingClient.SendLoadURL(floaterName, m_host.UUID, m_host.OwnerID,
+            m_host.OwnerID.Equals(m_host.GroupID), floaterName, url);
         return 0;
     }
 
