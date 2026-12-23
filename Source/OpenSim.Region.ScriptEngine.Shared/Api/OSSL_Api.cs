@@ -3882,23 +3882,14 @@ public class OSSL_Api : IOSSL_Api, IScriptApi
         LandData land = World.GetLandData(pos);
         if ((land.Flags & (uint)ParcelFlags.AllowDamage) == (uint)ParcelFlags.AllowDamage)
         {
-            float health = presence.Health;
-            health -= (float)damage;
-            presence.setHealthWithUpdate(health);
-            if (health <= 0)
+            // Through the damage door, as Phlox does: god/invulnerable handling,
+            // on_damage, and the atomic landing under the health lock. Death is
+            // reported by TriggerAvatarKill; only NPC removal is handled here.
+            presence.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId, (float)damage, DamageEntry.TYPE_GENERIC, true);
+            if (presence.Health <= 0 && presence.IsNPC)
             {
-                // check to see if it is an NPC and just remove it
-                if (presence.IsNPC)
-                {
-                    INPCModule NPCmodule = World.RequestModuleInterface<INPCModule>();
-                    NPCmodule?.DeleteNPC(presence.UUID, World);
-                return;
-                }
-
-                float healthliveagain = 100;
-                presence.ControllingClient.SendAgentAlertMessage("You died!", true);
-                presence.setHealthWithUpdate(healthliveagain);
-                presence.Scene.TeleportClientHome(presence.UUID, presence.ControllingClient);
+                INPCModule NPCmodule = World.RequestModuleInterface<INPCModule>();
+                NPCmodule?.DeleteNPC(presence.UUID, World);
             }
         }
     }

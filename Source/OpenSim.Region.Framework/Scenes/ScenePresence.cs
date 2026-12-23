@@ -395,7 +395,6 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     // Serializes health read-modify-write so concurrent damage batches
     // cannot lose updates. Script events are raised outside this lock.
     private readonly object m_healthLock = new();
-    private readonly object m_setHealthLock = new();
 
     private static readonly Vector3[] Dir_Vectors = new Vector3[6] {
             new Vector3(1.0f, 0, 0), //FORWARD
@@ -1932,6 +1931,10 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void LocalTeleport(Vector3 newpos, Vector3 newvel, Vector3 newlookat, int flags)
     {
+        // Child agents belong to another region's scene.
+        if (IsChildAgent)
+            return;
+
         // the avatar leaves the object that carried it
         EndCarry();
 
@@ -5916,21 +5919,17 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     /// <summary>
     /// Sets Health to an absolute value as a damage of (current - target) through
-    /// <see cref="ApplyDamage"/>. Sets serialize on <see cref="m_setHealthLock"/> so
-    /// concurrent sets cannot both compute their delta from the same stale Health,
-    /// but <see cref="m_healthLock"/> is held only for the delta itself: holding it
-    /// across the on_damage wait would stall healing and let a stale heal write
-    /// over the landed result.
+    /// <see cref="ApplyDamage"/>. <see cref="m_healthLock"/> is held across the
+    /// call (reentrant, so the nested <see cref="ApplyDamage"/> landing is safe),
+    /// so no damage batch or heal can land between computing the delta and its
+    /// application. Healing computes under the same lock (<see cref="Heal"/>), so
+    /// it waits for the on_damage wait and then reads the landed value - only the
+    /// heartbeat heal stalls, for at most the bounded wait.
     /// </summary>
     public void SetHealthAbsolute(UUID sourceObject, UUID sourceOwner, uint sourceLocalId, float targetHealth)
     {
-        lock (m_setHealthLock)
-        {
-            float delta;
-            lock (m_healthLock)
-                delta = Health - targetHealth;
-            ApplyDamage(sourceObject, sourceOwner, sourceLocalId, delta, DamageEntry.TYPE_GENERIC, true);
-        }
+        lock (m_healthLock)
+            ApplyDamage(sourceObject, sourceOwner, sourceLocalId, Health - targetHealth, DamageEntry.TYPE_GENERIC, true);
     }
 
     public void ApplyDamage(List<DamageEntry> batch, bool announce)
