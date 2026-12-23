@@ -21874,7 +21874,24 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         // trusted-bypass path and the accepted-answer path.
         private void GrantExperienceAndNotify(PhloxExperienceAdapter expService, UUID experienceId, UUID agentId, string agent)
         {
-            expService.GrantPermission(experienceId, agentId);
+            bool persisted;
+            try
+            {
+                persisted = expService.GrantPermission(experienceId, agentId);
+            }
+            catch (Exception ex)
+            {
+                // A store exception must not escape: the pending request is already
+                // resolved, and the caller still has to unhook the client.
+                m_log.LogWarning("[PhloxAPI]: Could not persist experience permission for agent={0} experience={1}: {2}", agentId, experienceId, ex.Message);
+                persisted = false;
+            }
+            if (!persisted)
+            {
+                m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                    "experience_permissions_denied", new object[] { agent, XP_ERROR_STORAGE_EXCEPTION }, new DetectParams[0]));
+                return;
+            }
             expService.InvalidatePermission(experienceId, agentId);
             SetExperienceGrant(experienceId, agentId);
             m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
@@ -22000,7 +22017,20 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 string agent = pending.AgentId.ToString();
                 var expService = GetExperienceAdapter();
                 if (granted && expService != null)
-                    GrantExperienceAndNotify(expService, pending.ExperienceId, pending.AgentId, agent);
+                {
+                    // Recheck admission at acceptance time: a parcel block or estate
+                    // change applied after the prompt but before the answer must not
+                    // install a grant no revocation pass can see.
+                    if (DecideExperienceRequest(expService, pending.ExperienceId, pending.AgentId, out int denial) == ExperienceAnswer.Denied)
+                    {
+                        m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                            "experience_permissions_denied",
+                            new object[] { agent, denial },
+                            new DetectParams[0]));
+                    }
+                    else
+                        GrantExperienceAndNotify(expService, pending.ExperienceId, pending.AgentId, agent);
+                }
                 else
                     m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                         "experience_permissions_denied",
@@ -22054,6 +22084,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (IsExperienceBlockedInRegion(expService, experienceId)) return 0; // region block wins
             if (expService.IsAgentBlocked(experienceId, agentId)) return 0;    // agent block wins
             if (!IsExperienceAdmitted(expService, experienceId)) return 0;     // admitted on this land
+            // The agent's own parcel counts as well, as in DecideExperienceRequest.
+            if (expService.IsBlockedAt(sp.AbsolutePosition, experienceId)
+                || !expService.IsAdmittedAt(sp.AbsolutePosition, experienceId)) return 0;
             return expService.IsAgentGranted(experienceId, agentId) ? 1 : 0;
         }
 

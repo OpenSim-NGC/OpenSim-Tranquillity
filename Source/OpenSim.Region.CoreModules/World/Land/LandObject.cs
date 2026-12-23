@@ -1257,20 +1257,27 @@ public class LandObject : ILandObject
             {
                 m_listTransactions.Remove(flag);
                 m_listTransactions.Add(flag, transactionID);
-                if (allowed)
-                    LandData.AllowedExperiences = Array.Empty<UUID>();
-                else
-                    LandData.BlockedExperiences = Array.Empty<UUID>();
+                // A first packet replaces the list wholesale: drop legacy flag-8/16
+                // ParcelAccessList entries too, or they keep granting admission and
+                // get merged back into storage on the next save.
+                LandData.ParcelAccessList?.RemoveAll(e => (uint)e.Flags == flag);
             }
 
             // A delete-all command: a single zero entry on the first packet.
             if (firstPacket && entries.Count == 1 && entries[0].AgentID.IsZero())
             {
                 m_listTransactions.Remove(flag);
+                if (allowed)
+                    LandData.AllowedExperiences = Array.Empty<UUID>();
+                else
+                    LandData.BlockedExperiences = Array.Empty<UUID>();
                 return;
             }
 
-            List<UUID> current = new(allowed ? LandData.AllowedExperiences : LandData.BlockedExperiences);
+            // Build the replacement locally and publish once: clearing the array first
+            // let readers observe an empty intermediate list between packets.
+            List<UUID> current = new(firstPacket ? Array.Empty<UUID>()
+                : (allowed ? LandData.AllowedExperiences : LandData.BlockedExperiences));
             foreach (LandAccessEntry entry in entries)
             {
                 if (entry.AgentID.IsZero() || current.Contains(entry.AgentID))
