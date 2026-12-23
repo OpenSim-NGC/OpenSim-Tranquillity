@@ -19142,6 +19142,24 @@ public void llDetachFromAvatar()
         // The Experience service and the script engine are called with the inventory lock released.
         if (answer != 0)
         {
+            // Recheck admission at acceptance time: a parcel block applied after the
+            // prompt but before the answer must not install a grant.
+            ScenePresence answering = World.GetScenePresence(client.AgentId);
+            if (answering == null
+                || !CheckExperienceAccessAtPos(m_host.AbsolutePosition, m_item.ExperienceID)
+                || !CheckExperienceAccessAtPos(answering.AbsolutePosition, m_item.ExperienceID))
+            {
+                if (!SetOwnPermissions(UUID.Zero, 0))
+                    return;   // the script was removed meanwhile
+
+                m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
+                    "experience_permissions_denied", new Object[] {
+                        new LSL_Key(client.AgentId.ToString()),
+                        new LSL_Integer(ScriptBaseClass.XP_ERROR_NOT_PERMITTED_LAND)},
+                    new DetectParams[0]));
+                return;
+            }
+
             m_log.LogInformation("[EXPERIENCE] Permissions granted by {0} to {1}", client.AgentId, m_item.ExperienceID);
 
             World.ExperienceModule.SetExperiencePermission(client.AgentId, m_item.ExperienceID, ExperiencePermission.Allowed);
