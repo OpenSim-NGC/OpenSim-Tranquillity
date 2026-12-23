@@ -133,7 +133,11 @@ public class ExperienceAdminFunctionTests
         using var h = new SchedulerHarness();
         var fake = new FakeModule();
         UUID itemID = AddScriptItem(h.Prim);
-        LSLSystemAPI api = Api(h, itemID, out _);
+        LSLSystemAPI api = Api(h, itemID, out UUID owner);
+        // Listing another avatar requires administering the script's own Experience.
+        UUID scriptExperience = UUID.Random();
+        h.Prim.Inventory.GetInventoryItem(itemID).ExperienceID = scriptExperience;
+        fake.Admins.Add((owner, scriptExperience));
         UUID agent = UUID.Random(), x = UUID.Random(), y = UUID.Random(), blocked = UUID.Random();
         // x and y are allowed, blocked is blocked, and one allowed row has no record: only allowed
         // rows with a record appear, in permission-row order.
