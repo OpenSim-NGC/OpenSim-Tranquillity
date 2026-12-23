@@ -20207,7 +20207,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         // Before SL's dataserver form these were the bodies of llCreateKeyValue / llReadKeyValue / llUpdateKeyValue(3).
         private int SyncCreateKeyValue(string key, string value)
         {
-            if (string.IsNullOrEmpty(key) || key.Length > MAX_EXPERIENCE_KEY_LENGTH) return -1;
+            if (BadKvKey(key)) return -1;
             if (BadKvValue(value)) return -6;   // SL's 4095-byte value limit
             var expService = GetExperienceAdapter();
             UUID expId = GetScriptExperienceId();
@@ -20235,28 +20235,29 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             }
         }
 
+        // Null means no stored value (missing key, no store, or a failed read); an empty string is a
+        // stored empty value and must not be reported as missing.
         private string SyncReadKeyValue(string key)
         {
-            if (string.IsNullOrEmpty(key)) return string.Empty;
+            if (string.IsNullOrEmpty(key)) return null;
             var expService = GetExperienceAdapter();
             UUID expId = GetScriptExperienceId();
             if (expService == null || expId == UUID.Zero)
                 expId = m_host.OwnerID;
             try
             {
-                string val = expService?.ReadKeyValue(expId, key);
-                return val ?? string.Empty;
+                return expService?.ReadKeyValue(expId, key);
             }
             catch (Exception ex)
             {
                 m_log.LogWarning("[PhloxAPI]: llReadKeyValueSL failed: {0}", ex.Message);
-                return string.Empty;
+                return null;
             }
         }
 
         private int SyncUpdateKeyValue(string key, string value, string check)
         {
-            if (string.IsNullOrEmpty(key) || key.Length > MAX_EXPERIENCE_KEY_LENGTH) return -1;
+            if (BadKvKey(key)) return -1;
             if (BadKvValue(value)) return -6;   // SL's 4095-byte value limit
             var expService = GetExperienceAdapter();
             UUID expId = GetScriptExperienceId();
@@ -20449,17 +20450,28 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             // Clear all KV pairs for this experience — delete all keys
             var expService = GetExperienceAdapter();
+            if (expService == null)
+                return -1;
             UUID expId = GetScriptExperienceId();
-            if (expService == null || expId == UUID.Zero)
+            if (expId == UUID.Zero)
                 expId = m_host.OwnerID;
             try
             {
-                var keys = expService?.KeysKeyValue(expId, 0, 10000);
-                if (keys != null)
+                // Collect every key before deleting any: deleting while paging by offset would
+                // shift rows and skip keys, and a single page left stores over 10,000 keys uncleared.
+                const int pageSize = 1000;
+                var keys = new List<string>();
+                for (int start = 0; ; start += pageSize)
                 {
-                    foreach (var k in keys)
-                        expService.DeleteKeyValue(expId, k);
+                    List<string> page = expService.KeysKeyValue(expId, start, pageSize);
+                    if (page.Count == 0)
+                        break;
+                    keys.AddRange(page);
+                    if (page.Count < pageSize)
+                        break;
                 }
+                foreach (string k in keys)
+                    expService.DeleteKeyValue(expId, k);
                 return 0;
             }
             catch (Exception ex)
@@ -20490,7 +20502,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public string llReadKeyValueSL(string key)
         {
             string val = SyncReadKeyValue(key);
-            if (!string.IsNullOrEmpty(val))
+            if (val != null)
                 return "1," + val;
             // SL: a missing key => XP_ERROR_KEY_NOT_FOUND (14).
             return "0," + XP_ERROR_KEY_NOT_FOUND;
