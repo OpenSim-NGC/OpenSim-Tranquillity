@@ -441,6 +441,9 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
         return m_ExperienceService.GetAgentExperiences(agent_id);
     }
 
+    public Dictionary<UUID, bool> FetchExperiencePermissions(UUID agent_id)
+        => m_ExperienceService?.FetchExperiencePermissions(agent_id) ?? new Dictionary<UUID, bool>();
+
     public ExperienceInfo GetExperienceInfo(UUID experience_id, bool fetch)
     {
         if (!fetch && m_ExperienceInfoCache.Contains(experience_id))

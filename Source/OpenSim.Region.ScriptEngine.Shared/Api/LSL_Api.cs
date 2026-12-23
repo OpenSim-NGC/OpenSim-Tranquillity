@@ -19269,8 +19269,9 @@ public void llDetachFromAvatar()
         if (World.ExperienceModule is null || !UUID.TryParse(agentid, out UUID agentID) || agentID.IsZero())
             return;
 
-        // Clear only the experiences this script's owner administers.
-        foreach (UUID experienceID in World.ExperienceModule.GetAgentExperiences(agentID))
+        // Clear only the experiences this script's owner administers, walking the avatar's
+        // permission rows, not the experiences it owns.
+        foreach (UUID experienceID in World.ExperienceModule.FetchExperiencePermissions(agentID).Keys)
         {
             if (World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, experienceID))
                 World.ExperienceModule.ForgetExperiencePermissions(agentID, experienceID);
@@ -19283,11 +19284,13 @@ public void llDetachFromAvatar()
         if (World.ExperienceModule is null || !UUID.TryParse(agentid, out UUID agentID) || agentID.IsZero())
             return result;
 
-        UUID[] experienceIDs = World.ExperienceModule.GetAgentExperiences(agentID);
-        if (experienceIDs is null || experienceIDs.Length == 0)
+        // The experiences the agent has allowed, from its permission rows (not the ones it owns).
+        List<UUID> experienceIDs = World.ExperienceModule.FetchExperiencePermissions(agentID)
+            .Where(pair => pair.Value).Select(pair => pair.Key).ToList();
+        if (experienceIDs.Count == 0)
             return result;
 
-        foreach (ExperienceInfo info in World.ExperienceModule.GetExperienceInfos(experienceIDs))
+        foreach (ExperienceInfo info in World.ExperienceModule.GetExperienceInfos(experienceIDs.ToArray()))
         {
             if (info is null)
                 continue;
