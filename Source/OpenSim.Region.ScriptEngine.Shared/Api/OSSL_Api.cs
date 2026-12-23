@@ -939,7 +939,7 @@ public class OSSL_Api : IOSSL_Api, IScriptApi
             return;
 
         ScenePresence presence = World.GetScenePresence(agentId);
-        if (presence is null || presence.IsDeleted || presence.IsInTransit)
+        if (presence is null || presence.IsChildAgent || presence.IsDeleted || presence.IsInTransit)
             return;
 
         Vector3 pos = presence.AbsolutePosition;
@@ -3914,13 +3914,7 @@ public class OSSL_Api : IOSSL_Api, IScriptApi
         if (presence is null)
             return;
 
-        float health = presence.Health;
-        health += (float)healing;
-
-        if (health >= 100)
-            health = 100;
-
-        presence.setHealthWithUpdate(health);
+        presence.Heal((float)healing);
     }
 
     public void osSetHealth(LSL_Key avatar, LSL_Float health)

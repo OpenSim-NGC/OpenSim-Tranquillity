@@ -13191,7 +13191,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             if (!UUID.TryParse(agent, out UUID agentId)) return;
             ScenePresence presence = World?.GetScenePresence(agentId);
-            if (presence == null || presence.IsDeleted || presence.IsInTransit) return;
+            if (presence == null || presence.IsChildAgent || presence.IsDeleted || presence.IsInTransit) return;
             if (!OsslAgentTeleportAllowed(agentId, presence.AbsolutePosition)) return;
             World.RequestLocalTeleport(presence, position, velocity, lookat, flags);
         }
@@ -13364,7 +13364,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (!UUID.TryParse(avatar, out UUID avatarId)) return;
             ScenePresence presence = World?.GetScenePresence(avatarId);
             if (presence == null) return;
-            presence.setHealthWithUpdate(Math.Min(100f, presence.Health + healing));
+            presence.Heal(healing);
         }
 
         /// <summary>

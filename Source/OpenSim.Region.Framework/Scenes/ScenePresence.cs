@@ -395,6 +395,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     // Serializes health read-modify-write so concurrent damage batches
     // cannot lose updates. Script events are raised outside this lock.
     private readonly object m_healthLock = new();
+    private readonly object m_setHealthLock = new();
 
     private static readonly Vector3[] Dir_Vectors = new Vector3[6] {
             new Vector3(1.0f, 0, 0), //FORWARD
@@ -5898,16 +5899,38 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         => ApplyDamage(new List<DamageEntry> { new DamageEntry(sourceObject, sourceOwner, sourceLocalId, amount, damageType) }, announce);
 
     /// <summary>
+    /// Heals by <paramref name="amount"/>, capped at 100, with the read-modify-write
+    /// under <see cref="m_healthLock"/> so a heal cannot be computed from a stale
+    /// Health and overwrite a batch that lands while it waits.
+    /// </summary>
+    public void Heal(float amount)
+    {
+        if (!float.IsFinite(amount))
+            return;
+        lock (m_healthLock)
+        {
+            Health = Math.Min(100f, Health + amount);
+            ControllingClient.SendHealth(Health);
+        }
+    }
+
+    /// <summary>
     /// Sets Health to an absolute value as a damage of (current - target) through
-    /// <see cref="ApplyDamage"/>. The delta is computed under <see cref="m_healthLock"/>
-    /// together with the application, so concurrent sets cannot both compute their
-    /// delta from the same stale Health and overshoot. The lock is reentrant, so the
-    /// nested <see cref="ApplyDamage"/> call is safe.
+    /// <see cref="ApplyDamage"/>. Sets serialize on <see cref="m_setHealthLock"/> so
+    /// concurrent sets cannot both compute their delta from the same stale Health,
+    /// but <see cref="m_healthLock"/> is held only for the delta itself: holding it
+    /// across the on_damage wait would stall healing and let a stale heal write
+    /// over the landed result.
     /// </summary>
     public void SetHealthAbsolute(UUID sourceObject, UUID sourceOwner, uint sourceLocalId, float targetHealth)
     {
-        lock (m_healthLock)
-            ApplyDamage(sourceObject, sourceOwner, sourceLocalId, Health - targetHealth, DamageEntry.TYPE_GENERIC, true);
+        lock (m_setHealthLock)
+        {
+            float delta;
+            lock (m_healthLock)
+                delta = Health - targetHealth;
+            ApplyDamage(sourceObject, sourceOwner, sourceLocalId, delta, DamageEntry.TYPE_GENERIC, true);
+        }
     }
 
     public void ApplyDamage(List<DamageEntry> batch, bool announce)
