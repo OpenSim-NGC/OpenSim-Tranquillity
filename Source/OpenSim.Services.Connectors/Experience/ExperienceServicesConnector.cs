@@ -361,7 +361,9 @@ public class ExperienceServicesConnector : BaseServiceConnector, IExperienceServ
                 while (reader.Read()) { }
             }
 
-            Dictionary<string, object> data = ServerUtils.ParseXmlResponse(reply);
+            // Parse locally with whitespace preserved: the shared parser's IgnoreWhitespace
+            // turns a stored whitespace-only value into an empty string.
+            Dictionary<string, object> data = ParseKvsXml(reply);
             if (TryGetResult(data, out object result) &&
                 string.Equals(result.ToString(), "Failure", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Experience service returned failure");
@@ -463,7 +465,7 @@ public class ExperienceServicesConnector : BaseServiceConnector, IExperienceServ
         Dictionary<string, object> replyData = RequestKvs(request_str);
         if (TryGetResult(replyData, out object result) && result.ToString() == "success" &&
             replyData.TryGetValue("count", out object count))
-            return int.Parse(count.ToString());
+            return ParseNonNegativeCount(count);
 
         throw new InvalidOperationException("Experience service returned an invalid KVS numeric response");
     }
@@ -484,6 +486,13 @@ public class ExperienceServicesConnector : BaseServiceConnector, IExperienceServ
             !string.Equals(result.ToString(), "success", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Experience service returned an invalid KVS keys response");
 
+        // A well-formed envelope with no result is only a legitimate empty key list when it
+        // carries nothing at all (<ServerResponse />). An envelope with payload but no result
+        // (e.g. an <error> element) is not an empty list; treating it as one would make a
+        // clear report success without deleting anything.
+        if (!TryGetResult(replyData, out _) && replyData.Count > 0)
+            throw new InvalidOperationException("Experience service returned an invalid KVS keys response");
+
         return replyData.Where(pair => pair.Key.StartsWith("key_", StringComparison.OrdinalIgnoreCase))
                         .Select(pair => pair.Value.ToString()).ToArray();
     }
@@ -500,8 +509,47 @@ public class ExperienceServicesConnector : BaseServiceConnector, IExperienceServ
         Dictionary<string, object> replyData = RequestKvs(request_str);
         if (TryGetResult(replyData, out object result) && result.ToString() == "success" &&
             replyData.TryGetValue("count", out object count))
-            return int.Parse(count.ToString());
+            return ParseNonNegativeCount(count);
 
         throw new InvalidOperationException("Experience service returned an invalid KVS numeric response");
+    }
+
+    private static int ParseNonNegativeCount(object count)
+    {
+        if (!int.TryParse(count?.ToString(), out int value) || value < 0)
+            throw new InvalidOperationException("Experience service returned an invalid KVS numeric response");
+        return value;
+    }
+
+    // ServerResponse child elements -> flat name/value map, whitespace preserved.
+    private static Dictionary<string, object> ParseKvsXml(string reply)
+    {
+        Dictionary<string, object> data = new();
+        using XmlReader xr = XmlReader.Create(new StringReader(reply), new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            ConformanceLevel = ConformanceLevel.Document,
+            MaxCharactersInDocument = 50_000_000,
+            CloseInput = true
+        });
+        if (!xr.ReadToFollowing("ServerResponse"))
+            throw new InvalidOperationException("Experience service returned an invalid response");
+        xr.Read();
+        while (!xr.EOF && xr.NodeType != XmlNodeType.EndElement)
+        {
+            if (xr.IsStartElement())
+            {
+                if (xr.IsEmptyElement)
+                {
+                    data[XmlConvert.DecodeName(xr.Name)] = string.Empty;
+                    xr.Read();
+                }
+                else
+                    data[XmlConvert.DecodeName(xr.Name)] = xr.ReadElementContentAsString();
+            }
+            else
+                xr.Read();
+        }
+        return data;
     }
 }
