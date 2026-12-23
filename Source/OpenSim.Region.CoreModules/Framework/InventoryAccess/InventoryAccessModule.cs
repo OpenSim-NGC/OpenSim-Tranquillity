@@ -607,7 +607,10 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
             (sbyte)AssetType.Object,
             Utils.StringToBytes(itemXml),
             objlist[0].OwnerID.ToString());
-        m_Scene.AssetService.Store(asset);
+        // A failed asset store must not leave a persisted inventory record pointing at a
+        // missing asset (the deleter would then delete the scene original).
+        if (string.IsNullOrEmpty(m_Scene.AssetService.Store(asset)))
+            return null;
 
         item.Description = desc;
         item.Name = name;
@@ -616,7 +619,8 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
 
         if (action == DeRezAction.SaveToExistingUserInventoryItem)
         {
-            m_Scene.InventoryService.UpdateItem(item);
+            if (!m_Scene.InventoryService.UpdateItem(item))
+                return null;
         }
         else
         {
@@ -634,14 +638,24 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
                 return null;
             }
 
-            if (isowner)
+            // The item is already persisted; a notification failure is not a delivery
+            // failure. Reporting it as one would restore the original and duplicate a
+            // no-copy object, so only log it.
+            try
             {
-                remoteClient.SendInventoryItemCreateUpdate(item, 0);
+                if (isowner)
+                {
+                    remoteClient.SendInventoryItemCreateUpdate(item, 0);
+                }
+                else
+                {
+                    ScenePresence notifyUser = m_Scene.GetScenePresence(item.Owner);
+                    notifyUser?.ControllingClient.SendInventoryItemCreateUpdate(item, 0);
+                }
             }
-            else
+            catch (Exception ex)
             {
-                ScenePresence notifyUser = m_Scene.GetScenePresence(item.Owner);
-                notifyUser?.ControllingClient.SendInventoryItemCreateUpdate(item, 0);
+                m_log.LogWarning("[INVENTORY ACCESS MODULE]: inventory notification failed for item {0}: {1}", item.ID, ex.Message);
             }
         }
 

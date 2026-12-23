@@ -51,7 +51,7 @@ class DeleteToInventoryHolder
 /// </summary>
 public class AsyncSceneObjectGroupDeleter
 {
-    //private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
+    private static readonly ILogger m_log = LoggerProvider.CreateLogger(typeof(AsyncSceneObjectGroupDeleter));
     /// <value>
     /// Is the deleter currently enabled?
     /// </value>
@@ -192,9 +192,11 @@ public class AsyncSceneObjectGroupDeleter
                                 x.action, x.folderID, bundle, x.remoteClient, false);
                             copied = items is not null && items.Count > 0 && !items.Contains(null);
                         }
-                        catch
+                        catch (Exception ex)
                         {
                             // A failed copy must not delete the scene object.
+                            m_log.LogWarning("[AsyncSceneObjectGroupDeleter]: CopyToInventory failed for {0} group(s): {1}",
+                                bundle.Count, ex.Message);
                         }
 
                         if (!copied)
@@ -211,12 +213,16 @@ public class AsyncSceneObjectGroupDeleter
                                 bool deleteCompleted = false;
                                 try
                                 {
-                                    m_scene.DeleteSceneObject(g, true);
+                                    // Non-silent: the inventory copy succeeded, and viewers must
+                                    // receive the kill message or they keep a ghost object.
+                                    m_scene.DeleteSceneObject(g, false);
                                     deleteCompleted = true;
                                 }
-                                catch
+                                catch (Exception ex)
                                 {
                                     // A pre-unlink failure leaves the group registered and must not be stranded hidden.
+                                    m_log.LogWarning("[AsyncSceneObjectGroupDeleter]: DeleteSceneObject failed for {0}: {1}",
+                                        g.UUID, ex.Message);
                                 }
                                 finally
                                 {
