@@ -74,6 +74,22 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
         }
     }
 
+    // For each agent with a message on its way to another region: the end of the newest one. The next message to
+    // that agent starts when it completes. The entry goes when the newest message is done.
+    private readonly Dictionary<UUID, Task> m_lastSendTo = new();
+
+    /// <summary>
+    /// How many agents have a message to another region that is being sent or waiting to be sent.
+    /// </summary>
+    protected int AgentsWithSendsPending
+    {
+        get
+        {
+            lock (m_lastSendTo)
+                return m_lastSendTo.Count;
+        }
+    }
+
     private IPresenceService m_PresenceService;
     protected virtual IPresenceService PresenceService
     {
@@ -499,9 +515,61 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
 
     private void SendGridInstantMessageViaXMLRPC(GridInstantMessage im, MessageResultNotification result)
     {
-        _ = SendInSlotAsync(im, result).ContinueWith(
-            t => m_log.LogError("[SendGridInstantMessageViaXMLRPC]: exception " + t.Exception?.GetBaseException().Message),
-            TaskContinuationOptions.OnlyOnFaulted);
+        UUID toAgentID = new UUID(im.toAgentID);
+        TaskCompletionSource done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task previous;
+        lock (m_lastSendTo)
+        {
+            previous = m_lastSendTo.GetValueOrDefault(toAgentID, Task.CompletedTask);
+            m_lastSendTo[toAgentID] = done.Task;
+        }
+        _ = SendInTurnAsync(previous, done, toAgentID, im, result);
+    }
+
+    /// <summary>
+    /// Sends a message once the earlier one to the same agent is done, so that two messages to one agent cannot
+    /// overtake each other. Messages to different agents do not wait for each other. The result callback is called
+    /// once, also when the send throws, and <paramref name="done"/> is completed however the send ends.
+    /// </summary>
+    private async Task SendInTurnAsync(Task previous, TaskCompletionSource done, UUID toAgentID,
+        GridInstantMessage im, MessageResultNotification result)
+    {
+        bool answered = false;
+        void Answer(bool success)
+        {
+            if (answered)
+                return;
+            answered = true;
+            result(success);
+        }
+
+        try
+        {
+            // never faults: it is only ever completed, below
+            await previous.ConfigureAwait(false);
+            try
+            {
+                await SendInSlotAsync(im, Answer).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                m_log.LogError("[SendGridInstantMessageViaXMLRPC]: exception " + e.Message);
+                Answer(false);
+            }
+        }
+        catch (Exception e)
+        {
+            m_log.LogError("[SendGridInstantMessageViaXMLRPC]: exception in the result callback " + e.Message);
+        }
+        finally
+        {
+            lock (m_lastSendTo)
+            {
+                if (m_lastSendTo.TryGetValue(toAgentID, out Task newest) && newest == done.Task)
+                    m_lastSendTo.Remove(toAgentID);
+            }
+            done.SetResult();
+        }
     }
 
     /// <summary>

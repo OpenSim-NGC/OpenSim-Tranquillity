@@ -6,6 +6,7 @@
  */
 
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -155,15 +156,19 @@ public class GridInstantMessageSendTests : OpenSimTestCase
         public Func<UUID, OpenSim.Services.Interfaces.GridRegion>? Regions;
         /// <summary>When set, stands in for the send to the far region.</summary>
         public Func<UUID, bool>? Answer;
+        /// <summary>When set, stands in for the send to the far region and decides when it is answered.</summary>
+        public Func<string, Task<bool>>? FarEnd;
         protected override OpenSim.Services.Interfaces.GridRegion FindRegion(UUID regionID) =>
             Regions is null ? base.FindRegion(regionID) : Regions(regionID);
         protected override Task<bool> doIMSendingAsync(OpenSim.Services.Interfaces.GridRegion reginfo, Hashtable xmlrpcdata) =>
+            FarEnd is not null ? FarEnd((string)xmlrpcdata["message"]!) :
             Answer is null ? base.doIMSendingAsync(reginfo, xmlrpcdata) : Task.FromResult(Answer(reginfo.RegionID));
         public bool HasCachedRegion(UUID agentID)
         {
             lock (m_UserRegionMap)
                 return m_UserRegionMap.ContainsKey(agentID);
         }
+        public int Pending => AgentsWithSendsPending;
         public Hashtable ToXmlRpc(GridInstantMessage im) => ConvertGridInstantMessageToXMLRPC(im);
     }
 
@@ -255,6 +260,35 @@ public class GridInstantMessageSendTests : OpenSimTestCase
         fromAgentID = SenderId.Guid, toAgentID = RecipientId.Guid, dialog = (byte)InstantMessageDialog.MessageFromAgent,
         message = text, fromAgentName = "Test Sender", imSessionID = UUID.Random().Guid,
     };
+
+    private static GridInstantMessage MessageToSomeoneElse(string text)
+    {
+        GridInstantMessage im = Message(text);
+        im.toAgentID = UUID.Random().Guid;
+        return im;
+    }
+
+    /// <summary>A module whose far region is the given function: it gets the message text and says when it is done.</summary>
+    private TestModule SetupWithFarEnd(Func<string, Task<bool>> farEnd)
+    {
+        TestModule module = Setup($"http://127.0.0.1:{FarSide.FreePort()}/");
+        module.Presence = new SlowPresence(m_regionId, 0, new HashSet<string>());
+        module.Regions = id => new OpenSim.Services.Interfaces.GridRegion { RegionID = id };
+        module.FarEnd = farEnd;
+        return module;
+    }
+
+    private static bool Within(int milliseconds, Func<bool> condition)
+    {
+        Stopwatch watch = Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (watch.ElapsedMilliseconds >= milliseconds)
+                return false;
+            Thread.Sleep(20);
+        }
+        return true;
+    }
 
     private void Send(TestModule module, GridInstantMessage im)
     {
@@ -462,9 +496,10 @@ public class GridInstantMessageSendTests : OpenSimTestCase
         const int count = 48;
         using FarSide far = new(SuccessReply, delayMilliseconds: 500);
         TestModule module = Setup(far.Url);
+        module.Presence = new SlowPresence(m_regionId, 0, new HashSet<string>());
 
         for (int i = 0; i < count; i++)
-            Send(module, Message($"message {i}"));
+            Send(module, MessageToSomeoneElse($"message {i}"));
         WaitForResults(count);
 
         Assert.Equal(count, far.Requests);
@@ -472,6 +507,192 @@ public class GridInstantMessageSendTests : OpenSimTestCase
         Assert.Equal(0, m_undelivered);
         // Today a send holds a worker thread for its whole wait, and three workers share the queue.
         Assert.True(far.MaxInFlight >= 16, $"At most {far.MaxInFlight} messages were open at the far side at once.");
+    }
+
+    [Fact]
+    public void AMessageIsNotSentUntilTheEarlierOneToTheSameAgentHasFinished()
+    {
+        ConcurrentQueue<string> arrived = new();
+        TaskCompletionSource<bool> first = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TestModule module = SetupWithFarEnd(text =>
+        {
+            arrived.Enqueue(text);
+            return text == "first" ? first.Task : Task.FromResult(true);
+        });
+
+        Send(module, Message("first"));
+        Assert.True(Within(30000, () => arrived.Count == 1), "The first message never reached the far side.");
+        Send(module, Message("second"));
+
+        // a fixed window: this proves that something does not happen
+        Assert.False(Within(1000, () => arrived.Count > 1), "The second message was sent while the first was open.");
+
+        first.SetResult(true);
+        WaitForResults(2, 30);
+
+        Assert.Equal(new[] { "first", "second" }, arrived);
+        Assert.Equal(new[] { true, true }, m_results);
+    }
+
+    [Fact]
+    public void AMessageThatFailsLetsTheNextOneToTheSameAgentGo()
+    {
+        ConcurrentQueue<string> arrived = new();
+        TaskCompletionSource<bool> first = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TestModule module = SetupWithFarEnd(text =>
+        {
+            arrived.Enqueue(text);
+            return text == "first" ? first.Task : Task.FromResult(true);
+        });
+
+        Send(module, Message("first"));
+        Send(module, Message("second"));
+        Assert.True(Within(30000, () => arrived.Count >= 1), "The first message never reached the far side.");
+        first.SetResult(false);
+        WaitForResults(2, 30);
+
+        Assert.Equal(new[] { "first", "second" }, arrived);
+        Assert.Equal(new[] { true, true }, m_results);
+        Assert.Equal(1, m_undelivered);
+    }
+
+    [Fact]
+    public void AMessageWhoseSendThrowsIsAnsweredOnceAndLetsTheNextOneGo()
+    {
+        ConcurrentQueue<string> arrived = new();
+        TestModule module = SetupWithFarEnd(text =>
+        {
+            arrived.Enqueue(text);
+            return text == "first" ? throw new InvalidOperationException("send failed") : Task.FromResult(true);
+        });
+
+        Send(module, Message("first"));
+        Send(module, Message("second"));
+        WaitForResults(2, 30);
+
+        Assert.Equal(new[] { "first", "second" }, arrived);
+        Assert.Equal(new[] { false, true }, m_results);
+    }
+
+    [Fact]
+    public void AnUndeliveredHandlerThatThrowsStillAnswersTheMessageOnceAndLetsTheNextOneGo()
+    {
+        ConcurrentQueue<string> arrived = new();
+        TestModule module = SetupWithFarEnd(text =>
+        {
+            arrived.Enqueue(text);
+            return Task.FromResult(text != "first");
+        });
+        module.OnUndeliveredMessage += _ => throw new InvalidOperationException("offline store failed");
+
+        Send(module, Message("first"));
+        Send(module, Message("second"));
+        WaitForResults(2, 30);
+
+        Assert.Equal(new[] { "first", "second" }, arrived);
+        Assert.Equal(new[] { false, true }, m_results);
+    }
+
+    [Fact]
+    public void AResultCallbackThatThrowsIsCalledOnceAndLetsTheNextOneGo()
+    {
+        ConcurrentQueue<string> arrived = new();
+        TestModule module = SetupWithFarEnd(text =>
+        {
+            arrived.Enqueue(text);
+            return Task.FromResult(true);
+        });
+        int calls = 0;
+
+        module.SendInstantMessage(Message("first"), _ =>
+        {
+            Interlocked.Increment(ref calls);
+            throw new InvalidOperationException("callback failed");
+        });
+        Send(module, Message("second"));
+        WaitForResults(1, 30);
+
+        Assert.Equal(1, Volatile.Read(ref calls));
+        Assert.Equal(new[] { "first", "second" }, arrived);
+    }
+
+    [Fact]
+    public void TenMessagesToOneAgentArriveInTheOrderTheyWereHandedIn()
+    {
+        ConcurrentQueue<string> arrived = new();
+        int open = 0;
+        int maxOpen = 0;
+        TestModule module = SetupWithFarEnd(async text =>
+        {
+            int now = Interlocked.Increment(ref open);
+            maxOpen = Math.Max(maxOpen, now);
+            // the earlier a message, the longer the far side takes: sends started together would finish backwards
+            await Task.Delay(20 * (10 - int.Parse(text)));
+            arrived.Enqueue(text);
+            Interlocked.Decrement(ref open);
+            return true;
+        });
+        string[] texts = Enumerable.Range(0, 10).Select(i => i.ToString()).ToArray();
+
+        foreach (string text in texts)
+            Send(module, Message(text));
+        WaitForResults(10, 30);
+
+        Assert.Equal(texts, arrived);
+        Assert.Equal(1, maxOpen);
+        Assert.All(m_results, ok => Assert.True(ok));
+    }
+
+    [Fact]
+    public void AHeldMessageDoesNotDelayAnotherAgentAndTheMessageWaitingBehindItHoldsNoSlot()
+    {
+        ConcurrentQueue<string> arrived = new();
+        TaskCompletionSource<bool> held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TestModule module = SetupWithFarEnd(text =>
+        {
+            arrived.Enqueue(text);
+            return text == "held" ? held.Task : Task.FromResult(true);
+        });
+        // one slot for the held message, one left: a waiting message that took it would block the other agent
+        module.SendLimit = 2;
+
+        Send(module, Message("held"));
+        Assert.True(Within(30000, () => arrived.Count == 1), "The first message never reached the far side.");
+        Send(module, Message("waiting"));
+        Send(module, MessageToSomeoneElse("other agent"));
+        WaitForResults(1, 30);
+
+        Assert.Equal(new[] { "held", "other agent" }, arrived);
+
+        held.SetResult(true);
+        WaitForResults(3, 30);
+        Assert.Equal(new[] { "held", "other agent", "waiting" }, arrived);
+    }
+
+    [Fact]
+    public void NothingIsKeptForAnAgentOnceTheirLastMessageIsDone()
+    {
+        TaskCompletionSource<bool> held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TestModule module = SetupWithFarEnd(text => text switch
+        {
+            "held" => held.Task,
+            "throws" => throw new InvalidOperationException("send failed"),
+            _ => Task.FromResult(text != "fails"),
+        });
+
+        Send(module, Message("held"));
+        Send(module, Message("throws"));
+        Send(module, Message("last"));
+        Send(module, MessageToSomeoneElse("fails"));
+        Send(module, MessageToSomeoneElse("accepted"));
+        Assert.True(Within(30000, () => module.Pending == 1), $"{module.Pending} agents have sends pending, not 1.");
+
+        held.SetResult(true);
+        WaitForResults(5, 30);
+
+        // the entry goes just after the last result callback
+        Assert.True(Within(30000, () => module.Pending == 0), $"{module.Pending} agents are still kept.");
+        Assert.Equal(5, m_results.Count);
     }
 
     /// <summary>Runs the work while sampling the thread pool's size and the process's thread count.</summary>
@@ -524,10 +745,11 @@ public class GridInstantMessageSendTests : OpenSimTestCase
 
         using FarSide far = new(SuccessReply, delayMilliseconds: 200);
         TestModule module = Setup(far.Url);
+        module.Presence = new SlowPresence(m_regionId, 0, new HashSet<string>());
         var measured = Sampled(() =>
         {
             for (int i = 0; i < count; i++)
-                Send(module, Message($"message {i}"));
+                Send(module, MessageToSomeoneElse($"message {i}"));
             WaitForResults(count);
         });
         m_output.WriteLine(
