@@ -39,7 +39,9 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     private readonly object m_permissionsLock = new();
     private Dictionary<UUID, Dictionary<UUID, bool>> m_ExperiencePermissions = new Dictionary<UUID, Dictionary<UUID, bool>>();
 
-    private ExpiringCache<UUID, ExperienceInfo> m_ExperienceInfoCache = new ExpiringCache<UUID, ExperienceInfo>();
+    // Keyed by service as well as experience: distinct regions can run distinct
+    // services, and a UUID cached from one must never be served to another.
+    private ExpiringCache<(IExperienceService, UUID), ExperienceInfo> m_ExperienceInfoCache = new();
 
     private IExperienceService m_ExperienceService = null;
 
@@ -552,18 +554,16 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
     private ExperienceInfo GetExperienceInfo(IExperienceService service, UUID experience_id, bool fetch)
     {
-        if (!fetch && m_ExperienceInfoCache.Contains(experience_id))
-        {
-            return (ExperienceInfo)m_ExperienceInfoCache[experience_id];
-        }
-
         if (service == null)
             return null;
+
+        if (!fetch && m_ExperienceInfoCache.TryGetValue((service, experience_id), out ExperienceInfo cached))
+            return cached;
 
         ExperienceInfo[] infos = service.GetExperienceInfos(new UUID[] { experience_id });
         if (infos.Length == 1)
         {
-            m_ExperienceInfoCache.AddOrUpdate(experience_id, infos[0], CacheTimeout);
+            m_ExperienceInfoCache.AddOrUpdate((service, experience_id), infos[0], CacheTimeout);
             return infos[0];
         }
         else return null;
@@ -574,12 +574,16 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         List<ExperienceInfo> infos = new List<ExperienceInfo>();
         List<UUID> missing = new List<UUID>();
 
+        IExperienceService service = m_ExperienceService;
+        if (service == null)
+            return Array.Empty<ExperienceInfo>();
+
         if (!fetch)
         {
             foreach (var key in experience_ids)
             {
                 ExperienceInfo info;
-                if (m_ExperienceInfoCache.TryGetValue(key, out info))
+                if (m_ExperienceInfoCache.TryGetValue((service, key), out info))
                 {
                     infos.Add(info);
                 }
@@ -591,11 +595,11 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         }
         else missing.AddRange(experience_ids);
 
-        ExperienceInfo[] retrieved = m_ExperienceService.GetExperienceInfos(missing.ToArray());
+        ExperienceInfo[] retrieved = service.GetExperienceInfos(missing.ToArray());
 
         foreach(var info in retrieved)
         {
-            m_ExperienceInfoCache.AddOrUpdate(info.public_id, info, CacheTimeout);
+            m_ExperienceInfoCache.AddOrUpdate((service, info.public_id), info, CacheTimeout);
         }
 
         infos.AddRange(retrieved);
@@ -627,13 +631,16 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
     ExperienceInfo ISceneExperienceModule.UpdateExperienceInfo(Scene scene, ExperienceInfo info)
     {
+        if (!IsSceneRegistered(scene))
+            return null;
+
         IExperienceService service = ServiceFor(scene);
         if (service == null)
             return null;
 
         ExperienceInfo updated = service.UpdateExperienceInfo(info);
         if (updated != null)
-            m_ExperienceInfoCache.AddOrUpdate(updated.public_id, updated, CacheTimeout);
+            m_ExperienceInfoCache.AddOrUpdate((service, updated.public_id), updated, CacheTimeout);
         return updated;
     }
 
@@ -783,8 +790,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         {
             lock (m_sceneLock)
             {
-                if (m_services.TryGetValue(scene, out IExperienceService service))
-                    return service;
+                // An explicitly supplied scene that is not registered must fail closed:
+                // falling back to the last-loaded service would write through another
+                // region's backend. The null-scene legacy path keeps the fallback.
+                return m_services.TryGetValue(scene, out IExperienceService service) ? service : null;
             }
         }
 
