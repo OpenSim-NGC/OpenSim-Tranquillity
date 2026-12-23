@@ -55,10 +55,43 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
 
     public event UndeliveredMessage OnUndeliveredMessage;
 
-    public static ObjectJobEngine IMXMLRPCSendWorkers;
+    /// <summary>
+    /// How many messages to other regions may be inside the send path at once. A message holds one slot for the
+    /// whole path: the presence and grid lookups, the wait for the far region's answer, and a retry through a fresh
+    /// lookup. The number matches the default limit of open connections to one server. A message that has no slot
+    /// yet waits without holding a thread and without its timeout running.
+    /// </summary>
+    protected virtual int MaxSendsInFlight => 32;
+    private SemaphoreSlim m_sendSlots;
+    private readonly object m_sendSlotsLock = new();
+
+    private SemaphoreSlim SendSlots
+    {
+        get
+        {
+            lock (m_sendSlotsLock)
+                return m_sendSlots ??= new SemaphoreSlim(MaxSendsInFlight, MaxSendsInFlight);
+        }
+    }
+
+    // For each agent with a message on its way to another region: the end of the newest one. The next message to
+    // that agent starts when it completes. The entry goes when the newest message is done.
+    private readonly Dictionary<UUID, Task> m_lastSendTo = new();
+
+    /// <summary>
+    /// How many agents have a message to another region that is being sent or waiting to be sent.
+    /// </summary>
+    protected int AgentsWithSendsPending
+    {
+        get
+        {
+            lock (m_lastSendTo)
+                return m_lastSendTo.Count;
+        }
+    }
 
     private IPresenceService m_PresenceService;
-    protected IPresenceService PresenceService
+    protected virtual IPresenceService PresenceService
     {
         get
         {
@@ -83,8 +116,6 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
         }
         m_log.LogDebug("[MESSAGE TRANSFER]: Module enabled");
         m_Enabled = true;
-
-        IMXMLRPCSendWorkers = new ObjectJobEngine(DoSendIMviaXMLRPC, "IMXMLRPCSendWorkers", 1000, 3);
     }
 
     public virtual void AddRegion(Scene scene)
@@ -482,34 +513,80 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
         return resp;
     }
 
-    private class GIMData {
-        public GridInstantMessage im;
-        public MessageResultNotification result;
-    };
-
     private void SendGridInstantMessageViaXMLRPC(GridInstantMessage im, MessageResultNotification result)
     {
-        GIMData gim = new GIMData()
+        UUID toAgentID = new UUID(im.toAgentID);
+        TaskCompletionSource done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task previous;
+        lock (m_lastSendTo)
         {
-            im = im,
-            result = result
-        };
-
-        IMXMLRPCSendWorkers.Enqueue(gim);
+            previous = m_lastSendTo.GetValueOrDefault(toAgentID, Task.CompletedTask);
+            m_lastSendTo[toAgentID] = done.Task;
+        }
+        _ = SendInTurnAsync(previous, done, toAgentID, im, result);
     }
 
-    private void DoSendIMviaXMLRPC(object o)
+    /// <summary>
+    /// Sends a message once the earlier one to the same agent is done, so that two messages to one agent cannot
+    /// overtake each other. Messages to different agents do not wait for each other. The result callback is called
+    /// once, also when the send throws, and <paramref name="done"/> is completed however the send ends.
+    /// </summary>
+    private async Task SendInTurnAsync(Task previous, TaskCompletionSource done, UUID toAgentID,
+        GridInstantMessage im, MessageResultNotification result)
     {
+        bool answered = false;
+        void Answer(bool success)
+        {
+            if (answered)
+                return;
+            answered = true;
+            result(success);
+        }
+
         try
         {
-            GIMData data = o as GIMData;
-            if (o == null)
-                return;
-            SendGridInstantMessageViaXMLRPCAsync(data.im, data.result, UUID.Zero);
+            // never faults: it is only ever completed, below
+            await previous.ConfigureAwait(false);
+            try
+            {
+                await SendInSlotAsync(im, Answer).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                m_log.LogError("[SendGridInstantMessageViaXMLRPC]: exception " + e.Message);
+                Answer(false);
+            }
         }
         catch (Exception e)
         {
-            m_log.LogError("[SendGridInstantMessageViaXMLRPC]: exception " + e.Message);
+            m_log.LogError("[SendGridInstantMessageViaXMLRPC]: exception in the result callback " + e.Message);
+        }
+        finally
+        {
+            lock (m_lastSendTo)
+            {
+                if (m_lastSendTo.TryGetValue(toAgentID, out Task newest) && newest == done.Task)
+                    m_lastSendTo.Remove(toAgentID);
+            }
+            done.SetResult();
+        }
+    }
+
+    /// <summary>
+    /// Takes a slot, runs the whole send in it and gives the slot back. The presence and grid lookups at the start
+    /// can wait on another service, so the send runs on the thread pool, not on the caller's thread. Waiting for a
+    /// slot holds no thread.
+    /// </summary>
+    private async Task SendInSlotAsync(GridInstantMessage im, MessageResultNotification result)
+    {
+        await SendSlots.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await Task.Run(() => SendGridInstantMessageViaXMLRPCAsync(im, result, new HashSet<UUID>())).ConfigureAwait(false);
+        }
+        finally
+        {
+            SendSlots.Release();
         }
     }
 
@@ -517,41 +594,36 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
     /// Internal SendGridInstantMessage over XMLRPC method.
     /// </summary>
 
-    /// <param name="prevRegionHandle">
-    /// Pass in 0 the first time this method is called.  It will be called recursively with the last
-    /// regionhandle tried
+    /// <param name="triedRegions">
+    /// The regions this message has been sent to. Pass an empty set the first time. The method calls itself after a
+    /// failed send, and ends as undeliverable when the lookup gives a region that is already in the set.
     /// </param>
-     private void SendGridInstantMessageViaXMLRPCAsync(GridInstantMessage im, MessageResultNotification result, UUID prevRegionID)
+    private async Task SendGridInstantMessageViaXMLRPCAsync(GridInstantMessage im, MessageResultNotification result, HashSet<UUID> triedRegions)
     {
         UUID toAgentID = new UUID(im.toAgentID);
         PresenceInfo upd = null;
-        bool lookupAgent = false;
 
         lock (m_UserRegionMap)
         {
-            if (m_UserRegionMap.ContainsKey(toAgentID))
-            {
-                upd = new PresenceInfo();
-                upd.RegionID = m_UserRegionMap[toAgentID];
-
-                // We need to compare the current regionhandle with the previous region handle
-                // or the recursive loop will never end because it will never try to lookup the agent again
-                if (prevRegionID == upd.RegionID)
-                {
-                    lookupAgent = true;
-                }
-            }
-            else
-            {
-                lookupAgent = true;
-            }
+            if (m_UserRegionMap.TryGetValue(toAgentID, out UUID cachedRegion) && !triedRegions.Contains(cachedRegion))
+                upd = new PresenceInfo { RegionID = cachedRegion };
         }
 
         // Are we needing to look-up an agent?
-        if (lookupAgent)
+        if (upd == null)
         {
             // Non-cached user agent lookup.
-            PresenceInfo[] presences = PresenceService.GetAgents(new string[] { toAgentID.ToString() });
+            PresenceInfo[] presences;
+            try
+            {
+                presences = PresenceService.GetAgents(new string[] { toAgentID.ToString() });
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[GRID INSTANT MESSAGE]: Presence lookup for {0} failed: {1}", toAgentID, e.Message);
+                HandleUndeliverableMessage(im, result);
+                return;
+            }
             if (presences != null && presences.Length > 0)
             {
                 foreach (PresenceInfo p in presences)
@@ -564,19 +636,7 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
                 }
             }
 
-            if (upd != null)
-            {
-                // check if we've tried this before..
-                // This is one way to end the recursive loop
-                //
-                if (upd.RegionID == prevRegionID)
-                {
-                    // m_log.LogError("[GRID INSTANT MESSAGE]: Unable to deliver an instant message");
-                    HandleUndeliverableMessage(im, result);
-                    return;
-                }
-            }
-            else
+            if (upd == null || triedRegions.Contains(upd.RegionID))
             {
                 // m_log.LogError("[GRID INSTANT MESSAGE]: Unable to deliver an instant message");
                 HandleUndeliverableMessage(im, result);
@@ -584,57 +644,69 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
             }
         }
 
-        if (upd != null)
-        {
-            GridRegion reginfo = m_Scenes[0].GridService.GetRegionByUUID(UUID.Zero,
-                upd.RegionID);
-            if (reginfo != null)
-            {
-                Hashtable msgdata = ConvertGridInstantMessageToXMLRPC(im);
-                // Not actually used anymore, left in for compatibility
-                // Remove at next interface change
-                //
-                msgdata["region_handle"] = 0;
-                bool imresult = doIMSending(reginfo, msgdata);
-                if (imresult)
-                {
-                    // IM delivery successful, so store the Agent's location in our local cache.
-                    lock (m_UserRegionMap)
-                    {
-                        if (m_UserRegionMap.ContainsKey(toAgentID))
-                        {
-                            m_UserRegionMap[toAgentID] = upd.RegionID;
-                        }
-                        else
-                        {
-                            m_UserRegionMap.Add(toAgentID, upd.RegionID);
-                        }
-                    }
-                    result(true);
-                }
-                else
-                {
-                    // try again, but lookup user this time.
-                    // Warning, this must call the Async version
-                    // of this method or we'll be making thousands of threads
-                    // The version within the spawned thread is SendGridInstantMessageViaXMLRPCAsync
-                    // The version that spawns the thread is SendGridInstantMessageViaXMLRPC
+        triedRegions.Add(upd.RegionID);
 
-                    // This is recursive!!!!!
-                    SendGridInstantMessageViaXMLRPCAsync(im, result, upd.RegionID);
-                }
-            }
-            else
-            {
-                m_log.LogWarning("[GRID INSTANT MESSAGE]: Unable to find region {0}", upd.RegionID);
-                HandleUndeliverableMessage(im, result);
-            }
+        GridRegion reginfo;
+        try
+        {
+            reginfo = FindRegion(upd.RegionID);
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning("[GRID INSTANT MESSAGE]: Lookup of region {0} failed: {1}", upd.RegionID, e.Message);
+            HandleUndeliverableMessage(im, result);
+            return;
+        }
+        if (reginfo == null)
+        {
+            m_log.LogWarning("[GRID INSTANT MESSAGE]: Unable to find region {0}", upd.RegionID);
+            ForgetRegion(toAgentID, upd.RegionID);
+            HandleUndeliverableMessage(im, result);
+            return;
+        }
+
+        Hashtable msgdata = ConvertGridInstantMessageToXMLRPC(im);
+        // Not actually used anymore, left in for compatibility
+        // Remove at next interface change
+        //
+        msgdata["region_handle"] = 0;
+        bool imresult = await doIMSendingAsync(reginfo, msgdata).ConfigureAwait(false);
+        if (imresult)
+        {
+            // IM delivery successful, so store the Agent's location in our local cache.
+            lock (m_UserRegionMap)
+                m_UserRegionMap[toAgentID] = upd.RegionID;
+            result(true);
         }
         else
         {
-            HandleUndeliverableMessage(im, result);
+            // try again, but lookup user this time.
+            ForgetRegion(toAgentID, upd.RegionID);
+            await SendGridInstantMessageViaXMLRPCAsync(im, result, triedRegions).ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// Drops the cached region of an agent, unless another message has since cached a different one.
+    /// </summary>
+    private void ForgetRegion(UUID agentID, UUID regionID)
+    {
+        lock (m_UserRegionMap)
+        {
+            if (m_UserRegionMap.TryGetValue(agentID, out UUID cachedRegion) && cachedRegion == regionID)
+                m_UserRegionMap.Remove(agentID);
+        }
+    }
+
+    /// <summary>
+    /// Looks up the region a message is to be sent to.
+    /// </summary>
+    protected virtual GridRegion FindRegion(UUID regionID) => m_Scenes[0].GridService.GetRegionByUUID(UUID.Zero, regionID);
+
+    /// <summary>
+    /// How long a message to another region may take to be answered before it counts as not delivered.
+    /// </summary>
+    protected virtual int SendTimeoutMilliseconds => 10000;
 
     /// <summary>
     /// This actually does the XMLRPC Request
@@ -642,7 +714,7 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
     /// <param name="reginfo">RegionInfo we pull the data out of to send the request to</param>
     /// <param name="xmlrpcdata">The Instant Message data Hashtable</param>
     /// <returns>Bool if the message was successfully delivered at the other side.</returns>
-    protected virtual bool doIMSending(GridRegion reginfo, Hashtable xmlrpcdata)
+    protected virtual async Task<bool> doIMSendingAsync(GridRegion reginfo, Hashtable xmlrpcdata)
     {
         ArrayList SendParams = new ArrayList();
         SendParams.Add(xmlrpcdata);
@@ -650,8 +722,8 @@ public class MessageTransferModule : ISharedRegionModule, IMessageTransferModule
         HttpClient hclient = null;
         try
         {
-            hclient = WebUtil.GetNewGlobalHttpClient(10000);
-            XmlRpcResponse GridResp = GridReq.Send(reginfo.ServerURI, hclient);
+            hclient = WebUtil.GetNewGlobalHttpClient(SendTimeoutMilliseconds);
+            XmlRpcResponse GridResp = await GridReq.SendAsync(reginfo.ServerURI, hclient).ConfigureAwait(false);
             Hashtable responseData = (Hashtable)GridResp.Value;
             if (responseData.ContainsKey("success"))
             {
