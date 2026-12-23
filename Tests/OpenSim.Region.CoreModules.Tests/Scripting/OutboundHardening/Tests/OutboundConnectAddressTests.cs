@@ -41,7 +41,7 @@ namespace OpenSim.Region.CoreModules.Scripting.OutboundHardening.Tests;
 /// the network. Addresses are from the documentation ranges, and the blocked ranges are the test's own.
 /// </summary>
 /// <remarks>
-/// No process-wide state is touched, so the class runs in parallel with the others.
+/// No process-wide state is left behind: the one test that registers script endpoints unregisters them in a finally.
 /// </remarks>
 public class OutboundConnectAddressTests
 {
@@ -198,20 +198,41 @@ public class OutboundConnectAddressTests
     }
 
     [Fact]
-    public async Task ALocalScriptEndpointIsAllowedButAnotherLocalPathIsRefused()
+    public async Task ARegisteredLocalScriptEndpointIsAllowedButUnregisteredOnesAreRefused()
     {
         Network net = new Network().Host("local.example.org", new[] { "127.0.0.1" });
         OutboundUrlFilter filter = Filter(net);
         using HttpClient client = Client(filter, net);
+        string httpCode = Guid.NewGuid().ToString();
+        string httpsCode = Guid.NewGuid().ToString();
+        RegisteredScriptEndpoints.Register(9000, false, httpCode);
+        RegisteredScriptEndpoints.Register(9001, true, httpsCode);
+        try
+        {
+            // Script-to-script traffic to a registered local endpoint is allowed, on
+            // its own port and scheme, with or without a trailing slash.
+            Assert.True(filter.CheckAllowed(new Uri($"http://local.example.org:9000/lslhttp/{httpCode}")));
+            Assert.True(filter.CheckAllowed(new Uri($"http://local.example.org:9000/lslhttp/{httpCode}/")));
+            Assert.True(filter.CheckAllowed(new Uri($"https://local.example.org:9001/lslhttps/{httpsCode}")));
+            await client.GetAsync($"http://local.example.org:9000/lslhttp/{httpCode}", TestContext.Current.CancellationToken);
 
-        // Script-to-script traffic to a local script endpoint is allowed.
-        Assert.True(filter.CheckAllowed(new Uri("http://local.example.org/lslhttp/")));
-        Assert.True(filter.CheckAllowed(new Uri("http://local.example.org/lslhttps/")));
-        await client.GetAsync("http://local.example.org/lslhttp/", TestContext.Current.CancellationToken);
-
-        // The same local address on any other path stays refused.
-        Assert.False(filter.CheckAllowed(new Uri("http://local.example.org/")));
-        await Assert.ThrowsAnyAsync<HttpRequestException>(() => client.GetAsync("http://local.example.org/", TestContext.Current.CancellationToken));
+            // Unregistered codes, the wrong port, the wrong scheme, a bare path, and
+            // any other local path stay refused.
+            Assert.False(filter.CheckAllowed(new Uri("http://local.example.org:9000/lslhttp/" + Guid.NewGuid())));
+            Assert.False(filter.CheckAllowed(new Uri($"http://local.example.org/lslhttp/{httpCode}")));
+            Assert.False(filter.CheckAllowed(new Uri($"https://local.example.org:9001/lslhttps/{httpCode}")));
+            Assert.False(filter.CheckAllowed(new Uri("http://local.example.org:9000/lslhttp/")));
+            Assert.False(filter.CheckAllowed(new Uri("http://local.example.org:9000/")));
+            await Assert.ThrowsAnyAsync<HttpRequestException>(
+                () => client.GetAsync("http://local.example.org:9000/lslhttp/" + Guid.NewGuid(), TestContext.Current.CancellationToken));
+            await Assert.ThrowsAnyAsync<HttpRequestException>(
+                () => client.GetAsync("http://local.example.org:9000/", TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            RegisteredScriptEndpoints.Unregister(9000, false, httpCode);
+            RegisteredScriptEndpoints.Unregister(9001, true, httpsCode);
+        }
     }
 
     [Fact]
