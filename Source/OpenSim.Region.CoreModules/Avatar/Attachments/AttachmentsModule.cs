@@ -708,19 +708,39 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
 
         // Set the attachment point and offset before the inventory copy: its
         // serialization reads them, and copying first saved stale metadata.
-        // Roll back on failure, or a refused attach leaves the live group marked
-        // as an attachment (and forgotten by parcel tracking).
+        // Roll back on failure (null return or exception), or a refused attach
+        // leaves the live group marked as an attachment (and forgotten by
+        // parcel tracking, with a mutated LastAttachPoint).
         uint previousPoint = group.AttachmentPoint;
         Vector3 previousPos = group.RootPart.AttachedPos;
+        byte previousLastAttachPoint = group.RootPart.Shape.LastAttachPoint;
         group.AttachmentPoint = attachmentPt;
         group.RootPart.AttachedPos = attachPos;
 
-        if (addToInventory && sp.PresenceType != PresenceType.Npc && group.FromItemID.IsZero() &&
-            AddSceneObjectAsNewAttachmentInInv(sp, group) is null)
+        if (addToInventory && sp.PresenceType != PresenceType.Npc && group.FromItemID.IsZero())
         {
-            group.AttachmentPoint = previousPoint;
-            group.RootPart.AttachedPos = previousPos;
-            return false;
+            InventoryItemBase created = null;
+            bool copyFailed = false;
+            try
+            {
+                created = AddSceneObjectAsNewAttachmentInInv(sp, group);
+            }
+            catch (Exception ex)
+            {
+                m_log.LogWarning("[ATTACHMENTS MODULE]: Inventory copy for attachment {0} failed: {1}", group.UUID, ex.Message);
+                copyFailed = true;
+            }
+            if (copyFailed || created is null)
+            {
+                group.AttachmentPoint = previousPoint;
+                group.RootPart.AttachedPos = previousPos;
+                group.RootPart.Shape.LastAttachPoint = previousLastAttachPoint;
+                // Restoring a ground object re-records its parcel now, instead
+                // of leaving it unrecorded until the next move.
+                if (previousPoint == 0)
+                    group.CheckParcelCrossing();
+                return false;
+            }
         }
 
         group.DetachFromBackup();
