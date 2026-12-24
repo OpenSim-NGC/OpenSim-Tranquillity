@@ -1268,6 +1268,10 @@ public partial class ScriptBaseClass
     public const int TRANSFER_NO_PERMS = -6;
     public const int TRANSFER_NO_ATTACHMENT = -7;
 
+    // llGiveAgentInventory options
+    public const int TRANSFER_DEST = 0;
+    public const int TRANSFER_FLAGS = 1;
+
     // SL constants (secondlife/lsl-definitions) for functions and rules this engine has, so SL scripts using them
     // compile. Pathfinding, game controls, combat 2.0, environment and the functions not implemented here are left out.
 

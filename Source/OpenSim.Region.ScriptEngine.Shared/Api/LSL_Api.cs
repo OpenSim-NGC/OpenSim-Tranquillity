@@ -2700,6 +2700,26 @@ public class LSL_Api : ILSL_Api, IScriptApi
         ScriptSleep(m_sleepMsOnSetLocalRot);
     }
 
+    public void llSetAgentRot(LSL_Rotation rot, LSL_Integer flags)
+    {
+        if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_TRIGGER_ANIMATION) == 0)
+        {
+            Error("llSetAgentRot", "Script lacks PERMISSION_TRIGGER_ANIMATION");
+            return;
+        }
+
+        if (m_item.PermsGranter.IsZero() || !World.TryGetScenePresence(m_item.PermsGranter, out ScenePresence presence))
+            return;
+
+        if (presence.IsSitting)
+            return;
+
+        // Only the yaw is applied; renormalize it as a pure Z rotation.
+        double yaw = 2.0 * Math.Atan2(rot.z, rot.s);
+        float half = (float)(yaw * 0.5);
+        presence.Rotation = new Quaternion(0f, 0f, MathF.Sin(half), MathF.Cos(half));
+    }
+
     protected static void SetRot(SceneObjectPart part, Quaternion rot)
     {
         if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
@@ -2953,6 +2973,14 @@ public class LSL_Api : ILSL_Api, IScriptApi
     public LSL_Float llGetTimeOfDay()
     {
         return (double)((DateTime.Now.TimeOfDay.TotalMilliseconds / 1000) % (3600 * 4));
+    }
+
+    public LSL_Float llGetRegionTimeOfDay()
+    {
+        if (m_envModule == null)
+            return llGetTimeOfDay();
+
+        return (double)(m_envModule.GetRegionDayFractionTime() * m_envModule.GetRegionDayLength());
     }
 
     public LSL_Float llGetWallclock()
@@ -8539,6 +8567,135 @@ public void llDetachFromAvatar()
         }
 
         ScriptSleep(3000);
+    }
+
+    public LSL_Integer llGiveAgentInventory(LSL_Key agent, LSL_String folder, LSL_List inventory, LSL_List options)
+    {
+        if (!UUID.TryParse(agent, out UUID destID) || destID.IsZero())
+            return ScriptBaseClass.TRANSFER_NO_TARGET;
+
+        if (m_host.ParentGroup.IsAttachment)
+            return ScriptBaseClass.TRANSFER_NO_ATTACHMENT;
+
+        if ((m_host.OwnerMask & (uint)PermissionMask.Transfer) == 0)
+            return ScriptBaseClass.TRANSFER_NO_PERMS;
+
+        // Parse [TRANSFER_DEST, "path|..."] / [TRANSFER_FLAGS, flags] pairs.
+        // LSL integers arrive boxed as LSL_Integer, which Convert.ToInt32
+        // cannot unbox, so read them through the list accessors.
+        if (options.Length % 2 != 0)
+            return ScriptBaseClass.TRANSFER_BAD_OPTS;
+
+        string rootPath = null;
+        for (int i = 0; i + 1 < options.Length; i += 2)
+        {
+            int option;
+            try { option = options.GetIntegerItem(i); }
+            catch { return ScriptBaseClass.TRANSFER_BAD_OPTS; }
+
+            switch (option)
+            {
+                case ScriptBaseClass.TRANSFER_DEST:
+                    rootPath = options.Data[i + 1]?.ToString();
+                    break;
+                case ScriptBaseClass.TRANSFER_FLAGS:
+                    try { options.GetIntegerItem(i + 1); }
+                    catch { return ScriptBaseClass.TRANSFER_BAD_OPTS; }
+                    break;
+                default:
+                    return ScriptBaseClass.TRANSFER_BAD_OPTS;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(folder))
+            return ScriptBaseClass.TRANSFER_BAD_OPTS;
+
+        if (!World.TryGetScenePresence(destID, out ScenePresence presence) || presence.IsDeleted || presence.IsChildAgent || presence.IsInTransit)
+            return ScriptBaseClass.TRANSFER_NO_TARGET;
+
+        bool isOwner = destID.Equals(m_host.OwnerID);
+        List<UUID> itemList = new();
+        foreach (object item in inventory.Data)
+        {
+            string rawItemString = item.ToString();
+            TaskInventoryItem taskItem = UUID.TryParse(rawItemString, out UUID itemID) ?
+                m_host.Inventory.GetInventoryItem(itemID) : m_host.Inventory.GetInventoryItem(rawItemString);
+
+            if (taskItem is null)
+                continue;
+
+            if ((taskItem.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
+                continue;
+
+            if (!isOwner && (taskItem.CurrentPermissions & (uint)PermissionMask.Transfer) == 0)
+                continue;
+
+            itemList.Add(taskItem.ItemID);
+        }
+
+        if (itemList.Count == 0)
+            return ScriptBaseClass.TRANSFER_NO_ITEMS;
+
+        // Resolve (creating if needed) the TRANSFER_DEST root path, then
+        // always create a fresh destination folder under it.
+        IInventoryService inventoryService = World.InventoryService;
+        InventoryFolderBase parentFolder = inventoryService?.GetRootFolder(destID);
+        if (parentFolder is null)
+            return ScriptBaseClass.TRANSFER_NO_TARGET;
+
+        if (!string.IsNullOrWhiteSpace(rootPath))
+        {
+            string[] pathParts = rootPath.Split('|', StringSplitOptions.RemoveEmptyEntries);
+            if (pathParts.Length == 0 || pathParts.Length > 4)
+                return ScriptBaseClass.TRANSFER_BAD_ROOT;
+
+            foreach (string partName in pathParts)
+            {
+                // System folders are not transfer destinations.
+                if (partName.Equals("Trash", StringComparison.OrdinalIgnoreCase)
+                    || partName.Equals("Lost and Found", StringComparison.OrdinalIgnoreCase)
+                    || partName.Equals("Library", StringComparison.OrdinalIgnoreCase)
+                    || partName.Equals("Library Folders", StringComparison.OrdinalIgnoreCase)
+                    || partName.Equals("Inbox", StringComparison.OrdinalIgnoreCase)
+                    || partName.Equals("Outbox", StringComparison.OrdinalIgnoreCase))
+                    return ScriptBaseClass.TRANSFER_BAD_ROOT;
+
+                InventoryCollection contents = inventoryService.GetFolderContent(destID, parentFolder.ID);
+                InventoryFolderBase next = contents?.Folders?.FirstOrDefault(
+                    f => f.Name.Equals(partName, StringComparison.OrdinalIgnoreCase));
+
+                if (next is null)
+                {
+                    next = new InventoryFolderBase(UUID.Random(), partName, destID, -1, parentFolder.ID, parentFolder.Version);
+                    if (!inventoryService.AddFolder(next))
+                        return ScriptBaseClass.TRANSFER_BAD_ROOT;
+                }
+
+                parentFolder = next;
+            }
+        }
+
+        InventoryFolderBase newFolder = new(UUID.Random(), folder, destID, -1, parentFolder.ID, parentFolder.Version);
+        if (!inventoryService.AddFolder(newFolder))
+            return ScriptBaseClass.TRANSFER_BAD_ROOT;
+
+        if (World.MoveTaskInventoryItemsToFolder(destID, newFolder.ID, m_host, itemList, presence.ControllingClient) != itemList.Count)
+            return ScriptBaseClass.TRANSFER_NO_ITEMS;
+
+        if (m_TransferModule != null)
+        {
+            byte[] bucket = new byte[] { (byte)AssetType.Folder };
+            GridInstantMessage msg = new(World, m_host.OwnerID, m_host.Name, destID,
+                    (byte)InstantMessageDialog.TaskInventoryOffered,
+                    m_host.OwnerID.Equals(m_host.GroupID),
+                    string.Format("'{0}'", folder),
+                    newFolder.ID, false, m_host.AbsolutePosition,
+                    bucket, false);
+            m_TransferModule.SendInstantMessage(msg, delegate(bool success) {});
+        }
+
+        ScriptSleep(3000);
+        return ScriptBaseClass.TRANSFER_OK;
     }
 
     public void llSetVehicleType(int type)
@@ -16273,6 +16430,72 @@ public void llDetachFromAvatar()
         }
     }
 
+    public LSL_List llFindNotecardTextSync(string name, string pattern, int start, int count, LSL_List options)
+    {
+        if (!UUID.TryParse(name, out UUID assetID))
+        {
+            TaskInventoryItem item = m_host.Inventory.GetInventoryItem(name, 7);
+
+            if (item is null)
+            {
+                Error("llFindNotecardTextSync", "Can't find notecard '" + name + "'");
+                return new LSL_List(ScriptBaseClass.NAK);
+            }
+            assetID = item.AssetID;
+        }
+
+        string[] lines = NotecardCache.GetAllLines(assetID);
+        if (lines is null)
+            return new LSL_List(ScriptBaseClass.NAK);
+
+        // Cached notecards with embedded items parse to zero lines.
+        if (lines.Length == 0 || count <= 0 || start < 0)
+            return new LSL_List();
+
+        Regex regex;
+        try
+        {
+            regex = new Regex(pattern, RegexOptions.None, TimeSpan.FromMilliseconds(100));
+        }
+        catch (ArgumentException)
+        {
+            Error("llFindNotecardTextSync", "Invalid regular expression '" + pattern + "'");
+            return new LSL_List();
+        }
+
+        LSL_List result = new();
+        int skipped = 0;
+        int returned = 0;
+        try
+        {
+        for (int row = 0; row < lines.Length && returned < count && returned < 64; row++)
+        {
+            foreach (Match match in regex.Matches(lines[row]))
+            {
+                if (skipped < start)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                result.Add(new LSL_Integer(row));
+                result.Add(new LSL_Integer(match.Index));
+                result.Add(new LSL_Integer(match.Length));
+                returned++;
+                if (returned >= count || returned >= 64)
+                    break;
+            }
+        }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            Error("llFindNotecardTextSync", "Regular expression timed out");
+            return new LSL_List();
+        }
+
+        return result;
+    }
+
     public LSL_Key llGetNotecardLine(string name, int line)
     {
         if (!UUID.TryParse(name, out UUID assetID))
@@ -22443,6 +22666,124 @@ public void llDetachFromAvatar()
         catch { }
         return new LSL_String();
     }
+
+    private static bool TryGetRsaHashAlgorithm(string algorithm, out HashAlgorithmName hashAlgorithm)
+    {
+        switch (algorithm?.ToLowerInvariant())
+        {
+            case "sha1": hashAlgorithm = HashAlgorithmName.SHA1; return true;
+            case "sha256": hashAlgorithm = HashAlgorithmName.SHA256; return true;
+            case "sha384": hashAlgorithm = HashAlgorithmName.SHA384; return true;
+            case "sha512": hashAlgorithm = HashAlgorithmName.SHA512; return true;
+            default: hashAlgorithm = default; return false;
+        }
+    }
+
+    // .NET has no HashAlgorithmName for SHA224, so sign/verify it with a
+    // manual PKCS#1 v1.5 encoding over the repo's SHA224 implementation.
+    private static readonly byte[] Sha224DigestInfoPrefix =
+        { 0x30, 0x2a, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x02, 0x02, 0x04, 0x1c, 0x05, 0x00, 0x04, 0x1c };
+
+    private static byte[] Sha224Pkcs1Block(byte[] data, int keySizeBytes)
+    {
+        byte[] hash;
+        using (SHA224 sha224 = SHA224.Create())
+            hash = sha224.ComputeHash(data);
+
+        byte[] t = new byte[Sha224DigestInfoPrefix.Length + hash.Length];
+        Buffer.BlockCopy(Sha224DigestInfoPrefix, 0, t, 0, Sha224DigestInfoPrefix.Length);
+        Buffer.BlockCopy(hash, 0, t, Sha224DigestInfoPrefix.Length, hash.Length);
+
+        byte[] em = new byte[keySizeBytes];
+        em[0] = 0x00;
+        em[1] = 0x01;
+        for (int i = 2; i < keySizeBytes - t.Length - 1; i++)
+            em[i] = 0xFF;
+        em[keySizeBytes - t.Length - 1] = 0x00;
+        Buffer.BlockCopy(t, 0, em, keySizeBytes - t.Length, t.Length);
+        return em;
+    }
+
+    private static byte[] BigIntegerToFixedBytes(System.Numerics.BigInteger value, int length)
+    {
+        byte[] bytes = value.ToByteArray(isUnsigned: true, isBigEndian: true);
+        if (bytes.Length == length)
+            return bytes;
+        byte[] padded = new byte[length];
+        Buffer.BlockCopy(bytes, 0, padded, length - bytes.Length, bytes.Length);
+        return padded;
+    }
+
+    private static byte[] SignSha224(RSA rsa, byte[] data)
+    {
+        int keySizeBytes = (rsa.KeySize + 7) / 8;
+        RSAParameters parameters = rsa.ExportParameters(true);
+        System.Numerics.BigInteger n = new(parameters.Modulus, isUnsigned: true, isBigEndian: true);
+        System.Numerics.BigInteger d = new(parameters.D, isUnsigned: true, isBigEndian: true);
+        System.Numerics.BigInteger m = new(Sha224Pkcs1Block(data, keySizeBytes), isUnsigned: true, isBigEndian: true);
+        return BigIntegerToFixedBytes(System.Numerics.BigInteger.ModPow(m, d, n), keySizeBytes);
+    }
+
+    private static bool VerifySha224(RSA rsa, byte[] data, byte[] signature)
+    {
+        int keySizeBytes = (rsa.KeySize + 7) / 8;
+        if (signature.Length != keySizeBytes)
+            return false;
+
+        RSAParameters parameters = rsa.ExportParameters(false);
+        System.Numerics.BigInteger n = new(parameters.Modulus, isUnsigned: true, isBigEndian: true);
+        System.Numerics.BigInteger e = new(parameters.Exponent, isUnsigned: true, isBigEndian: true);
+        System.Numerics.BigInteger m = new(signature, isUnsigned: true, isBigEndian: true);
+        byte[] recovered = BigIntegerToFixedBytes(System.Numerics.BigInteger.ModPow(m, e, n), keySizeBytes);
+        return recovered.AsSpan().SequenceEqual(Sha224Pkcs1Block(data, keySizeBytes));
+    }
+
+    public LSL_String llSignRSA(LSL_String private_key, LSL_String msg, LSL_String algorithm)
+    {
+        byte[] data = Encoding.UTF8.GetBytes(msg);
+        try
+        {
+            using RSA rsa = RSA.Create();
+            rsa.ImportFromPem(private_key);
+
+            byte[] signature;
+            if (((string)algorithm).ToLowerInvariant() == "sha224")
+                signature = SignSha224(rsa, data);
+            else if (TryGetRsaHashAlgorithm(algorithm, out HashAlgorithmName hashAlgorithm))
+                signature = rsa.SignData(data, hashAlgorithm, RSASignaturePadding.Pkcs1);
+            else
+                return new LSL_String(string.Empty);
+
+            return new LSL_String(Convert.ToBase64String(signature));
+        }
+        catch
+        {
+            return new LSL_String(string.Empty);
+        }
+    }
+
+    public LSL_Integer llVerifyRSA(LSL_String public_key, LSL_String msg, LSL_String signature, LSL_String algorithm)
+    {
+        byte[] data = Encoding.UTF8.GetBytes(msg);
+        try
+        {
+            using RSA rsa = RSA.Create();
+            rsa.ImportFromPem(public_key);
+            byte[] signatureBytes = Convert.FromBase64String(signature);
+
+            if (((string)algorithm).ToLowerInvariant() == "sha224")
+                return VerifySha224(rsa, data, signatureBytes) ? 1 : 0;
+
+            if (!TryGetRsaHashAlgorithm(algorithm, out HashAlgorithmName hashAlgorithm))
+                return 0;
+
+            return rsa.VerifyData(data, signatureBytes, hashAlgorithm, RSASignaturePadding.Pkcs1) ? 1 : 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
 }
 
 public class NotecardCache
@@ -22467,6 +22808,17 @@ public class NotecardCache
         if (m_Notecards.TryGetValue(assetID, 30000, out string[] text))
             return text.Length;
         return -1;
+    }
+
+    /// <summary>
+    /// Returns all cached lines of a notecard, or null if the notecard is not cached.
+    /// A cached notecard with embedded items yields an empty array.
+    /// </summary>
+    public static string[] GetAllLines(UUID assetID)
+    {
+        if (m_Notecards.TryGetValue(assetID, 30000, out string[] text))
+            return text;
+        return null;
     }
 
     /// <summary>
