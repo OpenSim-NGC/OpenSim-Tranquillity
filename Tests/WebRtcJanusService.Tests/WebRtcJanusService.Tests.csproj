@@ -3,7 +3,8 @@
   <!--
     Tests for the os-webrtc-janus addon (namespace osWebRtcVoice).
     Run with: dotnet test Tests/WebRtcJanusService.Tests
-    The tests in StockJanus/ are opt-in and skip unless WEBRTC_JANUS_TEST_URL is set.
+    Unit tests only: nothing here needs a server, so every test runs in every run. A test that needs a running
+    Janus gateway, mixer or call session service goes in Tests/WebRtcVoice.IntegrationTests.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

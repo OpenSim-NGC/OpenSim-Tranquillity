@@ -46,13 +46,13 @@ namespace osWebRtcVoice.Tests
                 voice.Set("CallModerationEnabled", "true");
                 voice.Set("CallModerationRevalidateSeconds", "0");
             });
-            CallModerationModuleTests.FakeGroups.Powers.Clear();
+            FakeGroups.Powers.Clear();
             ulong inCall = GroupVoicePolicy.PowerJoinSession | GroupVoicePolicy.PowerVoice;
-            CallModerationModuleTests.FakeGroups.Powers[Officer] = inCall | CallModerationPolicy.PowerModerateChat;
-            CallModerationModuleTests.FakeGroups.Powers[Member] = inCall;
-            CallModerationModuleTests.FakeGroups.Powers[Late] = inCall;
+            FakeGroups.Powers[Officer] = inCall | CallModerationPolicy.PowerModerateChat;
+            FakeGroups.Powers[Member] = inCall;
+            FakeGroups.Powers[Late] = inCall;
             region.Scene.RegisterModuleInterface<IGroupsModule>(
-                DispatchProxy.Create<IGroupsModule, CallModerationModuleTests.FakeGroups>());
+                DispatchProxy.Create<IGroupsModule, FakeGroups>());
             foreach (UUID a in new[] { Officer, Member, Late })
                 region.AddAvatar(a, StockRegion.InEstateChannelParcel);
             return region;

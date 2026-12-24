@@ -10,7 +10,8 @@
  * driven through aiortc_peer.py) and a small Janus API client that checks what the gateway itself holds.
  *
  * The integration tests run only when WEBRTC_JANUS_TEST_URL names a Janus endpoint; without it every one of
- * them is skipped, so a normal test run is unchanged. Point them at a scratch gateway, never a grid's.
+ * them is skipped, so a normal test run is unchanged. When it names one that does not answer, lacks the plugin or
+ * refuses the API secret, they fail and say so. Point them at a scratch gateway, never a grid's.
  *
  *   WEBRTC_JANUS_TEST_URL           the gateway API, e.g. http://localhost:8088/janus   (required)
  *   WEBRTC_JANUS_TEST_API_SECRET    its api_secret
@@ -110,11 +111,68 @@ namespace osWebRtcVoice.Tests.StockJanus
         public static int GraceSeconds =>
             int.TryParse(Get("WEBRTC_JANUS_TEST_GRACE_SECONDS"), out int g) && g > 0 ? g : 70;
 
-        /// <summary>Skips the calling fixture unless a Janus endpoint is named.</summary>
+        /// <summary>Skips the calling fixture unless a Janus endpoint is named. One that is named but cannot be used
+        /// fails the fixture: the run asked for these tests, so a skip would hide that they did not run.</summary>
         public static void IgnoreUnlessConfigured(JanusPluginKind needs = JanusPluginKind.Any)
         {
             if (GetConfigurationSkipReason(needs) is { } reason)
                 Assert.Skip(reason);
+            if (s_gatewayProblem.Value is { } problem)
+                Assert.Fail(problem);
+        }
+
+        // Asked once for the whole run, so a gateway that is down costs one timeout and not one for each test.
+        private static readonly Lazy<string> s_gatewayProblem =
+            new(() => FindGatewayProblem(Url, ApiSecret, PluginName, TimeSpan.FromSeconds(10)));
+
+        /// <summary>Why the tests cannot use the gateway at <paramref name="url"/>, or null when they can: it answers,
+        /// has the plugin loaded and accepts the API secret.</summary>
+        public static string FindGatewayProblem(string url, string apiSecret, string plugin, TimeSpan timeout)
+        {
+            string advice = $" Start the gateway or correct the WEBRTC_JANUS_TEST_* variables; unset {UrlVariable} to skip these tests.";
+            string api = url.TrimEnd('/');
+            try
+            {
+                using var http = new HttpClient { Timeout = timeout };
+                JsonObject info = ReadJson(http, new HttpRequestMessage(HttpMethod.Get, api + "/info"));
+                if (info["plugins"] is not JsonObject plugins)
+                    return $"{UrlVariable} is {url}, but what answers there is not a Janus gateway's API.{advice}";
+                if (!plugins.ContainsKey(plugin))
+                    return $"The Janus gateway at {url} does not have {plugin} loaded (it has {string.Join(", ", plugins.Select(p => p.Key))}).{advice}";
+
+                var create = new JsonObject { ["janus"] = "create" };
+                JsonObject session = ReadJson(http, Command(api, create, apiSecret));
+                if (session["data"]?["id"] is not JsonNode id)
+                    return $"The Janus gateway at {url} refused a session: {session["error"]?["reason"] ?? session["janus"]}.{advice}";
+                ReadJson(http, Command($"{api}/{id}", new JsonObject { ["janus"] = "destroy" }, apiSecret));
+                return null;
+            }
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException or UriFormatException or InvalidOperationException)
+            {
+                return $"{UrlVariable} is {url}, but no Janus gateway answers there ({e.Message}).{advice}";
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                return $"{UrlVariable} is {url}, but what answers there is not a Janus gateway's API.{advice}";
+            }
+        }
+
+        private static HttpRequestMessage Command(string url, JsonObject body, string apiSecret)
+        {
+            body["transaction"] = Guid.NewGuid().ToString("N");
+            if (apiSecret.Length > 0) body["apisecret"] = apiSecret;
+            return new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
+            };
+        }
+
+        private static JsonObject ReadJson(HttpClient http, HttpRequestMessage request)
+        {
+            using (request)
+            using (HttpResponseMessage response = http.Send(request))
+            using (var reader = new StreamReader(response.Content.ReadAsStream()))
+                return JsonNode.Parse(reader.ReadToEnd()) as JsonObject ?? new JsonObject();
         }
 
         public static string GetConfigurationSkipReason(JanusPluginKind needs) =>
