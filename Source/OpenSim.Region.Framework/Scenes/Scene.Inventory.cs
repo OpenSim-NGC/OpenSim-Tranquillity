@@ -1429,19 +1429,49 @@ public partial class Scene
 
         IInventoryAccessModule invAccess = RequestModuleInterface<IInventoryAccessModule>();
         invAccess?.TransferInventoryAssets(itemCopy, senderId, recipient);
-        AddInventoryItem(itemCopy, false);
-
-        if (!Permissions.BypassPermissions())
+        if (!AddInventoryItem(itemCopy, false))
         {
-            if ((item.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
-            {
-                List<UUID> items = new() { itemId };
-                InventoryService.DeleteItems(senderId, items);
-            }
+            // A failed or unconfirmed write must not consume a no-copy original.
+            message = "Could not confirm the inventory save. Check with the recipient before sending again.";
+            return null;
         }
+
+        if (!Permissions.BypassPermissions() && (item.CurrentPermissions & (uint)PermissionMask.Copy) == 0 &&
+            !FinishNoCopyGift(item, itemCopy, out message))
+            return null;
 
         message = null;
         return itemCopy;
+    }
+
+    private bool FinishNoCopyGift(InventoryItemBase original, InventoryItemBase gift, out string message)
+    {
+        message = null;
+        try
+        {
+            // Some connectors acknowledge the request even when an item was retained.
+            bool deleted = InventoryService.DeleteItems(original.Owner, [original.ID]);
+            InventoryItemBase retained = InventoryService.GetItem(original.Owner, original.ID);
+            if (deleted && retained == null)
+                return true;
+
+            // A failed read can also return null. Never delete the only known copy.
+            if (retained != null && retained.Owner == original.Owner && retained.AssetID == original.AssetID &&
+                InventoryService.DeleteItems(gift.Owner, [gift.ID]) &&
+                InventoryService.GetItem(gift.Owner, gift.ID) == null)
+            {
+                message = "Your inventory kept the original. The gift was cancelled.";
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            m_log.LogWarning("[INVENTORY]: No-copy gift cleanup failed ({0})", ex.GetType().Name);
+        }
+
+        m_log.LogError("[INVENTORY]: Reconcile no-copy gift from item {0} to item {1}", original.ID, gift.ID);
+        message = "The inventory move could not be confirmed. Contact support before trying again.";
+        return false;
     }
 
     private readonly HashSet<short> denyGiveFolderTypes = new()
