@@ -117,6 +117,22 @@ public class CombatSettingsTests
         Assert.Equal(before - 10f, sp.Health, 3);
     }
 
+    /// <summary>llDamage takes any damage type, so the type does not make the damage a bullet's.</summary>
+    [Fact]
+    public void ObjectsOfOneRezzerThatDamageByScriptHaveTheirOwnAllowance()
+    {
+        using var h = new SchedulerHarness();
+        var sp = Vulnerable(h);
+        Set(h, "damage_throttle", "10");
+        for (int i = 0; i < 3; i++)
+        {
+            var turret = SceneHelpers.AddSceneObject(h.Scene, "turret", UUID.Random());
+            turret.RezzerID = Gun;
+            sp.ApplyDamage(turret.UUID, turret.OwnerID, turret.LocalId, 10f, DamageEntry.TYPE_IMPACT, true);
+        }
+        Assert.Equal(70f, sp.Health, 3);
+    }
+
     [Fact]
     public void WithoutAllowDamageAdjustOnDamageDoesNotRunAndFinalDamageDoes()
     {
@@ -157,12 +173,51 @@ public class CombatSettingsTests
     }
 
     [Fact]
+    public void OnDamageCannotTurnHealingIntoDamageForARecoveringAvatar()
+    {
+        using var h = new SchedulerHarness();
+        var sp = Vulnerable(h);
+        Set(h, "invulnerability_time", "3600");
+        Hit(sp, 200f);
+        sp.Health = 100f;
+        h.Scene.EventManager.OnAvatarDamage += (_, batch) => batch[0].Amount = 50f;
+
+        Hit(sp, -1f);
+        Assert.Equal(100f, sp.Health);
+    }
+
+    /// <summary>Two hits at once: the first kills the avatar while the second is still in on_damage.</summary>
+    [Fact]
+    public void AHitThatWasWaitingWhenTheAvatarDiedDoesNotLandAfterwards()
+    {
+        using var h = new SchedulerHarness();
+        var sp = Vulnerable(h);
+        Set(h, "invulnerability_time", "3600");
+        int calls = 0, applied = 0;
+        h.Scene.EventManager.OnAvatarDamage += (_, _) =>
+        {
+            if (++calls > 1)
+                return;
+            Hit(sp, 200f);
+            sp.Health = 100f;   // as the combat module restores it
+        };
+        h.Scene.EventManager.OnAvatarDamageApplied += (_, _) => applied++;
+
+        Hit(sp, 30f);
+        Assert.Equal(100f, sp.Health);
+        Assert.Equal(1, applied);
+    }
+
+    [Fact]
     public void HealthRegenRateReachesAvatarsAlreadyHereAndNewOnes()
     {
         using var h = new SchedulerHarness();
         var here = Vulnerable(h);
+        var child = Vulnerable(h);
+        child.IsChildAgent = true;   // the avatar is next door; it keeps this presence when it walks in
         Set(h, "health_regen_rate", "2.5");
         Assert.Equal(2.5f, here.HealRate);
+        Assert.Equal(2.5f, child.HealRate);
         Assert.Equal(2.5f, Vulnerable(h).HealRate);
         Assert.True(h.Scene.CombatSettings.Unset("health_regen_rate"));
         Assert.Equal(0.5f, here.HealRate);
@@ -205,6 +260,28 @@ public class CombatSettingsTests
         Assert.Equal(100f, sp.Health);
         Assert.Equal(x, sp.AbsolutePosition.X, 1);
         Assert.Equal(y, sp.AbsolutePosition.Y, 1);
+    }
+
+    /// <summary>Where residents may not teleport directly, the region still sends its dead where death_action says.</summary>
+    [Theory]
+    [InlineData("1", 40f, 60f)]
+    [InlineData("2", 200f, 50f)]
+    public void DeathActionDoesNotDependOnTheRulesForDirectTeleports(string action, float x, float y)
+    {
+        using var h = RegionWithDeath();
+        AddLandingPoint(h);
+        AddTelehub(h);
+        h.Scene.RegionInfo.EstateSettings.AllowDirectTeleport = false;
+        h.Scene.Permissions.OnIsAdministrator += _ => false;   // without a permissions module everyone is a god, whom nothing holds
+        var sp = Vulnerable(h);
+        sp.AbsolutePosition = new Vector3(48, 60, 30);   // nearer to the landing point than the telehub is
+        Set(h, "death_action", action);
+
+        Hit(sp, 200f);
+
+        Assert.Equal(x, sp.AbsolutePosition.X, 1);
+        Assert.Equal(y, sp.AbsolutePosition.Y, 1);
+        Assert.Equal(default, sp.TeleportFlags & Constants.TeleportFlags.ForceRedirect);
     }
 
     private sealed class CountsTripsHome : EntityTransferModule
@@ -343,5 +420,44 @@ public class CombatSettingsTests
         Assert.Equal("damage_throttle = 25", Ask("get damage_throttle"));
         Assert.Equal("damage_throttle = 0", Ask("unset damage_throttle"));
         Assert.Equal("allow_damage_adjust = 0", Ask("set allow_damage_adjust off"));
+    }
+
+    /// <summary>A simulator console that runs commands and keeps the output.</summary>
+    private sealed class FakeSimulatorConsole : MockConsole, ICommandConsole
+    {
+        private readonly Commands m_commands = new();
+        public readonly List<string> Lines = new();
+        ICommands ICommandConsole.Commands => m_commands;
+        void IConsole.Output(string format, params object[] components) => Lines.Add(string.Format(format, components));
+        public void Run(string command) => m_commands.Resolve(Parser.Parse(command));
+    }
+
+    [Fact]
+    public void ARegionThatWasRemovedNoLongerAnswersTheSimulatorConsole()
+    {
+        ICommandConsole before = MainConsole.Instance;
+        try
+        {
+            using var old = new SchedulerHarness();
+            using var now = new SchedulerHarness();
+            var console = new FakeSimulatorConsole();
+            MainConsole.Instance = console;
+            var module = new CombatModule();
+            module.AddRegion(old.Scene);
+            module.RegionLoaded(old.Scene);
+            module.RemoveRegion(old.Scene);
+            module.AddRegion(now.Scene);
+            module.RegionLoaded(now.Scene);
+
+            console.Run("combat set damage_limit 5");
+
+            Assert.EndsWith("damage_limit = 5", Assert.Single(console.Lines));
+            Assert.Equal(0f, old.Scene.CombatSettings.DamageLimit);
+            Assert.Equal(5f, now.Scene.CombatSettings.DamageLimit);
+        }
+        finally
+        {
+            MainConsole.Instance = before;
+        }
     }
 }

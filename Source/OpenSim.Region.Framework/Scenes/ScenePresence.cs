@@ -5912,7 +5912,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     /// <see cref="DamageEntry"/> and comes through here, so the SL damage events have one place to
     /// hang off. Gods and the invulnerable take nothing (as the collision path always had it).
     /// Health is clamped to 0..100; at 0 the client is told and <see cref="EventManager.TriggerAvatarKill"/>
-    /// fires with the last entry's local id, exactly once.
+    /// fires with the local id of what took it there, exactly once.
     /// </summary>
     /// <param name="announce">true: always tell the client (scripted damage); false: only when the
     /// change is more than 1.0, the collision path's rule against per-frame spam.</param>
@@ -5974,6 +5974,9 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         }
     }
 
+    private bool IsHeldOffByRecovery(DamageEntry entry)
+        => entry.Amount > 0f && (IsRecovering || m_scene.IsFromRecovering(entry));
+
     private readonly DamageThrottle m_damageThrottle = new();   // under m_healthLock
 
     public void ApplyDamage(List<DamageEntry> batch, bool announce)
@@ -5984,7 +5987,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             return;
 
         // For a while after a death the avatar takes no damage, and neither does anyone from it; healing still works.
-        batch.RemoveAll(d => d.Amount > 0f && (IsRecovering || m_scene.IsFromRecovering(d)));
+        batch.RemoveAll(IsHeldOffByRecovery);
         if (batch.Count == 0)
             return;
 
@@ -6004,11 +6007,17 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             m_scene.EventManager.TriggerAvatarDamage(this, batch);
 
         float startHealth;
-        uint killerObj = 0;
         DamageEntry fatal = null;
         bool dead;
         lock (m_healthLock)
         {
+            // Again: while on_damage ran, another hit may have killed the avatar, or a script turned healing into
+            // damage. A new list, as a script that overran its time may still be reading the old one.
+            if (batch.Exists(IsHeldOffByRecovery))
+                batch = batch.FindAll(d => !IsHeldOffByRecovery(d));
+            if (batch.Count == 0)
+                return;
+
             startHealth = Health;
             foreach (DamageEntry d in batch)
             {
@@ -6018,11 +6027,10 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                     continue;
                 d.Limit(combat.DamageLimit);   // again: llAdjustDamage may have raised it
                 m_damageThrottle.Apply(d, combat.DamageThrottle);
+                bool alive = Health > 0.0f;
                 Health -= d.Amount;
-                if (Health <= 0.0f)
-                    fatal ??= d;
-                if (Health <= 0.0f && d.SourceLocalId != 0)
-                    killerObj = d.SourceLocalId;
+                if (alive && Health <= 0.0f)
+                    fatal = d;   // the last time, as healing in the same batch may have undone an earlier one
             }
 
             if (Health > 100.0f)
@@ -6046,7 +6054,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         if (dead)
         {
             ControllingClient.SendHealth(Health);
-            m_scene.EventManager.TriggerAvatarKill(killerObj, this);
+            m_scene.EventManager.TriggerAvatarKill(fatal.SourceLocalId, this);
             return;
         }
 
@@ -6968,8 +6976,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public bool CheckLocalTPLandingPoint(ref Vector3 pos)
     {
-        // Never constrain lures
-        if ((TeleportFlags & TeleportFlags.ViaLure) != 0)
+        // Never constrain lures, nor where the region itself sends the avatar
+        if ((TeleportFlags & (TeleportFlags.ViaLure | TeleportFlags.ForceRedirect)) != 0)
             return true;
 
         if (m_scene.RegionInfo.EstateSettings.AllowDirectTeleport)
