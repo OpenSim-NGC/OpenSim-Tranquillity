@@ -1976,6 +1976,30 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llDamage(LSL_Key target, LSL_Float amount, LSL_Integer damageType)
+    {
+        m_LSL_Functions.llDamage(target, amount, damageType);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llAdjustDamage(LSL_Integer number, LSL_Float newDamage)
+    {
+        m_LSL_Functions.llAdjustDamage(number, newDamage);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llDetectedDamage(LSL_Integer number)
+    {
+        return m_LSL_Functions.llDetectedDamage(number);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llDetectedRezzer(LSL_Integer number)
+    {
+        return m_LSL_Functions.llDetectedRezzer(number);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void llSetForce(LSL_Vector force, int local)
     {
         m_LSL_Functions.llSetForce(force, local);

@@ -197,6 +197,7 @@ namespace InWorldz.Phlox.VM
         /// </summary>
         public void DropExecutionPosition()
         {
+            RunningEvent?.SignalCompleted();   // a waiter on the running event must not wait for a cleared one
             RunningEvent = null;
             Calls.Clear();
             TopFrame = null;
@@ -435,6 +436,7 @@ namespace InWorldz.Phlox.VM
             StateCapturedOn = 0;
             TimerLastScheduledOn = 0;
             TimerInterval = 0;
+            RunningEvent?.SignalCompleted();   // a waiter on the running event must not wait for a cleared one
             RunningEvent = null;
             PermsGranter = String.Empty;
             GrantedPermsMask = 0;
@@ -548,7 +550,7 @@ namespace InWorldz.Phlox.VM
 
         public DetectVariables GetDetectVariables(int index)
         {
-            if (RunningEvent != null && RunningEvent.DetectVars != null && RunningEvent.DetectVars.Length > index)
+            if (RunningEvent != null && RunningEvent.DetectVars != null && index >= 0 && RunningEvent.DetectVars.Length > index)
             {
                 return RunningEvent.DetectVars[index];
             }

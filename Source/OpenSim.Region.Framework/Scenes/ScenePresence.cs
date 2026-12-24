@@ -392,6 +392,10 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     private float m_healRate = 1f;
     private float m_healRatePerFrame = 0.05f;
 
+    // Serializes health read-modify-write so concurrent damage batches
+    // cannot lose updates. Script events are raised outside this lock.
+    private readonly object m_healthLock = new();
+
     private static readonly Vector3[] Dir_Vectors = new Vector3[6] {
             new Vector3(1.0f, 0, 0), //FORWARD
             new Vector3(-1.0f,0,0), //BACK
@@ -1240,7 +1244,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
         m_stateMachine = new ScenePresenceStateMachine(this);
 
-        HealRate = 0.5f;
+        HealRate = m_scene.CombatSettings.HealthRegenRate;
 
         IConfig sconfig = m_scene.Config.Configs["EntityTransfer"];
         if (sconfig != null)
@@ -1341,19 +1345,24 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             }
         }
 
-        if(m_healRatePerFrame != 0f && Health != 100.0f)
+        // Same lock as ApplyDamage: healing must not read-modify-write Health
+        // while a damage batch is landing.
+        lock (m_healthLock)
         {
-            Health += m_healRatePerFrame;
-            if(Health > 100.0f)
+            if (m_healRatePerFrame != 0f && Health != 100.0f)
             {
-                Health = 100.0f;
-                lastHealthSent = Health;
-                ControllingClient.SendHealth(Health);
-            }
-            else if(Math.Abs(Health - lastHealthSent) > 1.0)
-            {
-                lastHealthSent = Health;
-                ControllingClient.SendHealth(Health);
+                Health += m_healRatePerFrame;
+                if (Health > 100.0f)
+                {
+                    Health = 100.0f;
+                    lastHealthSent = Health;
+                    ControllingClient.SendHealth(Health);
+                }
+                else if (Math.Abs(Health - lastHealthSent) > 1.0)
+                {
+                    lastHealthSent = Health;
+                    ControllingClient.SendHealth(Health);
+                }
             }
         }
     }
@@ -1901,6 +1910,11 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void TeleportOnEject(Vector3 pos)
     {
+        // Child agents are not local to this region; ejecting one would move a
+        // presence owned by another region's scene.
+        if (IsChildAgent)
+            return;
+
         if (IsSitting )
             StandUp(false);
 
@@ -1917,6 +1931,10 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void LocalTeleport(Vector3 newpos, Vector3 newvel, Vector3 newlookat, int flags)
     {
+        // Child agents belong to another region's scene.
+        if (IsChildAgent)
+            return;
+
         // the avatar leaves the object that carried it
         EndCarry();
 
@@ -5817,6 +5835,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         if (coldata.Count > 0)
         {
             List<DamageEntry> batch = null;
+            HashSet<SceneObjectGroup> spent = null;   // Damage-bearing objects that hit; each deals its damage once
             SceneObjectPart part;
             float rvel; // relative velocity, negative on approch
             foreach (uint localid in coldata.Keys)
@@ -5827,7 +5846,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                     rvel = coldata[0].RelativeSpeed;
                     if (rvel < -5.0f)
                         (batch ??= new List<DamageEntry>()).Add(
-                            new DamageEntry(UUID.Zero, UUID.Zero, 0, 0.01f * rvel * rvel, DamageEntry.TYPE_IMPACT));
+                            new DamageEntry(UUID.Zero, UUID.Zero, 0, 0.01f * rvel * rvel, DamageEntry.TYPE_IMPACT) { IsWeapon = false });
                 }
                 else
                 {
@@ -5838,9 +5857,9 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                         if (part.ParentGroup.Damage > 0.0f)
                         {
                             // Something with damage...
-                            (batch ??= new List<DamageEntry>()).Add(new DamageEntry(
-                                part.UUID, part.OwnerID, localid, part.ParentGroup.Damage, DamageEntry.TYPE_IMPACT));
-                            part.ParentGroup.Scene.DeleteSceneObject(part.ParentGroup, false);
+                            if ((spent ??= new HashSet<SceneObjectGroup>()).Add(part.ParentGroup))
+                                (batch ??= new List<DamageEntry>()).Add(new DamageEntry(
+                                    part.UUID, part.OwnerID, localid, part.ParentGroup.Damage, DamageEntry.TYPE_IMPACT) { IsBullet = true });
                         }
                         else
                         {
@@ -5848,21 +5867,42 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                             rvel = coldata[localid].RelativeSpeed;
                             if (rvel < -5.0f)
                                 (batch ??= new List<DamageEntry>()).Add(new DamageEntry(
-                                    part.UUID, part.OwnerID, localid, 0.005f * rvel * rvel, DamageEntry.TYPE_IMPACT));
+                                    part.UUID, part.OwnerID, localid, 0.005f * rvel * rvel, DamageEntry.TYPE_IMPACT) { IsWeapon = false });
                         }
                     }
                 }
             }
 
-            if (batch != null)
-                ApplyDamage(batch, false);
+            try
+            {
+                if (batch != null)
+                    ApplyDamage(batch, false);
+            }
+            finally
+            {
+                // Deleted only now, so on_damage and the kill message can still find what hit the avatar.
+                if (spent != null)
+                {
+                    foreach (SceneObjectGroup bullet in spent)
+                    {
+                        // Its own collision script may have called llDie meanwhile.
+                        if (!bullet.IsDeleted)
+                            bullet.Scene?.DeleteSceneObject(bullet, false);
+                    }
+                }
+            }
         }
     }
 
     public void setHealthWithUpdate(float health)
     {
-        Health = health;
-        ControllingClient.SendHealth(Health);
+        if (!float.IsFinite(health))
+            return;
+        lock (m_healthLock)
+        {
+            Health = health;
+            ControllingClient.SendHealth(Health);
+        }
     }
 
     /// <summary>
@@ -5878,6 +5918,107 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     public void ApplyDamage(UUID sourceObject, UUID sourceOwner, uint sourceLocalId, float amount, int damageType, bool announce)
         => ApplyDamage(new List<DamageEntry> { new DamageEntry(sourceObject, sourceOwner, sourceLocalId, amount, damageType) }, announce);
 
+    /// <summary>
+    /// Heals by <paramref name="amount"/>, capped at 100, with the read-modify-write
+    /// under <see cref="m_healthLock"/> so a heal cannot be computed from a stale
+    /// Health and overwrite a batch that lands while it waits.
+    /// </summary>
+    public void Heal(float amount)
+    {
+        if (!float.IsFinite(amount))
+            return;
+        lock (m_healthLock)
+        {
+            Health = Math.Min(100f, Health + amount);
+            ControllingClient.SendHealth(Health);
+        }
+    }
+
+    /// <summary>
+    /// Sets Health to an absolute value as a damage of (current - target) through
+    /// <see cref="ApplyDamage"/>. <see cref="m_healthLock"/> is held across the
+    /// call (reentrant, so the nested <see cref="ApplyDamage"/> landing is safe),
+    /// so no damage batch or heal can land between computing the delta and its
+    /// application. Healing computes under the same lock (<see cref="Heal"/>), so
+    /// it waits for the on_damage wait and then reads the landed value - only the
+    /// heartbeat heal stalls, for at most the bounded wait.
+    /// </summary>
+    public void SetHealthAbsolute(UUID sourceObject, UUID sourceOwner, uint sourceLocalId, float targetHealth)
+    {
+        lock (m_healthLock)
+            ApplyDamage(new List<DamageEntry> { new DamageEntry(sourceObject, sourceOwner, sourceLocalId,
+                Health - targetHealth, DamageEntry.TYPE_GENERIC) { IsWeapon = false } }, true);
+    }
+
+    /// <summary>The source is an attachment this avatar wears, or the object it sits on.</summary>
+    private bool IsOwnDamage(DamageEntry entry)
+    {
+        if (!entry.SourceCaptured)
+            return false;
+        if (entry.SourceWearer == UUID)
+            return true;
+        SceneObjectPart seat = ParentPart;
+        return seat?.ParentGroup is not null && seat.ParentGroup.RootPart.UUID == entry.SourceRoot;
+    }
+
+    private long m_diedAt = -1;   // System.Environment.TickCount64 of the last death here; -1 for none
+
+    /// <summary>The avatar died here less than invulnerability_time ago.</summary>
+    public bool IsRecovering
+    {
+        get
+        {
+            long died = Interlocked.Read(ref m_diedAt);
+            return died >= 0 && System.Environment.TickCount64 - died < m_scene.CombatSettings.InvulnerabilityTime * 1000.0;
+        }
+    }
+
+    private bool IsFromRecovering(DamageEntry entry)
+        => !entry.SourceOwner.IsZero() && entry.SourceOwner != UUID
+            && m_scene.TryGetScenePresence(entry.SourceOwner, out ScenePresence dealer) && dealer.IsRecovering;
+
+    private bool IsHeldOffByRecovery(DamageEntry entry)
+        => entry.Amount > 0f && (IsRecovering || IsFromRecovering(entry));
+
+    private static void LimitDamage(DamageEntry entry, CombatSettings combat)
+    {
+        float limit = combat.DamageLimit;
+        if (limit > 0f && entry.IsWeapon && entry.Amount > limit)
+            entry.Amount = limit;
+    }
+
+    // What each source may still do to this avatar. Under m_healthLock.
+    private Dictionary<UUID, (double Left, long At)> m_damageAllowance;
+
+    /// <summary>
+    /// damage_throttle: a source has one second's worth of damage to spend, refilled at that rate; damage beyond
+    /// it is cut off.
+    /// </summary>
+    private void ThrottleDamage(DamageEntry entry, float perSecond)
+    {
+        if (perSecond <= 0f || !entry.IsWeapon || entry.Amount <= 0f)
+            return;
+
+        long now = System.Environment.TickCount64;
+        m_damageAllowance ??= new Dictionary<UUID, (double, long)>();
+        if (m_damageAllowance.Count > 64)
+        {
+            // A source unheard of for a second has its full allowance again, as one never seen
+            foreach (KeyValuePair<UUID, (double Left, long At)> old in m_damageAllowance)
+            {
+                if (now - old.Value.At >= 1000)
+                    m_damageAllowance.Remove(old.Key);
+            }
+        }
+
+        double left = perSecond;
+        if (m_damageAllowance.TryGetValue(entry.ThrottleKey, out (double Left, long At) seen))
+            left = Math.Min(perSecond, seen.Left + perSecond * (now - seen.At) / 1000.0);
+        if (entry.Amount > left)
+            entry.Amount = (float)left;
+        m_damageAllowance[entry.ThrottleKey] = (left - entry.Amount, now);
+    }
+
     public void ApplyDamage(List<DamageEntry> batch, bool announce)
     {
         if (batch == null || batch.Count == 0)
@@ -5885,24 +6026,62 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         if (Invulnerable || IsViewerUIGod)
             return;
 
-        // SL order (wiki: on_damage, final_damage): 1. on_damage sees the batch and may adjust it;
-        // 2. the adjusted amounts land; 3. final_damage sees what landed; 4. death, if Health hit 0.
-        m_scene.EventManager.TriggerAvatarDamage(this, batch);
+        // For a while after a death the avatar takes no damage, and neither does anyone from it; healing still works.
+        batch.RemoveAll(IsHeldOffByRecovery);
+        if (batch.Count == 0)
+            return;
 
-        float startHealth = Health;
-        uint killerObj = 0;
+        CombatSettings combat = m_scene.CombatSettings;
         foreach (DamageEntry d in batch)
         {
-            Health -= d.Amount;
-            if (Health <= 0.0f && d.SourceLocalId != 0)
-                killerObj = d.SourceLocalId;
+            d.CaptureSource(m_scene);
+            LimitDamage(d, combat);
         }
 
-        if (Health > 100.0f)
-            Health = 100.0f;
-        bool dead = Health <= 0.0f;
-        if (dead)
-            Health = 0.0f;
+        // SL order (wiki: on_damage, final_damage): 1. on_damage sees the batch and may adjust it;
+        // 2. the adjusted amounts land; 3. final_damage sees what landed; 4. death, if Health hit 0.
+        // on_damage is not raised for damage from the avatar's own attachment or its seat (wiki, llDamage);
+        // the script that dealt it could otherwise be waiting for its own handler. Nor is it where the region
+        // does not let scripts adjust damage (wiki, on_damage).
+        if (combat.AllowDamageAdjust && !batch.TrueForAll(IsOwnDamage))
+            m_scene.EventManager.TriggerAvatarDamage(this, batch);
+
+        float startHealth;
+        uint killerObj = 0;
+        bool dead;
+        lock (m_healthLock)
+        {
+            // Again: while on_damage ran, another hit may have killed the avatar, or a script turned healing into
+            // damage. A new list, as a script that overran its time may still be reading the old one.
+            if (batch.Exists(IsHeldOffByRecovery))
+                batch = batch.FindAll(d => !IsHeldOffByRecovery(d));
+            if (batch.Count == 0)
+                return;
+
+            startHealth = Health;
+            foreach (DamageEntry d in batch)
+            {
+                // A non-finite amount (NaN, infinity) must never reach Health:
+                // it would corrupt every comparison that follows.
+                if (!float.IsFinite(d.Amount))
+                    continue;
+                LimitDamage(d, combat);   // again: llAdjustDamage may have raised it
+                ThrottleDamage(d, combat.DamageThrottle);
+                Health -= d.Amount;
+                if (Health <= 0.0f && d.SourceLocalId != 0)
+                    killerObj = d.SourceLocalId;
+            }
+
+            if (Health > 100.0f)
+                Health = 100.0f;
+            // Death fires only on a live-to-dead transition, not on every
+            // hit against an already-dead avatar.
+            dead = startHealth > 0.0f && Health <= 0.0f;
+            if (Health <= 0.0f)
+                Health = 0.0f;
+            if (dead)
+                m_diedAt = System.Environment.TickCount64;
+        }
 
         m_scene.EventManager.TriggerAvatarDamageApplied(this, batch);
 
@@ -6831,8 +7010,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public bool CheckLocalTPLandingPoint(ref Vector3 pos)
     {
-        // Never constrain lures
-        if ((TeleportFlags & TeleportFlags.ViaLure) != 0)
+        // Never constrain lures, nor where the region itself sends the avatar
+        if ((TeleportFlags & (TeleportFlags.ViaLure | TeleportFlags.ForceRedirect)) != 0)
             return true;
 
         if (m_scene.RegionInfo.EstateSettings.AllowDirectTeleport)

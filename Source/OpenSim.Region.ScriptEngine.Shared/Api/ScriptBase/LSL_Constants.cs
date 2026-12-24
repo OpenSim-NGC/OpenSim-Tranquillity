@@ -675,6 +675,8 @@ public partial class ScriptBaseClass
     public const int PARCEL_COUNT_TEMP = 5;
 
     public const int DEBUG_CHANNEL = 0x7FFFFFFF;
+    public const int COMBAT_CHANNEL = 0x7FFFFFFE;
+    public const string COMBAT_LOG_ID = "45e0fcfa-2268-4490-a51c-3e51bdfe80d1";
     public const int PUBLIC_CHANNEL = 0x00000000;
 
     // Constants for llGetObjectDetails
