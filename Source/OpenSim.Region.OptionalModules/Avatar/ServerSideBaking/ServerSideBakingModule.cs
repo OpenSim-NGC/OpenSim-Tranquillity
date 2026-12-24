@@ -17,6 +17,7 @@ using OpenMetaverse.StructuredData;
 using Caps = OpenSim.Framework.Capabilities.Caps;
 using OpenSim.Framework.Servers.HttpServer;
 using OpenMetaverse;
+using VP = OpenSim.Framework.AvatarAppearance.VPElement;
 using OpenSim.Framework;
 using OpenSim.Framework.Console;
 using OpenSim.Region.Framework.Interfaces;
@@ -248,7 +249,9 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
 
         // steps 2, 4-6, scene-free; the ADR-004 index in the avatar service is read for the reuse decision and
         // written back at the end of the run
-        var outcome = await Task.Run(() => BakeOrchestrator.Run(sp.UUID, reason, appearance.Wearables, appearance.VisualParams, appearance,
+        var startingParams = appearance.VisualParams?.ToArray();
+        var startingSize = appearance.AvatarSize;
+        var outcome = await Task.Run(() => BakeOrchestrator.Run(sp.UUID, reason, appearance.Wearables, startingParams, appearance,
             scene.AssetService, scene.AvatarService, backend, m_compositor, BakeSize, cofVersion, ct), ct).ConfigureAwait(false);
 
         // The presence can also close while the bake runs. The bake itself is kept: it is stored and its index
@@ -266,6 +269,20 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
         // ignores the call on a flag-off region, which is what keeps a console bake there off the wire.
         if (live && !closed)
         {
+            if (region?.BakesFor(sp.UUID) == true)
+            {
+                // Only the short compare-and-commit runs under the viewer update lock.
+                void Commit()
+                {
+                    if (!sp.IsDeleted && !sp.IsChildAgent && ReferenceEquals(sp.Appearance, appearance))
+                        ApplyWornShape(sp, appearance, outcome, startingParams, startingSize);
+                }
+
+                var factory = scene.RequestModuleInterface<IAvatarFactoryModule>();
+                if (factory == null) Commit();
+                else factory.WithAppearanceLock(Commit);
+            }
+
             region?.RecordBake(sp.UUID, cofVersion);
             // The baseline for the next body-part check is what a bake actually succeeded from, never what one
             // was refused for: recording a refused set would let the second attempt through unchallenged.
@@ -275,11 +292,8 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
         // step 7: send to everyone in view and to self. A reused channel is sent exactly like a fresh one — the
         // reason for the bake may be that nobody has seen it yet.
         //
-        // No QueueAppearanceSave here, deliberately. A bake changes only the baked faces of the TextureEntry, and
-        // the avatar service does not persist those at all: AvatarData(AvatarAppearance) carries the serial,
-        // height, wearables, visual params and attachments and nothing else (IAvatarService.cs:142-189), so a
-        // save would only cost a write and set off another bake. The bake index written above IS the persistence
-        // of the baked faces; AvatarService.SetAvatar leaves its rows alone.
+        // Baked faces are persisted by the bake index. Shape sliders can be reconstructed from the worn
+        // asset on login and are included in ordinary appearance saves. Queuing a save here triggers a new bake.
         // A run that only reset unused slots (every other channel failed) still changed faces and is sent too.
         if ((live || outcome.Count(ChannelStatus.Cleared) > 0) && !closed)
         {
@@ -303,6 +317,77 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
                 foreach (var note in c.Fidelity.Notes) m_log.LogDebug("[SSB]: {Channel} layer {Note}", c.Channel, note);
             }
         return outcome;
+    }
+
+    // Server-baking viewers can change wearables without sending a fresh set of shape sliders.
+    // Apply only sliders owned by the shape that is still worn. Preserve edits received during the bake.
+    private void ApplyWornShape(ScenePresence sp, AvatarAppearance appearance, BakeOutcome outcome, byte[] startingParams, Vector3 startingSize)
+    {
+        if (outcome.WornShape is not { } shape || startingParams is not { Length: > 0 })
+            return;
+        var slots = appearance.Wearables;
+        if (slots is not { Length: > 0 }) return;
+        var slot = slots[(int)WearableKind.Shape];
+        var current = appearance.VisualParams;
+        if (slot is not { Count: 1 } || slot[0].AssetID != shape.Asset || current?.Length != startingParams.Length)
+            return;
+
+        var parameters = VisualParamEncoder.SendList(m_compositor.Lad);
+        byte[] updated = null;
+        for (int i = 0; i < Math.Min(parameters.Count, current.Length); i++)
+        {
+            var p = parameters[i];
+            if (p.Wearable != "shape" || !shape.Weights.TryGetValue(p.Id, out var value) || !float.IsFinite(value)
+                || current[i] != startingParams[i])
+                continue;
+            byte encoded = Utils.FloatToByte(value, p.Min, p.Max);
+            if (encoded == current[i]) continue;
+            updated ??= (byte[])current.Clone();
+            updated[i] = encoded;
+        }
+        if (updated is not null)
+            appearance.VisualParams = updated;
+
+        // An appearance packet received during the bake has the viewer's newer measurements.
+        if (current.Length <= (int)VP.SHAPE_HIP_LENGTH || appearance.AvatarSize != startingSize
+            || !current.AsSpan().SequenceEqual(startingParams)
+            || !shape.Weights.TryGetValue(33, out float shapeHeight) || !float.IsFinite(shapeHeight))
+            return;
+
+        bool wearsShoes = slots.Length > AvatarWearable.SHOES && slots[AvatarWearable.SHOES]?.Count > 0;
+        var size = startingSize;
+        size.Z = SkeletonHeight(updated ?? current, wearsShoes);
+        if (size == startingSize) return;
+        appearance.SetSize(size);
+        sp.SetSize(appearance.AvatarBoxSize, appearance.AvatarFeetOffset);
+        // A save triggers another bake. Queue it only when the physical dimensions actually change.
+        sp.Scene.RequestModuleInterface<IAvatarFactoryModule>()?.QueueAppearanceSave(sp.UUID);
+    }
+
+    // Firestorm's LLAvatarAppearance::computeBodySize uses the vertical distances between
+    // joints. The offsets and slider scales below are from avatar_skeleton.xml and avatar_lad.xml.
+    // Hover is a separate viewer preference and does not contribute to OpenSim body size.
+    private static float SkeletonHeight(byte[] sliders, bool wearsShoes)
+    {
+        float Unit(VP param) => sliders[(int)param] / 255f;
+        float height = -2.3f + 4.3f * Unit(VP.SHAPE_HEIGHT);
+        float hips = 2f * Unit(VP.SHAPE_HIP_LENGTH) - 1f;
+        float torso = 2f * Unit(VP.SHAPE_TORSO_LENGTH) - 1f;
+        float legs = 2f * Unit(VP.SHAPE_LEG_LENGTH) - 1f;
+        float neck = 2f * Unit(VP.SHAPE_NECK_LENGTH) - 1f;
+        float head = -0.25f + 0.35f * Unit(VP.SHAPE_HEAD_SIZE);
+        float male = Unit(VP.SHAPE_MALE);
+        float pelvisScale = 1f + 0.3f * hips + 0.1f * torso;
+        float hipScale = 1f + 0.1f * height - 0.1f * torso + 0.2f * legs;
+        float kneeScale = 1f + 0.1f * male + 0.1f * height - 0.05f * torso + 0.2f * legs;
+        float shoeLift = wearsShoes ? 0.08f * Unit(VP.SHOES_HEEL_HEIGHT) + 0.07f * Unit(VP.SHOES_PLATFORM_HEIGHT) : 0f;
+        float pelvisToFoot = -0.041f * pelvisScale + 0.491f * hipScale + 0.468f * kneeScale + 0.061f + shoeLift;
+
+        float neckScale = 1f + 0.2f * male + 0.02f * height + 0.5f * neck;
+        float chestScale = 1f + 0.05f * male + 0.05f * height;
+        float torsoScale = chestScale + 0.3f * torso;
+        return pelvisToFoot + MathF.Sqrt(2f) * (0.079f + 0.1f * head) * (1f + head)
+            + 0.076f * neckScale + 0.251f * chestScale + 0.205f * torsoScale + 0.084f * pelvisScale;
     }
 
     /// <summary>

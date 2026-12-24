@@ -10,6 +10,7 @@ using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.OptionalModules.Avatar.ServerSideBaking;
 using OpenSim.Services.Interfaces;
 using OpenSim.Tests.Common;
@@ -66,13 +67,15 @@ public class BakeAfterPresenceClosedTests
     /// A flag-on region with one root agent wearing a Shape and a Skin. The agent is made root before the module
     /// is added, so no login bake runs alongside the one under test.
     /// </summary>
-    private static Rig Setup()
+    private static Rig Setup(bool local = false)
     {
         var scene = new SceneHelpers().SetupScene();
         var avatars = new GatedAvatarService();
         scene.RegisterModuleInterface<IAvatarService>(avatars);
 
-        var sp = SceneHelpers.AddScenePresence(scene, UUID.Random());
+        var agent = UUID.Random();
+        if (local) UserAccountHelpers.CreateUserWithInventory(scene, agent);
+        var sp = SceneHelpers.AddScenePresence(scene, agent);
         Wear(scene, sp);
 
         var config = new IniConfigSource();
@@ -100,7 +103,8 @@ public class BakeAfterPresenceClosedTests
 
         var shape = UUID.Random();
         Put(shape, "Shape", AssetType.Bodypart,
-            Encoding.UTF8.GetBytes(BomAuxChannelTests.WearableText(WearableKind.Shape, "Shape", new Dictionary<TextureSlot, UUID>())));
+            Encoding.UTF8.GetBytes(BomAuxChannelTests.WearableText(WearableKind.Shape, "Shape", new Dictionary<TextureSlot, UUID>())
+                .Replace("parameters 0", "parameters 1\n33 1")));
         wearables[(int)WearableType.Shape].Add(UUID.Random(), shape);
 
         var skin = UUID.Random();
@@ -112,6 +116,135 @@ public class BakeAfterPresenceClosedTests
         wearables[(int)WearableType.Skin].Add(UUID.Random(), skin);
 
         sp.Appearance.Wearables = wearables;
+    }
+
+    private sealed class ObservingClient(AgentCircuitData circuit, Scene scene) : TestClient(circuit, scene)
+    {
+        public byte[] Sliders;
+        public float Hover;
+
+        public override void SendAppearance(UUID agentID, byte[] visualParams, byte[] textureEntry, float hover, int cofVersion)
+        {
+            Sliders = visualParams;
+            Hover = hover;
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OutfitBake_UsesWornShapeForLocalAvatars(bool local)
+    {
+        var rig = Setup(local);
+        var appearance = rig.Presence.Appearance;
+        var lad = new AvatarBakeCompositor().Lad;
+        var sliders = Enumerable.Repeat((byte)41, VisualParamEncoder.SendList(lad).Count).ToArray();
+        appearance.VisualParams = (byte[])sliders.Clone();
+        appearance.AvatarPreferencesHoverZ = 0.22f;
+
+        var outcome = await rig.Module.BakeAsync(rig.Presence, BakeReason.CofChanged, CancellationToken.None);
+
+        Assert.True(outcome.Count(ChannelStatus.Baked) > 0);
+        if (local) sliders[VisualParamEncoder.IndexOf(lad, 33)] = Utils.FloatToByte(1f, lad.Params[33].Min, lad.Params[33].Max);
+        Assert.Equal(sliders, appearance.VisualParams);
+        Assert.Equal(0.22f, appearance.AvatarPreferencesHoverZ);
+
+        var circuit = SceneHelpers.GenerateAgentData(UUID.Random());
+        var client = new ObservingClient(circuit, rig.Scene);
+        var observer = SceneHelpers.AddScenePresence(rig.Scene, client, circuit);
+        rig.Presence.SendAppearanceToAgentNF(observer);
+        Assert.Equal(sliders[VisualParamEncoder.IndexOf(lad, 33)], client.Sliders[VisualParamEncoder.IndexOf(lad, 33)]);
+        Assert.Equal(0.22f, client.Hover);
+    }
+
+    [Theory]
+    [InlineData(BakeReason.Login, true)]
+    [InlineData(BakeReason.CofChanged, true)]
+    [InlineData(BakeReason.Login, false)]
+    public async Task Bake_AlreadySynchronizedShapeRepairsStaleLocalHeight(BakeReason reason, bool local)
+    {
+        var rig = Setup(local);
+        var appearance = rig.Presence.Appearance;
+        await rig.Module.BakeAsync(rig.Presence, reason, TestContext.Current.CancellationToken);
+        var sliders = (byte[])appearance.VisualParams.Clone();
+        appearance.SetSize(new Vector3(0.42f, 0.56f, 1.15f));
+        rig.Presence.SetSize(appearance.AvatarBoxSize, appearance.AvatarFeetOffset);
+        appearance.AvatarPreferencesHoverZ = 0.22f;
+
+        var result = await rig.Module.BakeAsync(rig.Presence, reason, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Count(ChannelStatus.Baked) + result.Count(ChannelStatus.Reused) > 0, string.Join(", ", result.Channels.Select(c => c.Reason)));
+        Assert.Equal(sliders, appearance.VisualParams);
+        if (local)
+        {
+            Assert.InRange(appearance.AvatarHeight, 1.50f, 2.30f);
+            Assert.Equal(appearance.AvatarBoxSize, rig.Presence.PhysicsActor.Size);
+            Assert.Equal(appearance.AvatarHeight + 0.2f, appearance.AvatarBoxSize.Z, 5);
+        }
+        else Assert.Equal(1.15f, appearance.AvatarHeight);
+        Assert.Equal(0.42f, appearance.AvatarSize.X);
+        Assert.Equal(0.56f, appearance.AvatarSize.Y);
+        Assert.Equal(0.22f, appearance.AvatarPreferencesHoverZ);
+    }
+
+    public class EditingFactory : System.Reflection.DispatchProxy
+    {
+        public Action AtCommit;
+        protected override object Invoke(System.Reflection.MethodInfo method, object[] args)
+        {
+            if (method.Name == "WithAppearanceLock")
+            {
+                AtCommit();
+                ((Action)args[0])();
+            }
+            return null;
+        }
+    }
+
+    [Fact]
+    public async Task ViewerEditAtCommitWinsOverBakedShape()
+    {
+        var rig = Setup(local: true);
+        var appearance = rig.Presence.Appearance;
+        int height = VisualParamEncoder.IndexOf(new AvatarBakeCompositor().Lad, 33);
+        var edited = (byte[])appearance.VisualParams.Clone();
+        edited[height] = 17;
+        var factory = System.Reflection.DispatchProxy.Create<IAvatarFactoryModule, EditingFactory>();
+        ((EditingFactory)factory).AtCommit = () =>
+        {
+            appearance.SetVisualParams(edited);
+            appearance.SetSize(new Vector3(0.41f, 0.51f, 1.71f));
+        };
+        rig.Scene.RegisterModuleInterface<IAvatarFactoryModule>(factory);
+
+        await rig.Module.BakeAsync(rig.Presence, BakeReason.CofChanged, TestContext.Current.CancellationToken);
+
+        Assert.Equal(17, appearance.VisualParams[height]);
+        Assert.Equal(1.71f, appearance.AvatarSize.Z, 4);
+    }
+
+    [Fact]
+    public async Task OutfitBake_ShapeChangedWhileBaking_KeepsNewShape()
+    {
+        var rig = Setup(local: true);
+        var appearance = rig.Presence.Appearance;
+        var before = (byte[])appearance.VisualParams.Clone();
+        var startingHeight = appearance.AvatarHeight;
+        rig.Avatars.Open.Reset();
+        var bake = Task.Run(() => rig.Module.BakeAsync(rig.Presence, BakeReason.CofChanged, CancellationToken.None));
+        try
+        {
+            Assert.True(rig.Avatars.Entered.Wait(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken));
+            appearance.Wearables[(int)WearableType.Shape] = new AvatarWearable(UUID.Random(), UUID.Random());
+        }
+        finally
+        {
+            rig.Avatars.Open.Set();
+        }
+
+        await bake;
+        Assert.Equal(before, appearance.VisualParams);
+        Assert.Equal(startingHeight, appearance.AvatarHeight);
     }
 
     /// <summary>The control: with the presence still here, the bake is recorded for it.</summary>
