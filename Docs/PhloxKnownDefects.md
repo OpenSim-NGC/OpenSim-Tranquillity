@@ -905,8 +905,8 @@ such list.
     SL's LSL does ([LlRezObjectWithParams](https://wiki.secondlife.com/wiki/LlRezObjectWithParams)).
     SLua's `ll.RezObjectWithParams` also returns `""` on failure, where SL's Lua returns
     `NULL_KEY`. YEngine returns `NULL_KEY` on failure.
-  - `REZ_FLAGS`, `REZ_ACCEL`, `REZ_OMEGA`, `REZ_DAMAGE`, `REZ_SOUND`, `REZ_SOUND_COLLIDE`,
-    `REZ_LOCK_AXES` and `REZ_DAMAGE_TYPE` are read and ignored; `REZ_VEL`'s `inherit` is ignored.
+  - `REZ_FLAGS`, `REZ_ACCEL`, `REZ_OMEGA`, `REZ_SOUND`, `REZ_SOUND_COLLIDE` and `REZ_LOCK_AXES`
+    are read and ignored; `REZ_VEL`'s `inherit` is ignored.
   - `REZ_TORQUE`, which SL does not document, is an unknown rule: like any unknown rule, a rule
     short of values or a value of the wrong type, it shouts an error and rezzes nothing, as
     YEngine does.
@@ -962,15 +962,12 @@ such list.
   positions.
 
 ### Prim-params rules
-- `PRIM_HEALTH` and the damage type in `PRIM_DAMAGE` are accepted and dropped. Reading them
-  back gives 0.0 and `DAMAGE_TYPE_GENERIC`.
 - `PRIM_PHYSICS_MATERIAL` can be set, but reading it returns nothing.
 - `PRIM_GLTF_*` and `llSetLinkGLTFOverrides`: SL lets a script change only the texture
   transforms of a face whose glTF material is no-modify
   ([GLTF Overrides](https://wiki.secondlife.com/wiki/GLTF_Overrides)). The material asset's
   permissions are not checked here, on Phlox or YEngine, so every override can be changed.
-- `PRIM_SIT_FLAGS`: `SIT_FLAG_NO_COLLIDE` and `SIT_FLAG_NO_DAMAGE` are stored for read-back
-  only.
+- `PRIM_SIT_FLAGS`: `SIT_FLAG_NO_COLLIDE` is stored for read-back only.
 - `PRIM_SIT_TARGET` with a nonzero active value sets a target at `ZERO_VECTOR` with
   `ZERO_ROTATION`, as SL documents, and it reads back exactly. The region database does not
   save the target's on/off state, so after a region restart such a target is off (a take and

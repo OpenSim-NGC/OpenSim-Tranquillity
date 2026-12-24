@@ -21,9 +21,9 @@ namespace OpenSim.Region.Framework.Scenes;
 /// </summary>
 public sealed class DamageEntry
 {
-    /// <summary>DAMAGE_TYPE_IMPACT: collisions, ground falls, llSetDamage prims.</summary>
+    /// <summary>DAMAGE_TYPE_IMPACT: the region's own damage, from the ground or a bump into a prim.</summary>
     public const int TYPE_IMPACT = -1;
-    /// <summary>DAMAGE_TYPE_GENERIC: the default for scripted damage.</summary>
+    /// <summary>DAMAGE_TYPE_GENERIC: the default for scripted damage and for llSetDamage.</summary>
     public const int TYPE_GENERIC = 0;
 
     /// <summary>The object that dealt it; UUID.Zero for the ground.</summary>
@@ -107,8 +107,30 @@ public sealed class DamageEntry
     /// Who damage_throttle counts this against: a bullet is a new object each time, so it counts against what
     /// fired it; anything else is its own source.
     /// </summary>
-    public UUID ThrottleKey => DamageType == TYPE_IMPACT && !SourceRezzer.IsZero() ? SourceRezzer
+    public UUID ThrottleKey => IsBullet && !SourceRezzer.IsZero() ? SourceRezzer
         : SourceCaptured ? SourceRoot : SourceObject;
+
+    /// <summary>The source is a damage-bearing object that hit the target (llSetDamage).</summary>
+    public bool IsBullet;
+
+    /// <summary>The link number of the prim that was hit, for an object; 0 for an avatar.</summary>
+    public int TargetLink;
+
+    /// <summary>damage_limit; 0 for none.</summary>
+    public void Limit(float limit)
+    {
+        if (limit > 0f && IsWeapon && Amount > limit)
+            Amount = limit;
+    }
+
+    /// <summary>The same damage, passed on to an avatar that sits on the object it hit.</summary>
+    public DamageEntry ForSitter()
+    {
+        DamageEntry copy = (DamageEntry)MemberwiseClone();
+        copy.TargetLink = 0;
+        copy.Modifications = Modifications is null ? null : new List<Modification>(Modifications);
+        return copy;
+    }
 
     public DamageEntry(UUID sourceObject, UUID sourceOwner, uint sourceLocalId, float amount, int damageType)
     {

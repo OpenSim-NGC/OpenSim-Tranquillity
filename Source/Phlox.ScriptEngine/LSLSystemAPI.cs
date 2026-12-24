@@ -6435,7 +6435,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// group (LSL_Api.cs:3894, sog.RezStringParameter) and llGetStartString reads it back
         /// (LSL_Api.cs:4589-4593); until now Phlox parsed REZ_PARAM only and the string went nowhere.
         /// </summary>
-        private string RezObjectInternal(string inventory, Vector3 pos, Vector3 vel, Quaternion rot, int param, bool atRoot, string startString)
+        private string RezObjectInternal(string inventory, Vector3 pos, Vector3 vel, Quaternion rot, int param, bool atRoot, string startString,
+            float? damage = null, int? damageType = null)
         {
             List<SceneObjectGroup> rezzed = RezChecked(inventory, pos, vel, rot, param, atRoot);
             if (rezzed == null) return UUID.Zero.ToString();
@@ -6443,6 +6444,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             foreach (SceneObjectGroup grp in rezzed)
             {
                 if (startString != null) grp.RezStringParameter = startString;
+                if (damage.HasValue || damageType.HasValue) grp.SetCollisionDamage(damage ?? grp.Damage, damageType);
             }
             string result = UUID.Zero.ToString();
             foreach (SceneObjectGroup grp in rezzed)
@@ -6704,24 +6706,13 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public void llSetDamage(float damage)
         {
             if (m_host == null) return;
-            PrimSetDamage(m_host, damage);
+            m_host.ParentGroup?.SetCollisionDamage(damage);
         }
 
-        /// <summary>
-        /// llSetDamage and PRIM_DAMAGE's amount: the object's damage (SceneObjectGroup.Damage, the root part's, which
-        /// the scene's collision damage reads), whichever prim names it. SL: "Collideable damage as set via
-        /// llSetDamage, PRIM_DAMAGE, and REZ_DAMAGE is limited to 100 maximum". Held at 0 below: the scene keeps -1
-        /// for "none" and deals only damage above 0, so it cannot heal. Not saved, as the scene keeps it.
-        /// </summary>
-        private static void PrimSetDamage(SceneObjectPart part, float damage)
-        {
-            SceneObjectGroup group = part.ParentGroup;
-            if (group == null) return;
-            group.Damage = Math.Clamp(damage, 0f, 100f);
-        }
+        /// <summary>PRIM_DAMAGE and OBJECT_DAMAGE: the object's damage, whichever prim is asked.</summary>
+        private static float PrimDamage(SceneObjectPart part) => part.ParentGroup?.Damage ?? 0f;
 
-        /// <summary>PRIM_DAMAGE's amount: the object's damage, SL's 0.0 while none is set (the scene's -1).</summary>
-        private static float PrimDamage(SceneObjectPart part) => Math.Max(0f, part.ParentGroup?.Damage ?? 0f);
+        private static int PrimDamageType(SceneObjectPart part) => part.ParentGroup?.RootPart.DamageType ?? DAMAGE_TYPE_GENERIC;
         public void llModifyLand(int action, int brush)
         {
             // Faithful port from Halcyon.
@@ -8280,16 +8271,17 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
                 case PRIM_DAMAGE:
                 {
-                    // [ PRIM_DAMAGE, float damage, integer damage_type ] (SL; Halcyon has no rule). The amount is the
-                    // object's, as llSetDamage. The scene keeps no damage type, so the type is accepted and dropped.
-                    if (!PrimFloat(data[idx], out float damage) || data[idx + 1] is not int) break;
-                    PrimSetDamage(part, damage);
+                    // [ PRIM_DAMAGE, float damage, integer damage_type ] (SL; Halcyon has no rule). Both are the
+                    // object's, as llSetDamage.
+                    if (!PrimFloat(data[idx], out float damage) || data[idx + 1] is not int damageType) break;
+                    part.ParentGroup?.SetCollisionDamage(damage, damageType);
                     break;
                 }
 
                 case PRIM_HEALTH:
-                    // [ PRIM_HEALTH, float health ] (SL; Halcyon has no rule). The scene keeps no health for a prim,
-                    // so the value is accepted and dropped; it reads SL's default.
+                    // [ PRIM_HEALTH, float health ] (SL; Halcyon has no rule): this prim's. Damage does not
+                    // change it, scripts do.
+                    if (PrimFloat(data[idx], out float health)) part.Health = health;
                     break;
 
                 case PRIM_COLLISION_SOUND:
@@ -9168,13 +9160,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                         break;
 
                     case PRIM_DAMAGE:
-                        // [ float damage, integer damage_type ]: the scene keeps no type, so DAMAGE_TYPE_GENERIC.
                         result.Add(PrimDamage(part));
-                        result.Add(DAMAGE_TYPE_GENERIC);
+                        result.Add(PrimDamageType(part));
                         break;
 
                     case PRIM_HEALTH:
-                        result.Add(0f); // SL: "Objects start with 0 health by default"; the scene keeps none
+                        result.Add(part.Health);
                         break;
 
                     case PRIM_COLLISION_SOUND:
@@ -11557,6 +11548,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     case OBJECT_BODY_SHAPE_TYPE:      ret.Add(-1f); break;
                     case OBJECT_LAST_OWNER_ID:        ret.Add(grp.LastOwnerID.ToString()); break;
                     case OBJECT_CLICK_ACTION:         ret.Add((int)part.ClickAction); break;
+                    case OBJECT_HEALTH:               ret.Add(part.Health); break;
+                    case OBJECT_DAMAGE:               ret.Add(PrimDamage(part)); break;
+                    case OBJECT_DAMAGE_TYPE:          ret.Add(PrimDamageType(part)); break;
                     // SL: "OBJECT_UNKNOWN_DETAIL is returned when passed an invalid integer parameter."
                     default:                          ret.Add(OBJECT_UNKNOWN_DETAIL); break;
                 }
@@ -11612,6 +11606,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     }
                     case OBJECT_LAST_OWNER_ID:        ret.Add(UUID.Zero.ToString()); break;
                     case OBJECT_CLICK_ACTION:         ret.Add(0); break;
+                    case OBJECT_HEALTH:               ret.Add(sp.Health); break;
+                    case OBJECT_DAMAGE:               ret.Add(0f); break;
+                    case OBJECT_DAMAGE_TYPE:          ret.Add(DAMAGE_TYPE_GENERIC); break;
                     default:                          ret.Add(OBJECT_UNKNOWN_DETAIL); break;
                 }
             }
@@ -19931,9 +19928,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (!UUID.TryParse(id, out UUID agentId))
                 return -1f;
             ScenePresence sp = World?.GetScenePresence(agentId);
-            if (sp == null || sp.IsChildAgent)
-                return -1f;
-            return sp.Health;
+            if (sp == null)
+                return World?.GetSceneObjectPart(agentId)?.Health ?? -1f;
+            return sp.IsChildAgent ? -1f : sp.Health;
         }
 
         /// <summary>
@@ -21131,6 +21128,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             int param = 0;
             bool atRoot = false;
             bool posRelative = false;
+            float? damage = null;
+            int? damageType = null;
 
             // SL's rules, each a REZ_* code and its values (https://wiki.secondlife.com/wiki/LlRezObjectWithParams).
             // Every rule is read by its value count, so a rule Phlox does not act on never shifts the rules after it.
@@ -21190,9 +21189,19 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                             return RezRuleTypeError(rule, v);
                         param = startParam;
                         break;
+                    case REZ_DAMAGE:
+                        if (!PrimFloat(data[v], out float rezDamage))
+                            return RezRuleTypeError(rule, v);
+                        damage = rezDamage;
+                        break;
+                    case REZ_DAMAGE_TYPE:
+                        if (data[v] is not int rezDamageType)
+                            return RezRuleTypeError(rule, v);
+                        damageType = rezDamageType;
+                        break;
                     default:
-                        // REZ_FLAGS, REZ_ACCEL, REZ_OMEGA, REZ_DAMAGE, REZ_SOUND, REZ_SOUND_COLLIDE, REZ_LOCK_AXES and
-                        // REZ_DAMAGE_TYPE: read and not acted on (Docs/PhloxKnownDefects.md)
+                        // REZ_FLAGS, REZ_ACCEL, REZ_OMEGA, REZ_SOUND, REZ_SOUND_COLLIDE and REZ_LOCK_AXES: read and
+                        // not acted on (Docs/PhloxKnownDefects.md)
                         break;
                 }
             }
@@ -21202,7 +21211,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 pos = m_host.AbsolutePosition + pos * m_host.GetWorldRotation();
 
             // Delegate to existing rez infrastructure; its NULL_KEY failure is SL's "" here.
-            string key = RezObjectInternal(inventory, pos, vel, rot, param, atRoot, startString);
+            string key = RezObjectInternal(inventory, pos, vel, rot, param, atRoot, startString, damage, damageType);
             return key == UUID.Zero.ToString() ? String.Empty : key;
         }
 
@@ -21571,23 +21580,18 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         // ── 656: llDamage ──
         /// <summary>
-        /// llDamage(key target, float damage, integer damage_type): damage through the one door,
-        /// this prim as the source, so the target's attachments get on_damage (llDetectedKey == this prim)
-        /// and final_damage. Avatars only here (the wiki also allows tasks and redirects seated avatars to
-        /// their seat - not done); the region or the parcel this prim is on must allow damage; no throttle yet. Runs as an async syscall so
-        /// the region's wait on on_damage never blocks the script thread that issued it.
+        /// llDamage(key target, float damage, integer damage_type): through the region's rules for every engine
+        /// (Scene.DealDamage), this prim as the source. Runs as an async syscall so the region's wait on on_damage
+        /// never blocks the script thread that issued it.
         /// </summary>
         public void llDamage(string target, float amount, int damageType)
         {
-            if (!float.IsFinite(amount)) return;
             if (World == null || m_host == null) return;
             if (!UUID.TryParse(target, out UUID targetId)) return;
-            ScenePresence sp = World.GetScenePresence(targetId);
-            if (sp == null || sp.IsChildAgent) return;
-            if (!World.AllowsDamageAt(m_host.GetWorldPosition())) return;
             try
             {
-                sp.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId, amount, damageType, true);
+                if (!World.DealDamage(m_host, targetId, amount, damageType))
+                    ShoutError("llDamage: too many calls: at most 10 in 30 seconds for one target");
             }
             catch (Exception e)
             {

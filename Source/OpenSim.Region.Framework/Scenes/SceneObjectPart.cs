@@ -94,7 +94,7 @@ public enum PrimType : int
 
 #endregion Enumerations
 
-public class SceneObjectPart : EntityBase, IDisposable
+public partial class SceneObjectPart : EntityBase, IDisposable
 {
     /// <value>
     /// Denote all sides of the prim
@@ -113,11 +113,6 @@ public class SceneObjectPart : EntityBase, IDisposable
                 );
 
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
-
-    /// <summary>
-    /// Dynamic attributes can be created and deleted as required.
-    /// </summary>
-    public DAMap DynAttrs { get; set; }
 
     private DOMap m_dynObjs;
 
@@ -359,7 +354,6 @@ public class SceneObjectPart : EntityBase, IDisposable
 
     public bool IgnoreUndoUpdate = false;
 
-    private float m_damage = -1.0f;
     private byte[] m_TextureAnimation;
     private byte m_clickAction;
     private uint m_textColorArgb = 0xFF000000; // Default to black, ARGB format
@@ -854,13 +848,6 @@ public class SceneObjectPart : EntityBase, IDisposable
         set { m_rezzed = value; }
     }
 
-
-    public float Damage
-    {
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get { return m_damage; }
-        set { m_damage = value; }
-    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void setGroupPosition(Vector3 pos)
@@ -1446,15 +1433,6 @@ public class SceneObjectPart : EntityBase, IDisposable
                 ParentGroup.HasGroupChanged = true;
         }
     }
-
-    /// <summary>
-    /// The two SIT_FLAG_* bits the sit path cannot act on yet - SIT_FLAG_NO_COLLIDE (0x10) and
-    /// SIT_FLAG_NO_DAMAGE (0x20) - stored so llGetLinkSitFlags reads back what llSetLinkSitFlags set.
-    /// ALLOW_UNSIT and SCRIPTED_ONLY live in AllowUnsit / ScriptedSitOnly, which ScenePresence honours;
-    /// SIT_TARGET is read-only, derived from IsSitTargetSet. Not persisted, like its siblings.
-    /// </summary>
-    [XmlIgnore]
-    public int SitFlagsStored { get; set; }
 
     [XmlIgnore]
     public bool ScriptedSitOnly
@@ -2469,8 +2447,13 @@ public class SceneObjectPart : EntityBase, IDisposable
         dupe.KeyframeMotion = null;
         dupe.PayPrice = (int[])PayPrice.Clone();
 
+        // Its own map: MemberwiseClone shares this one, and what the copy then saved would be the original's as well
         if (DynAttrs != null)
-            dupe.DynAttrs.CopyFrom(DynAttrs);
+        {
+            DAMap attrs = new();
+            attrs.CopyFrom(DynAttrs);
+            dupe.DynAttrs = attrs;
+        }
 
         if (userExposed)
         {
@@ -2995,6 +2978,8 @@ public class SceneObjectPart : EntityBase, IDisposable
 
         CollisionEventUpdate a = (CollisionEventUpdate)e;
         Dictionary<uint, ContactPoint> collissionswith = a.m_objCollisionList;
+        if (collissionswith.Count > 0 && ParentGroup.DealCollisionDamage(this, collissionswith))
+            return;
         EventManager eventManager;
         scriptEvents combinedEvents = ScriptEvents | ParentGroup.RootPart.ScriptEvents;
 
@@ -5474,7 +5459,11 @@ public class SceneObjectPart : EntityBase, IDisposable
         else
             CombinedEvents &= PhysicsNeededSubsEvents;
 
-        if (hassound || CombinedEvents != 0)
+        // a bullet is told what it hits, to do its damage (SceneObjectGroup.DealCollisionDamage)
+        bool dealsDamage = !VolumeDetectActive && (m_flags & PrimFlags.Phantom) == 0
+            && ParentGroup?.RootPart is not null && ParentGroup.Damage != 0f && !ParentGroup.IsAttachment;
+
+        if (hassound || dealsDamage || CombinedEvents != 0)
         {
             // subscribe to physics updates.
             pa.OnCollisionUpdate += PhysicsCollision;

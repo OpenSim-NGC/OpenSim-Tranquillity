@@ -85,4 +85,22 @@ public class CombatSettingsPersistenceTests : OpenSimTestCase
         StartRegion().StoreExtraSetting("death_action", "seven");
         Assert.Equal(DeathAction.TeleportHome, StartRegion().CombatSettings.DeathAction);
     }
+
+    /// <summary>A prim's damage, damage type, health and seat flags, by way of its DynAttrs column.</summary>
+    [Fact]
+    public void AnObjectsCombatPropertiesSurviveARestart()
+    {
+        Scene first = StartRegion();
+        SceneObjectGroup sog = SceneHelpers.CreateSceneObject(2, UUID.Random(), "tank", 0x10);
+        first.AddNewSceneObject(sog, false);
+        sog.SetCollisionDamage(-12.5f, 6);
+        sog.GetLinkNumPart(2).Health = 1250f;
+        sog.GetLinkNumPart(2).SitFlagsStored = 0x20;
+        first.SimulationDataService.StoreObject(sog, _region);
+
+        SceneObjectGroup loaded = Assert.Single(StartRegion().SimulationDataService.LoadObjects(_region));
+        Assert.Equal((-12.5f, 6, 0f), (loaded.Damage, loaded.RootPart.DamageType, loaded.RootPart.Health));
+        Assert.Equal(1250f, loaded.GetLinkNumPart(2).Health);
+        Assert.True(loaded.GetLinkNumPart(2).IsSeatWithoutDamage);
+    }
 }

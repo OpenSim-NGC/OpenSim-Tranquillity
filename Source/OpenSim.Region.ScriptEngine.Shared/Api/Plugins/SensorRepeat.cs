@@ -88,7 +88,10 @@ public class SensorRepeat
 
     private const int AGENT = 1;
     private const int AGENT_BY_USERNAME = 0x10;
+    // SL's DAMAGEABLE and OpenSim's older NPC are the same number. Alone it asks for NPCs, as it always did here; SL has
+    // no meaning for it alone. With other flags it is SL's filter: only what can process damage.
     private const int NPC = 0x20;
+    private const int DAMAGEABLE = 0x20;
     private const int ACTIVE = 2;
     private const int PASSIVE = 4;
     private const int SCRIPTED = 8;
@@ -238,7 +241,7 @@ public class SensorRepeat
         List<SensedEntity> sensedEntities = new();
 
         // Is the sensor type is AGENT and not SCRIPTED then include agents
-        if ((ts.type & (AGENT | AGENT_BY_USERNAME | NPC)) != 0 && (ts.type & SCRIPTED) == 0)
+        if (((ts.type & (AGENT | AGENT_BY_USERNAME)) != 0 || ts.type == NPC) && (ts.type & SCRIPTED) == 0)
         {
             sensedEntities.AddRange(doAgentSensor(ts));
         }
@@ -424,6 +427,8 @@ public class SensorRepeat
             }
 
             if ((ts.type & objtype) == 0)
+                continue;
+            if ((ts.type & DAMAGEABLE) != 0 && !sog.IsDamageable)
                 continue;
 
             // Right type too, what about the other params , key and name ?

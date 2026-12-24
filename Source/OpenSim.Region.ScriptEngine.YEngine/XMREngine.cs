@@ -719,6 +719,8 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
         m_Scene.EventManager.OnFrame -= OnFrame;
         m_Scene.EventManager.OnAvatarDamage -= OnAvatarDamage;
         m_Scene.EventManager.OnAvatarDamageApplied -= OnAvatarDamageApplied;
+        m_Scene.EventManager.OnObjectDamage -= OnObjectDamage;
+        m_Scene.EventManager.OnObjectDamageApplied -= OnObjectDamageApplied;
         m_Scene.EventManager.OnAvatarKilled -= OnAvatarKilled;
         m_Scene.EventManager.OnRezScript -= OnRezScript;
         m_Scene.EventManager.OnRemoveScript -= OnRemoveScript;
@@ -742,6 +744,8 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
         m_Scene.EventManager.OnFrame += OnFrame;
         m_Scene.EventManager.OnAvatarDamage += OnAvatarDamage;
         m_Scene.EventManager.OnAvatarDamageApplied += OnAvatarDamageApplied;
+        m_Scene.EventManager.OnObjectDamage += OnObjectDamage;
+        m_Scene.EventManager.OnObjectDamageApplied += OnObjectDamageApplied;
         m_Scene.EventManager.OnAvatarKilled += OnAvatarKilled;
         m_Scene.EventManager.OnRemoveScript += OnRemoveScript;
         m_Scene.EventManager.OnScriptReset += OnScriptReset;
@@ -1681,13 +1685,14 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
         return det;
     }
 
-    private static List<UUID> AttachmentScriptItems(ScenePresence presence)
+    // The scripts damage events go to: those of every attachment of an avatar, or of a whole object
+    private static List<UUID> ScriptItemsOf(IEnumerable<SceneObjectGroup> groups)
     {
         List<UUID> items = new();
-        foreach (SceneObjectGroup attachment in presence.GetAttachments())
+        foreach (SceneObjectGroup group in groups)
         {
-            if (attachment == null || attachment.IsDeleted) continue;
-            foreach (SceneObjectPart part in attachment.Parts)
+            if (group == null || group.IsDeleted) continue;
+            foreach (SceneObjectPart part in group.Parts)
             {
                 foreach (TaskInventoryItem item in part.Inventory.GetInventoryItems(InventoryType.LSL))
                     items.Add(item.ItemID);
@@ -1696,9 +1701,13 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
         return items;
     }
 
-    private void OnAvatarDamage(ScenePresence presence, List<DamageEntry> batch)
+    private void OnAvatarDamage(ScenePresence presence, List<DamageEntry> batch) => PostOnDamage(presence.UUID, presence.GetAttachments(), batch);
+    private void OnObjectDamage(SceneObjectGroup target, List<DamageEntry> batch) => PostOnDamage(target.UUID, new[] { target }, batch);
+    private void OnAvatarDamageApplied(ScenePresence presence, List<DamageEntry> batch) => PostFinalDamage(presence.UUID, presence.GetAttachments(), batch);
+    private void OnObjectDamageApplied(SceneObjectGroup target, List<DamageEntry> batch) => PostFinalDamage(target.UUID, new[] { target }, batch);
+
+    private void PostOnDamage(UUID target, IEnumerable<SceneObjectGroup> groups, List<DamageEntry> batch)
     {
-        if (presence == null || batch == null || batch.Count == 0) return;
 
         // Checked and written under one lock, so no adjustment can land once the batch has.
         object gate = new();
@@ -1726,7 +1735,7 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
             }
 
             bool posted = false;
-            foreach (UUID itemID in AttachmentScriptItems(presence))
+            foreach (UUID itemID in ScriptItemsOf(groups))
             {
                 // A stopped script answers a post with true but never runs it.
                 if (!TryGetInstance(itemID, out XMRInstance instance) || !instance.Running)
@@ -1750,7 +1759,7 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
         }
         catch (Exception e)
         {
-            m_log.LogWarning("[YEngine]: on_damage delivery for {0} failed: {1}", presence.UUID, e.Message);
+            m_log.LogWarning("[YEngine]: on_damage delivery for {0} failed: {1}", target, e.Message);
         }
         finally
         {
@@ -1759,18 +1768,17 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
         }
     }
 
-    private void OnAvatarDamageApplied(ScenePresence presence, List<DamageEntry> batch)
+    private void PostFinalDamage(UUID target, IEnumerable<SceneObjectGroup> groups, List<DamageEntry> batch)
     {
-        if (presence == null || batch == null || batch.Count == 0) return;
         try
         {
             DetectParams[] det = DamageDetectParams(batch, null);
-            foreach (UUID itemID in AttachmentScriptItems(presence))
+            foreach (UUID itemID in ScriptItemsOf(groups))
                 PostScriptEvent(itemID, new EventParams("final_damage", new object[] { batch.Count }, det));
         }
         catch (Exception e)
         {
-            m_log.LogWarning("[YEngine]: final_damage delivery for {0} failed: {1}", presence.UUID, e.Message);
+            m_log.LogWarning("[YEngine]: final_damage delivery for {0} failed: {1}", target, e.Message);
         }
     }
 

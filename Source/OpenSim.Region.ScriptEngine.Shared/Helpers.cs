@@ -155,6 +155,7 @@ public class DetectParams
             Owner = entry.SourceOwner,
             Group = entry.SourceGroup,
             Name = entry.SourceName,
+            LinkNum = entry.TargetLink,
             Rezzer = entry.SourceRezzer,
             Position = new LSL_Types.Vector3(entry.SourcePosition),
             Rotation = new LSL_Types.Quaternion(entry.SourceRotation),

@@ -59,6 +59,7 @@ namespace Phlox.ScriptEngine.AsyncCommand.Plugins
         private const int ACTIVE   = 2;
         private const int PASSIVE  = 4;
         private const int SCRIPTED = 8;
+        private const int DAMAGEABLE = 0x20;   // a filter: objects with a damage handler. Avatars all take damage
 
         private double maximumRange    = 96.0;
         private int    maximumToReturn = 32;
@@ -315,6 +316,8 @@ namespace Phlox.ScriptEngine.AsyncCommand.Plugins
                     objtype |= ACTIVE;
 
                 if ((ts.type & objtype) == 0)
+                    continue;
+                if ((ts.type & DAMAGEABLE) != 0 && !sog.IsDamageable)
                     continue;
 
                 if (ts.arc < Math.PI)

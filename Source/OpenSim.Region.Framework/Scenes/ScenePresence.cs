@@ -5854,12 +5854,13 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
                     if (part != null && !part.ParentGroup.IsVolumeDetect)
                     {
-                        if (part.ParentGroup.Damage > 0.0f)
+                        if (part.ParentGroup.Damage != 0.0f)
                         {
                             // Something with damage...
                             if ((spent ??= new HashSet<SceneObjectGroup>()).Add(part.ParentGroup))
                                 (batch ??= new List<DamageEntry>()).Add(new DamageEntry(
-                                    part.UUID, part.OwnerID, localid, part.ParentGroup.Damage, DamageEntry.TYPE_IMPACT));
+                                    part.UUID, part.OwnerID, localid, part.ParentGroup.Damage,
+                                    part.ParentGroup.RootPart.DamageType) { IsBullet = true });
                         }
                         else
                         {
@@ -5973,48 +5974,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         }
     }
 
-    private bool IsFromRecovering(DamageEntry entry)
-        => !entry.SourceOwner.IsZero() && entry.SourceOwner != UUID
-            && m_scene.TryGetScenePresence(entry.SourceOwner, out ScenePresence dealer) && dealer.IsRecovering;
-
-    private static void LimitDamage(DamageEntry entry, CombatSettings combat)
-    {
-        float limit = combat.DamageLimit;
-        if (limit > 0f && entry.IsWeapon && entry.Amount > limit)
-            entry.Amount = limit;
-    }
-
-    // What each source may still do to this avatar. Under m_healthLock.
-    private Dictionary<UUID, (double Left, long At)> m_damageAllowance;
-
-    /// <summary>
-    /// damage_throttle: a source has one second's worth of damage to spend, refilled at that rate; damage beyond
-    /// it is cut off.
-    /// </summary>
-    private void ThrottleDamage(DamageEntry entry, float perSecond)
-    {
-        if (perSecond <= 0f || !entry.IsWeapon || entry.Amount <= 0f)
-            return;
-
-        long now = System.Environment.TickCount64;
-        m_damageAllowance ??= new Dictionary<UUID, (double, long)>();
-        if (m_damageAllowance.Count > 64)
-        {
-            // A source unheard of for a second has its full allowance again, as one never seen
-            foreach (KeyValuePair<UUID, (double Left, long At)> old in m_damageAllowance)
-            {
-                if (now - old.Value.At >= 1000)
-                    m_damageAllowance.Remove(old.Key);
-            }
-        }
-
-        double left = perSecond;
-        if (m_damageAllowance.TryGetValue(entry.ThrottleKey, out (double Left, long At) seen))
-            left = Math.Min(perSecond, seen.Left + perSecond * (now - seen.At) / 1000.0);
-        if (entry.Amount > left)
-            entry.Amount = (float)left;
-        m_damageAllowance[entry.ThrottleKey] = (left - entry.Amount, now);
-    }
+    private readonly DamageThrottle m_damageThrottle = new();   // under m_healthLock
 
     public void ApplyDamage(List<DamageEntry> batch, bool announce)
     {
@@ -6024,7 +5984,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             return;
 
         // For a while after a death the avatar takes no damage, and neither does anyone from it; healing still works.
-        batch.RemoveAll(d => d.Amount > 0f && (IsRecovering || IsFromRecovering(d)));
+        batch.RemoveAll(d => d.Amount > 0f && (IsRecovering || m_scene.IsFromRecovering(d)));
         if (batch.Count == 0)
             return;
 
@@ -6032,7 +5992,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         foreach (DamageEntry d in batch)
         {
             d.CaptureSource(m_scene);
-            LimitDamage(d, combat);
+            d.Limit(combat.DamageLimit);
         }
 
         // SL order (wiki: on_damage, final_damage): 1. on_damage sees the batch and may adjust it;
@@ -6056,8 +6016,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                 // it would corrupt every comparison that follows.
                 if (!float.IsFinite(d.Amount))
                     continue;
-                LimitDamage(d, combat);   // again: llAdjustDamage may have raised it
-                ThrottleDamage(d, combat.DamageThrottle);
+                d.Limit(combat.DamageLimit);   // again: llAdjustDamage may have raised it
+                m_damageThrottle.Apply(d, combat.DamageThrottle);
                 Health -= d.Amount;
                 if (Health <= 0.0f)
                     fatal ??= d;

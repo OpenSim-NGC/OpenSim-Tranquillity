@@ -1211,8 +1211,8 @@ public partial class ScriptBaseClass
     public const int SIT_FLAG_ALLOW_UNSIT   = 0x02; // the part's AllowUnsit (PRIM_ALLOW_UNSIT)
     public const int SIT_FLAG_SCRIPTED_ONLY = 0x04; // the part's ScriptedSitOnly (PRIM_SCRIPTED_SIT_ONLY)
     public const int SIT_FLAG_NO_COLLIDE    = 0x10; // always true: a seated avatar does not collide here
-    public const int SIT_FLAG_NO_DAMAGE     = 0x20; // always true: a seated avatar takes no damage here
-    public const int SIT_FLAG_OPENSIMFORCED = SIT_FLAG_ALLOW_UNSIT | SIT_FLAG_NO_COLLIDE | SIT_FLAG_NO_DAMAGE;
+    public const int SIT_FLAG_NO_DAMAGE     = 0x20; // damage to the object is not passed on to the avatar on this seat
+    public const int SIT_FLAG_OPENSIMFORCED = SIT_FLAG_ALLOW_UNSIT | SIT_FLAG_NO_COLLIDE;
 
     public const int OBJECT_RETURN_PARCEL = 1;
     public const int OBJECT_RETURN_PARCEL_OWNER = 2;
@@ -1297,7 +1297,7 @@ public partial class ScriptBaseClass
     public const int PRIM_CLICK_ACTION = 43;
     public const int PRIM_COLLISION_SOUND = 53;
 
-    // PRIM_DAMAGE, REZ_DAMAGE_TYPE. The scene keeps no damage type: PRIM_DAMAGE reads DAMAGE_TYPE_GENERIC.
+    // PRIM_DAMAGE, REZ_DAMAGE_TYPE, llDamage
     public const int DAMAGE_TYPE_IMPACT = -1;
     public const int DAMAGE_TYPE_GENERIC = 0;
     public const int DAMAGE_TYPE_ACID = 1;

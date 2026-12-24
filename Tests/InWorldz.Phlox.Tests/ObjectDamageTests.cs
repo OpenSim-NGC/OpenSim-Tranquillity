@@ -1,0 +1,391 @@
+/* Copyright (c) 2026 Legion Builds
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using OpenMetaverse;
+using OpenSim.Framework;
+using OpenSim.Region.Framework.Scenes;
+using OpenSim.Region.Framework.Scenes.Serialization;
+using OpenSim.Region.PhysicsModules.SharedBase;
+using OpenSim.Tests.Common;
+using Xunit;
+
+namespace InWorldz.Phlox.Tests;
+
+/// <summary>
+/// Combat 2.0 for objects, in both engines: damage events, health, bullets, seats, llDamage's throttle, rezzing with
+/// damage and the DAMAGEABLE sensor filter (https://wiki.secondlife.com/wiki/Category:LSL_Combat2).
+/// </summary>
+[Collection("phlox-yengine")]
+public class ObjectDamageTests : IDisposable
+{
+    private readonly SchedulerHarness h = new(withYEngine: true);
+
+    public ObjectDamageTests() => h.Scene.RegionInfo.RegionSettings.AllowDamage = true;
+
+    public void Dispose() => h.Dispose();
+
+    private ScenePresence Avatar()
+    {
+        var sp = h.Scene.GetScenePresence(h.AddClient().AgentId);
+        sp.Invulnerable = false;
+        return sp;
+    }
+
+    private SceneObjectGroup Object(string name) => SceneHelpers.AddSceneObject(h.Scene, name, UUID.Random());
+
+    private SceneObjectGroup Linkset(string name)
+    {
+        var sog = SceneHelpers.CreateSceneObject(2, UUID.Random(), name, 0x100 + (int)(m_next++ * 0x10));
+        h.Scene.AddNewSceneObject(sog, false);
+        return sog;
+    }
+    private int m_next;
+
+    /// <summary>Starts a script and waits for its "up".</summary>
+    private void Start(bool yengine, SceneObjectPart part, string source)
+    {
+        int before = h.Said.Count(s => s == "up");
+        if (yengine) SchedulerHarnessYEngine.Rez(h, part, source);
+        else h.RezScriptInto(part, source);
+        WaitFor(() => h.Said.Count(s => s == "up") > before);
+    }
+
+    // At least one pump, which Phlox's scheduler needs before it takes events
+    private void WaitFor(Func<bool> done)
+    {
+        int looks = 0;
+        Assert.True(h.PumpUntil(() => looks++ > 0 && done(), TimeSpan.FromSeconds(20)), "said: " + string.Join(" | ", h.Said));
+    }
+
+    private void Pumping(Action hit)
+    {
+        var t = Task.Run(hit);
+        Assert.True(h.PumpUntil(() => t.IsCompleted, TimeSpan.FromSeconds(30)), "the hit did not return");
+        t.GetAwaiter().GetResult();
+    }
+
+    private void Damage(SceneObjectPart source, UUID target, float amount, int type = 0)
+        => Pumping(() => Assert.True(h.Scene.DealDamage(source, target, amount, type)));
+
+    private static CollisionEventUpdate Contact(uint id) => new(new Dictionary<uint, ContactPoint>
+        { { id, new ContactPoint(Vector3.Zero, Vector3.UnitZ, 0.1f) } });
+
+    private void Sit(ScenePresence sp, SceneObjectPart seat)
+    {
+        seat.SitTargetPosition = new Vector3(0, 0, 1);
+        sp.AbsolutePosition = seat.GetWorldPosition() + new Vector3(0, 0, 1);
+        sp.HandleAgentRequestSit(sp.ControllingClient, sp.UUID, seat.UUID, Vector3.Zero);
+        sp.HandleAgentSit(sp.ControllingClient, sp.UUID);
+        Assert.Same(seat, sp.ParentPart);
+        sp.Invulnerable = false;
+    }
+
+    private const string Reporter = @"default {
+        state_entry() { llSay(0, ""up""); }
+        final_damage(integer n) {
+            list d = llDetectedDamage(0);
+            llSay(0, ""hit "" + (string)llDetectedLinkNumber(0) + "" "" + (string)((integer)llList2Float(d, 0)) + "" "" + (string)llList2Integer(d, 1) + "" "" + (string)((integer)llList2Float(d, 2)));
+        }
+    }";
+
+    private const string Halver = @"default {
+        state_entry() { llSay(0, ""up""); }
+        on_damage(integer n) { llAdjustDamage(0, llList2Float(llDetectedDamage(0), 0) / 2.0); }
+    }";
+
+    // The way the wiki's object health scripts work
+    private const string HealthScript = @"default {
+        state_entry() {
+            llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_HEALTH, 100.0]);
+            llSay(0, ""up"");
+        }
+        final_damage(integer n) {
+            float health = llGetHealth(llGetKey());
+            while (n--) health -= llList2Float(llDetectedDamage(n), 0);
+            if (health < 0.0) health = 0.0;
+            llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_HEALTH, health]);
+            llSay(0, ""health "" + (string)((integer)health) + "" ""
+                + (string)((integer)llList2Float(llGetObjectDetails(llGetKey(), [OBJECT_HEALTH]), 0)) + "" ""
+                + (string)((integer)llList2Float(llGetPrimitiveParams([PRIM_HEALTH]), 0)));
+        }
+    }";
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AScriptedObjectKeepsItsOwnHealth(bool yengine)
+    {
+        var crate = Object("crate");
+        var gun = Object("gun");
+        Start(yengine, crate.RootPart, HealthScript);
+        Assert.Equal(100f, crate.RootPart.Health);
+
+        Damage(gun.RootPart, crate.UUID, 30f);
+        WaitFor(() => h.Said.Contains("health 70 70 70"));
+        Damage(gun.RootPart, crate.UUID, 250f);
+        WaitFor(() => h.Said.Contains("health 0 0 0"));
+        Assert.False(crate.IsDeleted);   // what happens at 0 is the script's business
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EveryScriptInTheObjectIsToldWhichPrimWasHit(bool yengine)
+    {
+        var target = Linkset("target");
+        Start(yengine, target.RootPart, Reporter);
+        Start(yengine, target.GetLinkNumPart(2), Reporter);
+        Start(yengine, target.RootPart, Halver);
+
+        Damage(Object("gun").RootPart, target.GetLinkNumPart(2).UUID, 40f, 5);
+
+        WaitFor(() => h.Said.Count(s => s == "hit 2 20 5 40") == 2);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ABulletDamagesADamageableObjectAndDies(bool yengine)
+    {
+        var target = Linkset("target");
+        Start(yengine, target.RootPart, Reporter);
+        var bullet = Object("bullet");
+        bullet.SetCollisionDamage(25f, 6);
+
+        Pumping(() => bullet.RootPart.PhysicsCollision(Contact(target.GetLinkNumPart(2).LocalId)));
+
+        WaitFor(() => h.Said.Contains("hit 2 25 6 25"));
+        Assert.True(bullet.IsDeleted);
+    }
+
+    [Fact]
+    public void ABulletIsNotSpentOnWhatItCannotDamage()
+    {
+        var bullet = Object("bullet");
+        bullet.SetCollisionDamage(25f);
+        var wall = Object("wall");
+        bullet.RootPart.PhysicsCollision(Contact(wall.LocalId));
+        bullet.RootPart.PhysicsCollision(Contact(0));   // the ground
+        Assert.False(bullet.IsDeleted);
+
+        var target = Object("target");
+        Start(false, target.RootPart, Reporter);
+        h.Scene.RegionInfo.RegionSettings.AllowDamage = false;
+        bullet.RootPart.PhysicsCollision(Contact(target.LocalId));
+        Assert.False(bullet.IsDeleted);
+        Assert.True(h.Scene.DealDamage(bullet.RootPart, target.UUID, 10f, 0));
+        h.PumpFor(TimeSpan.FromMilliseconds(300));
+        Assert.DoesNotContain(h.Said, s => s.StartsWith("hit"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DamageToASeatedAvatarGoesThroughItsSeat(bool yengine)
+    {
+        var chair = Object("chair");
+        var gun = Object("gun");
+        Start(yengine, chair.RootPart, Halver);
+        var sp = Avatar();
+        Sit(sp, chair.RootPart);
+
+        Damage(gun.RootPart, sp.UUID, 40f);
+        Assert.Equal(80f, sp.Health);           // the seat halved it
+        Damage(gun.RootPart, chair.UUID, 20f);
+        Assert.Equal(70f, sp.Health);           // and passes on what hits itself
+
+        chair.RootPart.SitFlagsStored = 0x20;   // SIT_FLAG_NO_DAMAGE
+        Damage(gun.RootPart, sp.UUID, 40f);
+        Assert.Equal(70f, sp.Health);
+
+        // What the seat or the avatar's own attachment does to it goes straight to the avatar
+        Damage(chair.RootPart, sp.UUID, 10f);
+        Assert.Equal(60f, sp.Health);
+        var worn = Object("worn");
+        worn.AttachedAvatar = sp.UUID;
+        Damage(worn.RootPart, sp.UUID, 10f);
+        Assert.Equal(50f, sp.Health);
+    }
+
+    [Fact]
+    public void ABulletOnAVehicleHurtsEveryoneAboard()
+    {
+        var car = Linkset("car");
+        var driver = Avatar();
+        var passenger = Avatar();
+        Sit(driver, car.RootPart);
+        Sit(passenger, car.GetLinkNumPart(2));
+        var bullet = Object("bullet");
+        bullet.SetCollisionDamage(30f);
+
+        bullet.RootPart.PhysicsCollision(Contact(car.LocalId));   // as furniture it takes no notice
+        Assert.False(bullet.IsDeleted);
+        Assert.Equal(100f, driver.Health);
+
+        car.RootPart.AddFlag(PrimFlags.Physics);
+        Assert.True(car.UsesPhysics);
+        bullet.RootPart.PhysicsCollision(Contact(car.LocalId));
+        Assert.True(bullet.IsDeleted);
+        Assert.Equal((70f, 70f), (driver.Health, passenger.Health));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LlDamageStopsAtTenCallsInThirtySeconds(bool yengine)
+    {
+        var target = Avatar();
+        var gun = Object("gun");
+        Start(yengine, gun.RootPart, @"default { state_entry() {
+            integer i;
+            for (i = 0; i < 12; ++i) llDamage(""" + target.UUID + @""", 1.0, 0);
+            llDamage(""" + target.UUID + @""", -0.5, 0);
+            llSay(0, ""up"");
+        } }");
+        WaitFor(() => target.Health == 90.5f);   // ten landed, and healing is not counted
+        Assert.False(h.Scene.DealDamage(gun.RootPart, target.UUID, 1f, 0));
+        Assert.True(h.Scene.DealDamage(gun.RootPart, Avatar().UUID, 1f, 0));       // another target
+        Assert.True(h.Scene.DealDamage(Object("other").RootPart, target.UUID, 1f, 0));  // another source
+        Assert.Contains(h.SaidOn, s => s.Channel == int.MaxValue && s.Message.Contains("at most 10 in 30 seconds"));
+    }
+
+    [Fact]
+    public void TheLandownersObjectsAreNotThrottled()
+    {
+        var target = Avatar();
+        var gun = Object("gun");
+        h.Scene.LandChannel = new StripLand(h.Scene, (256, gun.OwnerID));
+        target.Invulnerable = false;
+        for (int i = 0; i < 15; i++)
+            Assert.True(h.Scene.DealDamage(gun.RootPart, target.UUID, 1f, 0));
+        Assert.Equal(85f, target.Health);
+    }
+
+    [Fact]
+    public void ABulletWithNegativeDamageHeals()
+    {
+        var sp = Avatar();
+        sp.ApplyDamage(UUID.Zero, UUID.Zero, 0, 60f, 0, true);
+        var pill = Object("pill");
+        pill.SetCollisionDamage(-25f);
+        sp.PhysicsCollisionUpdate(Contact(pill.LocalId));
+        Assert.Equal(65f, sp.Health);
+        Assert.True(pill.IsDeleted);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ARezzedBulletHasTheDamageItWasRezzedWith(bool yengine)
+    {
+        var gun = Object("gun");
+        TaskInventoryHelpers.AddSceneObject(h.Scene.AssetService, gun.RootPart, "bullet", UUID.Random(), gun.OwnerID);
+        Start(yengine, gun.RootPart, @"default { state_entry() {
+            llRezObjectWithParams(""bullet"", [REZ_DAMAGE, 35.0, REZ_DAMAGE_TYPE, DAMAGE_TYPE_FIRE]);
+            llSay(0, ""up"");
+        }
+        object_rez(key id) {
+            llSay(0, ""rezzed "" + llDumpList2String(llGetObjectDetails(id, [OBJECT_DAMAGE, OBJECT_DAMAGE_TYPE]), "" ""));
+        } }");
+        WaitFor(() => h.Said.Contains("rezzed 35.000000 5"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheSensorFindsOnlyObjectsThatHandleDamage(bool yengine)
+    {
+        var target = Object("target");
+        Start(false, target.RootPart, Reporter);
+        var plain = Object("plain");
+        plain.RootPart.Health = 50f;   // health alone does not make it damageable
+        var eye = Object("eye");
+        Start(yengine, eye.RootPart, @"default {
+            state_entry() { llSay(0, ""up""); llSensor("""", NULL_KEY, PASSIVE | ACTIVE | DAMAGEABLE, 90.0, PI); }
+            sensor(integer n) {
+                list names;
+                while (n--) names += llDetectedName(n);
+                llSay(0, ""saw "" + llDumpList2String(llListSort(names, 1, TRUE), "",""));
+            }
+            no_sensor() { llSay(0, ""saw nothing""); }
+        }");
+        WaitFor(() => h.Said.Any(s => s.StartsWith("saw")));
+        Assert.Contains("saw target", h.Said);
+    }
+
+    /// <summary>DAMAGEABLE is the number of OpenSim's older NPC flag, which YEngine scripts use on its own.</summary>
+    [Fact]
+    public void AloneTheFlagStillFindsNpcsInYEngine()
+    {
+        var npcs = new OpenSim.Region.OptionalModules.World.NPC.NPCModule();
+        var config = new Nini.Config.IniConfigSource();
+        config.AddConfig("NPC").Set("Enabled", "true");
+        npcs.Initialise(config);
+        npcs.AddRegion(h.Scene);
+        npcs.RegionLoaded(h.Scene);
+        var target = Object("target");
+        Start(false, target.RootPart, Reporter);
+        var eye = Object("eye");
+        npcs.CreateNPC("Test", "Bot", eye.AbsolutePosition + Vector3.UnitX, UUID.Random(), false, h.Scene, new AvatarAppearance());
+        Start(true, eye.RootPart, @"default {
+            state_entry() { llSay(0, ""up""); llSensor("""", NULL_KEY, 0x20, 90.0, PI); }
+            sensor(integer n) { while (n--) llSay(0, ""saw "" + llDetectedName(n)); llSay(0, ""done""); }
+            no_sensor() { llSay(0, ""done""); }
+        }");
+        WaitFor(() => h.Said.Contains("done"));
+        Assert.Contains("saw Test Bot", h.Said);
+        Assert.DoesNotContain("saw target", h.Said);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ScriptsReadBackWhatTheySet(bool yengine)
+    {
+        var prim = Object("prim");
+        var sp = Avatar();
+        sp.ApplyDamage(UUID.Zero, UUID.Zero, 0, 40f, 0, true);
+        Start(yengine, prim.RootPart, @"default { state_entry() {
+            llSetPrimitiveParams([PRIM_DAMAGE, -150.0, DAMAGE_TYPE_ACID, PRIM_HEALTH, 250.0]);
+            llSay(0, llDumpList2String(llGetPrimitiveParams([PRIM_DAMAGE, PRIM_HEALTH]), "" ""));
+            llSetDamage(12.0);
+            llSay(0, llDumpList2String(llGetObjectDetails(llGetKey(), [OBJECT_HEALTH, OBJECT_DAMAGE, OBJECT_DAMAGE_TYPE]), "" ""));
+            llSay(0, llDumpList2String(llGetObjectDetails(""" + sp.UUID + @""", [OBJECT_HEALTH, OBJECT_DAMAGE, OBJECT_DAMAGE_TYPE]), "" ""));
+            llSay(0, ""up"");
+        } }");
+        Assert.Contains("-100.000000 1 250.000000", h.Said);
+        Assert.Contains("250.000000 12.000000 1", h.Said);
+        Assert.Contains("60.000000 0.000000 0", h.Said);
+    }
+
+    [Fact]
+    public void DamageAndHealthAreSavedWithThePrimAndNotSharedWithACopy()
+    {
+        var sog = Linkset("vehicle");
+        sog.SetCollisionDamage(-7.5f, 3);
+        sog.GetLinkNumPart(2).Health = 42f;
+        sog.GetLinkNumPart(2).SitFlagsStored = 0x20;
+
+        var loaded = SceneObjectSerializer.FromXml2Format(SceneObjectSerializer.ToXml2Format(sog));
+        var copy = sog.Copy(false);
+        foreach (var other in new[] { loaded, copy })
+        {
+            Assert.Equal((-7.5f, 3), (other.Damage, other.RootPart.DamageType));
+            Assert.Equal(42f, other.GetLinkNumPart(2).Health);
+            Assert.True(other.GetLinkNumPart(2).IsSeatWithoutDamage);
+        }
+
+        copy.SetCollisionDamage(50f, 0);
+        copy.GetLinkNumPart(2).Health = 1f;
+        var again = SceneObjectSerializer.FromXml2Format(SceneObjectSerializer.ToXml2Format(sog));
+        Assert.Equal((-7.5f, 3, 42f), (again.Damage, again.RootPart.DamageType, again.GetLinkNumPart(2).Health));
+    }
+}

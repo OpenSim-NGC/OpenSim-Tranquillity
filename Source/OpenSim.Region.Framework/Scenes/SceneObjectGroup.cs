@@ -3436,6 +3436,8 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
         dupe.m_parcelTracking = false;
         dupe.ForgetParcel();
 
+        dupe.m_damageThrottle = new DamageThrottle();
+
         // new group as no sitting avatars
         dupe.m_sittingAvatars = new List<ScenePresence>();
 
