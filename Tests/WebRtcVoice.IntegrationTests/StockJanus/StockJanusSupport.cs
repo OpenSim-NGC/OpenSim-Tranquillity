@@ -170,7 +170,9 @@ namespace osWebRtcVoice.Tests.StockJanus
 
         private static string TryGateway(string url, string api, string apiSecret, string plugin, TimeSpan timeout)
         {
+            // A connection for each request: the session has to be closed also when the gateway dropped the one before
             using var http = new HttpClient { Timeout = timeout };
+            http.DefaultRequestHeaders.ConnectionClose = true;
             JsonObject Ask(string where, string command, string pluginName = null)
             {
                 var body = new JsonObject { ["janus"] = command };

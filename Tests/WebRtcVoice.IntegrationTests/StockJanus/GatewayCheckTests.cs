@@ -39,11 +39,14 @@ namespace osWebRtcVoice.Tests
             private int _nextSession = 7;
             public string Url { get; }
             public bool RefusesDestroy;
-            /// <summary>What attach is answered with, instead of the right answer; empty for a dropped connection.</summary>
+            /// <summary>What attach is answered with, instead of the right answer; empty for nothing, and the
+            /// connection is dropped.</summary>
             public string AttachAnswer;
             /// <summary>So many requests get a proxy's 503 first.</summary>
             public int Unavailable;
             public readonly ConcurrentDictionary<string, bool> OpenSessions = new();
+            /// <summary>A request offered to use its connection again.</summary>
+            public volatile bool SharedConnection;
 
             public FakeGateway(string fixedAnswer = null, int port = 0)
             {
@@ -60,6 +63,7 @@ namespace osWebRtcVoice.Tests
                     while (true)
                     {
                         HttpListenerContext c = await _listener.GetContextAsync();
+                        SharedConnection |= c.Request.KeepAlive;
                         using var reader = new StreamReader(c.Request.InputStream);
                         if (Unavailable > 0)
                         {
@@ -194,8 +198,10 @@ namespace osWebRtcVoice.Tests
         {
             using var gateway = new FakeGateway { AttachAnswer = answer };
             int retries = 0;
-            Assert.Contains(problem, await Check(() => Problem(gateway.Url, startupSeconds: 40, onRetry: () => retries++), TestContext.Current.CancellationToken));
-            Assert.Empty(gateway.OpenSessions);
+            string found = await Check(() => Problem(gateway.Url, startupSeconds: 40, onRetry: () => retries++), TestContext.Current.CancellationToken);
+            Assert.Contains(problem, found);
+            Assert.True(gateway.OpenSessions.IsEmpty, "a session was left open: " + found);
+            Assert.False(gateway.SharedConnection, "the session is closed on the connection that attach may have lost");
             Assert.Equal(0, retries);
         }
 
