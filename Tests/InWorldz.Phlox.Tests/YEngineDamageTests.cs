@@ -40,7 +40,10 @@ public class YEngineDamageTests
     {
         var worn = SceneHelpers.AddSceneObject(h.Scene, "worn", sp.UUID);
         UUID item = SchedulerHarnessYEngine.Rez(h, worn.RootPart, source);
-        Assert.True(PumpUntil(h, () => h.Said.Contains(upLine)), "the worn script did not start");
+        // Pumped at least once, even when YEngine's own thread is quicker: until Phlox's scheduler has run on this
+        // thread, Phlox waits for on_damage to be handled by a scheduler that nothing here is running.
+        int looks = 0;
+        Assert.True(PumpUntil(h, () => looks++ > 0 && h.Said.Contains(upLine)), "the worn script did not start");
         worn.AttachedAvatar = sp.UUID;
         sp.AddAttachment(worn);
         return item;
