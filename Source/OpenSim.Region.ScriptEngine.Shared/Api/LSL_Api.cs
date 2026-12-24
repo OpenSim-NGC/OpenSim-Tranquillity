@@ -1279,6 +1279,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llWhisper(int channelID, string text)
     {
+        if (World.CombatSettings.RefusesScriptChat(channelID))
+            return;
+
         byte[] binText = Utils.StringToBytesNoTerm(text, 1023);
         World.SimChat(binText,
                       ChatTypeEnum.Whisper, channelID, m_host.AbsolutePosition, m_host.Name, m_host.UUID, false);
@@ -1309,6 +1312,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llSay(int channelID, string text)
     {
+        if (World.CombatSettings.RefusesScriptChat(channelID))
+            return;
+
 
         if (channelID == 0)
 //                m_SayShoutCount++;
@@ -1334,6 +1340,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llShout(int channelID, string text)
     {
+        if (World.CombatSettings.RefusesScriptChat(channelID))
+            return;
+
 
         if (channelID == 0)
 //                m_SayShoutCount++;
@@ -1353,6 +1362,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llRegionSay(int channelID, string text)
     {
+        if (World.CombatSettings.RefusesScriptChat(channelID))
+            return;
+
         if (channelID == 0)
         {
             Error("llRegionSay", "Cannot use on channel 0");
@@ -1374,6 +1386,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void  llRegionSayTo(string target, int channel, string msg)
     {
+        if (World.CombatSettings.RefusesScriptChat(channel))
+            return;
+
         if (channel == ScriptBaseClass.DEBUG_CHANNEL)
             return;
 
@@ -6903,7 +6918,7 @@ public void llDetachFromAvatar()
                 return EnvGridName(World);
 
             default:
-                return "";
+                return World.CombatSettings.GetText(sname) ?? "";
         }
     }
 

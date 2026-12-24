@@ -6925,6 +6925,11 @@ Environment.Exit(1);
         callback(asset);
     }
 
+    private CombatSettings m_combatSettings;
+
+    /// <summary>The region's Combat 2.0 settings.</summary>
+    public CombatSettings CombatSettings => LazyInitializer.EnsureInitialized(ref m_combatSettings, () => new CombatSettings(this));
+
     public string GetExtraSetting(string name)
     {
         if (m_extraSettings is not null && m_extraSettings.TryGetValue(name, out string val))

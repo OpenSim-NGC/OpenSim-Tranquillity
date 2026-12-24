@@ -171,4 +171,20 @@ public class YEngineDamageTests
         PumpUntil(h, () => h.Said.Contains("after"));
         Assert.Contains(h.SaidOn, s => s.Channel == 0x7FFFFFFF && s.Message.Contains("llAdjustDamage"));
     }
+
+    [Fact]
+    public void LlGetEnvGivesTheCombatSettingsAndTheCombatChannelCanBeRestricted()
+    {
+        using var h = new SchedulerHarness(withYEngine: true);
+        Assert.True(h.Scene.CombatSettings.TrySet("damage_limit", "12.5", out _));
+        Assert.True(h.Scene.CombatSettings.TrySet("restrict_combat_log", "on", out _));
+        SchedulerHarnessYEngine.Rez(h, h.Prim, @"default { state_entry() {
+            llRegionSay(COMBAT_CHANNEL, ""no1""); llSay(COMBAT_CHANNEL, ""no2""); llShout(COMBAT_CHANNEL, ""no3""); llWhisper(COMBAT_CHANNEL, ""no4"");
+            llSay(0, ""env "" + llGetEnv(""damage_limit"") + ""|"" + llGetEnv(""restrict_combat_log"") + ""|"" + llGetEnv(""no_such_key"") + ""|"" + COMBAT_LOG_ID);
+        } }");
+        PumpUntil(h, () => h.Said.Any(s => s.StartsWith("env")));
+        Dump(h);
+        Assert.Contains("env 12.5|1||45e0fcfa-2268-4490-a51c-3e51bdfe80d1", h.Said);
+        Assert.DoesNotContain(h.Said, s => s.StartsWith("no"));
+    }
 }

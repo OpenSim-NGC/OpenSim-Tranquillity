@@ -1534,8 +1534,13 @@ namespace Phlox.ScriptEngine
         // truncated to that length).
         // Avatars and every engine's listens hear the same cut text.
 
+        /// <summary>restrict_combat_log: the region keeps scripts off the combat log's channel.</summary>
+        private bool IsRestrictedCombatChat(int channel)
+            => channel == CombatSettings.CombatChannel && m_ScriptEngine?.World?.CombatSettings.RestrictCombatLog == true;
+
         public void llSay(int channel, string msg)
         {
+            if (IsRestrictedCombatChat(channel)) return;
             msg = CapChatBytes(msg);
             HostSimChat(msg, ChatTypeEnum.Say, channel);
             ChatToWorldComm(ChatTypeEnum.Say, channel, msg);
@@ -1544,6 +1549,7 @@ namespace Phlox.ScriptEngine
 
         public void llShout(int channel, string msg)
         {
+            if (IsRestrictedCombatChat(channel)) return;
             msg = CapChatBytes(msg);
             HostSimChat(msg, ChatTypeEnum.Shout, channel);
             ChatToWorldComm(ChatTypeEnum.Shout, channel, msg);
@@ -1552,6 +1558,7 @@ namespace Phlox.ScriptEngine
 
         public void llWhisper(int channel, string msg)
         {
+            if (IsRestrictedCombatChat(channel)) return;
             msg = CapChatBytes(msg);
             HostSimChat(msg, ChatTypeEnum.Whisper, channel);
             ChatToWorldComm(ChatTypeEnum.Whisper, channel, msg);
@@ -1604,6 +1611,7 @@ namespace Phlox.ScriptEngine
 
 		public void llRegionSay(int channel, string msg)
 		{
+			if (IsRestrictedCombatChat(channel)) return;
 			if (channel == 0)
 			{
 				ScriptShoutError("llRegionSay: cannot use channel 0");
@@ -1637,6 +1645,7 @@ namespace Phlox.ScriptEngine
 		/// </summary>
 		public void llRegionSayTo(string destId, int channel, string msg)
 		{
+			if (IsRestrictedCombatChat(channel)) return;
 			if (m_host == null) return;
 			// Halcyon (LSLSystemAPI.cs:1089-1093) refuses DEBUG_CHANNEL with this error, and nothing is sent.
 			if (channel == DEBUG_CHANNEL)
@@ -16745,7 +16754,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 "grid_management"      => GridInfo("gridmanagement"),
                 "grid_nick"            => GridInfo("gridnick"),
                 "grid_name"            => OpenSim.Region.ScriptEngine.Shared.Api.LSL_Api.EnvGridName(World),
-                _                     => string.Empty
+                _                     => World.CombatSettings.GetText(name.ToLowerInvariant()) ?? string.Empty
             };
         }
         public float llGetSimStats(int statType)

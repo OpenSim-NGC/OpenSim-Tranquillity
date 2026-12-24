@@ -28,7 +28,9 @@
 using Nini.Config;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
+using OpenMetaverse;
 using OpenSim.Region.Framework.Scenes;
+using TPFlags = OpenSim.Framework.Constants.TeleportFlags;
 
 using Microsoft.Extensions.Logging;
 
@@ -36,7 +38,7 @@ namespace OpenSim.Region.CoreModules.Avatar.Combat.CombatModule;
 
 public class CombatModule : ISharedRegionModule
 {
-    //private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
+    private static readonly ILogger m_log = LoggerProvider.CreateLogger(typeof(CombatModule));
 
     /// <summary>
     /// Region UUIDS indexed by AgentID
@@ -64,6 +66,8 @@ public class CombatModule : ISharedRegionModule
 
     public void RegionLoaded(Scene scene)
     {
+        AddRegionConsoleCommands(scene);
+        AddSimulatorConsoleCommands(scene);
     }
 
     public void PostInitialise()
@@ -147,7 +151,125 @@ public class CombatModule : ISharedRegionModule
         catch (InvalidOperationException)
         { }
 
-        deadAvatar.setHealthWithUpdate(100.0f);
-        deadAvatar.Scene.TeleportClientHome(deadAvatar.UUID, deadAvatar.ControllingClient);
+        CombatSettings combat = deadAvatar.Scene.CombatSettings;
+        if (combat.RestoreHealth)
+            deadAvatar.setHealthWithUpdate(100.0f);
+        SendAway(deadAvatar, combat.DeathAction);
+    }
+
+    /// <summary>death_action. Where there is no landing point or telehub to go to, the avatar goes home.</summary>
+    private static void SendAway(ScenePresence avatar, DeathAction action)
+    {
+        Scene scene = avatar.Scene;
+        Vector3 target = Vector3.Zero;
+        switch (action)
+        {
+            case DeathAction.None:
+                return;
+            case DeathAction.TeleportToLandingPoint:
+                target = scene.LandChannel?.GetLandObject(avatar.AbsolutePosition)?.LandData.UserLocation ?? Vector3.Zero;
+                break;
+            case DeathAction.TeleportToTelehub:
+                target = TelehubSpawnPoint(scene);
+                break;
+        }
+
+        if (target.IsZero())
+            scene.TeleportClientHome(avatar.UUID, avatar.ControllingClient);
+        else
+            scene.RequestTeleportLocation(avatar.ControllingClient, scene.RegionInfo.RegionHandle, target,
+                avatar.Lookat, (uint)TPFlags.ViaLocation);
+    }
+
+    private static Vector3 TelehubSpawnPoint(Scene scene)
+    {
+        RegionSettings settings = scene.RegionInfo.RegionSettings;
+        SceneObjectGroup hub = settings.TelehubObject.IsZero() ? null : scene.GetSceneObjectGroup(settings.TelehubObject);
+        if (hub is null)
+            return Vector3.Zero;
+        List<SpawnPoint> points = settings.SpawnPoints();
+        return points.Count == 0
+            ? hub.AbsolutePosition
+            : points[Random.Shared.Next(points.Count)].GetLocation(hub.AbsolutePosition, hub.GroupRotation);
+    }
+
+    // SL sets these in the viewer's Region Debug Console: set <name> <value>, get <name>, unset <name>
+    // (https://wiki.secondlife.com/wiki/Region_Debug_Console). The console admits estate managers and gods only.
+    private static void AddRegionConsoleCommands(Scene scene)
+    {
+        IRegionConsole console = scene.RequestModuleInterface<IRegionConsole>();
+        if (console is null)
+            return;
+
+        // The console adds the agent's id after the words typed
+        void Add(string verb, string name, string usage, string help, int words)
+        {
+            console.AddCommand("Combat", false, $"{verb} {name}", usage, help, (module, parms) =>
+            {
+                UUID agentID = new(parms[^1]);
+                console.SendConsoleOutput(agentID, parms.Length - 1 == words
+                    ? Run(scene, verb, name, words == 3 ? parms[2] : null)
+                    : "Usage: " + usage);
+            });
+        }
+
+        foreach ((string name, string help) in CombatSettings.All)
+        {
+            Add("set", name, $"set {name} <value>", help, 3);
+            Add("get", name, $"get {name}", help, 2);
+            Add("unset", name, $"unset {name}", "Back to the default: " + help, 2);
+        }
+    }
+
+    private void AddSimulatorConsoleCommands(Scene scene)
+    {
+        if (MainConsole.Instance is null)
+            return;
+
+        // This module is shared, but the commands act on the region selected in the console
+        void Add(string verb, string usage, string help, int words)
+        {
+            MainConsole.Instance.Commands.AddCommand("Regions", false, "combat " + verb, usage, help, (module, args) =>
+            {
+                if (MainConsole.Instance.ConsoleScene is not null && MainConsole.Instance.ConsoleScene != scene)
+                    return;
+                MainConsole.Instance.Output("{0}: {1}", scene.Name, args.Length == words
+                    ? Run(scene, verb, words > 2 ? args[2] : null, words > 3 ? args[3] : null)
+                    : "Usage: " + usage);
+            });
+        }
+
+        Add("show", "combat show", "Show the region's combat settings", 2);
+        Add("set", "combat set <name> <value>", "Change a combat setting of the region", 4);
+        Add("unset", "combat unset <name>", "Put a combat setting of the region back to its default", 3);
+    }
+
+    /// <summary>One console command; the answer is what to show.</summary>
+    private static string Run(Scene scene, string verb, string name, string value)
+    {
+        CombatSettings combat = scene.CombatSettings;
+        try
+        {
+            switch (verb)
+            {
+                case "show":
+                    return string.Join(Environment.NewLine,
+                        CombatSettings.All.Select(s => $"{s.Name} = {combat.GetText(s.Name)}  ({s.Help})").Prepend(string.Empty));
+                case "set":
+                    if (!combat.TrySet(name, value, out string error))
+                        return error;
+                    break;
+                case "unset":
+                    if (!combat.Unset(name))
+                        return $"There is no combat setting {name}";
+                    break;
+            }
+            return $"{name} = {combat.GetText(name)}";
+        }
+        catch (Exception e)
+        {
+            m_log.LogError(e, "[COMBAT]: {Region}: could not {Verb} {Name}", scene.Name, verb, name);
+            return $"{name} was not changed: it could not be saved";
+        }
     }
 }

@@ -1244,7 +1244,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
         m_stateMachine = new ScenePresenceStateMachine(this);
 
-        HealRate = 0.5f;
+        HealRate = m_scene.CombatSettings.HealthRegenRate;
 
         IConfig sconfig = m_scene.Config.Configs["EntityTransfer"];
         if (sconfig != null)
@@ -5846,7 +5846,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                     rvel = coldata[0].RelativeSpeed;
                     if (rvel < -5.0f)
                         (batch ??= new List<DamageEntry>()).Add(
-                            new DamageEntry(UUID.Zero, UUID.Zero, 0, 0.01f * rvel * rvel, DamageEntry.TYPE_IMPACT));
+                            new DamageEntry(UUID.Zero, UUID.Zero, 0, 0.01f * rvel * rvel, DamageEntry.TYPE_IMPACT) { IsWeapon = false });
                 }
                 else
                 {
@@ -5867,7 +5867,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                             rvel = coldata[localid].RelativeSpeed;
                             if (rvel < -5.0f)
                                 (batch ??= new List<DamageEntry>()).Add(new DamageEntry(
-                                    part.UUID, part.OwnerID, localid, 0.005f * rvel * rvel, DamageEntry.TYPE_IMPACT));
+                                    part.UUID, part.OwnerID, localid, 0.005f * rvel * rvel, DamageEntry.TYPE_IMPACT) { IsWeapon = false });
                         }
                     }
                 }
@@ -5946,7 +5946,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     public void SetHealthAbsolute(UUID sourceObject, UUID sourceOwner, uint sourceLocalId, float targetHealth)
     {
         lock (m_healthLock)
-            ApplyDamage(sourceObject, sourceOwner, sourceLocalId, Health - targetHealth, DamageEntry.TYPE_GENERIC, true);
+            ApplyDamage(new List<DamageEntry> { new DamageEntry(sourceObject, sourceOwner, sourceLocalId,
+                Health - targetHealth, DamageEntry.TYPE_GENERIC) { IsWeapon = false } }, true);
     }
 
     /// <summary>The source is an attachment this avatar wears, or the object it sits on.</summary>
@@ -5960,6 +5961,61 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         return seat?.ParentGroup is not null && seat.ParentGroup.RootPart.UUID == entry.SourceRoot;
     }
 
+    private long m_diedAt = -1;   // System.Environment.TickCount64 of the last death here; -1 for none
+
+    /// <summary>The avatar died here less than invulnerability_time ago.</summary>
+    public bool IsRecovering
+    {
+        get
+        {
+            long died = Interlocked.Read(ref m_diedAt);
+            return died >= 0 && System.Environment.TickCount64 - died < m_scene.CombatSettings.InvulnerabilityTime * 1000.0;
+        }
+    }
+
+    private bool IsFromRecovering(DamageEntry entry)
+        => !entry.SourceOwner.IsZero() && entry.SourceOwner != UUID
+            && m_scene.TryGetScenePresence(entry.SourceOwner, out ScenePresence dealer) && dealer.IsRecovering;
+
+    private static void LimitDamage(DamageEntry entry, CombatSettings combat)
+    {
+        float limit = combat.DamageLimit;
+        if (limit > 0f && entry.IsWeapon && entry.Amount > limit)
+            entry.Amount = limit;
+    }
+
+    // What each source may still do to this avatar. Under m_healthLock.
+    private Dictionary<UUID, (double Left, long At)> m_damageAllowance;
+
+    /// <summary>
+    /// damage_throttle: a source has one second's worth of damage to spend, refilled at that rate; damage beyond
+    /// it is cut off.
+    /// </summary>
+    private void ThrottleDamage(DamageEntry entry, float perSecond)
+    {
+        if (perSecond <= 0f || !entry.IsWeapon || entry.Amount <= 0f)
+            return;
+
+        long now = System.Environment.TickCount64;
+        m_damageAllowance ??= new Dictionary<UUID, (double, long)>();
+        if (m_damageAllowance.Count > 64)
+        {
+            // A source unheard of for a second has its full allowance again, as one never seen
+            foreach (KeyValuePair<UUID, (double Left, long At)> old in m_damageAllowance)
+            {
+                if (now - old.Value.At >= 1000)
+                    m_damageAllowance.Remove(old.Key);
+            }
+        }
+
+        double left = perSecond;
+        if (m_damageAllowance.TryGetValue(entry.ThrottleKey, out (double Left, long At) seen))
+            left = Math.Min(perSecond, seen.Left + perSecond * (now - seen.At) / 1000.0);
+        if (entry.Amount > left)
+            entry.Amount = (float)left;
+        m_damageAllowance[entry.ThrottleKey] = (left - entry.Amount, now);
+    }
+
     public void ApplyDamage(List<DamageEntry> batch, bool announce)
     {
         if (batch == null || batch.Count == 0)
@@ -5967,14 +6023,24 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         if (Invulnerable || IsViewerUIGod)
             return;
 
+        // For a while after a death the avatar takes no damage, and neither does anyone from it; healing still works.
+        batch.RemoveAll(d => d.Amount > 0f && (IsRecovering || IsFromRecovering(d)));
+        if (batch.Count == 0)
+            return;
+
+        CombatSettings combat = m_scene.CombatSettings;
         foreach (DamageEntry d in batch)
+        {
             d.CaptureSource(m_scene);
+            LimitDamage(d, combat);
+        }
 
         // SL order (wiki: on_damage, final_damage): 1. on_damage sees the batch and may adjust it;
         // 2. the adjusted amounts land; 3. final_damage sees what landed; 4. death, if Health hit 0.
         // on_damage is not raised for damage from the avatar's own attachment or its seat (wiki, llDamage);
-        // the script that dealt it could otherwise be waiting for its own handler.
-        if (!batch.TrueForAll(IsOwnDamage))
+        // the script that dealt it could otherwise be waiting for its own handler. Nor is it where the region
+        // does not let scripts adjust damage (wiki, on_damage).
+        if (combat.AllowDamageAdjust && !batch.TrueForAll(IsOwnDamage))
             m_scene.EventManager.TriggerAvatarDamage(this, batch);
 
         float startHealth;
@@ -5989,6 +6055,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                 // it would corrupt every comparison that follows.
                 if (!float.IsFinite(d.Amount))
                     continue;
+                LimitDamage(d, combat);   // again: llAdjustDamage may have raised it
+                ThrottleDamage(d, combat.DamageThrottle);
                 Health -= d.Amount;
                 if (Health <= 0.0f && d.SourceLocalId != 0)
                     killerObj = d.SourceLocalId;
@@ -6001,6 +6069,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             dead = startHealth > 0.0f && Health <= 0.0f;
             if (Health <= 0.0f)
                 Health = 0.0f;
+            if (dead)
+                m_diedAt = System.Environment.TickCount64;
         }
 
         m_scene.EventManager.TriggerAvatarDamageApplied(this, batch);
