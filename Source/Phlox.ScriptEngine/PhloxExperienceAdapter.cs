@@ -112,7 +112,7 @@ namespace Phlox.ScriptEngine
         public List<string> KeysKeyValue(UUID experienceId, int start, int count)
         {
             string[] keys = m_service?.GetKeys(experienceId, start, count);
-            return keys != null ? new List<string>(keys) : new List<string>();
+            return keys == null ? null : new List<string>(keys);
         }
 
         public long DataSizeKeyValue(UUID experienceId)

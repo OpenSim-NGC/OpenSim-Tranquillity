@@ -20202,82 +20202,136 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             return used - oldPair + newPair > MAX_DATA_QUOTA;
         }
 
-        // Phlox's synchronous key-value contract, kept for the *SL names (618-620), which answer at once:
-        // 0 ok · -1 invalid/error · -2 duplicate (create) · -3 CAS-fail/not-found (update) · -5 quota exceeded · -6 value over 4095 bytes.
+        // Phlox's synchronous key-value contract, kept for the *SL names (618-620), which answer at once.
         // Before SL's dataserver form these were the bodies of llCreateKeyValue / llReadKeyValue / llUpdateKeyValue(3).
-        private int SyncCreateKeyValue(string key, string value)
+        // Synchronous forms must distinguish a missing key, an empty value, and a failed store operation.
+        private sealed class KeyValueSyncResult
         {
-            if (string.IsNullOrEmpty(key) || key.Length > MAX_EXPERIENCE_KEY_LENGTH) return -1;
-            if (BadKvValue(value)) return -6;   // SL's 4095-byte value limit
-            var expService = GetExperienceAdapter();
-            UUID expId = GetScriptExperienceId();
-            if (expService == null || expId == UUID.Zero)
+            public readonly string Value;
+            public readonly int Error;
+
+            public KeyValueSyncResult(string value, int error)
             {
-                // Fallback: use owner-based namespace via old GetExperienceId()
-                expId = m_host.OwnerID;
+                Value = value;
+                Error = error;
             }
+        }
+
+        // Resolves the store namespace for the *SL sync forms and llClearKeyValue: a script
+        // bound to an Experience uses it (and must be admitted on this land); a script with
+        // no Experience falls back to the owner's id, which is a namespace, not an
+        // Experience - land admission must not be checked against it.
+        private bool ResolveKvExperience(out UUID expId)
+        {
+            expId = GetScriptExperienceId();
+            if (expId != UUID.Zero)
+                return !ExperienceCannotRunOnThisLand(expId);
+            expId = m_host.OwnerID;
+            return true;
+        }
+
+        private KeyValueSyncResult SyncCreateKeyValue(string key, string value)
+        {
+            if (BadKvKey(key) || BadKvValue(value))
+                return new KeyValueSyncResult(null, XP_ERROR_INVALID_PARAMETERS);
+
+            var expService = GetExperienceAdapter();
+            if (expService == null || !expService.HasKeyValueStore)
+                return new KeyValueSyncResult(null, XP_ERROR_STORE_DISABLED);
+
+            if (!ResolveKvExperience(out UUID expId))
+                return new KeyValueSyncResult(null, XP_ERROR_NOT_PERMITTED_LAND);
             try
             {
-                // Quota check BEFORE the write (as the port source — never write-then-detect). A create
-                // only ADDS a pair; reject if that would exceed 128 MiB -> -5 (llCreateKeyValueSL emits
-                // 0,11 = XP_ERROR_QUOTA_EXCEEDED). No write.
-                if (expService != null && expService.DataSizeKeyValue(expId) + KvBytes(key) + KvBytes(value) > MAX_DATA_QUOTA)
-                    return -5;
-                bool ok = expService != null
-                    ? expService.CreateKeyValue(expId, key, value)
-                    : false;
-                return ok ? 0 : -2; // -2 = duplicate key
+                value ??= string.Empty;
+                if (expService.DataSizeKeyValue(expId) + KvBytes(key) + KvBytes(value) > MAX_DATA_QUOTA)
+                    return new KeyValueSyncResult(null, XP_ERROR_QUOTA_EXCEEDED);
+
+                string status = expService.CreateKeyValueStatus(expId, key, value);
+                switch (status)
+                {
+                    case "success":
+                        return new KeyValueSyncResult(value, XP_ERROR_NONE);
+                    case "full":
+                        return new KeyValueSyncResult(null, XP_ERROR_QUOTA_EXCEEDED);
+                    default:
+                        return new KeyValueSyncResult(null, XP_ERROR_STORAGE_EXCEPTION);
+                }
             }
             catch (Exception ex)
             {
                 m_log.LogWarning("[PhloxAPI]: llCreateKeyValueSL failed: {0}", ex.Message);
-                return -1;
+                return new KeyValueSyncResult(null, XP_ERROR_STORAGE_EXCEPTION);
             }
         }
 
-        private string SyncReadKeyValue(string key)
+        private KeyValueSyncResult SyncReadKeyValue(string key)
         {
-            if (string.IsNullOrEmpty(key)) return string.Empty;
+            if (BadKvKey(key))
+                return new KeyValueSyncResult(null, XP_ERROR_INVALID_PARAMETERS);
+
             var expService = GetExperienceAdapter();
-            UUID expId = GetScriptExperienceId();
-            if (expService == null || expId == UUID.Zero)
-                expId = m_host.OwnerID;
+            if (expService == null || !expService.HasKeyValueStore)
+                return new KeyValueSyncResult(null, XP_ERROR_STORE_DISABLED);
+
+            if (!ResolveKvExperience(out UUID expId))
+                return new KeyValueSyncResult(null, XP_ERROR_NOT_PERMITTED_LAND);
             try
             {
-                string val = expService?.ReadKeyValue(expId, key);
-                return val ?? string.Empty;
+                string val = expService.ReadKeyValue(expId, key);
+                return val == null
+                    ? new KeyValueSyncResult(null, XP_ERROR_KEY_NOT_FOUND)
+                    : new KeyValueSyncResult(val, XP_ERROR_NONE);
             }
             catch (Exception ex)
             {
                 m_log.LogWarning("[PhloxAPI]: llReadKeyValueSL failed: {0}", ex.Message);
-                return string.Empty;
+                return new KeyValueSyncResult(null, XP_ERROR_STORAGE_EXCEPTION);
             }
         }
 
-        private int SyncUpdateKeyValue(string key, string value, string check)
+        private KeyValueSyncResult SyncUpdateKeyValue(string key, string value, string check)
         {
-            if (string.IsNullOrEmpty(key) || key.Length > MAX_EXPERIENCE_KEY_LENGTH) return -1;
-            if (BadKvValue(value)) return -6;   // SL's 4095-byte value limit
+            if (BadKvKey(key) || BadKvValue(value))
+                return new KeyValueSyncResult(null, XP_ERROR_INVALID_PARAMETERS);
+
             var expService = GetExperienceAdapter();
-            UUID expId = GetScriptExperienceId();
-            if (expService == null || expId == UUID.Zero)
-                expId = m_host.OwnerID;
+            if (expService == null || !expService.HasKeyValueStore)
+                return new KeyValueSyncResult(null, XP_ERROR_STORE_DISABLED);
+
+            if (!ResolveKvExperience(out UUID expId))
+                return new KeyValueSyncResult(null, XP_ERROR_NOT_PERMITTED_LAND);
             try
             {
-                // Delta-aware quota check BEFORE the write (port source ExceedsQuota). If the
-                // projected total after this update exceeds 128 MiB -> -5 (llUpdateKeyValueSL emits
-                // 0,11). No write. (If a CAS would also fail, quota wins at the boundary — benign.)
-                if (expService != null && ExceedsQuota(expService, expId, key, value))
-                    return -5;
-                bool ok = expService != null
-                    ? expService.UpdateKeyValue(expId, key, value, check)
-                    : false;
-                return ok ? 0 : -3; // -3 = check failed or key not found
+                value ??= string.Empty;
+                if (ExceedsQuota(expService, expId, key, value))
+                    return new KeyValueSyncResult(null, XP_ERROR_QUOTA_EXCEEDED);
+
+                string status = expService.UpdateKeyValueStatus(expId, key, value,
+                    !string.IsNullOrEmpty(check), check ?? string.Empty);
+                if (status == "missing")
+                {
+                    status = expService.CreateKeyValueStatus(expId, key, value);
+                    if (status == "exists")
+                        return new KeyValueSyncResult(null, XP_ERROR_RETRY_UPDATE);
+                }
+
+                switch (status)
+                {
+                    case "success":
+                        return new KeyValueSyncResult(value, XP_ERROR_NONE);
+                    case "mismatch":
+                        return new KeyValueSyncResult(null, XP_ERROR_RETRY_UPDATE);
+                    case "full":
+                        return new KeyValueSyncResult(null, XP_ERROR_QUOTA_EXCEEDED);
+                    default:
+                        return new KeyValueSyncResult(null, XP_ERROR_STORAGE_EXCEPTION);
+                }
             }
             catch (Exception ex)
             {
                 m_log.LogWarning("[PhloxAPI]: llUpdateKeyValueSL failed: {0}", ex.Message);
-                return -1;
+                return new KeyValueSyncResult(null, XP_ERROR_STORAGE_EXCEPTION);
             }
         }
 
@@ -20307,6 +20361,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 reply = "0," + XP_ERROR_STORE_DISABLED;
             else if ((expId = GetScriptExperienceId()) == UUID.Zero)
                 reply = "0," + XP_ERROR_NO_EXPERIENCE;
+            else if (ExperienceCannotRunOnThisLand(expId))
+                reply = "0," + XP_ERROR_NOT_PERMITTED_LAND;
             else
             {
                 try
@@ -20428,6 +20484,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 if (start < 0) start = 0;
                 if (start >= store.KeyCountKeyValue(expId)) return KvFail(XP_ERROR_KEY_NOT_FOUND);
                 List<string> keys = store.KeysKeyValue(expId, start, count);
+                if (keys == null) return KvFail(XP_ERROR_STORAGE_EXCEPTION);
                 var reply = new System.Text.StringBuilder("1");
                 int used = 0;
                 foreach (string k in keys)
@@ -20447,20 +20504,36 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         public int llClearKeyValue()
         {
-            // Clear all KV pairs for this experience — delete all keys
             var expService = GetExperienceAdapter();
-            UUID expId = GetScriptExperienceId();
-            if (expService == null || expId == UUID.Zero)
-                expId = m_host.OwnerID;
+            if (expService == null || !expService.HasKeyValueStore)
+                return -1;
+
+            if (!ResolveKvExperience(out UUID expId))
+                return -1;
             try
             {
-                var keys = expService?.KeysKeyValue(expId, 0, 10000);
-                if (keys != null)
+                // Bounded: a namespace under concurrent writes can keep refilling pages, so
+                // cap total deletions rather than loop until the store is empty.
+                const int MaxClearKeys = 1_000_000;
+                int deleted = 0;
+                while (true)
                 {
-                    foreach (var k in keys)
-                        expService.DeleteKeyValue(expId, k);
+                    // Always start at zero: deleting a page shifts the next page into its place.
+                    List<string> keys = expService.KeysKeyValue(expId, 0, 1000);
+                    if (keys == null)
+                        return -1;
+                    if (keys.Count == 0)
+                        return 0;
+                    if (deleted + keys.Count > MaxClearKeys)
+                        return -1;
+
+                    foreach (string key in keys)
+                    {
+                        if (expService.DeleteKeyValueStatus(expId, key) != "success")
+                            return -1;
+                        deleted++;
+                    }
                 }
-                return 0;
             }
             catch (Exception ex)
             {
@@ -20476,37 +20549,26 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         // llClearKeyValue) keep the owner-id fallback for a script with no Experience; SL's 4095-byte value limit applies.
         public string llCreateKeyValueSL(string key, string value)
         {
-            int result = SyncCreateKeyValue(key, value);
-            if (result == 0)
-                return "1," + (value ?? string.Empty);
-            if (result == -5) // over the 128 MiB quota
-                return "0," + XP_ERROR_QUOTA_EXCEEDED;
-            if (result == -6) // Value over SL's 4095 bytes
-                return "0," + XP_ERROR_INVALID_PARAMETERS;
-            // SL: creating an existing key (or a generic KV failure) => XP_ERROR_STORAGE_EXCEPTION.
-            return "0," + XP_ERROR_STORAGE_EXCEPTION;
+            var result = SyncCreateKeyValue(key, value);
+            return result.Error == XP_ERROR_NONE
+                ? "1," + (result.Value ?? string.Empty)
+                : "0," + result.Error;
         }
 
         public string llReadKeyValueSL(string key)
         {
-            string val = SyncReadKeyValue(key);
-            if (!string.IsNullOrEmpty(val))
-                return "1," + val;
-            // SL: a missing key => XP_ERROR_KEY_NOT_FOUND (14).
-            return "0," + XP_ERROR_KEY_NOT_FOUND;
+            var result = SyncReadKeyValue(key);
+            return result.Error == XP_ERROR_NONE
+                ? "1," + (result.Value ?? string.Empty)
+                : "0," + result.Error;
         }
 
         public string llUpdateKeyValueSL(string key, string value, string check)
         {
-            int result = SyncUpdateKeyValue(key, value, check);
-            if (result == 0)
-                return "1," + (value ?? string.Empty);
-            if (result == -5) // over the 128 MiB quota
-                return "0," + XP_ERROR_QUOTA_EXCEEDED;
-            if (result == -6) // Value over SL's 4095 bytes
-                return "0," + XP_ERROR_INVALID_PARAMETERS;
-            // SL: a checked-update mismatch (CAS fail) => XP_ERROR_RETRY_UPDATE (15).
-            return "0," + XP_ERROR_RETRY_UPDATE;
+            var result = SyncUpdateKeyValue(key, value, check);
+            return result.Error == XP_ERROR_NONE
+                ? "1," + (result.Value ?? string.Empty)
+                : "0," + result.Error;
         }
 
         // ── Tier 6: Standalone ──
@@ -21631,11 +21693,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             var expService = GetExperienceAdapter();
             if (expService == null) return false;
 
-            // Check region allows this experience
-            var allowed = expService.GetAllowedExperiences(World.RegionInfo.RegionID);
-            if (!allowed.Contains(experienceId)) return false;
+            // Use the same block-wins and admission ladder as llAgentInExperience. Checking only the
+            // allowed list would admit trusted-only experiences and ignore region or avatar blocks.
+            if (IsExperienceBlockedInRegion(expService, experienceId)) return false;
+            if (expService.IsAgentBlocked(experienceId, agentId)) return false;
+            if (!IsExperienceAdmitted(expService, experienceId)) return false;
 
-            // Check agent has granted permission
             return expService.IsAgentGranted(experienceId, agentId);
         }
 

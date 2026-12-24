@@ -620,6 +620,7 @@ public sealed class InMemoryExperienceData : IExperienceData
     public UUID[] GetExperiencesForGroups(UUID[] groups) => new UUID[0];
     public string? GetKeyValue(UUID experience, string key) => null;
     public bool SetKeyValue(UUID experience, string key, string val) => false;
+    public bool CreateKeyValueIfAbsent(UUID experience, string key, string val) => false;
     public bool DeleteKey(UUID experience, string key) => false;
     public int GetKeyCount(UUID experience) => 0;
     public string[] GetKeys(UUID experience, int start, int count) => new string[0];

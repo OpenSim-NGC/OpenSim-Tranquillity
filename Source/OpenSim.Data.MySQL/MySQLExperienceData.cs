@@ -303,6 +303,34 @@ public class MySqlExperienceData : MySqlFramework, IExperienceData
         }
     }
 
+    public bool CreateKeyValueIfAbsent(UUID experience, string key, string val)
+    {
+        using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
+        {
+            dbcon.Open();
+
+            // Plain INSERT, not INSERT IGNORE: IGNORE suppresses conversion errors and
+            // can substitute characters the latin1_bin key column cannot hold, reporting
+            // success under a different key. A duplicate (experience, key) is the only
+            // failure mapped to false; other errors propagate.
+            using (MySqlCommand cmd = new MySqlCommand("INSERT INTO `experience_kv` (`experience`, `key`, `value`) VALUES (?experience, ?key, ?value)", dbcon))
+            {
+                cmd.Parameters.AddWithValue("?experience", experience.ToString());
+                cmd.Parameters.AddWithValue("?key", key);
+                cmd.Parameters.AddWithValue("?value", val);
+
+                try
+                {
+                    return (cmd.ExecuteNonQuery() > 0);
+                }
+                catch (MySqlException ex) when (ex.ErrorCode == MySqlErrorCode.DuplicateKeyEntry)
+                {
+                    return false;
+                }
+            }
+        }
+    }
+
     public string GetKeyValue(UUID experience, string key)
     {
         using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
