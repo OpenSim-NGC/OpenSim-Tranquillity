@@ -39,6 +39,45 @@ public sealed class DamageEntry
     /// <summary>A DAMAGE_TYPE_* value.</summary>
     public int DamageType;
 
+    // What the llDetected* functions report about the source. Read while the source is still in the
+    // scene (CaptureSource): a bullet dies on contact, and final_damage runs after that.
+    public string SourceName = string.Empty;
+    public UUID SourceGroup;
+    /// <summary>What rezzed the source object: an avatar or a prim. UUID.Zero when unknown.</summary>
+    public UUID SourceRezzer;
+    public Vector3 SourcePosition;
+    public Quaternion SourceRotation = Quaternion.Identity;
+    public Vector3 SourceVelocity;
+    public bool SourceScripted;
+    /// <summary>The source object was in the scene when it was captured.</summary>
+    public bool SourceCaptured;
+    /// <summary>The avatar wearing the source; UUID.Zero when it is not an attachment.</summary>
+    public UUID SourceWearer;
+    /// <summary>The source object's root prim, to tell whether the target sits on it.</summary>
+    public UUID SourceRoot;
+
+    /// <summary>Records the source's details from the scene, once.</summary>
+    public void CaptureSource(Scene scene)
+    {
+        if (SourceCaptured || SourceObject.IsZero())
+            return;
+        SceneObjectPart part = scene?.GetSceneObjectPart(SourceObject);
+        SceneObjectGroup group = part?.ParentGroup;
+        if (group is null)
+            return;
+
+        SourceName = part.Name ?? string.Empty;
+        SourceGroup = part.GroupID;
+        SourceRezzer = group.RezzerID;
+        SourcePosition = part.AbsolutePosition;
+        SourceRotation = part.GetWorldRotation();
+        SourceVelocity = group.RootPart.Velocity;
+        SourceScripted = group.ContainsScripts();
+        SourceWearer = group.AttachedAvatar;
+        SourceRoot = group.RootPart.UUID;
+        SourceCaptured = true;
+    }
+
     public DamageEntry(UUID sourceObject, UUID sourceOwner, uint sourceLocalId, float amount, int damageType)
     {
         SourceObject = sourceObject;

@@ -1871,27 +1871,68 @@ namespace Phlox.ScriptEngine
         private void OnAvatarDamage(ScenePresence presence, List<DamageEntry> batch)
         {
             if (presence == null || batch == null || batch.Count == 0 || m_ExeScheduler == null) return;
+            // The freeze flag is checked and the entry write performed under the same
+            // lock, so a handler cannot slip an adjustment in between the check and
+            // the write once the wait has expired.
+            object freezeGate = new();
+            int frozenFlag = 0;
+            DetectParams[] det = null;
             try
             {
-                var det = DamageDetectParams(batch, adjustable: true);
+                det = DamageDetectParams(batch, (entry, value) =>
+                {
+                    // Check and write under one lock: no adjustment can slip in
+                    // between the freeze check and the write.
+                    lock (freezeGate)
+                    {
+                        if (frozenFlag != 0)
+                            return false;
+                        entry.Amount = value;
+                        return true;
+                    }
+                });
                 bool canWait = System.Threading.Thread.CurrentThread.ManagedThreadId != m_ExeScheduler.WorkerThreadId;
-                using var done = new System.Threading.CountdownEvent(1);
+                // Purely managed completion tracking: a TaskCompletionSource
+                // is safe to abandon when the wait expires, unlike a
+                // CountdownEvent whose wait handle would leak. The frozen
+                // flag stops late callbacks from completing (or adjusting)
+                // after the deadline.
+                var allDone = new System.Threading.Tasks.TaskCompletionSource<bool>(
+                    System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+                int remaining = 1;
                 int posted = 0;
+                void SignalOne()
+                {
+                    if (System.Threading.Volatile.Read(ref frozenFlag) != 0) return;
+                    if (System.Threading.Interlocked.Decrement(ref remaining) == 0)
+                        allDone.TrySetResult(true);
+                }
                 foreach (UUID itemId in AttachmentScripts(presence))
                 {
-                    done.AddCount();
+                    System.Threading.Interlocked.Increment(ref remaining);
                     posted++;
-                    if (!PostScriptEvent(itemId, new EventParams("on_damage", new object[] { batch.Count }, det), () => done.Signal()))
-                        done.Signal();
+                    if (!PostScriptEvent(itemId, new EventParams("on_damage", new object[] { batch.Count }, det), SignalOne))
+                        SignalOne();
                 }
-                done.Signal();
-                if (posted > 0 && canWait && !done.Wait(OnDamageWaitMs))
+                SignalOne();
+                if (posted > 0 && canWait && !allDone.Task.Wait(OnDamageWaitMs))
                     m_log.LogWarning("[PhloxEngine]: on_damage for {0}: {1} handler(s) still running after {2} ms; applying the batch as adjusted so far",
-                        presence.UUID, done.CurrentCount, OnDamageWaitMs);
+                        presence.UUID, System.Threading.Volatile.Read(ref remaining), OnDamageWaitMs);
             }
             catch (Exception e)
             {
                 m_log.LogWarning("[PhloxEngine]: on_damage delivery for {0} failed: {1}", presence.UUID, e.Message);
+            }
+            finally
+            {
+                // Freeze adjustments on every exit, including exceptional ones: a
+                // handler still running after the wait must not rewrite the batch
+                // once it has landed.
+                lock (freezeGate)
+                    frozenFlag = 1;
+                if (det != null)
+                    foreach (DetectParams dp in det)
+                        dp.AdjustDamage = null;
             }
         }
 
@@ -1901,7 +1942,7 @@ namespace Phlox.ScriptEngine
             if (presence == null || batch == null || batch.Count == 0) return;
             try
             {
-                var det = DamageDetectParams(batch, adjustable: false);
+                var det = DamageDetectParams(batch, null);
                 foreach (UUID itemId in AttachmentScripts(presence))
                     PostScriptEvent(itemId, new EventParams("final_damage", new object[] { batch.Count }, det));
             }
@@ -1911,27 +1952,11 @@ namespace Phlox.ScriptEngine
             }
         }
 
-        private DetectParams[] DamageDetectParams(List<DamageEntry> batch, bool adjustable)
+        private static DetectParams[] DamageDetectParams(List<DamageEntry> batch, Func<DamageEntry, float, bool> adjust)
         {
             var det = new DetectParams[batch.Count];
             for (int i = 0; i < batch.Count; i++)
-            {
-                DamageEntry entry = batch[i];
-                SceneObjectPart src = entry.SourceObject.IsZero() ? null : World?.GetSceneObjectPart(entry.SourceObject);
-                det[i] = new DetectParams
-                {
-                    Key = entry.SourceObject,
-                    Owner = entry.SourceOwner,
-                    Group = src?.GroupID ?? UUID.Zero,
-                    Name = src?.Name ?? string.Empty,
-                    Type = src == null ? 0 : (src.ParentGroup.ContainsScripts() ? DetectParams.SCRIPTED | DetectParams.ACTIVE : DetectParams.PASSIVE),
-                    Position = src == null ? new LSL_Types.Vector3() : new LSL_Types.Vector3(src.AbsolutePosition.X, src.AbsolutePosition.Y, src.AbsolutePosition.Z),
-                    Damage = entry.Amount,
-                    DamageType = entry.DamageType,
-                    OriginalDamage = entry.OriginalDamage,
-                    AdjustDamage = adjustable ? (v => entry.Amount = v) : null,
-                };
-            }
+                det[i] = DetectParams.FromDamage(batch[i], adjust);
             return det;
         }
 
@@ -2503,6 +2528,7 @@ namespace Phlox.ScriptEngine
                     DamageType   = parms[i].DamageType,
                     OriginalDamage = parms[i].OriginalDamage,
                     AdjustDamage = parms[i].AdjustDamage,
+                    Rezzer       = parms[i].Rezzer.IsZero() ? null : parms[i].Rezzer.ToString(),
                     // Halcyon copied the bot flag of every entry: the scanning bot's key, NULL_KEY for anything else
                     BotID        = (parms[i] is BotDetectParams b ? b.BotID : UUID.Zero).ToString(),
                 };
