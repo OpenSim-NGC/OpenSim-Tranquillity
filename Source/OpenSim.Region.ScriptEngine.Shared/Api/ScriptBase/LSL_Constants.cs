@@ -89,6 +89,18 @@ public partial class ScriptBaseClass
     public const int PERMISSION_SILENT_ESTATE_MANAGEMENT = 0x4000;
     public const int PERMISSION_OVERRIDE_ANIMATIONS = 0x8000;
     public const int PERMISSION_RETURN_OBJECTS = 0x10000;
+    public const int PERMISSION_PRIVILEGED_LAND_ACCESS = 0x80000;
+
+    // llSetParcelForSale option keys and return codes
+    public const int PARCEL_SALE_PRICE = 1;
+    public const int PARCEL_SALE_AGENT = 2;
+    public const int PARCEL_SALE_OBJECTS = 3;
+    public const int PARCEL_SALE_OK = 0;
+    public const int PARCEL_SALE_ERROR_NO_PARCEL = 1;
+    public const int PARCEL_SALE_ERROR_NO_PERMISSIONS = 2;
+    public const int PARCEL_SALE_ERROR_IN_ESCROW = 3;
+    public const int PARCEL_SALE_ERROR_INVALID_PRICE = 4;
+    public const int PARCEL_SALE_ERROR_BAD_PARAMS = 5;
 
     public const int AGENT_FLYING = 0x1;
     //ApiDesc The agent has attachments

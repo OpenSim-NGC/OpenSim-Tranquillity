@@ -854,6 +854,12 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llSetParcelForSale(LSL_Integer forSale, LSL_List options)
+    {
+        return m_LSL_Functions.llSetParcelForSale(forSale, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_Integer llGetParcelMaxPrims(LSL_Vector pos, int sim_wide)
     {
         return m_LSL_Functions.llGetParcelMaxPrims(pos, sim_wide);

@@ -14939,6 +14939,84 @@ public void llDetachFromAvatar()
         return (int)World.LandChannel.GetLandObject((float)pos.x, (float)pos.y).LandData.Flags;
     }
 
+    public LSL_Integer llSetParcelForSale(LSL_Integer forSale, LSL_List options)
+    {
+        ILandObject land = World.LandChannel.GetLandObject((float)m_host.AbsolutePosition.X, (float)m_host.AbsolutePosition.Y);
+        if (land is null)
+            return ScriptBaseClass.PARCEL_SALE_ERROR_NO_PARCEL;
+
+        if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_PRIVILEGED_LAND_ACCESS) == 0
+            || m_item.PermsGranter.NotEqual(m_host.OwnerID)
+            || land.LandData.IsGroupOwned
+            || land.LandData.OwnerID.NotEqual(m_host.OwnerID))
+            return ScriptBaseClass.PARCEL_SALE_ERROR_NO_PERMISSIONS;
+
+        int price = 0;
+        UUID buyer = UUID.Zero;
+        bool withObjects = false;
+        if (options is not null)
+        {
+            if (options.Length % 2 != 0)
+                return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS;
+
+            for (int i = 0; i < options.Length; i += 2)
+            {
+                int key;
+                try { key = options.GetIntegerItem(i); }
+                catch { return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS; }
+
+                switch (key)
+                {
+                    case ScriptBaseClass.PARCEL_SALE_PRICE:
+                        try { price = options.GetIntegerItem(i + 1); }
+                        catch { return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS; }
+                        break;
+                    case ScriptBaseClass.PARCEL_SALE_AGENT:
+                        if (!UUID.TryParse(options.Data[i + 1]?.ToString(), out buyer))
+                            return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS;
+                        break;
+                    case ScriptBaseClass.PARCEL_SALE_OBJECTS:
+                        try { withObjects = options.GetIntegerItem(i + 1) != 0; }
+                        catch { return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS; }
+                        break;
+                    default:
+                        return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS;
+                }
+            }
+        }
+
+        LandData data = land.LandData;
+        if (forSale != 0)
+        {
+            // Listing needs the estate's "allow land resell", as the
+            // viewer's land update path enforces through CanResell.
+            if (!World.RegionInfo.RegionSettings.AllowLandResell
+                && !World.RegionInfo.EstateSettings.IsEstateManagerOrOwner(m_host.OwnerID)
+                && !World.Permissions.IsAdministrator(m_host.OwnerID))
+                return ScriptBaseClass.PARCEL_SALE_ERROR_NO_PERMISSIONS;
+
+            if (price < 0 || (price == 0 && buyer.IsZero()))
+                return ScriptBaseClass.PARCEL_SALE_ERROR_INVALID_PRICE;
+
+            data.Flags |= (uint)ParcelFlags.ForSale;
+            if (withObjects)
+                data.Flags |= (uint)ParcelFlags.ForSaleObjects;
+            else
+                data.Flags &= ~(uint)ParcelFlags.ForSaleObjects;
+            data.SalePrice = price;
+            data.AuthBuyerID = buyer;
+        }
+        else
+        {
+            data.Flags &= ~(uint)(ParcelFlags.ForSale | ParcelFlags.ForSaleObjects);
+            data.SalePrice = 0;
+            data.AuthBuyerID = UUID.Zero;
+        }
+
+        World.EventManager.TriggerLandObjectUpdated((uint)data.LocalID, land);
+        return ScriptBaseClass.PARCEL_SALE_OK;
+    }
+
     public LSL_Integer llGetRegionFlags()
     {
         IEstateModule estate = World.RequestModuleInterface<IEstateModule>();
