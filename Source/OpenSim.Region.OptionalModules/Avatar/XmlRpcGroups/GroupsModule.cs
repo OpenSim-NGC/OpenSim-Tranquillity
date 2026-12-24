@@ -671,13 +671,8 @@ public class GroupsModule : ISharedRegionModule, IGroupsModule
             if (m_debugEnabled)
                 m_log.LogDebug("[xmlGroups]: Giving inventory from {0} to {1}", giver, remoteAgentID);
 
-            string message = "Could not find group notice attached item";
-
-            InventoryItemBase itemCopy = scene.InventoryService.GetItem(giver, attachmentUUID);
-            if (itemCopy != null)
-            {
-                itemCopy = scene.GiveInventoryItem(remoteAgentID, giver, attachmentUUID, folderID, out message);
-            }
+            InventoryItemBase itemCopy = scene.GiveGroupNoticeAttachment(remoteAgentID,
+                giver, attachmentUUID, folderID, out string message);
 
             if (itemCopy == null)
             {
@@ -690,72 +685,9 @@ public class GroupsModule : ISharedRegionModule, IGroupsModule
 
         else if (im.dialog == (byte)InstantMessageDialog.GroupNoticeInventoryDeclined)
         {
-            if (!m_groupNoticesEnabled)
-                return;
-
-            UUID noticeID = new UUID(im.imSessionID);
-
-            if (m_debugEnabled)
-                m_log.LogDebug("[xmlGROUPS]: Accepted notice {0} for {1}", noticeID, remoteAgentID);
-
-            if (noticeID.IsZero())
-                return;
-
-            GroupNoticeInfo notice = m_groupData.GetGroupNotice(remoteAgentID, noticeID);
-            if (notice == null)
-            {
-                if (m_debugEnabled)
-                    m_log.LogDebug(
-                        "[GROUPS]: Could not find notice {0} for {1} on GroupNoticeInventoryAccepted.",
-                        noticeID, remoteClient.AgentId);
-                return;
-            }
-
-            UUID giver = UUID.Zero;
-            UUID attachmentUUID = UUID.Zero;
-            try
-            {
-                giver = new UUID(notice.BinaryBucket, 18);
-                attachmentUUID = new UUID(notice.BinaryBucket, 34);
-            }
-            catch
-            {
-                m_log.LogDebug("[xmlGROUPS]: GroupNoticeInventoryAccepted failed to giver or attachment ID");
-                return;
-            }
-
-            if (m_debugEnabled)
-                m_log.LogDebug("[xmlGroups]: Deny inventory from {0} to {1}", giver, remoteAgentID);
-
-            string message = String.Empty;
-
-            // check if we already have it
-            InventoryItemBase itemCopy = scene.InventoryService.GetItem(remoteAgentID, attachmentUUID);
-            if (itemCopy == null)
-                return;
-
-            InventoryFolderBase trash = scene.InventoryService.GetFolderForType(remoteAgentID, FolderType.Trash);
-            if (trash == null)
-            {
-                m_log.LogDebug("[xmlGROUPS]: failed to find trash folder for {0} ", remoteAgentID);
-                return;
-            }
-
-            if (itemCopy.Folder == trash.ID || remoteAgentID == giver)
-                return;
-
-            itemCopy.Folder = trash.ID;
-            scene.InventoryService.MoveItems(itemCopy.Owner, new List<InventoryItemBase>() { itemCopy });
-
-            if (itemCopy == null)
-            {
-                remoteClient.SendAgentAlertMessage(message, false);
-                return;
-            }
-
-            remoteClient.SendInventoryItemCreateUpdate(itemCopy, 0);
+            // The notice references a source item. Only acceptance creates a recipient copy.
+            return;
         }
-
     }
 
     /// <summary>

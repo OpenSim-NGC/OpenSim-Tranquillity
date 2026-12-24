@@ -1206,8 +1206,21 @@ public partial class Scene
     public virtual InventoryItemBase GiveInventoryItem(
         UUID recipient, UUID senderId, UUID itemId, UUID recipientFolderId, out string message)
     {
-        //Console.WriteLine("Scene.Inventory.cs: GiveInventoryItem");
+        return GiveInventoryItemCore(recipient, senderId, itemId, recipientFolderId, false, out message);
+    }
 
+    /// <summary>
+    /// Deliver a copy from a notice without consuming the sender's or group's source item.
+    /// </summary>
+    public InventoryItemBase GiveGroupNoticeAttachment(
+        UUID recipient, UUID senderId, UUID itemId, UUID recipientFolderId, out string message)
+    {
+        return GiveInventoryItemCore(recipient, senderId, itemId, recipientFolderId, true, out message);
+    }
+
+    private InventoryItemBase GiveInventoryItemCore(
+        UUID recipient, UUID senderId, UUID itemId, UUID recipientFolderId, bool noticeAttachment, out string message)
+    {
         if (!Permissions.CanTransferUserInventory(itemId, senderId, recipient))
         {
             message = "Not allowed to transfer this item.";
@@ -1236,6 +1249,19 @@ public partial class Scene
                 item.Name, item.ID, recipient, senderId, item.Owner);
             message = "Sender did not match item owner.";
             return null;
+        }
+
+        if (noticeAttachment)
+        {
+            // Notices may be opened later. Keep a private snapshot so the same Copy and Transfer
+            // rights govern delivery and the no-copy check after a potentially slow asset transfer.
+            item = (InventoryItemBase)item.Clone();
+            const uint required = (uint)(PermissionMask.Copy | PermissionMask.Transfer);
+            if ((item.CurrentPermissions & required) != required)
+            {
+                message = "This notice attachment requires both Copy and Transfer permissions.";
+                return null;
+            }
         }
 
         IUserManagement uman = RequestModuleInterface<IUserManagement>();
