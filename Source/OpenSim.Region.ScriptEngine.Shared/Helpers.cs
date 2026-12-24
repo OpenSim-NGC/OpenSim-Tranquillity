@@ -127,11 +127,12 @@ public class DetectParams
     public LSL_Types.Vector3 Velocity;
 
     // on_damage / final_damage. llDetectedDamage(n) = [Damage, DamageType, OriginalDamage];
-    // AdjustDamage, set only for on_damage, is how llAdjustDamage(n, v) rewrites the pending entry.
+    // AdjustDamage, set only for on_damage, is how llAdjustDamage(n, v) rewrites the pending entry;
+    // it takes the amount, the prim and the script's name.
     public float Damage;
     public int DamageType;
     public float OriginalDamage;
-    public Action<float> AdjustDamage;
+    public Action<float, UUID, string> AdjustDamage;
     // True only for on_damage / final_damage, so llDetectedDamage can refuse other events.
     public bool DamageEvent;
 
@@ -139,11 +140,14 @@ public class DetectParams
     // the script asks llDetectedRezzer.
     public UUID Rezzer;
 
+    /// <summary>Writes a script's llAdjustDamage to the pending entry; false when the damage has landed already.</summary>
+    public delegate bool DamageAdjuster(DamageEntry entry, float amount, UUID prim, string script);
+
     /// <summary>
     /// The llDetected* data of one damage entry. <paramref name="adjust"/>, given only for on_damage, writes
     /// llAdjustDamage's amount to the pending entry and answers whether it was still pending.
     /// </summary>
-    public static DetectParams FromDamage(DamageEntry entry, Func<DamageEntry, float, bool> adjust)
+    public static DetectParams FromDamage(DamageEntry entry, DamageAdjuster adjust)
     {
         DetectParams det = new()
         {
@@ -163,9 +167,9 @@ public class DetectParams
         };
         if (adjust is not null)
         {
-            det.AdjustDamage = amount =>
+            det.AdjustDamage = (amount, prim, script) =>
             {
-                if (adjust(entry, amount))
+                if (adjust(entry, amount, prim, script))
                     det.Damage = amount;   // llDetectedDamage reports the amount as adjusted so far
             };
         }

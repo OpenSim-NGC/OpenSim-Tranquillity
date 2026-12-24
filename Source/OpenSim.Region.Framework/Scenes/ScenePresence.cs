@@ -6045,6 +6045,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
         float startHealth;
         uint killerObj = 0;
+        DamageEntry fatal = null;
         bool dead;
         lock (m_healthLock)
         {
@@ -6058,6 +6059,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                 LimitDamage(d, combat);   // again: llAdjustDamage may have raised it
                 ThrottleDamage(d, combat.DamageThrottle);
                 Health -= d.Amount;
+                if (Health <= 0.0f)
+                    fatal ??= d;
                 if (Health <= 0.0f && d.SourceLocalId != 0)
                     killerObj = d.SourceLocalId;
             }
@@ -6072,6 +6075,11 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             if (dead)
                 m_diedAt = System.Environment.TickCount64;
         }
+
+        // Before the death moves the avatar, so the log has where it died
+        m_scene.CombatLog.Damage(UUID, batch);
+        if (dead)
+            m_scene.CombatLog.Death(UUID, AbsolutePosition, fatal);
 
         m_scene.EventManager.TriggerAvatarDamageApplied(this, batch);
 

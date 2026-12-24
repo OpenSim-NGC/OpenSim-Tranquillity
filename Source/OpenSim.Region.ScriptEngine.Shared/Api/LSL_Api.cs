@@ -5644,7 +5644,7 @@ public void llDetachFromAvatar()
         }
 
         // An index outside the batch is ignored without an error, as in SL
-        m_ScriptEngine.GetDetectParams(m_item.ItemID, number)?.AdjustDamage((float)newDamage);
+        m_ScriptEngine.GetDetectParams(m_item.ItemID, number)?.AdjustDamage((float)newDamage, m_host.UUID, m_item.Name);
     }
 
     public LSL_List llDetectedDamage(LSL_Integer number)

@@ -113,7 +113,7 @@ public class LSL_ApiDamageTests
             new DetectParams
             {
                 DamageEvent = true, Damage = 20f, OriginalDamage = 20f,
-                AdjustDamage = v => written = v,
+                AdjustDamage = (v, _, _) => written = v,
             },
         };
 

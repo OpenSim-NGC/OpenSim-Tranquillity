@@ -6927,6 +6927,11 @@ Environment.Exit(1);
 
     private CombatSettings m_combatSettings;
 
+    private CombatLog m_combatLog;
+
+    /// <summary>Says damage and deaths on COMBAT_CHANNEL.</summary>
+    public CombatLog CombatLog => LazyInitializer.EnsureInitialized(ref m_combatLog, () => new CombatLog(this));
+
     /// <summary>The region's Combat 2.0 settings.</summary>
     public CombatSettings CombatSettings => LazyInitializer.EnsureInitialized(ref m_combatSettings, () => new CombatSettings(this));
 

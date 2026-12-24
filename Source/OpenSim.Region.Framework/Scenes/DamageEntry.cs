@@ -56,6 +56,25 @@ public sealed class DamageEntry
     /// <summary>The source object's root prim, to tell whether the target sits on it.</summary>
     public UUID SourceRoot;
 
+    /// <summary>One llAdjustDamage: the amount it set, the prim it ran in and the script's name.</summary>
+    public readonly record struct Modification(UUID Prim, string Script, float NewDamage);
+
+    /// <summary>What scripts did to the amount, in order, for the combat log; null when none did.</summary>
+    public List<Modification> Modifications { get; private set; }
+
+    private const int MaxModifications = 32;
+
+    /// <summary>llAdjustDamage. The caller makes sure that only one script at a time does this.</summary>
+    public void Adjust(float newDamage, UUID prim, string script)
+    {
+        Amount = newDamage;
+        Modifications ??= new List<Modification>();
+        // A script that adjusts in a loop does not fill the log: past the limit only the last one is kept
+        if (Modifications.Count >= MaxModifications)
+            Modifications.RemoveAt(Modifications.Count - 1);
+        Modifications.Add(new Modification(prim, script ?? string.Empty, newDamage));
+    }
+
     /// <summary>Records the source's details from the scene, once.</summary>
     public void CaptureSource(Scene scene)
     {

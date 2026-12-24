@@ -1673,7 +1673,7 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
     [ThreadStatic]
     private static Yengine t_WorkerOf;
 
-    private static DetectParams[] DamageDetectParams(List<DamageEntry> batch, Func<DamageEntry, float, bool> adjust)
+    private static DetectParams[] DamageDetectParams(List<DamageEntry> batch, DetectParams.DamageAdjuster adjust)
     {
         DetectParams[] det = new DetectParams[batch.Count];
         for (int i = 0; i < batch.Count; i++)
@@ -1705,13 +1705,13 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
         bool frozen = false;
         try
         {
-            DetectParams[] det = DamageDetectParams(batch, (entry, value) =>
+            DetectParams[] det = DamageDetectParams(batch, (entry, value, prim, script) =>
             {
                 lock (gate)
                 {
                     if (frozen)
                         return false;
-                    entry.Amount = value;
+                    entry.Adjust(value, prim, script);
                     return true;
                 }
             });

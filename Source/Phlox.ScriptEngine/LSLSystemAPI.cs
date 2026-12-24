@@ -19959,7 +19959,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             var vars = state.RunningEvent.DetectVars;
             if (vars == null || number < 0 || number >= vars.Length) return;
             vars[number].Damage = newDamage;
-            vars[number].AdjustDamage?.Invoke(newDamage);
+            vars[number].AdjustDamage?.Invoke(newDamage, m_host.UUID, llGetScriptName());
         }
 
         public void llSetHealth(string id, float health)

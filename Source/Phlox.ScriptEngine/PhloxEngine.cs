@@ -1879,7 +1879,7 @@ namespace Phlox.ScriptEngine
             DetectParams[] det = null;
             try
             {
-                det = DamageDetectParams(batch, (entry, value) =>
+                det = DamageDetectParams(batch, (entry, value, prim, script) =>
                 {
                     // Check and write under one lock: no adjustment can slip in
                     // between the freeze check and the write.
@@ -1887,7 +1887,7 @@ namespace Phlox.ScriptEngine
                     {
                         if (frozenFlag != 0)
                             return false;
-                        entry.Amount = value;
+                        entry.Adjust(value, prim, script);
                         return true;
                     }
                 });
@@ -1952,7 +1952,7 @@ namespace Phlox.ScriptEngine
             }
         }
 
-        private static DetectParams[] DamageDetectParams(List<DamageEntry> batch, Func<DamageEntry, float, bool> adjust)
+        private static DetectParams[] DamageDetectParams(List<DamageEntry> batch, DetectParams.DamageAdjuster adjust)
         {
             var det = new DetectParams[batch.Count];
             for (int i = 0; i < batch.Count; i++)
