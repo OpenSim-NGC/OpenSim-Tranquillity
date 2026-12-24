@@ -40,6 +40,9 @@ public class CombatModule : ISharedRegionModule
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(typeof(CombatModule));
 
+    // The simulator console's commands act on these
+    private readonly List<Scene> m_scenes = new();
+
     /// <summary>
     /// Region UUIDS indexed by AgentID
     /// </summary>
@@ -57,17 +60,21 @@ public class CombatModule : ISharedRegionModule
     public void AddRegion(Scene scene)
     {
         scene.EventManager.OnAvatarKilled += KillAvatar;
+        lock (m_scenes)
+            m_scenes.Add(scene);
     }
 
     public void RemoveRegion(Scene scene)
     {
         scene.EventManager.OnAvatarKilled -= KillAvatar;
+        lock (m_scenes)
+            m_scenes.Remove(scene);
     }
 
     public void RegionLoaded(Scene scene)
     {
         AddRegionConsoleCommands(scene);
-        AddSimulatorConsoleCommands(scene);
+        AddSimulatorConsoleCommands();
     }
 
     public void PostInitialise()
@@ -175,10 +182,15 @@ public class CombatModule : ISharedRegionModule
         }
 
         if (target.IsZero())
+        {
             scene.TeleportClientHome(avatar.UUID, avatar.ControllingClient);
-        else
-            scene.RequestTeleportLocation(avatar.ControllingClient, scene.RegionInfo.RegionHandle, target,
-                avatar.Lookat, (uint)TPFlags.ViaLocation);
+            return;
+        }
+
+        // Forced: the rules for a teleport the resident asks for (direct teleports off) would send it elsewhere or refuse
+        scene.RequestTeleportLocation(avatar.ControllingClient, scene.RegionInfo.RegionHandle, target,
+            avatar.Lookat, (uint)(TPFlags.ViaLocation | TPFlags.ForceRedirect));
+        avatar.TeleportFlags &= ~TPFlags.ForceRedirect;
     }
 
     private static Vector3 TelehubSpawnPoint(Scene scene)
@@ -221,27 +233,36 @@ public class CombatModule : ISharedRegionModule
         }
     }
 
-    private void AddSimulatorConsoleCommands(Scene scene)
+    private static readonly (string Verb, string Usage, string Help, int Words)[] s_simulatorCommands =
     {
-        if (MainConsole.Instance is null)
-            return;
+        ("show", "combat show", "Show the region's combat settings", 2),
+        ("set", "combat set <name> <value>", "Change a combat setting of the region", 4),
+        ("unset", "combat unset <name>", "Put a combat setting of the region back to its default", 3),
+    };
 
-        // This module is shared, but the commands act on the region selected in the console
-        void Add(string verb, string usage, string help, int words)
+    // The console keeps a command for good but a region can be removed and loaded again, so the handler belongs to the
+    // module, not to a region. Adding the same handler again does nothing.
+    private void AddSimulatorConsoleCommands()
+    {
+        foreach ((string verb, string usage, string help, int _) in s_simulatorCommands)
+            MainConsole.Instance?.Commands.AddCommand("Regions", false, "combat " + verb, usage, help, HandleSimulatorCommand);
+    }
+
+    /// <summary>A command acts on the region selected in the console, or on every region when none is.</summary>
+    private void HandleSimulatorCommand(string module, string[] args)
+    {
+        (string verb, string usage, _, int words) = Array.Find(s_simulatorCommands, c => c.Verb == args[1]);
+        Scene[] scenes;
+        lock (m_scenes)
+            scenes = m_scenes.ToArray();
+        foreach (Scene scene in scenes)
         {
-            MainConsole.Instance.Commands.AddCommand("Regions", false, "combat " + verb, usage, help, (module, args) =>
-            {
-                if (MainConsole.Instance.ConsoleScene is not null && MainConsole.Instance.ConsoleScene != scene)
-                    return;
-                MainConsole.Instance.Output("{0}: {1}", scene.Name, args.Length == words
-                    ? Run(scene, verb, words > 2 ? args[2] : null, words > 3 ? args[3] : null)
-                    : "Usage: " + usage);
-            });
+            if (MainConsole.Instance.ConsoleScene is not null && MainConsole.Instance.ConsoleScene != scene)
+                continue;
+            MainConsole.Instance.Output("{0}: {1}", scene.Name, args.Length == words
+                ? Run(scene, verb, words > 2 ? args[2] : null, words > 3 ? args[3] : null)
+                : "Usage: " + usage);
         }
-
-        Add("show", "combat show", "Show the region's combat settings", 2);
-        Add("set", "combat set <name> <value>", "Change a combat setting of the region", 4);
-        Add("unset", "combat unset <name>", "Put a combat setting of the region back to its default", 3);
     }
 
     /// <summary>One console command; the answer is what to show.</summary>

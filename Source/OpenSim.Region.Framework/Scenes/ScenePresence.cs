@@ -5859,7 +5859,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                             // Something with damage...
                             if ((spent ??= new HashSet<SceneObjectGroup>()).Add(part.ParentGroup))
                                 (batch ??= new List<DamageEntry>()).Add(new DamageEntry(
-                                    part.UUID, part.OwnerID, localid, part.ParentGroup.Damage, DamageEntry.TYPE_IMPACT));
+                                    part.UUID, part.OwnerID, localid, part.ParentGroup.Damage, DamageEntry.TYPE_IMPACT) { IsBullet = true });
                         }
                         else
                         {
@@ -5977,6 +5977,9 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         => !entry.SourceOwner.IsZero() && entry.SourceOwner != UUID
             && m_scene.TryGetScenePresence(entry.SourceOwner, out ScenePresence dealer) && dealer.IsRecovering;
 
+    private bool IsHeldOffByRecovery(DamageEntry entry)
+        => entry.Amount > 0f && (IsRecovering || IsFromRecovering(entry));
+
     private static void LimitDamage(DamageEntry entry, CombatSettings combat)
     {
         float limit = combat.DamageLimit;
@@ -6024,7 +6027,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             return;
 
         // For a while after a death the avatar takes no damage, and neither does anyone from it; healing still works.
-        batch.RemoveAll(d => d.Amount > 0f && (IsRecovering || IsFromRecovering(d)));
+        batch.RemoveAll(IsHeldOffByRecovery);
         if (batch.Count == 0)
             return;
 
@@ -6048,6 +6051,13 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         bool dead;
         lock (m_healthLock)
         {
+            // Again: while on_damage ran, another hit may have killed the avatar, or a script turned healing into
+            // damage. A new list, as a script that overran its time may still be reading the old one.
+            if (batch.Exists(IsHeldOffByRecovery))
+                batch = batch.FindAll(d => !IsHeldOffByRecovery(d));
+            if (batch.Count == 0)
+                return;
+
             startHealth = Health;
             foreach (DamageEntry d in batch)
             {
@@ -7000,8 +7010,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public bool CheckLocalTPLandingPoint(ref Vector3 pos)
     {
-        // Never constrain lures
-        if ((TeleportFlags & TeleportFlags.ViaLure) != 0)
+        // Never constrain lures, nor where the region itself sends the avatar
+        if ((TeleportFlags & (TeleportFlags.ViaLure | TeleportFlags.ForceRedirect)) != 0)
             return true;
 
         if (m_scene.RegionInfo.EstateSettings.AllowDirectTeleport)
