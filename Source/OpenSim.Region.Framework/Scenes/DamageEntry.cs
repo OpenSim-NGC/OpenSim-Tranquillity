@@ -49,6 +49,7 @@ public sealed class DamageEntry
     public Quaternion SourceRotation = Quaternion.Identity;
     public Vector3 SourceVelocity;
     public bool SourceScripted;
+    public bool SourceDamageable;
     /// <summary>The source object was in the scene when it was captured.</summary>
     public bool SourceCaptured;
     /// <summary>The avatar wearing the source; UUID.Zero when it is not an attachment.</summary>
@@ -92,6 +93,7 @@ public sealed class DamageEntry
         SourceRotation = part.GetWorldRotation();
         SourceVelocity = group.RootPart.Velocity;
         SourceScripted = group.ContainsScripts();
+        SourceDamageable = group.IsDamageable;
         SourceWearer = group.AttachedAvatar;
         SourceRoot = group.RootPart.UUID;
         SourceCaptured = true;

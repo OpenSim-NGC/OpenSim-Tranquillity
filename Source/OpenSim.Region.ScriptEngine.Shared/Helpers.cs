@@ -162,7 +162,8 @@ public class DetectParams
             Position = new LSL_Types.Vector3(entry.SourcePosition),
             Rotation = new LSL_Types.Quaternion(entry.SourceRotation),
             Velocity = new LSL_Types.Vector3(entry.SourceVelocity),
-            Type = !entry.SourceCaptured ? 0 : entry.SourceScripted ? SCRIPTED | ACTIVE : PASSIVE,
+            Type = !entry.SourceCaptured ? 0 : (entry.SourceScripted ? SCRIPTED | ACTIVE : PASSIVE)
+                | (entry.SourceDamageable ? DAMAGEABLE : 0),
             Damage = entry.Amount,
             DamageType = entry.DamageType,
             OriginalDamage = entry.OriginalDamage,

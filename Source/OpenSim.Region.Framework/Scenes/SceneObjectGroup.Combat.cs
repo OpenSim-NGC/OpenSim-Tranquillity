@@ -38,12 +38,18 @@ public partial class SceneObjectGroup
         }
     }
 
-    /// <summary>Someone sits on the object whom damage to it reaches.</summary>
-    private bool HasVulnerableSitter
-        => GetSittingAvatars().Exists(sp => sp.CanTakeDamage && sp.ParentPart?.IsSeatWithoutDamage != true);
+    /// <summary>Damage to the object is passed on to this avatar: it sits here, on a seat that lets damage through.</summary>
+    private bool PassesDamageTo(ScenePresence sp)
+        => sp.ParentPart is { IsSeatWithoutDamage: false } seat && seat.ParentGroup == this;
 
-    /// <summary>Damage to the object does something: its scripts handle it, or it reaches who sits there.</summary>
-    internal bool CanTakeDamage => IsDamageable || HasVulnerableSitter;
+    private bool HasVulnerableSitter => GetSittingAvatars().Exists(sp => sp.CanTakeDamage && PassesDamageTo(sp));
+
+    /// <summary>
+    /// Damage to the object does something: its scripts handle it, or it reaches who sits there. Healing also reaches
+    /// someone who died a moment ago.
+    /// </summary>
+    internal bool CanTakeDamage(bool healing) => IsDamageable
+        || GetSittingAvatars().Exists(sp => sp.CanTakeDamage && PassesDamageTo(sp) && (healing || !sp.IsRecovering));
 
     /// <summary>
     /// llSetDamage, PRIM_DAMAGE and REZ_DAMAGE: what the object does to what it hits, from -100, which heals, to 100.
@@ -104,7 +110,7 @@ public partial class SceneObjectGroup
         // Only to those who were aboard at the time of the hit and still are
         foreach (ScenePresence sitter in GetSittingAvatars())
         {
-            if (sitter.ParentPart?.IsSeatWithoutDamage != true)
+            if (PassesDamageTo(sitter))   // asked for each in turn, as the one before may have taken a while
                 sitter.ApplyDamage(batch.FindAll(d => d.Aboard.Contains(sitter)).ConvertAll(d => d.ForSitter()), true);
         }
 

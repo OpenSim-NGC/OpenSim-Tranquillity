@@ -463,7 +463,9 @@ public class ObjectDamageTests : IDisposable
         Assert.Contains(safe.UUID.ToString(), all);
     }
 
-    /// <summary>With nothing pumping Phlox, the car's on_damage holds the bullet up for 500 ms.</summary>
+    /// <summary>
+    /// The first bullet is held in on_damage while the passengers change, and the second behind it in the queue.
+    /// </summary>
     [Fact]
     public void ABulletHurtsOnlyThoseWhoWereAboardWhenItHit()
     {
@@ -473,15 +475,44 @@ public class ObjectDamageTests : IDisposable
         Sit(stays, car.RootPart);
         Sit(leaves, car.GetLinkNumPart(2));
         car.RootPart.AddFlag(PrimFlags.Physics);
-        var bullet = Object("bullet");
-        bullet.SetCollisionDamage(30f);
+        using var changed = new System.Threading.ManualResetEventSlim();
+        h.Scene.EventManager.OnObjectDamage += (_, _) => changed.Wait(TimeSpan.FromSeconds(20));
 
-        bullet.RootPart.PhysicsCollision(Contact(car.LocalId));
+        for (int i = 0; i < 2; i++)
+        {
+            var bullet = Object("bullet");
+            bullet.SetCollisionDamage(30f);
+            bullet.RootPart.PhysicsCollision(Contact(car.LocalId));
+        }
         leaves.StandUp();
         Sit(arrives, car.GetLinkNumPart(2));
+        changed.Set();
 
-        WaitFor(() => stays.Health == 70f && h.Said.Any(s => s.StartsWith("hit")));
+        WaitFor(() => stays.Health == 40f && h.Said.Count(s => s.StartsWith("hit")) == 2);
         Assert.Equal((100f, 100f), (leaves.Health, arrives.Health));
+    }
+
+    /// <summary>The first passenger's on_damage is a wait, in which the next one gets up.</summary>
+    [Fact]
+    public void WhoeverStandsUpBeforeTheirTurnIsNotHurt()
+    {
+        var car = Linkset("car");
+        ScenePresence driver = Avatar(), passenger = Avatar();
+        Sit(driver, car.RootPart);
+        Sit(passenger, car.GetLinkNumPart(2));
+        ScenePresence first = null;
+        h.Scene.EventManager.OnAvatarDamage += (sp, _) =>
+        {
+            if (first is not null) return;
+            first = sp;
+            (sp == driver ? passenger : driver).StandUp();
+        };
+
+        Damage(Object("gun").RootPart, car.UUID, 30f);
+
+        Assert.NotNull(first);
+        Assert.Equal(70f, first.Health);
+        Assert.Equal(100f, (first == driver ? passenger : driver).Health);
     }
 
     [Fact]
@@ -497,10 +528,14 @@ public class ObjectDamageTests : IDisposable
         car.RootPart.AddFlag(PrimFlags.Physics);
         var bullet = SceneHelpers.AddSceneObject(h.Scene, "bullet", shooter.UUID);
         bullet.SetCollisionDamage(100f);
+        bool gone = false;
+        h.Scene.EventManager.OnAvatarDamage += (_, _) =>
+            gone = System.Threading.SpinWait.SpinUntil(() => h.Scene.GetSceneObjectPart(bullet.LocalId) is null, TimeSpan.FromSeconds(20));
 
         bullet.RootPart.PhysicsCollision(Contact(car.LocalId));
 
-        h.PumpUntil(() => died != null && fragged != null, TimeSpan.FromSeconds(5));
+        h.PumpUntil(() => died != null && fragged != null, TimeSpan.FromSeconds(20));
+        Assert.True(gone, "the bullet was still there");
         Assert.Equal("You got killed by " + shooter.Name + "!", died);
         Assert.Equal("You fragged " + driver.Name, fragged);
     }
@@ -539,6 +574,26 @@ public class ObjectDamageTests : IDisposable
 
         chair.RootPart.SitFlagsStored = 0;
         other.Invulnerable = false;
+
+        // Nor are those that a recent death makes useless, the target's or the dealer's
+        Assert.True(h.Scene.CombatSettings.TrySet("invulnerability_time", "3600", out _));
+        var dealer = Avatar();
+        var theirs = SceneHelpers.AddSceneObject(h.Scene, "theirs", dealer.UUID);
+        foreach (ScenePresence sp in new[] { sitter, other, dealer })
+            sp.ApplyDamage(UUID.Zero, UUID.Zero, 0, 200f, 0, true);
+        sitter.Health = other.Health = 100f;
+        var third = Avatar();
+        for (int i = 0; i < 15; i++)
+        {
+            Assert.True(h.Scene.DealDamage(gun.RootPart, sitter.UUID, 1f, 0));
+            Assert.True(h.Scene.DealDamage(gun.RootPart, other.UUID, 1f, 0));
+            Assert.True(h.Scene.DealDamage(theirs.RootPart, third.UUID, 1f, 0));
+        }
+        Assert.Equal((100f, 100f, 100f), (sitter.Health, other.Health, third.Health));
+        Assert.True(h.Scene.CombatSettings.TrySet("invulnerability_time", "0", out _));
+        Assert.True(h.Scene.DealDamage(theirs.RootPart, third.UUID, 1f, 0));
+        Assert.Equal(99f, third.Health);
+
         Assert.True(h.Scene.DealDamage(gun.RootPart, sitter.UUID, 1f, 0));
         Assert.True(h.Scene.DealDamage(gun.RootPart, other.UUID, 1f, 0));
         Assert.Equal((99f, 99f), (sitter.Health, other.Health));
@@ -574,31 +629,52 @@ public class ObjectDamageTests : IDisposable
                 llSay(0, ""took "" + (string)llRound(llGetTime() * 1000.0));
                 llSay(0, ""up"");
             }
-            on_damage(integer n) { llAdjustDamage(0, 0.0); }
+            on_damage(integer n) { llSay(0, ""told""); }
         }");
         int took = int.Parse(h.Said.Single(s => s.StartsWith("took ")).AsSpan(5));
         Assert.True(took < 2000, "nine calls took " + took + " ms");
+        WaitFor(() => h.Said.Count(s => s == "told") == 9);   // once the calls have returned
     }
 
-    /// <summary>The dealer dies while on_damage runs, which nothing pumps here, so for 500 ms.</summary>
     [Fact]
     public void AnObjectTakesNothingFromSomeoneWhoDiedMeanwhile()
     {
-        Assert.True(h.Scene.CombatSettings.TrySet("invulnerability_time", "20", out _));
+        Assert.True(h.Scene.CombatSettings.TrySet("invulnerability_time", "3600", out _));
         var target = Object("target");
         Start(false, target.RootPart, Reporter);
         var dealer = Avatar();
         var gun = SceneHelpers.AddSceneObject(h.Scene, "gun", dealer.UUID);
+        bool died = false;
+        h.Scene.EventManager.OnObjectDamage += (_, _) =>
+        {
+            dealer.ApplyDamage(UUID.Zero, UUID.Zero, 0, 200f, 0, true);
+            died = dealer.IsRecovering;
+        };
 
-        var hit = Task.Run(() => h.Scene.DealDamage(gun.RootPart, target.UUID, 10f, 0));
-        System.Threading.Thread.Sleep(100);
-        dealer.ApplyDamage(UUID.Zero, UUID.Zero, 0, 200f, 0, true);
-        Assert.True(dealer.IsRecovering);
-        Assert.False(hit.IsCompleted);
-        Assert.True(h.PumpUntil(() => hit.IsCompleted, TimeSpan.FromSeconds(10)));
+        Damage(gun.RootPart, target.UUID, 10f);
         h.PumpFor(TimeSpan.FromMilliseconds(300));
 
+        Assert.True(died);
         Assert.DoesNotContain(h.Said, s => s.StartsWith("hit"));
+    }
+
+    /// <summary>A sensor and the damage events say the same of a weapon that can itself be damaged.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheTargetIsToldThatTheWeaponIsDamageable(bool yengine)
+    {
+        var target = Object("target");
+        Start(yengine, target.RootPart, @"default {
+            state_entry() { llSay(0, ""up""); }
+            final_damage(integer n) { llSay(0, ""type "" + (string)llDetectedType(0)); }
+        }");
+        var turret = Object("turret");
+        Start(yengine, turret.RootPart, Reporter);
+
+        Damage(turret.RootPart, target.UUID, 10f);
+        WaitFor(() => h.Said.Any(s => s.StartsWith("type")));
+        Assert.Equal("type 42", h.Said.First(s => s.StartsWith("type")));   // ACTIVE | SCRIPTED | DAMAGEABLE
     }
 
     [Theory]

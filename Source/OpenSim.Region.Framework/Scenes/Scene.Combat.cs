@@ -55,7 +55,11 @@ public partial class Scene
         }
 
         // A call that can do nothing is not counted either
-        if (hit is null ? !avatar.CanTakeDamage : !hit.ParentGroup.CanTakeDamage || !AllowsDamageAt(place))
+        bool healing = amount < 0f;
+        if (hit is null ? !avatar.CanTakeDamage || (!healing && avatar.IsRecovering)
+                : !hit.ParentGroup.CanTakeDamage(healing) || !AllowsDamageAt(place))
+            return true;
+        if (!healing && IsRecovering(source.OwnerID))
             return true;
         // An object is one recipient, whichever of its prims or passengers the script names
         UUID recipient = hit?.ParentGroup.UUID ?? target;
@@ -106,6 +110,8 @@ public partial class Scene
     }
 
     /// <summary>The damage is from an avatar that died less than invulnerability_time ago, and so does nothing.</summary>
-    internal bool IsFromRecovering(DamageEntry entry)
-        => entry.SourceOwner.IsNotZero() && TryGetScenePresence(entry.SourceOwner, out ScenePresence dealer) && dealer.IsRecovering;
+    internal bool IsFromRecovering(DamageEntry entry) => IsRecovering(entry.SourceOwner);
+
+    private bool IsRecovering(UUID avatar)
+        => avatar.IsNotZero() && TryGetScenePresence(avatar, out ScenePresence dealer) && dealer.IsRecovering;
 }
