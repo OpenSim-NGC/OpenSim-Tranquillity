@@ -1918,6 +1918,12 @@ namespace Phlox.ScriptEngine
                 }
                 foreach (UUID itemId in ScriptItemsOf(groups))
                 {
+                    // The script whose llDamage this is runs no handler until the call returns: not waited for
+                    if (batch.Exists(d => d.SourceScript == itemId))
+                    {
+                        PostScriptEvent(itemId, new EventParams("on_damage", new object[] { batch.Count }, det));
+                        continue;
+                    }
                     System.Threading.Interlocked.Increment(ref remaining);
                     posted++;
                     if (!PostScriptEvent(itemId, new EventParams("on_damage", new object[] { batch.Count }, det), SignalOne))

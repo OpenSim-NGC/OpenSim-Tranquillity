@@ -401,6 +401,206 @@ public class ObjectDamageTests : IDisposable
         Assert.DoesNotContain("saw target", h.Said);
     }
 
+    /// <summary>An llSensor from its own object; what it found, each as <paramref name="what"/> says, in order.</summary>
+    private string Sense(bool yengine, string flags, Vector3 from, string what)
+    {
+        var eye = Object("eye");
+        eye.AbsolutePosition = from;
+        string id = "saw" + m_next++ + " ";
+        Start(yengine, eye.RootPart, @"default {
+            state_entry() { llSay(0, ""up""); llSensor("""", NULL_KEY, " + flags + @", 20.0, PI); }
+            sensor(integer n) {
+                list names;
+                while (n--) names += " + what + @";
+                llSay(0, """ + id + @""" + llDumpList2String(llListSort(names, 1, TRUE), "",""));
+            }
+            no_sensor() { llSay(0, """ + id + @"nothing""); }
+        }");
+        WaitFor(() => h.Said.Any(s => s.StartsWith(id)));
+        h.Scene.DeleteSceneObject(eye, false);
+        return h.Said.First(s => s.StartsWith(id))[id.Length..];
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AHandlerInAnyPrimMakesTheObjectDamageable(bool yengine)
+    {
+        var place = new Vector3(100f, 100f, 25f);
+        var target = Linkset("target");
+        target.AbsolutePosition = place;
+        Start(false, target.GetLinkNumPart(2), Reporter);
+        var plain = Object("plain");
+        plain.AbsolutePosition = place;
+
+        // PASSIVE | SCRIPTED | DAMAGEABLE
+        Assert.Equal(target.Name + " 44", Sense(yengine, "SCRIPTED | DAMAGEABLE", place + Vector3.UnitX,
+            "llDetectedName(n) + \" \" + (string)llDetectedType(n)"));
+
+        Damage(plain.RootPart, target.UUID, 10f);
+        WaitFor(() => h.Said.Contains("hit 1 10 0 10"));
+    }
+
+    /// <summary>
+    /// SL: "an agent that can take damage". AGENT | 0x20 stays what it was here, AGENT | NPC: avatars and bots.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheSensorLeavesOutAvatarsThatTakeNoDamage(bool yengine)
+    {
+        var place = new Vector3(100f, 100f, 25f);
+        ScenePresence hurt = Avatar(), safe = Avatar();
+        hurt.AbsolutePosition = safe.AbsolutePosition = place;
+        safe.Invulnerable = true;
+
+        string found = Sense(yengine, "AGENT | ACTIVE | PASSIVE | DAMAGEABLE", place + Vector3.UnitX, "(string)llDetectedKey(n)");
+        Assert.Contains(hurt.UUID.ToString(), found);
+        Assert.DoesNotContain(safe.UUID.ToString(), found);
+
+        string all = Sense(yengine, "AGENT | NPC", place + Vector3.UnitX, "(string)llDetectedKey(n)");
+        Assert.Contains(hurt.UUID.ToString(), all);
+        Assert.Contains(safe.UUID.ToString(), all);
+    }
+
+    /// <summary>With nothing pumping Phlox, the car's on_damage holds the bullet up for 500 ms.</summary>
+    [Fact]
+    public void ABulletHurtsOnlyThoseWhoWereAboardWhenItHit()
+    {
+        var car = Linkset("car");
+        Start(false, car.RootPart, Reporter);
+        ScenePresence stays = Avatar(), leaves = Avatar(), arrives = Avatar();
+        Sit(stays, car.RootPart);
+        Sit(leaves, car.GetLinkNumPart(2));
+        car.RootPart.AddFlag(PrimFlags.Physics);
+        var bullet = Object("bullet");
+        bullet.SetCollisionDamage(30f);
+
+        bullet.RootPart.PhysicsCollision(Contact(car.LocalId));
+        leaves.StandUp();
+        Sit(arrives, car.GetLinkNumPart(2));
+
+        WaitFor(() => stays.Health == 70f && h.Said.Any(s => s.StartsWith("hit")));
+        Assert.Equal((100f, 100f), (leaves.Health, arrives.Health));
+    }
+
+    [Fact]
+    public void ABulletThatKillsSomeoneAboardIsStillNamed()
+    {
+        SceneHelpers.SetupSceneModules(h.Scene, h.Config, new OpenSim.Region.CoreModules.Avatar.Combat.CombatModule.CombatModule());
+        ScenePresence driver = Avatar(), shooter = Avatar();
+        string died = null, fragged = null;
+        ((OpenSim.Tests.Common.TestClient)driver.ControllingClient).OnReceivedAgentAlertMessage += (m, _) => died = m;
+        ((OpenSim.Tests.Common.TestClient)shooter.ControllingClient).OnReceivedAlertMessage += m => fragged = m;
+        var car = Object("car");
+        Sit(driver, car.RootPart);
+        car.RootPart.AddFlag(PrimFlags.Physics);
+        var bullet = SceneHelpers.AddSceneObject(h.Scene, "bullet", shooter.UUID);
+        bullet.SetCollisionDamage(100f);
+
+        bullet.RootPart.PhysicsCollision(Contact(car.LocalId));
+
+        h.PumpUntil(() => died != null && fragged != null, TimeSpan.FromSeconds(5));
+        Assert.Equal("You got killed by " + shooter.Name + "!", died);
+        Assert.Equal("You fragged " + driver.Name, fragged);
+    }
+
+    /// <summary>Whatever prim or passenger the script names, an object has one allowance.</summary>
+    [Fact]
+    public void EveryWayToHitOneObjectSharesItsAllowance()
+    {
+        var car = Linkset("car");
+        ScenePresence driver = Avatar(), passenger = Avatar();
+        Sit(driver, car.RootPart);
+        Sit(passenger, car.GetLinkNumPart(2));
+        var gun = Object("gun");
+        UUID[] ways = { car.UUID, car.GetLinkNumPart(2).UUID, driver.UUID, passenger.UUID };
+
+        for (int i = 0; i < 10; i++)
+            Assert.True(h.Scene.DealDamage(gun.RootPart, ways[i % 4], 1f, 0));
+        Assert.All(ways, way => Assert.False(h.Scene.DealDamage(gun.RootPart, way, 1f, 0)));
+        Assert.Equal((90f, 90f), (driver.Health, passenger.Health));
+    }
+
+    [Fact]
+    public void CallsThatCannotHurtAnyoneAreNotCounted()
+    {
+        var chair = Object("chair");
+        chair.RootPart.SitFlagsStored = 0x20;   // SIT_FLAG_NO_DAMAGE
+        ScenePresence sitter = Avatar(), other = Avatar();
+        Sit(sitter, chair.RootPart);
+        other.Invulnerable = true;
+        var gun = Object("gun");
+        for (int i = 0; i < 15; i++)
+        {
+            Assert.True(h.Scene.DealDamage(gun.RootPart, sitter.UUID, 1f, 0));
+            Assert.True(h.Scene.DealDamage(gun.RootPart, other.UUID, 1f, 0));
+        }
+
+        chair.RootPart.SitFlagsStored = 0;
+        other.Invulnerable = false;
+        Assert.True(h.Scene.DealDamage(gun.RootPart, sitter.UUID, 1f, 0));
+        Assert.True(h.Scene.DealDamage(gun.RootPart, other.UUID, 1f, 0));
+        Assert.Equal((99f, 99f), (sitter.Health, other.Health));
+    }
+
+    /// <summary>
+    /// SL leaves on_damage out only for an avatar's own attachment and seat. The script that called llDamage has a
+    /// handler too, which cannot run until the call returns, so the region does not wait for that one: 9 waits would be
+    /// 4.5 s in Phlox and 2.25 s in YEngine.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnObjectsOwnArmourAlsoWorksAgainstItself(bool yengine)
+    {
+        var target = Linkset("target");
+        Start(yengine, target.GetLinkNumPart(2), Halver);
+        Start(yengine, target.RootPart, Reporter);
+        Start(yengine, target.RootPart, @"default {
+            state_entry() {
+                llDamage(llGetKey(), 40.0, 7);
+                llSay(0, ""up"");
+            }
+        }");
+        WaitFor(() => h.Said.Contains("hit 1 20 7 40"));
+
+        var bomb = Object("bomb");
+        Start(yengine, bomb.RootPart, @"default {
+            state_entry() {
+                integer i;
+                llResetTime();
+                for (i = 0; i < 9; ++i) llDamage(llGetKey(), 1.0, 0);
+                llSay(0, ""took "" + (string)llRound(llGetTime() * 1000.0));
+                llSay(0, ""up"");
+            }
+            on_damage(integer n) { llAdjustDamage(0, 0.0); }
+        }");
+        int took = int.Parse(h.Said.Single(s => s.StartsWith("took ")).AsSpan(5));
+        Assert.True(took < 2000, "nine calls took " + took + " ms");
+    }
+
+    /// <summary>The dealer dies while on_damage runs, which nothing pumps here, so for 500 ms.</summary>
+    [Fact]
+    public void AnObjectTakesNothingFromSomeoneWhoDiedMeanwhile()
+    {
+        Assert.True(h.Scene.CombatSettings.TrySet("invulnerability_time", "20", out _));
+        var target = Object("target");
+        Start(false, target.RootPart, Reporter);
+        var dealer = Avatar();
+        var gun = SceneHelpers.AddSceneObject(h.Scene, "gun", dealer.UUID);
+
+        var hit = Task.Run(() => h.Scene.DealDamage(gun.RootPart, target.UUID, 10f, 0));
+        System.Threading.Thread.Sleep(100);
+        dealer.ApplyDamage(UUID.Zero, UUID.Zero, 0, 200f, 0, true);
+        Assert.True(dealer.IsRecovering);
+        Assert.False(hit.IsCompleted);
+        Assert.True(h.PumpUntil(() => hit.IsCompleted, TimeSpan.FromSeconds(10)));
+        h.PumpFor(TimeSpan.FromMilliseconds(300));
+
+        Assert.DoesNotContain(h.Said, s => s.StartsWith("hit"));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

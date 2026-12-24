@@ -5974,6 +5974,12 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         }
     }
 
+    /// <summary>Damage can do something to this avatar: it is here, and neither its land nor god mode protects it.</summary>
+    public bool CanTakeDamage => !IsChildAgent && !Invulnerable && !IsViewerUIGod;
+
+    /// <summary>The damage of the last death here. A bullet that did it may be gone from the scene by now.</summary>
+    public DamageEntry KilledBy { get; private set; }
+
     private bool IsHeldOffByRecovery(DamageEntry entry)
         => entry.Amount > 0f && (IsRecovering || m_scene.IsFromRecovering(entry));
 
@@ -6041,7 +6047,10 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             if (Health <= 0.0f)
                 Health = 0.0f;
             if (dead)
+            {
                 m_diedAt = System.Environment.TickCount64;
+                KilledBy = fatal;
+            }
         }
 
         // Before the death moves the avatar, so the log has where it died

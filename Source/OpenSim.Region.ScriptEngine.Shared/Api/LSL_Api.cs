@@ -5615,7 +5615,7 @@ public void llDetachFromAvatar()
 
     public void llDamage(LSL_Key target, LSL_Float amount, LSL_Integer damageType)
     {
-        if (UUID.TryParse(target, out UUID targetId) && !World.DealDamage(m_host, targetId, (float)amount, damageType))
+        if (UUID.TryParse(target, out UUID targetId) && !World.DealDamage(m_host, targetId, (float)amount, damageType, m_item?.ItemID ?? UUID.Zero))
             Error("llDamage", "too many calls: at most 10 in 30 seconds for one target");
     }
 

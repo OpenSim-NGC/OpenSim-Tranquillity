@@ -21590,7 +21590,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (!UUID.TryParse(target, out UUID targetId)) return;
             try
             {
-                if (!World.DealDamage(m_host, targetId, amount, damageType))
+                if (!World.DealDamage(m_host, targetId, amount, damageType, m_itemID))
                     ShoutError("llDamage: too many calls: at most 10 in 30 seconds for one target");
             }
             catch (Exception e)

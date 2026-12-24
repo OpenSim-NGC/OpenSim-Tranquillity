@@ -25,8 +25,9 @@ public partial class Scene
     /// or an object in the region. The land of both must allow damage. Damage aimed at a seated avatar goes to what
     /// it sits on, unless it comes from that object or from the avatar's own attachment.
     /// </summary>
+    /// <param name="script">The script's inventory item.</param>
     /// <returns>False when the call was one too many for this recipient; the script is told.</returns>
-    public bool DealDamage(SceneObjectPart source, UUID target, float amount, int damageType)
+    public bool DealDamage(SceneObjectPart source, UUID target, float amount, int damageType, UUID script = default)
     {
         if (!float.IsFinite(amount) || source?.ParentGroup is null || !AllowsDamageAt(source.GetWorldPosition()))
             return true;
@@ -51,16 +52,17 @@ public partial class Scene
             if (hit?.ParentGroup is null || hit.ParentGroup.IsDeleted || hit.ParentGroup.IsAttachment)
                 return true;
             place = hit.GetWorldPosition();
-            if (!hit.ParentGroup.IsDamageable && hit.ParentGroup.GetSittingAvatarsCount() == 0)
-                return true;   // nothing there to damage
         }
 
-        if (hit is not null && !AllowsDamageAt(place))
+        // A call that can do nothing is not counted either
+        if (hit is null ? !avatar.CanTakeDamage : !hit.ParentGroup.CanTakeDamage || !AllowsDamageAt(place))
             return true;
-        if (amount >= 0f && !own && !OwnsLandAt(source.OwnerID, place) && IsOneDamageTooMany(source.ParentGroup.UUID, target))
+        // An object is one recipient, whichever of its prims or passengers the script names
+        UUID recipient = hit?.ParentGroup.UUID ?? target;
+        if (amount >= 0f && !own && !OwnsLandAt(source.OwnerID, place) && IsOneDamageTooMany(source.ParentGroup.UUID, recipient))
             return false;
 
-        DamageEntry entry = new(source.UUID, source.OwnerID, source.LocalId, amount, damageType);
+        DamageEntry entry = new(source.UUID, source.OwnerID, source.LocalId, amount, damageType) { SourceScript = script };
         if (hit is null)
             avatar.ApplyDamage(new List<DamageEntry> { entry }, true);
         else

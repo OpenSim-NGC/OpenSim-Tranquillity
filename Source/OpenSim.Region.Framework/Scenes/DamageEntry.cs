@@ -116,6 +116,12 @@ public sealed class DamageEntry
     /// <summary>The link number of the prim that was hit, for an object; 0 for an avatar.</summary>
     public int TargetLink;
 
+    /// <summary>The script that called llDamage; it cannot run its own on_damage before that returns.</summary>
+    public UUID SourceScript;
+
+    /// <summary>Who sat on the object when it was hit; null until then, and for an avatar.</summary>
+    internal List<ScenePresence> Aboard;
+
     /// <summary>damage_limit; 0 for none.</summary>
     public void Limit(float limit)
     {
@@ -128,6 +134,7 @@ public sealed class DamageEntry
     {
         DamageEntry copy = (DamageEntry)MemberwiseClone();
         copy.TargetLink = 0;
+        copy.Aboard = null;
         copy.Modifications = Modifications is null ? null : new List<Modification>(Modifications);
         return copy;
     }

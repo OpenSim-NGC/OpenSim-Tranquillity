@@ -99,6 +99,8 @@ public class DetectParams
     public const int PASSIVE = 4;
     public const int SCRIPTED = 8;
     public const int OS_NPC = 0x01000000;
+    // SL's bit for what can take damage. Only objects get it: on an avatar the same number says NPC.
+    public const int DAMAGEABLE = 0x20;
 
     public DetectParams()
     {
@@ -288,6 +290,8 @@ public class DetectParams
                 break;
             }
         }
+        if (part.ParentGroup.IsDamageable)
+            Type |= DAMAGEABLE;
 
         Position = new LSL_Types.Vector3(part.AbsolutePosition);
 
@@ -360,6 +364,8 @@ public class DetectParams
                 break;
             }
         }
+        if (part.ParentGroup.IsDamageable)
+            Type |= DAMAGEABLE;
     }
 }
 

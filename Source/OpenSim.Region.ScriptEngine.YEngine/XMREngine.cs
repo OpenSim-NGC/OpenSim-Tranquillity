@@ -1741,6 +1741,13 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
                 if (!TryGetInstance(itemID, out XMRInstance instance) || !instance.Running)
                     continue;
 
+                // The script whose llDamage this is runs no handler until the call returns: not waited for
+                if (batch.Exists(d => d.SourceScript == itemID))
+                {
+                    instance.PostEvent(new EventParams("on_damage", new object[] { batch.Count }, det));
+                    continue;
+                }
+
                 Interlocked.Increment(ref pending);
                 if (instance.PostEvent(new DamageEventParams("on_damage", new object[] { batch.Count }, det, Finished)))
                     posted = true;

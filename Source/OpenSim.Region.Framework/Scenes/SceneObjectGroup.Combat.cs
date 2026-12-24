@@ -24,7 +24,26 @@ public partial class SceneObjectGroup
     /// <summary>
     /// SL's DAMAGEABLE: a script in the object has an on_damage or final_damage handler. Health does not decide it.
     /// </summary>
-    public bool IsDamageable => (ScriptEvents & (scriptEvents.on_damage | scriptEvents.final_damage)) != 0;
+    public bool IsDamageable
+    {
+        get
+        {
+            // Not from ScriptEvents, which is not brought up to date when a script in a child prim starts
+            foreach (SceneObjectPart part in Parts)
+            {
+                if ((part.AggregatedScriptEvents & (scriptEvents.on_damage | scriptEvents.final_damage)) != 0)
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    /// <summary>Someone sits on the object whom damage to it reaches.</summary>
+    private bool HasVulnerableSitter
+        => GetSittingAvatars().Exists(sp => sp.CanTakeDamage && sp.ParentPart?.IsSeatWithoutDamage != true);
+
+    /// <summary>Damage to the object does something: its scripts handle it, or it reaches who sits there.</summary>
+    internal bool CanTakeDamage => IsDamageable || HasVulnerableSitter;
 
     /// <summary>
     /// llSetDamage, PRIM_DAMAGE and REZ_DAMAGE: what the object does to what it hits, from -100, which heals, to 100.
@@ -50,21 +69,24 @@ public partial class SceneObjectGroup
 
         batch.RemoveAll(d => d.Amount > 0f && scene.IsFromRecovering(d));
         CombatSettings combat = scene.CombatSettings;
+        List<ScenePresence> aboard = GetSittingAvatars();
         foreach (DamageEntry d in batch)
         {
             d.CaptureSource(scene);
+            d.Aboard ??= aboard;
             d.TargetLink = hit.LinkNum;
             d.Limit(combat.DamageLimit);
         }
         if (batch.Count == 0)
             return;
 
-        // An object that damages itself does not wait for its own scripts, as with an avatar's own attachments
+        // Also when the object damages itself: SL leaves on_damage out only for an avatar's attachment and seat
         bool damageable = IsDamageable;
-        if (damageable && combat.AllowDamageAdjust && !batch.TrueForAll(d => d.SourceRoot == m_rootPart.UUID))
+        if (damageable && combat.AllowDamageAdjust)
             scene.EventManager.TriggerObjectDamage(this, batch);
 
-        batch.RemoveAll(d => !float.IsFinite(d.Amount));
+        // Recovery again: who dealt it may have died while on_damage ran
+        batch.RemoveAll(d => !float.IsFinite(d.Amount) || (d.Amount > 0f && scene.IsFromRecovering(d)));
         lock (m_damageThrottle)
         {
             foreach (DamageEntry d in batch)
@@ -79,10 +101,11 @@ public partial class SceneObjectGroup
         if (damageable)
             scene.CombatLog.Damage(hit.UUID, batch);
 
+        // Only to those who were aboard at the time of the hit and still are
         foreach (ScenePresence sitter in GetSittingAvatars())
         {
             if (sitter.ParentPart?.IsSeatWithoutDamage != true)
-                sitter.ApplyDamage(batch.ConvertAll(d => d.ForSitter()), true);
+                sitter.ApplyDamage(batch.FindAll(d => d.Aboard.Contains(sitter)).ConvertAll(d => d.ForSitter()), true);
         }
 
         if (damageable)
@@ -160,12 +183,12 @@ public partial class SceneObjectGroup
             SceneObjectGroup target = hit?.ParentGroup;
             if (target is null || target == this || target.IsDeleted || target.IsAttachment || target.IsVolumeDetect)
                 continue;
-            if (!target.IsDamageable && !(target.UsesPhysics && target.GetSittingAvatarsCount() > 0))
+            if (!target.IsDamageable && !(target.UsesPhysics && target.HasVulnerableSitter))
                 continue;
             if (!scene.AllowsDamageAt(hit.GetWorldPosition()))
                 continue;
 
-            DamageEntry damage = new(part.UUID, part.OwnerID, part.LocalId, Damage, m_rootPart.DamageType) { IsBullet = true };
+            DamageEntry damage = new(part.UUID, part.OwnerID, part.LocalId, Damage, m_rootPart.DamageType) { IsBullet = true, Aboard = target.GetSittingAvatars() };
             damage.CaptureSource(scene);   // while the bullet is still there
             target.QueueBulletDamage(hit, damage);
             scene.DeleteSceneObject(this, false);

@@ -119,7 +119,15 @@ public class CombatModule : ISharedRegionModule
             {
                 // Try to get the object which was responsible for the killing
                 SceneObjectPart part = deadAvatar.Scene.GetSceneObjectPart(killerObjectLocalID);
-                if (part == null)
+                UUID owner = part?.OwnerID ?? UUID.Zero;
+                string name = part?.Name;
+                // A bullet that hit what the avatar sits on is gone by now
+                if (part == null && deadAvatar.KilledBy is { SourceCaptured: true } killedBy && killedBy.SourceLocalId == killerObjectLocalID)
+                {
+                    owner = killedBy.SourceOwner;
+                    name = killedBy.SourceName;
+                }
+                if (name == null)
                 {
                     // Cause of death: Unknown
                     deadAvatarMessage = "You died!";
@@ -127,14 +135,14 @@ public class CombatModule : ISharedRegionModule
                 else
                 {
                     // Try to find the avatar wielding the killing object
-                    killingAvatar = deadAvatar.Scene.GetScenePresence(part.OwnerID);
+                    killingAvatar = deadAvatar.Scene.GetScenePresence(owner);
                     if (killingAvatar == null)
                     {
                         IUserManagement userManager = deadAvatar.Scene.RequestModuleInterface<IUserManagement>();
                         string userName = "Unkown User";
                         if (userManager != null)
-                            userName = userManager.GetUserName(part.OwnerID);
-                        deadAvatarMessage = String.Format("You impaled yourself on {0} owned by {1}!", part.Name, userName);
+                            userName = userManager.GetUserName(owner);
+                        deadAvatarMessage = String.Format("You impaled yourself on {0} owned by {1}!", name, userName);
                     }
                     else
                     {
