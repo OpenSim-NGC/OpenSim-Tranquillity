@@ -73,8 +73,11 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
 
     private double m_framets;
 
-    // The weather overlay: shown to viewers in place of the region and parcel environments while set. Never stored.
+    // The weather overlay: shown to viewers in place of the region and parcel environments while set. Its sky is
+    // never stored; for a built-in preset the name is saved, in the region's extra settings.
     private volatile ViewerEnvironment m_weather;
+
+    private const string WeatherPresetSetting = "weather_preset";
 
     private const string WeatherSaveRefused =
         "The weather is showing and nothing was saved. Clear the weather first, then save your environment.";
@@ -209,6 +212,8 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             m_regionEnvVersion = -1;
         }
 
+        RestoreWeatherPreset();
+
         m_framets = 0;
         UpdateEnvTime();
         scene.EventManager.OnRegisterCaps += OnRegisterCaps;
@@ -216,7 +221,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         scene.EventManager.OnAvatarEnteringNewParcel += OnAvatarEnteringNewParcel;
 
         scene.AddCommand("Environment", this, "environment weather", $"environment weather {string.Join('|', WeatherPresets.Names)}|off",
-            "Show a weather sky over the region without saving it, or take it away", HandleWeatherCommand);
+            "Show a weather sky over the region, kept over restarts, or take it away", HandleWeatherCommand);
     }
 
     public void RemoveRegion(Scene scene)
@@ -229,22 +234,40 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     #endregion
 
     #region IEnvironmentModule
-    public bool SetWeatherOverlay(UUID setter, ViewerEnvironment sky, int transition)
+    // A preset saved earlier is no longer what shows, so it must not come back after a restart.
+    public bool SetWeatherOverlay(UUID setter, ViewerEnvironment sky, int transition) =>
+        ShowAndSave(setter, sky, transition, null);
+
+    private bool ShowAndSave(UUID setter, ViewerEnvironment sky, int transition, OSDMap saved)
     {
         if (!Enabled || !WindVolumeAccess.MayChangeWind(m_scene, setter))
             return false;
 
-        ViewerEnvironment shown = sky.Clone();
-        // Above any stored version, so a viewer does not take the overlay for the sky it already holds.
-        shown.version = 0x7000000 | Random.Shared.Next(0x1000000);
-        m_weather = shown;
+        if (!SaveWeatherPreset(saved))
+            return false;
+
+        ShowWeather(sky);
         ShowChangedSky(transition);
         return true;
+    }
+
+    public bool SetWeatherPreset(UUID setter, string name, int transition)
+    {
+        return WeatherPresets.TryGet(name, out ViewerEnvironment sky) && ShowAndSave(setter, sky, transition, new OSDMap
+        {
+            ["version"] = 1,
+            ["preset"] = name,
+            ["setter"] = setter,
+            ["time"] = Util.UnixTimeSinceEpoch(),
+        });
     }
 
     public bool ClearWeatherOverlay(UUID setter, int transition)
     {
         if (!Enabled || !WindVolumeAccess.MayChangeWind(m_scene, setter))
+            return false;
+
+        if (!SaveWeatherPreset(null))
             return false;
 
         m_weather = null;
@@ -384,6 +407,55 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     }
     #endregion
 
+    private void ShowWeather(ViewerEnvironment sky)
+    {
+        ViewerEnvironment shown = sky.Clone();
+        // Above any stored version, so a viewer does not take the overlay for the sky it already holds.
+        shown.version = 0x7000000 | Random.Shared.Next(0x1000000);
+        m_weather = shown;
+    }
+
+    // Removes the saved preset when given null. False when the store fails: the caller then leaves the sky as it is,
+    // so that what shows is also what a restart brings back.
+    private bool SaveWeatherPreset(OSDMap saved)
+    {
+        try
+        {
+            if (saved is null)
+                m_scene.RemoveExtraSetting(WeatherPresetSetting);
+            else
+                m_scene.StoreExtraSetting(WeatherPresetSetting, OSDParser.SerializeLLSDXmlString(saved));
+            return true;
+        }
+        catch (Exception e)
+        {
+            m_log.LogError(e, "[Environment {Region}] failed to save the weather preset", m_scene.Name);
+            return false;
+        }
+    }
+
+    private void RestoreWeatherPreset()
+    {
+        string saved = m_scene.GetExtraSetting(WeatherPresetSetting);
+        if (saved.Length == 0)
+            return;
+
+        try
+        {
+            if (OSDParser.Deserialize(saved) is OSDMap map
+                && WeatherPresets.TryGet(map["preset"].AsString(), out ViewerEnvironment sky))
+            {
+                ShowWeather(sky);
+                return;
+            }
+            m_log.LogWarning("[Environment {Region}] the saved weather preset is not known and is ignored", m_scene.Name);
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning(e, "[Environment {Region}] the saved weather preset cannot be read and is ignored", m_scene.Name);
+        }
+    }
+
     // Tells every viewer to read its environment again: the region's, and the parcel's where the parcel has one.
     private void ShowChangedSky(int transition)
     {
@@ -403,8 +475,8 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
 
         UUID owner = m_scene.RegionInfo.EstateSettings.EstateOwner;
         bool done;
-        if (cmd.Length == 3 && WeatherPresets.TryGet(cmd[2], out ViewerEnvironment sky))
-            done = SetWeatherOverlay(owner, sky, 5);
+        if (cmd.Length == 3 && WeatherPresets.Names.Contains(cmd[2]))
+            done = SetWeatherPreset(owner, cmd[2], 5);
         else if (cmd.Length == 3 && cmd[2] == "off")
             done = ClearWeatherOverlay(owner, 5);
         else
