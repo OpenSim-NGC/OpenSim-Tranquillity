@@ -144,6 +144,40 @@ public class CombatLogTests : IDisposable
             .Select(e => (e.GetProperty("new_damage").GetSingle(), e.GetProperty("script").GetString())));
     }
 
+    /// <summary>
+    /// The log and the region's kill event name the same killer: whoever took the avatar from alive to dead. A heal in
+    /// the same batch can bring the avatar back before the hit that counts.
+    /// </summary>
+    [Theory]
+    [InlineData(0f, "first")]
+    [InlineData(-50f, "second")]
+    public void OneBatchHasOneKiller(float between, string killer)
+    {
+        var sp = Vulnerable();
+        SceneObjectGroup Gun(string name) => SceneHelpers.AddSceneObject(h.Scene, name, UUID.Random());
+        SceneObjectGroup first = Gun("first"), second = Gun("second"), medic = Gun("medic");
+        static DamageEntry From(SceneObjectGroup gun, float amount) => new(gun.UUID, gun.OwnerID, gun.LocalId, amount, 0);
+        uint killed = 0;
+        h.Scene.EventManager.OnAvatarKilled += (id, _) => killed = id;
+
+        sp.ApplyDamage(new List<DamageEntry> { From(first, 120f), From(medic, between), From(second, 60f) }, true);
+
+        JsonElement death = WaitForEvents(between == 0f ? 3 : 4).Single(e => e.GetProperty("event").GetString() == "DEATH");
+        SceneObjectGroup expected = killer == "first" ? first : second;
+        Assert.Equal(expected.UUID.ToString(), death.GetProperty("source").GetString());
+        Assert.Equal(expected.LocalId, killed);
+    }
+
+    [Fact]
+    public void OfTooManyAdjustmentsTheLastOnesAreKept()
+    {
+        DamageEntry entry = new(UUID.Random(), UUID.Random(), 0, 100f, 0);
+        for (int i = 1; i <= 40; i++)
+            entry.Adjust(i, UUID.Zero, "script");
+        Assert.Equal(40f, entry.Amount);
+        Assert.Equal(Enumerable.Range(9, 32).Select(i => (float)i), entry.Modifications.Select(m => m.NewDamage));
+    }
+
     /// <summary>The wiki's own listener, in both engines at once, and with the log closed to scripts.</summary>
     [Fact]
     public void AScriptHearsTheRegionsLogEvenWhereScriptsMayNotWriteToIt()

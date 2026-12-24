@@ -69,9 +69,9 @@ public sealed class DamageEntry
     {
         Amount = newDamage;
         Modifications ??= new List<Modification>();
-        // A script that adjusts in a loop does not fill the log: past the limit only the last one is kept
+        // A script that adjusts in a loop does not fill the log: past the limit the last ones are kept
         if (Modifications.Count >= MaxModifications)
-            Modifications.RemoveAt(Modifications.Count - 1);
+            Modifications.RemoveAt(0);
         Modifications.Add(new Modification(prim, script ?? string.Empty, newDamage));
     }
 
