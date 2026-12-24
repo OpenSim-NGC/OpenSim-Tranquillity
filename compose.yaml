@@ -33,9 +33,11 @@ services:
     build:
       context: .
       dockerfile: Source/OpenSim.Server.GridServer/Dockerfile
-      pull: true
       args:
         configuration: Release
+        APP_VERSION: ${APP_VERSION:-0.0.0-local}
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+      pull: true
 
   moneyserver:
     image: opensim.server.moneyserver
@@ -69,9 +71,12 @@ services:
     build:
       context: .
       dockerfile: Source/OpenSim.Server.MoneyServer/Dockerfile
-      pull: true
       args:
         configuration: Release
+        APP_VERSION: ${APP_VERSION:-0.0.0-local}
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+      pull: true
+
 
   regionserver-welcome:
     image: opensim.server.regionserver
@@ -101,15 +106,17 @@ services:
         target: /app/data
         bind:
           create_host_path: false
-    command: ["--inimaster", "RegionServerDefaults.ini", "--inifile", "/app/config/RegionServer.ini", "--inidirectory", "/app/config/regions/Welcome", "--console", "local"]
+    command: ["--inimaster", "/app/RegionServerDefaults.ini", "--inifile", "/app/config/RegionServer.ini", "--inidirectory", "/app/config/regions/Welcome", "--console", "local"]
     networks:
       - private-network
     build:
       context: .
       dockerfile: Source/OpenSim.Server.RegionServer/Dockerfile
-      pull: true
       args:
         configuration: Release
+        APP_VERSION: ${APP_VERSION:-0.0.0-local}
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+      pull: true
 
 networks:
   private-network:

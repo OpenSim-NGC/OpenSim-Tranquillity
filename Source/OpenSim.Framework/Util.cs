@@ -2004,11 +2004,7 @@ public static class Util
 
     public static string homeDir()
     {
-        string temp;
-        //            string personal=(Environment.GetFolderPath(Environment.SpecialFolder.Personal));
-        //            temp = Path.Combine(personal,".OpenSim");
-        temp = ".";
-        return temp;
+        return DirectoryFromEnvironment("HOMEDIR");
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2026,13 +2022,19 @@ public static class Util
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static string configDir()
     {
-        return ".";
+        return DirectoryFromEnvironment("CONFIGDIR");
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static string dataDir()
     {
-        return ".";
+        return DirectoryFromEnvironment("DATADIR");
+    }
+
+    private static string DirectoryFromEnvironment(string name)
+    {
+        string value = Environment.GetEnvironmentVariable(name);
+        return string.IsNullOrEmpty(value) ? "." : value;
     }
 
     public static string logFile()
