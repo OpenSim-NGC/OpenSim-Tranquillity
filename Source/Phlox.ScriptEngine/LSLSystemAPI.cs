@@ -21631,11 +21631,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             var expService = GetExperienceAdapter();
             if (expService == null) return false;
 
-            // Check region allows this experience
-            var allowed = expService.GetAllowedExperiences(World.RegionInfo.RegionID);
-            if (!allowed.Contains(experienceId)) return false;
+            // Use the same block-wins and admission ladder as llAgentInExperience. Checking only the
+            // allowed list would admit trusted-only experiences and ignore region or avatar blocks.
+            if (IsExperienceBlockedInRegion(expService, experienceId)) return false;
+            if (expService.IsAgentBlocked(experienceId, agentId)) return false;
+            if (!IsExperienceAdmitted(expService, experienceId)) return false;
 
-            // Check agent has granted permission
             return expService.IsAgentGranted(experienceId, agentId);
         }
 
