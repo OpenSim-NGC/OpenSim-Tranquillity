@@ -392,6 +392,7 @@ public partial class XMRInstance
                 //m_RunOnePhase = "start event handler";
 
                 m_DetectParams = evt.DetectParams;
+                m_EventFinished = (evt as DamageEventParams)?.Finished;
                 m_LastRanAt = now;
                 m_InstEHEvent++;
                 e = StartEventHandler(evc, evt.Params, out handlerRan);
@@ -421,7 +422,10 @@ public partial class XMRInstance
         {
             // If event handler completed, get rid of detect params.
             if (eventCode == ScriptEventCode.None)
+            {
                 m_DetectParams = null;
+                SignalEventFinished();
+            }
 
             //m_RunOnePhase += "; checking exit invariants and unlocking";
             Monitor.Exit(m_RunLock);

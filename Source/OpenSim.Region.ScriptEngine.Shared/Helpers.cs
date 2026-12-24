@@ -99,6 +99,8 @@ public class DetectParams
     public const int PASSIVE = 4;
     public const int SCRIPTED = 8;
     public const int OS_NPC = 0x01000000;
+    // SL's bit for what can take damage. Only objects get it: on an avatar the same number says NPC.
+    public const int DAMAGEABLE = 0x20;
 
     public DetectParams()
     {
@@ -127,11 +129,56 @@ public class DetectParams
     public LSL_Types.Vector3 Velocity;
 
     // on_damage / final_damage. llDetectedDamage(n) = [Damage, DamageType, OriginalDamage];
-    // AdjustDamage, set only for on_damage, is how llAdjustDamage(n, v) rewrites the pending entry.
+    // AdjustDamage, set only for on_damage, is how llAdjustDamage(n, v) rewrites the pending entry;
+    // it takes the amount, the prim and the script's name.
     public float Damage;
     public int DamageType;
     public float OriginalDamage;
-    public Action<float> AdjustDamage;
+    public Action<float, UUID, string> AdjustDamage;
+    // True only for on_damage / final_damage, so llDetectedDamage can refuse other events.
+    public bool DamageEvent;
+
+    // What rezzed the detected object, read when the event was made: a bullet is gone by the time
+    // the script asks llDetectedRezzer.
+    public UUID Rezzer;
+
+    /// <summary>Writes a script's llAdjustDamage to the pending entry; false when the damage has landed already.</summary>
+    public delegate bool DamageAdjuster(DamageEntry entry, float amount, UUID prim, string script);
+
+    /// <summary>
+    /// The llDetected* data of one damage entry. <paramref name="adjust"/>, given only for on_damage, writes
+    /// llAdjustDamage's amount to the pending entry and answers whether it was still pending.
+    /// </summary>
+    public static DetectParams FromDamage(DamageEntry entry, DamageAdjuster adjust)
+    {
+        DetectParams det = new()
+        {
+            Key = entry.SourceObject,
+            Owner = entry.SourceOwner,
+            Group = entry.SourceGroup,
+            Name = entry.SourceName,
+            LinkNum = entry.TargetLink,
+            Rezzer = entry.SourceRezzer,
+            Position = new LSL_Types.Vector3(entry.SourcePosition),
+            Rotation = new LSL_Types.Quaternion(entry.SourceRotation),
+            Velocity = new LSL_Types.Vector3(entry.SourceVelocity),
+            Type = !entry.SourceCaptured ? 0 : (entry.SourceScripted ? SCRIPTED | ACTIVE : PASSIVE)
+                | (entry.SourceDamageable ? DAMAGEABLE : 0),
+            Damage = entry.Amount,
+            DamageType = entry.DamageType,
+            OriginalDamage = entry.OriginalDamage,
+            DamageEvent = true,
+        };
+        if (adjust is not null)
+        {
+            det.AdjustDamage = (amount, prim, script) =>
+            {
+                if (adjust(entry, amount, prim, script))
+                    det.Damage = amount;   // llDetectedDamage reports the amount as adjusted so far
+            };
+        }
+        return det;
+    }
 
     private LSL_Types.Vector3 touchST;
     public LSL_Types.Vector3 TouchST { get { return touchST; } }
@@ -230,6 +277,7 @@ public class DetectParams
         Group = part.GroupID;
         Name = part.Name;
         Owner = part.OwnerID;
+        Rezzer = part.ParentGroup.RezzerID;
         if (part.Velocity.IsZero())
             Type = PASSIVE;
         else
@@ -243,6 +291,8 @@ public class DetectParams
                 break;
             }
         }
+        if (part.ParentGroup.IsDamageable)
+            Type |= DAMAGEABLE;
 
         Position = new LSL_Types.Vector3(part.AbsolutePosition);
 
@@ -301,6 +351,7 @@ public class DetectParams
             Type = 2;
 
         part = part.ParentGroup.RootPart;
+        Rezzer = part.ParentGroup.RezzerID;
         foreach (SceneObjectPart p in part.ParentGroup.Parts)
         {
             if (p.Inventory.ContainsScripts())
@@ -314,6 +365,8 @@ public class DetectParams
                 break;
             }
         }
+        if (part.ParentGroup.IsDamageable)
+            Type |= DAMAGEABLE;
     }
 }
 

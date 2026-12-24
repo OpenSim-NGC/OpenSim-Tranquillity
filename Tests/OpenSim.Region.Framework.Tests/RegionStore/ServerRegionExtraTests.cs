@@ -57,6 +57,7 @@ public class ServerRegionExtraTests : IDisposable
     {
         string conn = NewPostgreSQLDatabase();
         SaveTwiceAndReadBack(() => new PGSQLSimulationData(conn));
+        AFailureIsReported(new PGSQLSimulationData(conn), () => PostgreSQL(conn, "DROP TABLE regionextra"));
     }
 
     [MySQLServerFact]
@@ -64,6 +65,7 @@ public class ServerRegionExtraTests : IDisposable
     {
         string conn = NewMySQLDatabase();
         SaveTwiceAndReadBack(() => new MySQLSimulationData(conn));
+        AFailureIsReported(new MySQLSimulationData(conn), () => MySQL(conn, "DROP TABLE regionextra"));
     }
 
     [PGSQLServerFact]
@@ -178,6 +180,14 @@ public class ServerRegionExtraTests : IDisposable
         Assert.True(env.ClearWeatherOverlay(owner, 0));
         Assert.Empty(Saved());
         Assert.DoesNotContain("Weather ", Shown(Restart()));
+    }
+
+    /// <summary>Whoever changes a setting has to learn that it was not saved.</summary>
+    private static void AFailureIsReported(ISimulationDataStore store, Action breakTable)
+    {
+        breakTable();
+        Assert.ThrowsAny<Exception>(() => store.SaveExtra(UUID.Random(), "example_setting", "lost"));
+        Assert.ThrowsAny<Exception>(() => store.RemoveExtra(UUID.Random(), "example_setting"));
     }
 
     /// <summary>

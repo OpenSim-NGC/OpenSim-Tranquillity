@@ -1534,8 +1534,13 @@ namespace Phlox.ScriptEngine
         // truncated to that length).
         // Avatars and every engine's listens hear the same cut text.
 
+        /// <summary>restrict_combat_log: the region keeps scripts off the combat log's channel.</summary>
+        private bool IsRestrictedCombatChat(int channel)
+            => channel == CombatSettings.CombatChannel && m_ScriptEngine?.World?.CombatSettings.RestrictCombatLog == true;
+
         public void llSay(int channel, string msg)
         {
+            if (IsRestrictedCombatChat(channel)) return;
             msg = CapChatBytes(msg);
             HostSimChat(msg, ChatTypeEnum.Say, channel);
             ChatToWorldComm(ChatTypeEnum.Say, channel, msg);
@@ -1544,6 +1549,7 @@ namespace Phlox.ScriptEngine
 
         public void llShout(int channel, string msg)
         {
+            if (IsRestrictedCombatChat(channel)) return;
             msg = CapChatBytes(msg);
             HostSimChat(msg, ChatTypeEnum.Shout, channel);
             ChatToWorldComm(ChatTypeEnum.Shout, channel, msg);
@@ -1552,6 +1558,7 @@ namespace Phlox.ScriptEngine
 
         public void llWhisper(int channel, string msg)
         {
+            if (IsRestrictedCombatChat(channel)) return;
             msg = CapChatBytes(msg);
             HostSimChat(msg, ChatTypeEnum.Whisper, channel);
             ChatToWorldComm(ChatTypeEnum.Whisper, channel, msg);
@@ -1604,6 +1611,7 @@ namespace Phlox.ScriptEngine
 
 		public void llRegionSay(int channel, string msg)
 		{
+			if (IsRestrictedCombatChat(channel)) return;
 			if (channel == 0)
 			{
 				ScriptShoutError("llRegionSay: cannot use channel 0");
@@ -1637,6 +1645,7 @@ namespace Phlox.ScriptEngine
 		/// </summary>
 		public void llRegionSayTo(string destId, int channel, string msg)
 		{
+			if (IsRestrictedCombatChat(channel)) return;
 			if (m_host == null) return;
 			// Halcyon (LSLSystemAPI.cs:1089-1093) refuses DEBUG_CHANNEL with this error, and nothing is sent.
 			if (channel == DEBUG_CHANNEL)
@@ -4365,9 +4374,10 @@ namespace Phlox.ScriptEngine
 
             if (HasParcelPowers(m_host.OwnerID, objectLand, (ulong)GroupPowers.LandEjectAndFreeze))
             {
-                // If avatar parcel can't be determined but script has land privs, allow it
+                // The rule requires privileges on both parcels; an
+                // unresolvable target parcel cannot be authorised.
                 if (agentLand == null)
-                    return true;
+                    return false;
                 if (HasParcelPowers(m_host.OwnerID, agentLand, (ulong)GroupPowers.LandEjectAndFreeze))
                     return true;
             }
@@ -5269,7 +5279,7 @@ namespace Phlox.ScriptEngine
             SceneObjectPart sop = World?.GetSceneObjectPart(detKey);
             if (sop?.ParentGroup != null)
                 return sop.ParentGroup.RezzerID.ToString();
-            return UUID.Zero.ToString();
+            return dv.Rezzer ?? UUID.Zero.ToString();   // gone since: a bullet dies on contact
         }
 
         // ── Sensor ─────────────────────────────────────────────────────────────
@@ -6425,15 +6435,16 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// group (LSL_Api.cs:3894, sog.RezStringParameter) and llGetStartString reads it back
         /// (LSL_Api.cs:4589-4593); until now Phlox parsed REZ_PARAM only and the string went nowhere.
         /// </summary>
-        private string RezObjectInternal(string inventory, Vector3 pos, Vector3 vel, Quaternion rot, int param, bool atRoot, string startString)
+        private string RezObjectInternal(string inventory, Vector3 pos, Vector3 vel, Quaternion rot, int param, bool atRoot, string startString,
+            float? damage = null, int? damageType = null)
         {
-            List<SceneObjectGroup> rezzed = RezChecked(inventory, pos, vel, rot, param, atRoot);
-            if (rezzed == null) return UUID.Zero.ToString();
-
-            foreach (SceneObjectGroup grp in rezzed)
+            List<SceneObjectGroup> rezzed = RezChecked(inventory, pos, vel, rot, param, atRoot, grp =>
             {
                 if (startString != null) grp.RezStringParameter = startString;
-            }
+                if (damage.HasValue || damageType.HasValue) grp.SetCollisionDamage(damage ?? grp.Damage, damageType);
+            });
+            if (rezzed == null) return UUID.Zero.ToString();
+
             string result = UUID.Zero.ToString();
             foreach (SceneObjectGroup grp in rezzed)
             {
@@ -6451,7 +6462,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// missing item; Phlox keeps its error for it (SL: an error is shouted). The scene does not say why a rez was
         /// refused, so the refusal names no reason. Null when nothing was rezzed.
         /// </summary>
-        private List<SceneObjectGroup> RezChecked(string inventory, Vector3 pos, Vector3 vel, Quaternion rot, int param, bool atRoot)
+        private List<SceneObjectGroup> RezChecked(string inventory, Vector3 pos, Vector3 vel, Quaternion rot, int param, bool atRoot,
+            Action<SceneObjectGroup> prepare = null)
         {
             if (OwnerBlockedFromRezzing())
             {
@@ -6483,7 +6495,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             List<SceneObjectGroup> rezzed = World.RezObject(
                 m_host, item,
                 m_host.OwnerID, m_host.GroupID,
-                pos, rot, vel, param, atRoot, false, false);
+                pos, rot, vel, param, atRoot, false, false, prepare);
 
             if (rezzed == null || rezzed.Count == 0)
             {
@@ -6694,24 +6706,13 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public void llSetDamage(float damage)
         {
             if (m_host == null) return;
-            PrimSetDamage(m_host, damage);
+            m_host.ParentGroup?.SetCollisionDamage(damage);
         }
 
-        /// <summary>
-        /// llSetDamage and PRIM_DAMAGE's amount: the object's damage (SceneObjectGroup.Damage, the root part's, which
-        /// the scene's collision damage reads), whichever prim names it. SL: "Collideable damage as set via
-        /// llSetDamage, PRIM_DAMAGE, and REZ_DAMAGE is limited to 100 maximum". Held at 0 below: the scene keeps -1
-        /// for "none" and deals only damage above 0, so it cannot heal. Not saved, as the scene keeps it.
-        /// </summary>
-        private static void PrimSetDamage(SceneObjectPart part, float damage)
-        {
-            SceneObjectGroup group = part.ParentGroup;
-            if (group == null) return;
-            group.Damage = Math.Clamp(damage, 0f, 100f);
-        }
+        /// <summary>PRIM_DAMAGE and OBJECT_DAMAGE: the object's damage, whichever prim is asked.</summary>
+        private static float PrimDamage(SceneObjectPart part) => part.ParentGroup?.Damage ?? 0f;
 
-        /// <summary>PRIM_DAMAGE's amount: the object's damage, SL's 0.0 while none is set (the scene's -1).</summary>
-        private static float PrimDamage(SceneObjectPart part) => Math.Max(0f, part.ParentGroup?.Damage ?? 0f);
+        private static int PrimDamageType(SceneObjectPart part) => part.ParentGroup?.RootPart.DamageType ?? DAMAGE_TYPE_GENERIC;
         public void llModifyLand(int action, int brush)
         {
             // Faithful port from Halcyon.
@@ -8270,16 +8271,17 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
                 case PRIM_DAMAGE:
                 {
-                    // [ PRIM_DAMAGE, float damage, integer damage_type ] (SL; Halcyon has no rule). The amount is the
-                    // object's, as llSetDamage. The scene keeps no damage type, so the type is accepted and dropped.
-                    if (!PrimFloat(data[idx], out float damage) || data[idx + 1] is not int) break;
-                    PrimSetDamage(part, damage);
+                    // [ PRIM_DAMAGE, float damage, integer damage_type ] (SL; Halcyon has no rule). Both are the
+                    // object's, as llSetDamage.
+                    if (!PrimFloat(data[idx], out float damage) || data[idx + 1] is not int damageType) break;
+                    part.ParentGroup?.SetCollisionDamage(damage, damageType);
                     break;
                 }
 
                 case PRIM_HEALTH:
-                    // [ PRIM_HEALTH, float health ] (SL; Halcyon has no rule). The scene keeps no health for a prim,
-                    // so the value is accepted and dropped; it reads SL's default.
+                    // [ PRIM_HEALTH, float health ] (SL; Halcyon has no rule): this prim's. Damage does not
+                    // change it, scripts do.
+                    if (PrimFloat(data[idx], out float health)) part.Health = health;
                     break;
 
                 case PRIM_COLLISION_SOUND:
@@ -9158,13 +9160,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                         break;
 
                     case PRIM_DAMAGE:
-                        // [ float damage, integer damage_type ]: the scene keeps no type, so DAMAGE_TYPE_GENERIC.
                         result.Add(PrimDamage(part));
-                        result.Add(DAMAGE_TYPE_GENERIC);
+                        result.Add(PrimDamageType(part));
                         break;
 
                     case PRIM_HEALTH:
-                        result.Add(0f); // SL: "Objects start with 0 health by default"; the scene keeps none
+                        result.Add(part.Health);
                         break;
 
                     case PRIM_COLLISION_SOUND:
@@ -10910,13 +10911,43 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
 
         /// <summary>
-        /// Halcyon LSLSystemAPI.cs:7348-7351: the avatar is sent home through llTeleportAgentHome, so the same
-        /// authorization (no god; group land for deeded objects or an owner with Eject and Freeze) and
-        /// the same 5 s sleep.
+        /// SL llEjectFromLand: the avatar is ejected to the nearest permitted
+        /// position, not sent home. The object owner must own the parcel under
+        /// the object (or the object is deeded to the owner's group with Eject
+        /// and Freeze), and the avatar must be over the owner's land, as
+        /// llOverMyLand checks it.
         /// </summary>
         public void llEjectFromLand(string pest)
         {
-            llTeleportAgentHome(pest);
+            if (UUID.TryParse(pest, out UUID agentID) && agentID.IsNotZero())
+            {
+                ScenePresence presence = World.GetScenePresence(agentID);
+                ILandObject objectLand = World.LandChannel.GetLandObject(m_host.AbsolutePosition.X, m_host.AbsolutePosition.Y);
+                ILandObject avatarLand = presence != null ? World.LandChannel.GetLandObject(presence.AbsolutePosition) : null;
+                // Scripts cannot eject gods, unless the god owns the script (Halcyon's
+                // IsTeleportAuthorized rule, as in llTeleportAgentHome), and child
+                // agents are not local to this region.
+                if (presence != null && presence.IsChildAgent)
+                    presence = null;
+                if (presence != null && IsGodTarget(presence) && presence.UUID != m_host.OwnerID)
+                    presence = null;
+                if (presence != null && objectLand != null && avatarLand != null)
+                {
+                    bool objectAllowed = m_host.OwnerID.Equals(objectLand.LandData.OwnerID)
+                        || (objectLand.LandData.IsGroupOwned && objectLand.LandData.GroupID.Equals(m_host.GroupID)
+                            && HasParcelPowers(m_host.OwnerID, objectLand, (ulong)GroupPowers.LandEjectAndFreeze));
+                    bool avatarAllowed = m_host.OwnerID.Equals(avatarLand.LandData.OwnerID)
+                        || (avatarLand.LandData.IsGroupOwned && avatarLand.LandData.GroupID.Equals(m_host.GroupID)
+                            && HasParcelPowers(m_host.OwnerID, avatarLand, (ulong)GroupPowers.LandEjectAndFreeze));
+                    if (objectAllowed && avatarAllowed)
+                    {
+                        Vector3 pos = World.GetNearestAllowedPosition(presence, avatarLand);
+                        presence.TeleportOnEject(pos);
+                        presence.ControllingClient.SendAlertMessage("You have been ejected from this land");
+                    }
+                }
+            }
+            ScriptSleep(1000);
         }
 
         public void llSetParcelMusicURL(string url)
@@ -11517,6 +11548,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     case OBJECT_BODY_SHAPE_TYPE:      ret.Add(-1f); break;
                     case OBJECT_LAST_OWNER_ID:        ret.Add(grp.LastOwnerID.ToString()); break;
                     case OBJECT_CLICK_ACTION:         ret.Add((int)part.ClickAction); break;
+                    case OBJECT_HEALTH:               ret.Add(part.Health); break;
+                    case OBJECT_DAMAGE:               ret.Add(PrimDamage(part)); break;
+                    case OBJECT_DAMAGE_TYPE:          ret.Add(PrimDamageType(part)); break;
                     // SL: "OBJECT_UNKNOWN_DETAIL is returned when passed an invalid integer parameter."
                     default:                          ret.Add(OBJECT_UNKNOWN_DETAIL); break;
                 }
@@ -11572,6 +11606,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     }
                     case OBJECT_LAST_OWNER_ID:        ret.Add(UUID.Zero.ToString()); break;
                     case OBJECT_CLICK_ACTION:         ret.Add(0); break;
+                    case OBJECT_HEALTH:               ret.Add(sp.Health); break;
+                    case OBJECT_DAMAGE:               ret.Add(0f); break;
+                    case OBJECT_DAMAGE_TYPE:          ret.Add(DAMAGE_TYPE_GENERIC); break;
                     default:                          ret.Add(OBJECT_UNKNOWN_DETAIL); break;
                 }
             }
@@ -13160,7 +13197,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             if (!UUID.TryParse(agent, out UUID agentId)) return;
             ScenePresence presence = World?.GetScenePresence(agentId);
-            if (presence == null || presence.IsDeleted || presence.IsInTransit) return;
+            if (presence == null || presence.IsChildAgent || presence.IsDeleted || presence.IsInTransit) return;
             if (!OsslAgentTeleportAllowed(agentId, presence.AbsolutePosition)) return;
             World.RequestLocalTeleport(presence, position, velocity, lookat, flags);
         }
@@ -13318,9 +13355,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (presence == null || presence.IsChildAgent) return;
             // upstream admits the call on the parcel flag alone; here the region's AllowDamage (the rule
             // llDamage applies in this tree) admits it as well, so a damage-enabled region needs no per-parcel flag
-            LandData land = World.GetLandData(m_host.GetWorldPosition());
-            bool parcelAllows = land != null && (land.Flags & (uint)ParcelFlags.AllowDamage) != 0;
-            if (!parcelAllows && !World.RegionInfo.RegionSettings.AllowDamage) return;
+            if (!World.AllowsDamageAt(m_host.GetWorldPosition())) return;
             try { presence.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId, damage, DamageEntry.TYPE_GENERIC, true); }
             catch (Exception e) { m_log.LogWarning(e, "[Phlox] osCauseDamage from {Prim} to {Avatar} threw", m_host.UUID, avatarId); }
         }
@@ -13329,10 +13364,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public void osCauseHealing(string avatar, float healing)
         {
             OsslCheck(TlHigh, "osCauseHealing");
+            if (!float.IsFinite(healing)) return;
             if (!UUID.TryParse(avatar, out UUID avatarId)) return;
             ScenePresence presence = World?.GetScenePresence(avatarId);
             if (presence == null) return;
-            presence.setHealthWithUpdate(Math.Min(100f, presence.Health + healing));
+            presence.Heal(healing);
         }
 
         /// <summary>
@@ -13342,13 +13378,14 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public void osSetHealth(string avatar, float health)
         {
             OsslCheck(TlHigh, "osSetHealth");
+            if (!float.IsFinite(health)) return;
             if (World == null || m_host == null || !UUID.TryParse(avatar, out UUID avatarId)) return;
             ScenePresence presence = World.GetScenePresence(avatarId);
             if (presence == null || presence.IsChildAgent) return;
             health = Math.Clamp(health, 1f, 100f);
             if (health < presence.Health)
             {
-                try { presence.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId, presence.Health - health, DamageEntry.TYPE_GENERIC, true); }
+                try { presence.SetHealthAbsolute(m_host.UUID, m_host.OwnerID, m_host.LocalId, health); }
                 catch (Exception e) { m_log.LogWarning(e, "[Phlox] osSetHealth from {Prim} to {Avatar} threw", m_host.UUID, avatarId); }
             }
             else presence.setHealthWithUpdate(health);
@@ -16714,7 +16751,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 "grid_management"      => GridInfo("gridmanagement"),
                 "grid_nick"            => GridInfo("gridnick"),
                 "grid_name"            => OpenSim.Region.ScriptEngine.Shared.Api.LSL_Api.EnvGridName(World),
-                _                     => string.Empty
+                _                     => World.CombatSettings.GetText(name.ToLowerInvariant()) ?? string.Empty
             };
         }
         public float llGetSimStats(int statType)
@@ -19891,9 +19928,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (!UUID.TryParse(id, out UUID agentId))
                 return -1f;
             ScenePresence sp = World?.GetScenePresence(agentId);
-            if (sp == null || sp.IsChildAgent)
-                return -1f;
-            return sp.Health;
+            if (sp == null)
+                return World?.GetSceneObjectPart(agentId)?.Health ?? -1f;
+            return sp.IsChildAgent ? -1f : sp.Health;
         }
 
         /// <summary>
@@ -19907,6 +19944,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// </summary>
         public void llAdjustDamage(int number, float newDamage)
         {
+            if (!float.IsFinite(newDamage))
+                return;
+
             var state = m_thisScript?.ScriptState;
             if (state?.RunningEvent == null || state.RunningEvent.EventType != InWorldz.Phlox.Types.SupportedEventList.Events.ON_DAMAGE)
             {
@@ -19916,23 +19956,29 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             var vars = state.RunningEvent.DetectVars;
             if (vars == null || number < 0 || number >= vars.Length) return;
             vars[number].Damage = newDamage;
-            vars[number].AdjustDamage?.Invoke(newDamage);
+            vars[number].AdjustDamage?.Invoke(newDamage, m_host.UUID, llGetScriptName());
         }
 
         public void llSetHealth(string id, float health)
         {
+            // Math.Clamp does not sanitize NaN; a non-finite target must
+            // never reach ApplyDamage, where it would corrupt Health.
+            if (!float.IsFinite(health))
+                return;
+
             if (!UUID.TryParse(id, out UUID agentId))
                 return;
             ScenePresence sp = World?.GetScenePresence(agentId);
             if (sp == null || sp.IsChildAgent)
                 return;
-            if (!World.RegionInfo.RegionSettings.AllowDamage)
+            if (!World.AllowsDamageAt(m_host.GetWorldPosition()))
                 return;
 
             health = Math.Clamp(health, 0f, 100f);
             // An absolute set is a damage of (current - target) through the one door - a heal is
             // a negative amount. Invulnerable / god presences keep their health, as the door rules.
-            sp.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId, sp.Health - health, DamageEntry.TYPE_GENERIC, true);
+            // The delta is computed under the health lock inside SetHealthAbsolute.
+            sp.SetHealthAbsolute(m_host.UUID, m_host.OwnerID, m_host.LocalId, health);
         }
 
 		// -- Tier 4: Pathfinding / Character System (606-628) --
@@ -21082,6 +21128,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             int param = 0;
             bool atRoot = false;
             bool posRelative = false;
+            float? damage = null;
+            int? damageType = null;
 
             // SL's rules, each a REZ_* code and its values (https://wiki.secondlife.com/wiki/LlRezObjectWithParams).
             // Every rule is read by its value count, so a rule Phlox does not act on never shifts the rules after it.
@@ -21141,9 +21189,19 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                             return RezRuleTypeError(rule, v);
                         param = startParam;
                         break;
+                    case REZ_DAMAGE:
+                        if (!PrimFloat(data[v], out float rezDamage))
+                            return RezRuleTypeError(rule, v);
+                        damage = rezDamage;
+                        break;
+                    case REZ_DAMAGE_TYPE:
+                        if (data[v] is not int rezDamageType)
+                            return RezRuleTypeError(rule, v);
+                        damageType = rezDamageType;
+                        break;
                     default:
-                        // REZ_FLAGS, REZ_ACCEL, REZ_OMEGA, REZ_DAMAGE, REZ_SOUND, REZ_SOUND_COLLIDE, REZ_LOCK_AXES and
-                        // REZ_DAMAGE_TYPE: read and not acted on (Docs/PhloxKnownDefects.md)
+                        // REZ_FLAGS, REZ_ACCEL, REZ_OMEGA, REZ_SOUND, REZ_SOUND_COLLIDE and REZ_LOCK_AXES: read and
+                        // not acted on (Docs/PhloxKnownDefects.md)
                         break;
                 }
             }
@@ -21153,7 +21211,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 pos = m_host.AbsolutePosition + pos * m_host.GetWorldRotation();
 
             // Delegate to existing rez infrastructure; its NULL_KEY failure is SL's "" here.
-            string key = RezObjectInternal(inventory, pos, vel, rot, param, atRoot, startString);
+            string key = RezObjectInternal(inventory, pos, vel, rot, param, atRoot, startString, damage, damageType);
             return key == UUID.Zero.ToString() ? String.Empty : key;
         }
 
@@ -21522,22 +21580,18 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         // ── 656: llDamage ──
         /// <summary>
-        /// llDamage(key target, float damage, integer damage_type): damage through the one door,
-        /// this prim as the source, so the target's attachments get on_damage (llDetectedKey == this prim)
-        /// and final_damage. Avatars only here (the wiki also allows tasks and redirects seated avatars to
-        /// their seat - not done); region damage must be on; no throttle yet. Runs as an async syscall so
-        /// the region's wait on on_damage never blocks the script thread that issued it.
+        /// llDamage(key target, float damage, integer damage_type): through the region's rules for every engine
+        /// (Scene.DealDamage), this prim as the source. Runs as an async syscall so the region's wait on on_damage
+        /// never blocks the script thread that issued it.
         /// </summary>
         public void llDamage(string target, float amount, int damageType)
         {
             if (World == null || m_host == null) return;
             if (!UUID.TryParse(target, out UUID targetId)) return;
-            ScenePresence sp = World.GetScenePresence(targetId);
-            if (sp == null || sp.IsChildAgent) return;
-            if (!World.RegionInfo.RegionSettings.AllowDamage) return;
             try
             {
-                sp.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId, amount, damageType, true);
+                if (!World.DealDamage(m_host, targetId, amount, damageType, m_itemID))
+                    ShoutError("llDamage: too many calls: at most 10 in 30 seconds for one target");
             }
             catch (Exception e)
             {

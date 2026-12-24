@@ -249,7 +249,7 @@ public class PrimParamsSitCombatSoundTests
     {
         using var h = new SchedulerHarness();
         var parts = TwoPrimLinkset(h);
-        Assert.Equal(-1f, parts[0].ParentGroup.Damage); // the scene's "none"
+        Assert.Equal(0f, parts[0].ParentGroup.Damage);
 
         Run(h,
             Say("default", "PRIM_DAMAGE") +
@@ -266,13 +266,15 @@ public class PrimParamsSitCombatSoundTests
             Say("ll", "PRIM_DAMAGE"));
 
         var d = Fields(h, "default=", 2);
-        Near(0f, d[0]);              // SL's 0.0, not the scene's -1
+        Near(0f, d[0]);              // SL's 0.0
         Assert.Equal("0", d[1]);     // DAMAGE_TYPE_GENERIC
         var s = Fields(h, "set=", 2);
         Near(25.5f, s[0]);
-        Assert.Equal("0", s[1]);     // the scene keeps no damage type (known limit)
+        Assert.Equal("5", s[1]);     // DAMAGE_TYPE_FIRE
         Near(100f, Fields(h, "high=", 2)[0]);   // SL: "limited to 100 maximum"
-        Near(0f, Fields(h, "low=", 2)[0]);
+        Near(-20f, Fields(h, "low=", 2)[0]);    // SL: below 0 heals
+        Assert.Equal("1", Fields(h, "rootafter=", 2)[1]);   // DAMAGE_TYPE_ACID, which llSetDamage leaves
+        Assert.Equal("1", Fields(h, "ll=", 2)[1]);
         // One damage per object, whichever link sets or reads it (an integer amount is accepted as a float).
         Near(12f, Fields(h, "child=", 2)[0]);
         Near(12f, Fields(h, "rootafter=", 2)[0]);
@@ -292,22 +294,23 @@ public class PrimParamsSitCombatSoundTests
         var f = Fields(h, "got=", 3);
         Near(0f, f[0]);
         Assert.Equal("after", f[2]);
-        Assert.Equal(-1f, h.Prim.ParentGroup.Damage);
+        Assert.Equal(0f, h.Prim.ParentGroup.Damage);
     }
 
     // ── PRIM_HEALTH ──────────────────────────────────────────────────────────
 
     [Fact]
-    public void HealthIsAcceptedAndReadsSlsDefault()
+    public void HealthIsThePrimsOwnAndStartsAtZero()
     {
         using var h = new SchedulerHarness();
         Run(h,
+            Say("default", "PRIM_HEALTH") +
             "llSetPrimitiveParams([PRIM_HEALTH, 75.0, PRIM_NAME, \"after\", PRIM_HEALTH, 3]); " +
             Say("got", "PRIM_HEALTH, PRIM_NAME"));
 
-        // The scene keeps no health for a prim (known limit): SL's "Objects start with 0 health by default".
+        Near(0f, Fields(h, "default=", 1)[0]);   // SL: "Objects start with 0 health by default"
         var f = Fields(h, "got=", 2);
-        Near(0f, f[0]);
+        Near(3f, f[0]);
         Assert.Equal("after", f[1]);
         Assert.Empty(Errors(h));
     }
@@ -422,8 +425,8 @@ public class PrimParamsSitCombatSoundTests
         Assert.Equal("0", f[1]);
         Assert.Equal("1", f[2]);
         Near(5f, f[3]);
-        Assert.Equal("0", f[4]);
-        Near(0f, f[5]);
+        Assert.Equal("3", f[4]);          // DAMAGE_TYPE_COLD
+        Near(9f, f[5]);
         Assert.Equal("4", f[6]);          // SCRIPTED_ONLY, ALLOW_UNSIT cleared
         Assert.Equal(NullKey, f[7]);
         Near(0f, f[8]);

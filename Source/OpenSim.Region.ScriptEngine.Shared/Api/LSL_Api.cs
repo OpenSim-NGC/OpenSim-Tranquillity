@@ -1279,6 +1279,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llWhisper(int channelID, string text)
     {
+        if (World.CombatSettings.RefusesScriptChat(channelID))
+            return;
+
         byte[] binText = Utils.StringToBytesNoTerm(text, 1023);
         World.SimChat(binText,
                       ChatTypeEnum.Whisper, channelID, m_host.AbsolutePosition, m_host.Name, m_host.UUID, false);
@@ -1309,6 +1312,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llSay(int channelID, string text)
     {
+        if (World.CombatSettings.RefusesScriptChat(channelID))
+            return;
+
 
         if (channelID == 0)
 //                m_SayShoutCount++;
@@ -1334,6 +1340,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llShout(int channelID, string text)
     {
+        if (World.CombatSettings.RefusesScriptChat(channelID))
+            return;
+
 
         if (channelID == 0)
 //                m_SayShoutCount++;
@@ -1353,6 +1362,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llRegionSay(int channelID, string text)
     {
+        if (World.CombatSettings.RefusesScriptChat(channelID))
+            return;
+
         if (channelID == 0)
         {
             Error("llRegionSay", "Cannot use on channel 0");
@@ -1374,6 +1386,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void  llRegionSayTo(string target, int channel, string msg)
     {
+        if (World.CombatSettings.RefusesScriptChat(channel))
+            return;
+
         if (channel == ScriptBaseClass.DEBUG_CHANNEL)
             return;
 
@@ -3528,8 +3543,6 @@ public class LSL_Api : ILSL_Api, IScriptApi
          *
          * parameters not supported
          * REZ_ACCEL
-         * REZ_DAMAGE
-         * REZ_DAMAGE_TYPE
          * REZ_OMEGA only does viewer side lltargetomega
          */
 
@@ -3558,7 +3571,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
         float omegaSpin = 0;
         float omegaGain = 0;
 
-        float damage = 0;
+        float? damage = null;
+        int? damageType = null;
 
         string sound = null;
         float soundVol = 0;
@@ -3856,7 +3870,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
                         case ScriptBaseClass.REZ_DAMAGE_TYPE:
                             try
                             {
-                                int damageType = lparam.GetIntegerItem(idx);
+                                damageType = lparam.GetIntegerItem(idx);
                             }
                             catch (InvalidCastException)
                             {
@@ -3965,6 +3979,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
                 groot.PhysActor.Building = false;
 
             sog.RezStringParameter = stringparam;
+            if (damage.HasValue || damageType.HasValue)
+                sog.SetCollisionDamage(damage ?? sog.Damage, damageType);
 
             sog.InvalidateEffectivePerms();
             if(omegaGain > 1e-6)
@@ -5581,7 +5597,7 @@ public void llDetachFromAvatar()
 
     public void llSetDamage(double damage)
     {
-        m_host.ParentGroup.Damage = (float)damage;
+        m_host.ParentGroup.SetCollisionDamage((float)damage);
     }
 
     public LSL_Float llGetHealth(LSL_String key)
@@ -5591,8 +5607,58 @@ public void llDetachFromAvatar()
             ScenePresence user = World.GetScenePresence(agent);
             if (user is not null)
                 return user.Health;
+            if (World.TryGetSceneObjectPart(agent, out SceneObjectPart part))
+                return part.Health;
         }
         return new LSL_Float(-1.0);
+    }
+
+    public void llDamage(LSL_Key target, LSL_Float amount, LSL_Integer damageType)
+    {
+        if (UUID.TryParse(target, out UUID targetId) && !World.DealDamage(m_host, targetId, (float)amount, damageType, m_item?.ItemID ?? UUID.Zero))
+            Error("llDamage", "too many calls: at most 10 in 30 seconds for one target");
+    }
+
+    public void llAdjustDamage(LSL_Integer number, LSL_Float newDamage)
+    {
+        if (!float.IsFinite((float)newDamage))
+            return;
+
+        // on_damage always has an entry 0; final_damage's entries cannot be adjusted
+        if (m_ScriptEngine.GetDetectParams(m_item.ItemID, 0)?.AdjustDamage is null)
+        {
+            Error("llAdjustDamage", "only valid inside an on_damage handler");
+            return;
+        }
+
+        // An index outside the batch is ignored without an error, as in SL
+        m_ScriptEngine.GetDetectParams(m_item.ItemID, number)?.AdjustDamage((float)newDamage, m_host.UUID, m_item.Name);
+    }
+
+    public LSL_List llDetectedDamage(LSL_Integer number)
+    {
+        DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
+        if (detectedParams is null || !detectedParams.DamageEvent)
+            return new LSL_List();
+
+        return new LSL_List(new object[]
+        {
+            new LSL_Float(detectedParams.Damage),
+            new LSL_Integer(detectedParams.DamageType),
+            new LSL_Float(detectedParams.OriginalDamage),
+        });
+    }
+
+    public LSL_Key llDetectedRezzer(LSL_Integer number)
+    {
+        DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
+        if (detectedParams is null || detectedParams.Key.IsZero())
+            return LSL_Key.NullKey;
+
+        if (World.TryGetSceneObjectPart(detectedParams.Key, out SceneObjectPart part) && part.ParentGroup is not null)
+            return part.ParentGroup.RezzerID.ToString();
+
+        return detectedParams.Rezzer.ToString();   // gone since: a bullet dies on contact
     }
 
     public void llTeleportAgentHome(string agent)
@@ -6840,7 +6906,7 @@ public void llDetachFromAvatar()
                 return EnvGridName(World);
 
             default:
-                return "";
+                return World.CombatSettings.GetText(sname) ?? "";
         }
     }
 
@@ -11109,30 +11175,31 @@ public void llDetachFromAvatar()
                         break;
 
                     case ScriptBaseClass.PRIM_DAMAGE:
-                        // [ PRIM_DAMAGE, float damage, integer damage_type ]: the object's damage; the scene keeps no type
+                        // [ PRIM_DAMAGE, float damage, integer damage_type ]: the object's damage
                         if (remain < 2)
                             return new LSL_List();
                         float primDamage;
+                        int primDamageType;
                         try
                         {
                             primDamage = rules.GetStrictFloatItem(idx++);
-                            rules.GetIntegerItem(idx++);
+                            primDamageType = rules.GetIntegerItem(idx++);
                         }
                         catch (InvalidCastException)
                         {
                             Error(originFunc, string.Format("Error running rule #{0} -> PRIM_DAMAGE: arg #{1} - parameters must be float and integer", rulesParsed, idx - idxStart - 1));
                             return new LSL_List();
                         }
-                        SetPartDamage(part, primDamage);
+                        part.ParentGroup?.SetCollisionDamage(primDamage, primDamageType);
                         break;
 
                     case ScriptBaseClass.PRIM_HEALTH:
-                        // [ PRIM_HEALTH, float health ]: the scene keeps no prim health; accepted and dropped
+                        // [ PRIM_HEALTH, float health ]: this prim's; damage does not change it, scripts do
                         if (remain < 1)
                             return new LSL_List();
                         try
                         {
-                            rules.GetStrictFloatItem(idx++);
+                            part.Health = rules.GetStrictFloatItem(idx++);
                         }
                         catch (InvalidCastException)
                         {
@@ -12693,14 +12760,13 @@ public void llDetachFromAvatar()
                     break;
 
                 case ScriptBaseClass.PRIM_DAMAGE:
-                    // [ float damage, integer damage_type ]: SL's 0.0 while none is set (the scene's -1); no type is kept
-                    res.Add(new LSL_Float(Math.Max(0f, part.ParentGroup?.Damage ?? 0f)));
-                    res.Add(new LSL_Integer(ScriptBaseClass.DAMAGE_TYPE_GENERIC));
+                    // [ float damage, integer damage_type ]: the object's
+                    res.Add(new LSL_Float(part.ParentGroup?.Damage ?? 0f));
+                    res.Add(new LSL_Integer(part.ParentGroup?.RootPart.DamageType ?? ScriptBaseClass.DAMAGE_TYPE_GENERIC));
                     break;
 
                 case ScriptBaseClass.PRIM_HEALTH:
-                    // SL: objects start with 0 health; the scene keeps none
-                    res.Add(new LSL_Float(0.0));
+                    res.Add(new LSL_Float(part.Health));
                     break;
 
                 case ScriptBaseClass.PRIM_CLICK_ACTION:
@@ -15843,6 +15909,15 @@ public void llDetachFromAvatar()
                     case ScriptBaseClass.OBJECT_TEXT_COLOR:
                         ret.Add(new LSL_Vector(0f, 0f, 0f));
                         break;
+                    case ScriptBaseClass.OBJECT_HEALTH:
+                        ret.Add(new LSL_Float(av.Health));
+                        break;
+                    case ScriptBaseClass.OBJECT_DAMAGE:
+                        ret.Add(new LSL_Float(0f));
+                        break;
+                    case ScriptBaseClass.OBJECT_DAMAGE_TYPE:
+                        ret.Add(new LSL_Integer(ScriptBaseClass.DAMAGE_TYPE_GENERIC));
+                        break;
                     case ScriptBaseClass.OBJECT_TEXT_ALPHA:
                         ret.Add(new LSL_Float(1.0f));
                         break;
@@ -16091,6 +16166,15 @@ public void llDetachFromAvatar()
                     case ScriptBaseClass.OBJECT_TEXT_COLOR:
                         Color4 textColor = obj.GetTextColor();
                         ret.Add(new LSL_Vector(textColor.R, textColor.G, textColor.B));
+                        break;
+                    case ScriptBaseClass.OBJECT_HEALTH:
+                        ret.Add(new LSL_Float(obj.Health));
+                        break;
+                    case ScriptBaseClass.OBJECT_DAMAGE:
+                        ret.Add(new LSL_Float(obj.ParentGroup?.Damage ?? 0f));
+                        break;
+                    case ScriptBaseClass.OBJECT_DAMAGE_TYPE:
+                        ret.Add(new LSL_Integer(obj.ParentGroup?.RootPart.DamageType ?? ScriptBaseClass.DAMAGE_TYPE_GENERIC));
                         break;
                     case ScriptBaseClass.OBJECT_TEXT_ALPHA:
                         ret.Add(new LSL_Float(obj.GetTextAlpha()));
@@ -21699,12 +21783,12 @@ public void llDetachFromAvatar()
     /// <summary>
     /// One prim's SIT_FLAG_* word, for llGetLinkSitFlags and PRIM_SIT_FLAGS: SIT_TARGET, ALLOW_UNSIT and
     /// SCRIPTED_ONLY from the part (ALLOW_UNSIT and SCRIPTED_ONLY are the part properties PRIM_ALLOW_UNSIT and
-    /// PRIM_SCRIPTED_SIT_ONLY set and the region's sit path checks); NO_COLLIDE and NO_DAMAGE are always set, as a
-    /// seated avatar here neither collides nor takes damage.
+    /// PRIM_SCRIPTED_SIT_ONLY set and the region's sit path checks); NO_DAMAGE as set; NO_COLLIDE always, as a seated
+    /// avatar here does not collide.
     /// </summary>
     private static int PartSitFlags(SceneObjectPart part)
     {
-        int flags = ScriptBaseClass.SIT_FLAG_NO_COLLIDE | ScriptBaseClass.SIT_FLAG_NO_DAMAGE;
+        int flags = ScriptBaseClass.SIT_FLAG_NO_COLLIDE | (part.SitFlagsStored & ScriptBaseClass.SIT_FLAG_NO_DAMAGE);
         if (part.IsSitTargetSet)
             flags |= ScriptBaseClass.SIT_FLAG_SIT_TARGET;
         if (part.AllowUnsit)
@@ -21716,24 +21800,14 @@ public void llDetachFromAvatar()
 
     /// <summary>
     /// Sets one prim's sit flags, for llSetLinkSitFlags and PRIM_SIT_FLAGS. ALLOW_UNSIT and SCRIPTED_ONLY take the
-    /// word's value; SIT_TARGET is read-only (SL). NO_COLLIDE and NO_DAMAGE are kept in SitFlagsStored, where Phlox
-    /// reads them, but change nothing here.
+    /// word's value; SIT_TARGET is read-only (SL). NO_COLLIDE and NO_DAMAGE are kept in SitFlagsStored; the first
+    /// changes nothing here, the second keeps damage to the object from the avatar on that seat.
     /// </summary>
     private static void SetPartSitFlags(SceneObjectPart part, int flags)
     {
         part.AllowUnsit = (flags & ScriptBaseClass.SIT_FLAG_ALLOW_UNSIT) != 0;
         part.ScriptedSitOnly = (flags & ScriptBaseClass.SIT_FLAG_SCRIPTED_ONLY) != 0;
         part.SitFlagsStored = flags & (ScriptBaseClass.SIT_FLAG_NO_COLLIDE | ScriptBaseClass.SIT_FLAG_NO_DAMAGE);
-    }
-
-    /// <summary>
-    /// llSetDamage-like PRIM_DAMAGE amount: the object's damage, which the scene's collision damage reads. SL limits
-    /// prim damage to 100; below 0 is held at 0 (the scene deals only damage above 0).
-    /// </summary>
-    private static void SetPartDamage(SceneObjectPart part, float damage)
-    {
-        if (part.ParentGroup is not null)
-            part.ParentGroup.Damage = Math.Clamp(damage, 0f, 100f);
     }
 
     public void llSetLinkSitFlags(LSL_Integer linknum, LSL_Integer flags)

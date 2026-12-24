@@ -73,7 +73,7 @@ public class DetectVariablesRowTests
         var evt = new InWorldz.Phlox.Serialization.SerializedPostedEvent
         {
             EventType = InWorldz.Phlox.Types.SupportedEventList.Events.ON_DAMAGE,
-            DetectVars = new[] { new InWorldz.Phlox.VM.DetectVariables { Key = "src", Damage = 10f, DamageType = 5, OriginalDamage = 20f, AdjustDamage = v => { } } },
+            DetectVars = new[] { new InWorldz.Phlox.VM.DetectVariables { Key = "src", Damage = 10f, DamageType = 5, OriginalDamage = 20f, AdjustDamage = (_, _, _) => { } } },
         };
         using var ms = new MemoryStream();
         Serializer.Serialize(ms, evt);

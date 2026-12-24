@@ -1255,7 +1255,7 @@ namespace InWorldz.Phlox.Compiler
             {"SOUND_LOOP",                         new ConstantSymbol("SOUND_LOOP",                         SymbolTable.INT, "1")},
             {"SOUND_TRIGGER",                      new ConstantSymbol("SOUND_TRIGGER",                      SymbolTable.INT, "2")},
             {"SOUND_SYNC",                         new ConstantSymbol("SOUND_SYNC",                         SymbolTable.INT, "4")},
-            {"SIT_FLAG_OPENSIMFORCED",             new ConstantSymbol("SIT_FLAG_OPENSIMFORCED",             SymbolTable.INT, "50")},
+            {"SIT_FLAG_OPENSIMFORCED",             new ConstantSymbol("SIT_FLAG_OPENSIMFORCED",             SymbolTable.INT, "18")},
             {"SIM_STAT_PCT_CHARS_STEPPED",         new ConstantSymbol("SIM_STAT_PCT_CHARS_STEPPED",         SymbolTable.INT, "0")},
             {"SIM_STAT_PHYSICS_FPS",               new ConstantSymbol("SIM_STAT_PHYSICS_FPS",               SymbolTable.INT, "1")},
             {"SIM_STAT_AGENT_UPDATES",             new ConstantSymbol("SIM_STAT_AGENT_UPDATES",             SymbolTable.INT, "2")},
