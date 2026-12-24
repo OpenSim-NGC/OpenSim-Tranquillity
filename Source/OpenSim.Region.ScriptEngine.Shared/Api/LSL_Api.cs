@@ -16324,6 +16324,81 @@ public void llDetachFromAvatar()
         return tid.ToString();
     }
 
+    public LSL_Key llFindNotecardTextCount(string name, string pattern, LSL_List options)
+    {
+        if (!UUID.TryParse(name, out UUID assetID))
+        {
+            TaskInventoryItem item = m_host.Inventory.GetInventoryItem(name, 7);
+
+            if (item is null)
+            {
+                Error("llFindNotecardTextCount", "Can't find notecard '" + name + "'");
+                return ScriptBaseClass.NULL_KEY;
+            }
+            assetID = item.AssetID;
+        }
+
+        Regex regex;
+        try
+        {
+            regex = new Regex(pattern, RegexOptions.None, TimeSpan.FromMilliseconds(100));
+        }
+        catch (ArgumentException)
+        {
+            Error("llFindNotecardTextCount", "Invalid regular expression '" + pattern + "'");
+            return ScriptBaseClass.NULL_KEY;
+        }
+
+        // Returns -1 on a match timeout, so callers answer "0" instead of
+        // hanging on a pathological pattern.
+        int CountMatches()
+        {
+            try
+            {
+                int lineCount = NotecardCache.GetLines(assetID);
+                int count = 0;
+                for (int row = 0; row < lineCount; row++)
+                    count += regex.Matches(NotecardCache.GetLine(assetID, row)).Count;
+                return count;
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return -1;
+            }
+        }
+
+        if (NotecardCache.IsCached(assetID))
+        {
+            int count = CountMatches();
+            string eid = m_AsyncCommands.DataserverPlugin.RequestWithImediatePost(
+                m_host.LocalId, m_item.ItemID, count < 0 ? "0" : count.ToString());
+            ScriptSleep(m_sleepMsOnGetNotecardLine);
+            return eid;
+        }
+
+        void act(string eventID)
+        {
+            if (!NotecardCache.IsCached(assetID))
+            {
+                AssetBase a = World.AssetService.Get(assetID.ToString());
+                if (a is null || a.Type != 7)
+                {
+                    m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, "0");
+                    return;
+                }
+
+                NotecardCache.Cache(assetID, a.Data);
+            }
+
+            int count = CountMatches();
+            m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, count < 0 ? "0" : count.ToString());
+        }
+
+        UUID tid = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
+        ScriptSleep(m_sleepMsOnGetNotecardLine);
+        return tid.ToString();
+    }
+
     public void SetPrimitiveParamsEx(LSL_Key prim, LSL_List rules, string originFunc)
     {
         if (!UUID.TryParse(prim, out UUID id) || id.IsZero())

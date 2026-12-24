@@ -175,6 +175,7 @@ public interface ILSL_Api
    LSL_Integer llGetMemoryLimit();
           void llGetNextEmail(string address, string subject);
        LSL_Key llGetNotecardLine(string name, int line);
+       LSL_Key llFindNotecardTextCount(string name, string pattern, LSL_List options);
        LSL_Key llGetNumberOfNotecardLines(string name);
     LSL_String llGetNotecardLineSync(string name, int line);
    LSL_Integer llGetNumberOfPrims();
