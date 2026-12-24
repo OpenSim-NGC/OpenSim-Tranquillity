@@ -270,6 +270,15 @@ public partial class SceneObjectGroup : EntityBase, ISceneObject, IDisposable
 
     public bool TemporaryInstance = false;
 
+    private volatile bool m_isDeletePending;
+
+    /// <summary>True while an asynchronous inventory delivery is pending for this group.</summary>
+    public bool IsDeletePending
+    {
+        get => m_isDeletePending;
+        internal set => m_isDeletePending = value;
+    }
+
     private bool m_groupContainsForeignPrims = false;
 
     /// <summary>
@@ -6843,6 +6852,7 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
     {
         SceneObjectGroup sog = Copy(false);
         sog.IsDeleted = false;
+        sog.IsDeletePending = false;
         return sog;
     }
 

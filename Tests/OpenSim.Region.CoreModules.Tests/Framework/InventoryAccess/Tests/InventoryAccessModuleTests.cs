@@ -25,13 +25,17 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+using System.Collections.Generic;
+using System.Reflection;
 using OpenMetaverse;
 using Nini.Config;
 using Xunit;
 
 using OpenSim.Framework;
+using OpenSim.Region.CoreModules.Avatar.Attachments;
 using OpenSim.Region.CoreModules.Avatar.Inventory.Archiver;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Services.Interfaces;
 using OpenSim.Tests.Common;
 
 namespace OpenSim.Region.CoreModules.Framework.InventoryAccess.Tests;
@@ -161,5 +165,78 @@ public class InventoryAccessModuleTests : OpenSimTestCase
 
         SceneObjectPart retrievedPart = m_scene.GetSceneObjectPart(so.UUID);
         // TODO: Fix this assertion
+    }
+
+    [Fact]
+    public void CopyToInventoryReportsWhenTheItemCannotBeStored()
+    {
+        SceneObjectGroup so = SceneHelpers.AddSceneObject(m_scene, "Copied object", m_userId);
+        RejectingInventory rejecting = new(m_scene.InventoryService);
+        FieldInfo? inventoryField = typeof(Scene).GetField(
+            "m_InventoryService", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(inventoryField);
+        inventoryField.SetValue(m_scene, rejecting);
+
+        List<InventoryItemBase> result = m_iam.CopyToInventory(
+            DeRezAction.Take, UUID.Zero, [so], m_tc, false);
+
+        InventoryItemBase? copied = Assert.Single(result);
+        Assert.Null(copied);
+    }
+
+    [Fact]
+    public void AttachmentInventoryFailureKeepsExistingAttachment()
+    {
+        ScenePresence sp = SceneHelpers.AddScenePresence(m_scene, m_userId);
+        IConfigSource config = new IniConfigSource();
+        config.AddConfig("Modules").Set("InventoryAccessModule", "BasicInventoryAccessModule");
+        SceneHelpers.SetupSceneModules(m_scene, config, new AttachmentsModule());
+        SceneObjectGroup existing = SceneHelpers.AddSceneObject(m_scene, "existing", m_userId);
+        Assert.True(m_scene.AttachmentsModule.AttachObject(
+            sp, existing, (uint)AttachmentPoint.Chest, false, false, false, UUID.Zero));
+        SceneObjectGroup replacement = SceneHelpers.AddSceneObject(m_scene, "replacement", m_userId);
+        RejectingInventory rejecting = new(m_scene.InventoryService);
+        FieldInfo? inventoryField = typeof(Scene).GetField(
+            "m_InventoryService", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(inventoryField);
+        inventoryField.SetValue(m_scene, rejecting);
+
+        bool attached = m_scene.AttachmentsModule.AttachObject(
+            sp, replacement, (uint)AttachmentPoint.Chest, false, true, false, UUID.Zero);
+
+        Assert.False(attached);
+        Assert.Same(existing, Assert.Single(sp.GetAttachments()));
+        Assert.Equal(UUID.Zero, replacement.AttachedAvatar);
+    }
+
+    private sealed class RejectingInventory : IInventoryService
+    {
+        private readonly IInventoryService m_inner;
+
+        public RejectingInventory(IInventoryService inner) { m_inner = inner; }
+
+        public bool CreateUserInventory(UUID user) => m_inner.CreateUserInventory(user);
+        public List<InventoryFolderBase> GetInventorySkeleton(UUID userId) => m_inner.GetInventorySkeleton(userId);
+        public InventoryFolderBase GetRootFolder(UUID userID) => m_inner.GetRootFolder(userID);
+        public InventoryFolderBase GetFolderForType(UUID userID, FolderType type) => m_inner.GetFolderForType(userID, type);
+        public InventoryCollection GetFolderContent(UUID userID, UUID folderID) => m_inner.GetFolderContent(userID, folderID);
+        public InventoryCollection[] GetMultipleFoldersContent(UUID userID, UUID[] folderIDs) => m_inner.GetMultipleFoldersContent(userID, folderIDs);
+        public List<InventoryItemBase> GetFolderItems(UUID userID, UUID folderID) => m_inner.GetFolderItems(userID, folderID);
+        public InventoryFolderBase GetFolder(UUID userID, UUID folderID) => m_inner.GetFolder(userID, folderID);
+        public bool AddFolder(InventoryFolderBase folder) => m_inner.AddFolder(folder);
+        public bool UpdateFolder(InventoryFolderBase folder) => m_inner.UpdateFolder(folder);
+        public bool MoveFolder(InventoryFolderBase folder) => m_inner.MoveFolder(folder);
+        public bool DeleteFolders(UUID userID, List<UUID> folderIDs) => m_inner.DeleteFolders(userID, folderIDs);
+        public bool DeleteFolders(UUID userID, List<UUID> folderIDs, bool onlyIfTrash) => m_inner.DeleteFolders(userID, folderIDs, onlyIfTrash);
+        public bool PurgeFolder(InventoryFolderBase folder) => m_inner.PurgeFolder(folder);
+        public bool AddItem(InventoryItemBase item) => false;
+        public bool UpdateItem(InventoryItemBase item) => m_inner.UpdateItem(item);
+        public bool MoveItems(UUID ownerID, List<InventoryItemBase> items) => m_inner.MoveItems(ownerID, items);
+        public bool DeleteItems(UUID userID, List<UUID> itemIDs) => m_inner.DeleteItems(userID, itemIDs);
+        public InventoryItemBase GetItem(UUID userID, UUID itemID) => m_inner.GetItem(userID, itemID);
+        public InventoryItemBase[] GetMultipleItems(UUID userID, UUID[] ids) => m_inner.GetMultipleItems(userID, ids);
+        public List<InventoryItemBase> GetActiveGestures(UUID userId) => m_inner.GetActiveGestures(userId);
+        public int GetAssetPermissions(UUID userID, UUID assetID) => m_inner.GetAssetPermissions(userID, assetID);
+        public bool HasInventoryForUser(UUID userID) => m_inner.HasInventoryForUser(userID);
     }
 }

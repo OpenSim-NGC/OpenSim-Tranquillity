@@ -548,22 +548,29 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
 
         string itemXml;
 
-        // If we're being called from a script, then trying to serialize that same script's state will not complete
-        // in any reasonable time period.  Therefore, we'll avoid it.  The worst that can happen is that if
-        // the client/server crashes rather than logging out normally, the attachment's scripts will resume
-        // without state on relog.  Arguably, this is what we want anyway.
-        if (objlist.Count > 1)
-            itemXml = CoalescedSceneObjectsSerializer.ToXml(coa, !asAttachment);
-        else
-            itemXml = SceneObjectSerializer.ToOriginalXmlFormat(objlist[0], !asAttachment);
-
-        // Restore the position of each group now that it has been stored to inventory.
-        foreach (SceneObjectGroup objectGroup in objlist)
+        try
         {
-            objectGroup.AbsolutePosition = originalPositions[objectGroup.UUID];
-            objectGroup.RootPart.RotationOffset = originalRotations[objectGroup.UUID];
-            //objectGroup.RootPart.KeyframeMotion = originalKeyframes[objectGroup.UUID];
-            objectGroup.RootPart.KeyframeMotion?.Resume();
+            // If we're being called from a script, then trying to serialize that same script's state will not complete
+            // in any reasonable time period.  Therefore, we'll avoid it.  The worst that can happen is that if
+            // the client/server crashes rather than logging out normally, the attachment's scripts will resume
+            // without state on relog.  Arguably, this is what we want anyway.
+            if (objlist.Count > 1)
+                itemXml = CoalescedSceneObjectsSerializer.ToXml(coa, !asAttachment);
+            else
+                itemXml = SceneObjectSerializer.ToOriginalXmlFormat(objlist[0], !asAttachment);
+        }
+        finally
+        {
+            // Restore the position of each group now that it has been stored to inventory -
+            // on every exit, including a serialization failure, or the live group is left
+            // at the stored attach position with a suspended keyframe motion.
+            foreach (SceneObjectGroup objectGroup in objlist)
+            {
+                objectGroup.AbsolutePosition = originalPositions[objectGroup.UUID];
+                objectGroup.RootPart.RotationOffset = originalRotations[objectGroup.UUID];
+                //objectGroup.RootPart.KeyframeMotion = originalKeyframes[objectGroup.UUID];
+                objectGroup.RootPart.KeyframeMotion?.Resume();
+            }
         }
 
         InventoryItemBase item = CreateItemForObject(action, remoteClient, objlist[0], folderID);
@@ -607,7 +614,10 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
             (sbyte)AssetType.Object,
             Utils.StringToBytes(itemXml),
             objlist[0].OwnerID.ToString());
-        m_Scene.AssetService.Store(asset);
+        // A failed asset store must not leave a persisted inventory record pointing at a
+        // missing asset (the deleter would then delete the scene original).
+        if (string.IsNullOrEmpty(m_Scene.AssetService.Store(asset)))
+            return null;
 
         item.Description = desc;
         item.Name = name;
@@ -616,7 +626,8 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
 
         if (action == DeRezAction.SaveToExistingUserInventoryItem)
         {
-            m_Scene.InventoryService.UpdateItem(item);
+            if (!m_Scene.InventoryService.UpdateItem(item))
+                return null;
         }
         else
         {
@@ -628,16 +639,30 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
             else
                AddPermissions(item, objlist[0], objlist, remoteClient);
 
-            m_Scene.AddInventoryItem(item);
-
-            if (isowner)
+            if (!m_Scene.AddInventoryItem(item))
             {
-                remoteClient.SendInventoryItemCreateUpdate(item, 0);
+                // A delivery is successful only when the item is persisted.
+                return null;
             }
-            else
+
+            // The item is already persisted; a notification failure is not a delivery
+            // failure. Reporting it as one would restore the original and duplicate a
+            // no-copy object, so only log it.
+            try
             {
-                ScenePresence notifyUser = m_Scene.GetScenePresence(item.Owner);
-                notifyUser?.ControllingClient.SendInventoryItemCreateUpdate(item, 0);
+                if (isowner)
+                {
+                    remoteClient.SendInventoryItemCreateUpdate(item, 0);
+                }
+                else
+                {
+                    ScenePresence notifyUser = m_Scene.GetScenePresence(item.Owner);
+                    notifyUser?.ControllingClient.SendInventoryItemCreateUpdate(item, 0);
+                }
+            }
+            catch (Exception ex)
+            {
+                m_log.LogWarning("[INVENTORY ACCESS MODULE]: inventory notification failed for item {0}: {1}", item.ID, ex.Message);
             }
         }
 

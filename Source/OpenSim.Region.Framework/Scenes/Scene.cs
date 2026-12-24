@@ -2952,10 +2952,21 @@ public partial class Scene : SceneBase
     {
         // m_log.LogDebug("[SCENE]: Deleting scene object {0} {1}", group.Name, group.UUID);
 
-        if (removeScripts)
-            group.RemoveScriptInstances(true);
-        else
-            group.StopScriptInstances();
+        // Dismantle steps must not strand a partially dismantled group: once deletion
+        // is underway (the derez path only deletes after a successful inventory copy),
+        // a failure here used to leave a registered object with no scripts or
+        // keyframes. Log and continue so the unlink and kill message still happen.
+        try
+        {
+            if (removeScripts)
+                group.RemoveScriptInstances(true);
+            else
+                group.StopScriptInstances();
+        }
+        catch (Exception ex)
+        {
+            m_log.LogWarning("[SCENE]: Removing script instances for {0} failed: {1}", group.UUID, ex.Message);
+        }
 
         SceneObjectPart[] partList = group.Parts;
 
@@ -2966,22 +2977,52 @@ public partial class Scene : SceneBase
                 continue;
 
             if (removeScripts)
-                part.Inventory?.SendReleaseScriptsControl();
+            {
+                try
+                {
+                    part.Inventory?.SendReleaseScriptsControl();
+                }
+                catch (Exception ex)
+                {
+                    m_log.LogWarning("[SCENE]: SendReleaseScriptsControl for part {0} failed: {1}", part.UUID, ex.Message);
+                }
+            }
 
             if (part.KeyframeMotion is not null)
             {
-                part.KeyframeMotion.Delete();
+                try
+                {
+                    part.KeyframeMotion.Delete();
+                }
+                catch (Exception ex)
+                {
+                    m_log.LogWarning("[SCENE]: KeyframeMotion.Delete for part {0} failed: {1}", part.UUID, ex.Message);
+                }
                 part.KeyframeMotion = null;
             }
 
             if ((part.AggregatedScriptEvents & scriptEvents.email) != 0)
             {
-                IEmailModule imm = RequestModuleInterface<IEmailModule>();
-                imm?.RemovePartMailBox(part.UUID);
+                try
+                {
+                    IEmailModule imm = RequestModuleInterface<IEmailModule>();
+                    imm?.RemovePartMailBox(part.UUID);
+                }
+                catch (Exception ex)
+                {
+                    m_log.LogWarning("[SCENE]: RemovePartMailBox for part {0} failed: {1}", part.UUID, ex.Message);
+                }
             }
             if (part.PhysActor is not null)
             {
-                part.RemoveFromPhysics();
+                try
+                {
+                    part.RemoveFromPhysics();
+                }
+                catch (Exception ex)
+                {
+                    m_log.LogWarning("[SCENE]: RemoveFromPhysics for part {0} failed: {1}", part.UUID, ex.Message);
+                }
             }
         }
 
@@ -3016,10 +3057,37 @@ public partial class Scene : SceneBase
                 // database update, because RemoveObject() works by searching on the SceneGroupID.
                 // This is an expensive thing to do so only do it if absolutely necessary.
                 if (so.GroupContainsForeignPrims)
-                    ForceSceneObjectBackup(so);
+                {
+                    try
+                    {
+                        ForceSceneObjectBackup(so);
+                    }
+                    catch (Exception ex)
+                    {
+                        // The group is already unlinked from the scene graph; a backup
+                        // failure must not stop DeleteGroupFromScene sending the kill.
+                        m_log.LogWarning("[SCENE]: ForceSceneObjectBackup for {0} failed: {1}", so.UUID, ex.Message);
+                    }
+                }
 
-                so.DetachFromBackup();
-                SimulationDataService.RemoveObject(so.UUID, RegionInfo.RegionID);
+                try
+                {
+                    so.DetachFromBackup();
+                }
+                catch (Exception ex)
+                {
+                    m_log.LogWarning("[SCENE]: DetachFromBackup for {0} failed: {1}", so.UUID, ex.Message);
+                }
+                try
+                {
+                    SimulationDataService.RemoveObject(so.UUID, RegionInfo.RegionID);
+                }
+                catch (Exception ex)
+                {
+                    // The group is already unlinked from the scene graph; a database
+                    // failure must not stop DeleteGroupFromScene sending the kill.
+                    m_log.LogWarning("[SCENE]: RemoveObject for {0} failed: {1}", so.UUID, ex.Message);
+                }
             }
 
             // We need to keep track of this state in case this group is still queued for further backup.

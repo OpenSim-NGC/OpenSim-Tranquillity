@@ -91,8 +91,10 @@ public class CompileErrorsToEditorTests : IDisposable
         var alerts = RecordingDialogs.Create(out var rec);
         h.Scene.RegisterModuleInterface<IDialogModule>(alerts);
         h.RezScript("default { state_entry() { llSay(0, \"x\") } }");   // a rez, not a Save
-        var until = DateTime.UtcNow.AddSeconds(5);
-        while (DateTime.UtcNow < until && rec.Alerts.Count == 0) h.PumpOnce();
+        // The compile runs on its own thread; under full-suite load a 5 s
+        // deadline starved it. Give it the error-wait timeout and yield between pumps.
+        var until = DateTime.UtcNow.AddSeconds(15);
+        while (DateTime.UtcNow < until && rec.Alerts.Count == 0) { h.PumpOnce(); Thread.Sleep(1); }
         Assert.Single(rec.Alerts);
         Assert.Contains("failed to compile", rec.Alerts[0]);
     }
