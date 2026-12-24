@@ -64,15 +64,99 @@ public class GetAssetsHandler
         {"material_id", AssetType.Material}
     };
 
+    /// <summary>
+    /// The most fetches <see cref="BeginHandle"/> leaves waiting without holding a thread. Past it the caller's
+    /// thread is held until the fetch answers, so further requests stay in the caller's queue.
+    /// </summary>
+    public const int MaxFetchesWaiting = 128;
+
     private IAssetService m_assetService;
+    private int m_fetchesWaiting;
+
+    /// <summary>What a request that passed the checks asks for.</summary>
+    private readonly record struct Wanted(UUID AssetID, string AssetStr, AssetType Type, string Range);
 
     public GetAssetsHandler(IAssetService assService)
     {
         m_assetService = assService;
     }
 
+    /// <summary>Answer a request, holding the calling thread until the asset has been fetched.</summary>
     public void Handle(OSHttpRequest req, OSHttpResponse response, string serviceURL = null)
     {
+        if (TryReadRequest(req, response, out Wanted wanted))
+            Respond(Fetch(wanted, serviceURL), wanted, response);
+    }
+
+    /// <summary>
+    /// Answer a request without holding the calling thread while the asset is fetched.
+    /// <paramref name="completed"/> is called once, when <paramref name="response"/> is ready: before this
+    /// returns, or later on the thread the asset service answers on.
+    /// </summary>
+    public void BeginHandle(OSHttpRequest req, OSHttpResponse response, string serviceURL, Action completed)
+    {
+        if (!TryReadRequest(req, response, out Wanted wanted))
+        {
+            completed();
+            return;
+        }
+
+        if (Interlocked.Increment(ref m_fetchesWaiting) > MaxFetchesWaiting)
+        {
+            Interlocked.Decrement(ref m_fetchesWaiting);
+            try
+            {
+                Respond(Fetch(wanted, serviceURL), wanted, response);
+            }
+            catch (Exception e)
+            {
+                Fail(wanted, response, e);
+            }
+            completed();
+            return;
+        }
+
+        int answered = 0;
+        void Answer(AssetBase asset, Exception failure)
+        {
+            if (Interlocked.Exchange(ref answered, 1) != 0)
+                return;
+            Interlocked.Decrement(ref m_fetchesWaiting);
+            try
+            {
+                if (failure is null)
+                    Respond(asset, wanted, response);
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+            if (failure is not null)
+                Fail(wanted, response, failure);
+            completed();
+        }
+
+        try
+        {
+            m_assetService.Get(wanted.AssetID.ToString(), serviceURL, false, a => Answer(a, null));
+        }
+        catch (Exception e)
+        {
+            Answer(null, e);
+        }
+    }
+
+    // An answer is owed even so: the request would otherwise wait until the viewer gives up.
+    private static void Fail(in Wanted wanted, OSHttpResponse response, Exception failure)
+    {
+        m_log.LogError(failure, "[GETASSET]: request for asset {AssetID} failed", wanted.AssetStr);
+        response.StatusCode = (int)HttpStatusCode.InternalServerError;
+    }
+
+    // Returns false when the response is already complete and there is nothing to fetch.
+    private bool TryReadRequest(OSHttpRequest req, OSHttpResponse response, out Wanted wanted)
+    {
+        wanted = default;
         response.ContentType = "text/plain";
 
         if (m_assetService == null)
@@ -80,14 +164,14 @@ public class GetAssetsHandler
             //m_log.LogWarning("[GETASSET]: no service"); 
             response.StatusCode = (int)HttpStatusCode.ServiceUnavailable;
             response.KeepAlive = false;
-            return;
+            return false;
         }
 
         response.StatusCode = (int)HttpStatusCode.BadRequest;
 
         var queries = req.QueryAsDictionary;
         if(queries.Count == 0)
-            return;
+            return false;
 
         AssetType type = AssetType.Unknown;
         string assetStr = string.Empty;
@@ -105,18 +189,24 @@ public class GetAssetsHandler
             //m_log.LogWarning("[GETASSET]: Unknown type: " + query);
             m_log.LogWarning("[GETASSET]: Unknown type");
             response.StatusCode = (int)HttpStatusCode.NotFound;
-            return;
+            return false;
         }
 
         if (string.IsNullOrEmpty(assetStr))
-            return;
+            return false;
 
         if(!UUID.TryParse(assetStr, out UUID assetID))
-            return;
+            return false;
 
+        wanted = new Wanted(assetID, assetStr, type, req.Headers["range"]);
+        return true;
+    }
+
+    private AssetBase Fetch(in Wanted wanted, string serviceURL)
+    {
         ManualResetEventSlim done = new ManualResetEventSlim(false);
         AssetBase asset = null;
-        m_assetService.Get(assetID.ToString(), serviceURL, false, (AssetBase a) =>
+        m_assetService.Get(wanted.AssetID.ToString(), serviceURL, false, (AssetBase a) =>
             {
                 asset = a;
                 done.Set();
@@ -125,6 +215,13 @@ public class GetAssetsHandler
         done.Wait();
         done.Dispose();
         done = null;
+        return asset;
+    }
+
+    private void Respond(AssetBase asset, in Wanted wanted, OSHttpResponse response)
+    {
+        AssetType type = wanted.Type;
+        string assetStr = wanted.AssetStr;
 
         if (asset == null)
         {
@@ -160,7 +257,7 @@ public class GetAssetsHandler
         }
 
         // range request
-        if (Util.TryParseHttpRange(req.Headers["range"], out int start, out int end))
+        if (Util.TryParseHttpRange(wanted.Range, out int start, out int end))
         {
             // viewers do send broken start, then flag good assets as bad
             if (start >= len)
