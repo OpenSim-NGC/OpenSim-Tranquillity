@@ -11,6 +11,7 @@
  */
 
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -18,6 +19,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using OpenSim.Tests.Common;
 using osWebRtcVoice.Tests.StockJanus;
 
 namespace osWebRtcVoice.Tests
@@ -26,27 +28,24 @@ namespace osWebRtcVoice.Tests
     {
         private const string Secret = "the-secret";
 
-        private static int FreePort()
-        {
-            using var probe = new TcpListener(IPAddress.Loopback, 0);
-            probe.Start();
-            return ((IPEndPoint)probe.LocalEndpoint).Port;
-        }
-
-        /// <summary>Answers as a Janus gateway that has the AudioBridge plugin and an API secret, or with fixed text.</summary>
+        /// <summary>
+        /// Answers as a Janus gateway that has the AudioBridge plugin and an API secret, or with fixed text. A command it
+        /// does not know, or one sent to the wrong address, is an error, as on a real one.
+        /// </summary>
         private sealed class FakeGateway : IDisposable
         {
-            private readonly HttpListener _listener = new();
+            private readonly HttpListener _listener;
             private readonly string _fixedAnswer;
+            private int _nextSession = 7;
             public string Url { get; }
-            public int OpenSessions;
+            public bool RefusesDestroy;
+            public readonly ConcurrentDictionary<string, bool> OpenSessions = new();
 
-            public FakeGateway(string fixedAnswer = null)
+            public FakeGateway(string fixedAnswer = null, int port = 0)
             {
                 _fixedAnswer = fixedAnswer;
-                Url = $"http://localhost:{FreePort()}/janus";
-                _listener.Prefixes.Add(Url + "/");
-                _listener.Start();
+                (_listener, string address) = LoopbackHttp.Start("janus/", port);
+                Url = address.TrimEnd('/');
                 _ = Task.Run(Serve);
             }
 
@@ -58,30 +57,67 @@ namespace osWebRtcVoice.Tests
                     {
                         HttpListenerContext c = await _listener.GetContextAsync();
                         using var reader = new StreamReader(c.Request.InputStream);
-                        byte[] answer = Encoding.UTF8.GetBytes(_fixedAnswer ?? Answer(c.Request.HttpMethod, await reader.ReadToEndAsync()));
-                        await c.Response.OutputStream.WriteAsync(answer);
+                        string answer = _fixedAnswer ?? Answer(c.Request, await reader.ReadToEndAsync());
+                        await c.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(answer));
                         c.Response.Close();
                     }
                 }
                 catch (Exception e) when (e is HttpListenerException or ObjectDisposedException) { }
             }
 
-            private string Answer(string method, string body)
+            private static string Error(int code, string reason)
+                => $$$"""{"janus":"error","error":{"code":{{{code}}},"reason":"{{{reason}}}"}}""";
+
+            private string Answer(HttpListenerRequest http, string body)
             {
-                if (method == "GET")
-                    return """{"janus":"server_info","plugins":{"janus.plugin.audiobridge":{"version":10}}}""";
+                if (http.HttpMethod != "POST")
+                    return Error(450, "Use POST for this endpoint");
                 JsonNode request = JsonNode.Parse(body);
                 if (request["apisecret"]?.ToString() != Secret)
-                    return """{"janus":"error","error":{"code":403,"reason":"Unauthorized request (wrong or missing secret/token)"}}""";
-                OpenSessions += request["janus"].ToString() == "create" ? 1 : -1;
-                return """{"janus":"success","data":{"id":7}}""";
+                    return Error(403, "Unauthorized request (wrong or missing secret/token)");
+
+                string command = request["janus"]?.ToString();
+                string path = http.Url.AbsolutePath;
+                if (path == "/janus")
+                {
+                    if (command != "create")
+                        return Error(457, $"Unhandled request '{command}' at this path");
+                    int id = Interlocked.Increment(ref _nextSession);
+                    OpenSessions[$"/janus/{id}"] = true;
+                    return $$$"""{"janus":"success","data":{"id":{{{id}}}}}""";
+                }
+                if (!OpenSessions.ContainsKey(path))
+                    return Error(458, $"No such session {path}");
+                switch (command)
+                {
+                    case "attach":
+                        string plugin = request["plugin"]?.ToString();
+                        return plugin == "janus.plugin.audiobridge" ? """{"janus":"success","data":{"id":99}}"""
+                            : Error(460, $"No such plugin '{plugin}'");
+                    case "destroy":
+                        if (RefusesDestroy)
+                            return Error(490, "it will not go");
+                        OpenSessions.TryRemove(path, out _);
+                        return """{"janus":"success"}""";
+                    default:
+                        return Error(457, $"Unknown request '{command}'");
+                }
             }
 
             public void Dispose() => _listener.Close();
         }
 
-        private static string Problem(string url, string secret = Secret, string plugin = "janus.plugin.audiobridge")
-            => StockJanusEnvironment.FindGatewayProblem(url, secret, plugin, TimeSpan.FromSeconds(20));
+        private static string Problem(string url, string secret = Secret, string plugin = "janus.plugin.audiobridge", int startupSeconds = 0)
+            => StockJanusEnvironment.FindGatewayProblem(url, secret, plugin, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(startupSeconds));
+
+        /// <summary>An address that refuses connections: a port this process holds and does not listen on.</summary>
+        private static Socket HoldPort(out int port)
+        {
+            var held = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            held.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            port = ((IPEndPoint)held.LocalEndPoint).Port;
+            return held;
+        }
 
         // The check blocks; the test's own thread stays free for its timeout.
         private static Task<string> Check(Func<string> problem, CancellationToken token) => Task.Run(problem, token);
@@ -91,13 +127,35 @@ namespace osWebRtcVoice.Tests
         {
             using var gateway = new FakeGateway();
             Assert.Null(await Check(() => Problem(gateway.Url), TestContext.Current.CancellationToken));
-            Assert.Equal(0, gateway.OpenSessions);
+            Assert.Empty(gateway.OpenSessions);
+            Assert.Null(await Check(() => Problem(gateway.Url + "/"), TestContext.Current.CancellationToken));
+        }
+
+        [Fact(Timeout = 60000)]
+        public async Task AGatewayThatIsStillStarting_IsWaitedFor()
+        {
+            Socket held = HoldPort(out int port);
+            Task<string> check = Check(() => Problem($"http://127.0.0.1:{port}/janus", startupSeconds: 40), TestContext.Current.CancellationToken);
+            await Task.Delay(700, TestContext.Current.CancellationToken);
+            Assert.False(check.IsCompleted, "it gave up at the first refused connection");
+            held.Dispose();
+            using var gateway = new FakeGateway(port: port);
+            Assert.Null(await check);
+        }
+
+        [Fact(Timeout = 60000)]
+        public async Task ASessionThatCannotBeClosed_IsReported()
+        {
+            using var gateway = new FakeGateway { RefusesDestroy = true };
+            Assert.Contains("did not close a session: it will not go",
+                await Check(() => Problem(gateway.Url), TestContext.Current.CancellationToken));
         }
 
         [Fact(Timeout = 60000)]
         public async Task NothingListening_SaysWhichVariableNamesIt_AndHowToSkip()
         {
-            string url = $"http://localhost:{FreePort()}/janus";
+            using Socket held = HoldPort(out int port);
+            string url = $"http://127.0.0.1:{port}/janus";
             string problem = await Check(() => Problem(url), TestContext.Current.CancellationToken);
             Assert.Contains($"{StockJanusEnvironment.UrlVariable} is {url}, but no Janus gateway answers there", problem);
             Assert.Contains($"unset {StockJanusEnvironment.UrlVariable} to skip", problem);
@@ -108,7 +166,8 @@ namespace osWebRtcVoice.Tests
         {
             using var gateway = new FakeGateway();
             string problem = await Check(() => Problem(gateway.Url, plugin: "janus.plugin.slvoice"), TestContext.Current.CancellationToken);
-            Assert.Contains("does not have janus.plugin.slvoice loaded (it has janus.plugin.audiobridge)", problem);
+            Assert.Contains("did not attach janus.plugin.slvoice: No such plugin 'janus.plugin.slvoice'", problem);
+            Assert.Empty(gateway.OpenSessions);
         }
 
         [Fact(Timeout = 60000)]

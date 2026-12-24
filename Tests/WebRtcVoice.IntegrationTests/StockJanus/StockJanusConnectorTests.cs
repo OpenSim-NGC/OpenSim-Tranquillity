@@ -32,6 +32,7 @@ using System.Text;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Framework.Servers.HttpServer;
+using OpenSim.Tests.Common;
 using osWebRtcVoice.Tests.StockJanus;
 
 namespace osWebRtcVoice.Tests
@@ -109,7 +110,7 @@ namespace osWebRtcVoice.Tests
         /// <summary>The connector module's endpoint, served on a local port the way the region's HTTP server serves it.</summary>
         private sealed class EndpointHost : IDisposable
         {
-            private readonly HttpListener _listener = new();
+            private readonly HttpListener _listener;
             private readonly VoiceConnectorJoinCapEndpoint _endpoint;
             private int _fetches;
             private readonly ConcurrentQueue<int> _statuses = new();
@@ -120,13 +121,7 @@ namespace osWebRtcVoice.Tests
 
             public EndpointHost(string name, VoiceConnectorRecord record, string mintSecret, Func<int?> ensure)
             {
-                var tcp = new TcpListener(IPAddress.Loopback, 0);
-                tcp.Start();
-                int port = ((IPEndPoint)tcp.LocalEndpoint).Port;
-                tcp.Stop();
-                string prefix = $"http://127.0.0.1:{port}/";
-                _listener.Prefixes.Add(prefix);
-                _listener.Start();
+                (_listener, string prefix) = LoopbackHttp.Start();
                 Url = $"{prefix}voice/connector/{name}/join-cap";
                 _endpoint = new VoiceConnectorJoinCapEndpoint(new BaseHttpServer(9), LoggerProvider.CreateLogger("test.connector"));
                 _endpoint.Attach(new VoiceConnectorJoinCapEndpoint.Source(() => new[] { record }, true, mintSecret,

@@ -40,6 +40,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="Golden\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 

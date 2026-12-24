@@ -1,6 +1,6 @@
 # WebRTC voice integration tests
 
-Every test here needs a server that is already running: a Janus gateway, the slvoice mixer or a call session service.
+These tests need a server that is already running: a Janus gateway, the slvoice mixer or a call session service.
 They drive the voice region module and the Janus service, unchanged, with real WebRTC peers.
 
 The voice **unit tests** need no server. They are in `WebRtcJanusService.Tests` and `WebRtcVoiceRegionModule.Tests`,
@@ -21,7 +21,8 @@ server and run every time.
 - **No variable set:** skipped. The reason names the variable.
 - **`WEBRTC_JANUS_TEST_URL` set, but the gateway does not answer, does not have the plugin loaded or refuses the API
   secret:** failed. Every test that would have used the gateway gives the same message, which says what is wrong. The
-  gateway is the problem then, not the voice code.
+  gateway is the problem then, not the voice code. The check opens a session and attaches the plugin, as the service
+  does, once for the whole run. It gives a gateway that was only just started 15 seconds to accept connections.
 - **Gateway fine, but a test needs something else** (the other plugin, Python, Docker, a secret): skipped, with the reason.
 
 ## Run
@@ -97,7 +98,8 @@ service. The comment at the top of `GridStoreProcessTests.cs` lists the optional
 
 These three tests are marked `Explicit`, so they run only when asked for by name in a runner that can (for example
 `dotnet test Tests/WebRtcVoice.IntegrationTests --filter "FullyQualifiedName~LiveMixer" -- xUnit.Explicit=only`), and are
-skipped unless their `LVM_*` variables are set. The comment at the top of each file lists them. One of them restarts the mixer.
+skipped unless their `LVM_*` variables are set. The comment at the top of each file lists them. One of them restarts the
+mixer, and needs a POSIX shell (`sh`) for that.
 
 ## Adding a test
 

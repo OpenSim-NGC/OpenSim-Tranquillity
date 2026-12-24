@@ -33,6 +33,7 @@ using System.Net.Http;
 using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Nini.Config;
@@ -94,9 +95,10 @@ namespace osWebRtcVoice.Tests.StockJanus
 
         public static bool Configured => !string.IsNullOrEmpty(Get(UrlVariable));
 
-        public static string Url => Get(UrlVariable);
+        // Without a slash at the end: the service puts one between this and the session id
+        public static string Url => Get(UrlVariable)?.TrimEnd('/');
         public static string ApiSecret => Get("WEBRTC_JANUS_TEST_API_SECRET") ?? string.Empty;
-        public static string AdminUrl => Get("WEBRTC_JANUS_TEST_ADMIN_URL") ?? string.Empty;
+        public static string AdminUrl => Get("WEBRTC_JANUS_TEST_ADMIN_URL")?.TrimEnd('/') ?? string.Empty;
         public static string AdminSecret => Get("WEBRTC_JANUS_TEST_ADMIN_SECRET") ?? string.Empty;
         public static string PluginName => Get("WEBRTC_JANUS_TEST_PLUGIN") ?? "janus.plugin.audiobridge";
         /// <summary>True when the run drives Janus's stock AudioBridge plugin.</summary>
@@ -123,38 +125,65 @@ namespace osWebRtcVoice.Tests.StockJanus
 
         // Asked once for the whole run, so a gateway that is down costs one timeout and not one for each test.
         private static readonly Lazy<string> s_gatewayProblem =
-            new(() => FindGatewayProblem(Url, ApiSecret, PluginName, TimeSpan.FromSeconds(10)));
+            new(() => FindGatewayProblem(Url, ApiSecret, PluginName, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(15)));
 
-        /// <summary>Why the tests cannot use the gateway at <paramref name="url"/>, or null when they can: it answers,
-        /// has the plugin loaded and accepts the API secret.</summary>
-        public static string FindGatewayProblem(string url, string apiSecret, string plugin, TimeSpan timeout)
+        /// <summary>Why the tests cannot use the gateway at <paramref name="url"/>, or null when they can: as the voice
+        /// service does, this opens a session with the API secret and attaches the plugin. It then closes the session.</summary>
+        /// <param name="timeout">For each request.</param>
+        /// <param name="startup">How long to keep trying while nothing accepts a connection: the gateway may have been
+        /// started a moment ago.</param>
+        public static string FindGatewayProblem(string url, string apiSecret, string plugin, TimeSpan timeout, TimeSpan startup)
         {
             string advice = $" Start the gateway or correct the WEBRTC_JANUS_TEST_* variables; unset {UrlVariable} to skip these tests.";
             string api = url.TrimEnd('/');
-            try
+            var waited = Stopwatch.StartNew();
+            while (true)
             {
-                using var http = new HttpClient { Timeout = timeout };
-                JsonObject info = ReadJson(http, new HttpRequestMessage(HttpMethod.Get, api + "/info"));
-                if (info["plugins"] is not JsonObject plugins)
+                try
+                {
+                    return TryGateway(url, api, apiSecret, plugin, timeout) is { } problem ? problem + advice : null;
+                }
+                catch (HttpRequestException e) when (e.HttpRequestError == HttpRequestError.ConnectionError && waited.Elapsed < startup)
+                {
+                    Thread.Sleep(250);
+                }
+                catch (Exception e) when (e is HttpRequestException or OperationCanceledException or UriFormatException or InvalidOperationException)
+                {
+                    return $"{UrlVariable} is {url}, but no Janus gateway answers there ({e.Message}).{advice}";
+                }
+                catch (System.Text.Json.JsonException)
+                {
                     return $"{UrlVariable} is {url}, but what answers there is not a Janus gateway's API.{advice}";
-                if (!plugins.ContainsKey(plugin))
-                    return $"The Janus gateway at {url} does not have {plugin} loaded (it has {string.Join(", ", plugins.Select(p => p.Key))}).{advice}";
+                }
+            }
+        }
 
-                var create = new JsonObject { ["janus"] = "create" };
-                JsonObject session = ReadJson(http, Command(api, create, apiSecret));
-                if (session["data"]?["id"] is not JsonNode id)
-                    return $"The Janus gateway at {url} refused a session: {session["error"]?["reason"] ?? session["janus"]}.{advice}";
-                ReadJson(http, Command($"{api}/{id}", new JsonObject { ["janus"] = "destroy" }, apiSecret));
-                return null;
-            }
-            catch (Exception e) when (e is HttpRequestException or OperationCanceledException or UriFormatException or InvalidOperationException)
+        private static string TryGateway(string url, string api, string apiSecret, string plugin, TimeSpan timeout)
+        {
+            using var http = new HttpClient { Timeout = timeout };
+            JsonObject Ask(string where, string command, string pluginName = null)
             {
-                return $"{UrlVariable} is {url}, but no Janus gateway answers there ({e.Message}).{advice}";
+                var body = new JsonObject { ["janus"] = command };
+                if (pluginName is not null) body["plugin"] = pluginName;
+                return ReadJson(http, Command(where, body, apiSecret));
             }
-            catch (System.Text.Json.JsonException)
-            {
-                return $"{UrlVariable} is {url}, but what answers there is not a Janus gateway's API.{advice}";
-            }
+            static bool Succeeded(JsonObject answer) => answer["janus"]?.ToString() == "success";
+            static string Reason(JsonObject answer) => (answer["error"]?["reason"] ?? answer["janus"])?.ToString();
+
+            JsonObject created = Ask(api, "create");
+            if (created["janus"] is null)
+                return $"{UrlVariable} is {url}, but what answers there is not a Janus gateway's API.";
+            if (!Succeeded(created) || created["data"]?["id"] is not JsonNode id)
+                return $"The Janus gateway at {url} refused a session: {Reason(created)}.";
+
+            string session = $"{api}/{id}";
+            JsonObject attached = Ask(session, "attach", plugin);
+            JsonObject destroyed = Ask(session, "destroy");
+            if (!Succeeded(attached))
+                return $"The Janus gateway at {url} did not attach {plugin}: {Reason(attached)}.";
+            if (!Succeeded(destroyed))
+                return $"The Janus gateway at {url} did not close a session: {Reason(destroyed)}.";
+            return null;
         }
 
         private static HttpRequestMessage Command(string url, JsonObject body, string apiSecret)

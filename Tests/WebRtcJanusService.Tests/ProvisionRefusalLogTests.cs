@@ -84,9 +84,9 @@ namespace osWebRtcVoice.Tests
             WebRtcVoiceServiceModule module = NewModule(1);
             int fresh = 0;
 
-            // Retry until the one-second window has passed twice, so the refusal has been evaluated afresh at least three times.
+            // Retry until the one-second window has passed twice, so the refusal has been evaluated afresh three times.
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (clock.ElapsedMilliseconds < 2300)
+            while (fresh < 3 && clock.ElapsedMilliseconds < 30000)
             {
                 module.ProvisionVoiceAccountRequest(LocalFirstProvision(), Alice, Region);
                 lock (FakeVoiceService.Created) fresh = FakeVoiceService.Created.Count;

@@ -37,7 +37,7 @@ namespace osWebRtcVoice.Tests
 
         private sealed class TestServer : IDisposable
         {
-            private readonly HttpListener _listener = new HttpListener();
+            private readonly HttpListener _listener;
             private readonly VoiceSessionPostHandler _handler;
             private readonly Task _loop;
             public string BaseUri { get; }
@@ -52,13 +52,8 @@ namespace osWebRtcVoice.Tests
             public TestServer(VoiceSessionPostHandler handler)
             {
                 _handler = handler;
-                TcpListener probe = new TcpListener(IPAddress.Loopback, 0);
-                probe.Start();
-                int port = ((IPEndPoint)probe.LocalEndpoint).Port;
-                probe.Stop();
-                BaseUri = $"http://127.0.0.1:{port}";
-                _listener.Prefixes.Add(BaseUri + "/");
-                _listener.Start();
+                (_listener, string address) = LoopbackHttp.Start();
+                BaseUri = address.TrimEnd('/');
                 _loop = Task.Run(Serve);
             }
 
@@ -549,8 +544,8 @@ namespace osWebRtcVoice.Tests
         public void ARoundTripThroughTheHandlerOnLoopback_IsReportedAsNumbers()
         {
             TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
-            // Not a tight assertion: the figure that matters is the one measured between two hosts. This puts a number
-            // on the handler, the authentication and the serialisation alone.
+            // Only reported, as a busy machine can make any figure: the one that matters is measured between two hosts.
+            // This puts a number on the handler, the authentication and the serialisation alone.
             VoiceSessionService service = VoiceSessionServiceTests.NewService();
             using TestServer server = new TestServer(NewHandler(service));
             GridNonSpatialSessions region = VoiceSessionServiceTests.NewRegion(NewClient(server));
@@ -568,7 +563,6 @@ namespace osWebRtcVoice.Tests
             }
             ms.Sort();
             TestContext.Current.TestOutputHelper.WriteLine($"[loopback] get x{n}: median {ms[n / 2]:F2} ms, p95 {ms[(int)(n * 0.95)]:F2} ms, max {ms[n - 1]:F2} ms");
-            Assert.True((ms[n / 2]) < 250, "a loopback request is nowhere near a quarter of a second");
         }
 
         [Fact(Timeout = 60000)]
