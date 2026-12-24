@@ -5595,6 +5595,69 @@ public void llDetachFromAvatar()
         return new LSL_Float(-1.0);
     }
 
+    public void llDamage(LSL_Key target, LSL_Float amount, LSL_Integer damageType)
+    {
+        if (!float.IsFinite((float)amount))
+            return;
+
+        if (!UUID.TryParse(target, out UUID targetId))
+            return;
+
+        ScenePresence presence = World.GetScenePresence(targetId);
+        if (presence is null || presence.IsChildAgent)
+            return;
+
+        // The source parcel must allow damage, or the region must. The
+        // target's parcel gate is the presence's Invulnerable flag, which
+        // ApplyDamage already honours.
+        if (!World.AllowsDamageAt(m_host.GetWorldPosition()))
+            return;
+
+        presence.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId, (float)amount, damageType, true);
+    }
+
+    public void llAdjustDamage(LSL_Integer number, LSL_Float newDamage)
+    {
+        if (!float.IsFinite((float)newDamage))
+            return;
+
+        // on_damage always has an entry 0; final_damage's entries cannot be adjusted
+        if (m_ScriptEngine.GetDetectParams(m_item.ItemID, 0)?.AdjustDamage is null)
+        {
+            Error("llAdjustDamage", "only valid inside an on_damage handler");
+            return;
+        }
+
+        // An index outside the batch is ignored without an error, as in SL
+        m_ScriptEngine.GetDetectParams(m_item.ItemID, number)?.AdjustDamage((float)newDamage);
+    }
+
+    public LSL_List llDetectedDamage(LSL_Integer number)
+    {
+        DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
+        if (detectedParams is null || !detectedParams.DamageEvent)
+            return new LSL_List();
+
+        return new LSL_List(new object[]
+        {
+            new LSL_Float(detectedParams.Damage),
+            new LSL_Integer(detectedParams.DamageType),
+            new LSL_Float(detectedParams.OriginalDamage),
+        });
+    }
+
+    public LSL_Key llDetectedRezzer(LSL_Integer number)
+    {
+        DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
+        if (detectedParams is null || detectedParams.Key.IsZero())
+            return LSL_Key.NullKey;
+
+        if (World.TryGetSceneObjectPart(detectedParams.Key, out SceneObjectPart part) && part.ParentGroup is not null)
+            return part.ParentGroup.RezzerID.ToString();
+
+        return detectedParams.Rezzer.ToString();   // gone since: a bullet dies on contact
+    }
+
     public void llTeleportAgentHome(string agent)
     {
         if (UUID.TryParse(agent, out UUID agentId) && agentId.IsNotZero())

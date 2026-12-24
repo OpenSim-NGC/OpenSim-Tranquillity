@@ -5741,6 +5741,18 @@ Label_GroupsDone:
         return GetLandData(pos.X, pos.Y);
     }
 
+    /// <summary>
+    /// A script at this position may deal damage: the region or the parcel there allows it. The target's own
+    /// parcel is checked through <see cref="ScenePresence.Invulnerable"/>.
+    /// </summary>
+    public bool AllowsDamageAt(Vector3 pos)
+    {
+        if (RegionInfo.RegionSettings.AllowDamage)
+            return true;
+        LandData land = GetLandData(pos);
+        return land is not null && (land.Flags & (uint)ParcelFlags.AllowDamage) != 0;
+    }
+
     public LandData GetLandData(uint x, uint y)
     {
 //            m_log.LogDebug("[SCENE]: returning land for {0},{1}", x, y);
