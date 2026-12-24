@@ -370,6 +370,26 @@ public class SceneObjectPart : EntityBase, IDisposable
     private int m_scriptAccessPin;
 
     private Dictionary<UUID, scriptEvents> m_scriptEvents = new Dictionary<UUID, scriptEvents>();
+    // Scripts that have handled email, guarded by m_scriptEvents. Null when there are none.
+    private HashSet<UUID> m_mailScripts;
+    private object m_mailGate;
+
+    private void SyncMailListener()
+    {
+        // Serialize database calls separately from script events. A delayed caller
+        // must observe the latest listener set, even if another call got here first.
+        lock (LazyInitializer.EnsureInitialized(ref m_mailGate))
+        {
+            bool active;
+            lock (m_scriptEvents)
+                active = m_mailScripts is { Count: > 0 };
+            var mail = ParentGroup?.Scene?.RequestModuleInterface<IEmailModule>();
+            if (active)
+                mail?.AddPartMailBox(UUID);
+            else
+                mail?.RemovePartMailBox(UUID);
+        }
+    }
     private Quaternion m_sitTargetOrientation = Quaternion.Identity;
     private Vector3 m_sitTargetPosition;
     private bool? m_sitTargetActive; // null: derived from the offset and rotation (IsSitTargetSet)
@@ -2398,6 +2418,8 @@ public class SceneObjectPart : EntityBase, IDisposable
             dupe.UUID = UUID.Random();
 
         dupe.m_scriptEvents = new Dictionary<UUID, scriptEvents>();
+        dupe.m_mailScripts = null;
+        dupe.m_mailGate = null;
 
         dupe.PhysActor = null;
 
@@ -3220,21 +3242,26 @@ public class SceneObjectPart : EntityBase, IDisposable
 
     public void RemoveScriptEvents(UUID scriptid)
     {
+        bool lastMailListener = false;
         lock (m_scriptEvents)
         {
-            if (m_scriptEvents.TryGetValue(scriptid, out scriptEvents ev))
+            if (!m_scriptEvents.TryGetValue(scriptid, out scriptEvents ev))
+                return;
+            if ((ev & (scriptEvents.anyTarget)) != 0 && ParentGroup != null)
+                ParentGroup.RemoveScriptTargets(scriptid);
+            m_scriptEvents.Remove(scriptid);
+            if (m_mailScripts is not null && m_mailScripts.Remove(scriptid) && m_mailScripts.Count == 0)
             {
-                if ((ev & (scriptEvents.anyTarget)) != 0 && ParentGroup != null)
-                    ParentGroup.RemoveScriptTargets(scriptid);
-                if ((AggregatedScriptEvents & scriptEvents.email) != 0)
-                {
-                    IEmailModule scriptEmail = ParentGroup.Scene.RequestModuleInterface<IEmailModule>();
-                    scriptEmail?.RemovePartMailBox(UUID);
-                }
-                m_scriptEvents.Remove(scriptid);
-                aggregateScriptEvents();
+                m_mailScripts = null;
+                lastMailListener = true;
             }
         }
+
+        aggregateScriptEvents();
+
+        // Outside the lock: a shared mailbox is a database call.
+        if (lastMailListener)
+            SyncMailListener();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -5491,16 +5518,28 @@ public class SceneObjectPart : EntityBase, IDisposable
         if (ParentGroup == null || ParentGroup.RootPart == null)
             return;
 
-        AggregatedScriptEvents = 0;
-
-        // Aggregate script events
+        // A script that has handled email keeps the part's mailbox until the script is
+        // removed, as in Second Life: mail waits while it is in a state without an email
+        // event, and llGetNextEmail works from any state. See RemoveScriptEvents.
+        bool newMailListener = false;
         lock (m_scriptEvents)
         {
-            foreach (scriptEvents s in m_scriptEvents.Values)
+            scriptEvents aggregated = 0;
+            foreach (KeyValuePair<UUID, scriptEvents> kvp in m_scriptEvents)
             {
-                AggregatedScriptEvents |= s;
+                aggregated |= kvp.Value;
+                if ((kvp.Value & scriptEvents.email) != 0)
+                {
+                    m_mailScripts ??= new HashSet<UUID>();
+                    newMailListener |= m_mailScripts.Add(kvp.Key);
+                }
             }
+            AggregatedScriptEvents = aggregated;
         }
+
+        // Outside the lock: a shared mailbox is a database call.
+        if (newMailListener)
+            SyncMailListener();
 
         uint objectflagupdate = 0;
         if ((AggregatedScriptEvents & scriptEvents.anytouch) != 0)
@@ -5519,12 +5558,6 @@ public class SceneObjectPart : EntityBase, IDisposable
         }
 
         m_localFlags = (PrimFlags)objectflagupdate;
-
-        if ((AggregatedScriptEvents & scriptEvents.email) != 0)
-        {
-            IEmailModule imm = ParentGroup.Scene.RequestModuleInterface<IEmailModule>();
-            imm?.AddPartMailBox(UUID);
-        }
 
         if (ParentGroup.RootPart == this)
         {
