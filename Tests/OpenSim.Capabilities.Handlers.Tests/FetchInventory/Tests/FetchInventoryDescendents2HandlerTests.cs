@@ -131,6 +131,52 @@ namespace OpenSim.Capabilities.Handlers.FetchInventory.Tests
             return Util.UTF8.GetString(resp.RawBuffer);
         }
 
+        private string FetchNotecards(FetchInvDescHandler handler, ExpiringKey<UUID> bad, UUID agent)
+        {
+            string request = "<llsd><map><key>folders</key><array><map><key>fetch_folders</key><integer>1</integer><key>fetch_items</key><boolean>1</boolean><key>folder_id</key><uuid>"
+                + m_notecardsFolder + "</uuid><key>owner_id</key><uuid>" + agent
+                + "</uuid><key>sort_order</key><integer>1</integer></map></array></map></llsd>";
+            TestOSHttpRequest req = new TestOSHttpRequest();
+            TestOSHttpResponse resp = new TestOSHttpResponse();
+            using (MemoryStream ms = new MemoryStream(Utils.StringToBytes(request), false))
+            {
+                req.InputStream = ms;
+                handler.FetchInventoryDescendentsRequest(req, resp, bad, agent);
+            }
+            return Util.UTF8.GetString(resp.RawBuffer);
+        }
+
+        /// <summary>The list of bad folders is shared by the region, but a folder is bad only for who asked.</summary>
+        [Fact]
+        public void AFolderThatIsBadForOneAgentIsNotBadForItsOwner()
+        {
+            Scene scene = Init();
+            FetchInvDescHandler handler = new FetchInvDescHandler(scene.InventoryService, null, scene);
+            using ExpiringKey<UUID> bad = new ExpiringKey<UUID>(5000);
+
+            Assert.Contains("bad_folders", FetchNotecards(handler, bad, TestHelpers.ParseTail(0x99)));
+            string owner = FetchNotecards(handler, bad, m_userID);
+
+            Assert.DoesNotContain("bad_folders", owner);
+            Assert.Contains("Test Notecard 1", owner);
+        }
+
+        /// <summary>The agent who asked for a bad folder is answered from the list the next time.</summary>
+        [Fact]
+        public void ABadFolderIsRememberedForTheAgentWhoAsked()
+        {
+            Scene scene = Init();
+            FetchInvDescHandler handler = new FetchInvDescHandler(scene.InventoryService, null, scene);
+            using ExpiringKey<UUID> bad = new ExpiringKey<UUID>(5000);
+            UUID stranger = TestHelpers.ParseTail(0x99);
+
+            FetchNotecards(handler, bad, stranger);
+
+            Assert.Equal(1, bad.Count);
+            Assert.Contains("bad_folders", FetchNotecards(handler, bad, stranger));
+            Assert.Equal(1, bad.Count);
+        }
+
         [Fact]
         public void Test_001_SimpleFolder()
         {
