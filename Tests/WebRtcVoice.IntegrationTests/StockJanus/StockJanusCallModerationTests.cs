@@ -34,7 +34,8 @@ namespace osWebRtcVoice.Tests
         private static readonly UUID Officer = new UUID("a11ce000-0000-4000-8000-000000000001");
         private static readonly UUID Member = new UUID("b0b00000-0000-4000-8000-000000000002");
         private static readonly UUID Late = new UUID("c0de0000-0000-4000-8000-000000000003");
-        private static readonly UUID Group = new UUID("9a0a0000-0000-4000-8000-0000000000aa");
+        // Another for each test, as it gives the call its room: who is left there by a test that failed is in nobody's way
+        private readonly UUID Group = UUID.Random();
         private static readonly TimeSpan Settle = TimeSpan.FromSeconds(10);
         private const double OfficerHz = 440, MemberHz = 880, LateHz = 1320;
 
@@ -71,7 +72,7 @@ namespace osWebRtcVoice.Tests
                 await Task.Delay(2500);
         }
 
-        private static OSDMap Chat(string method, OSDMap @params = null)
+        private OSDMap Chat(string method, OSDMap @params = null)
         {
             var m = new OSDMap
             {
@@ -83,19 +84,19 @@ namespace osWebRtcVoice.Tests
             return m;
         }
 
-        private static OSDMap MuteUpdate(UUID target, bool muted) => Chat("mute update", new OSDMap
+        private OSDMap MuteUpdate(UUID target, bool muted) => Chat("mute update", new OSDMap
         {
             ["agent_id"] = OSD.FromUUID(target),
             ["mute_info"] = new OSDMap { ["voice"] = OSD.FromBoolean(muted) },
         });
 
-        private static OSDMap MuteAll(bool muted) => Chat("session update", new OSDMap
+        private OSDMap MuteAll(bool muted) => Chat("session update", new OSDMap
         {
             ["update_info"] = new OSDMap { ["moderated_mode"] = new OSDMap { ["voice"] = OSD.FromBoolean(muted) } },
         });
 
         /// <summary>The member calls the group (taking a seat) and joins the room with a tone.</summary>
-        private static async Task<Joined> JoinCall(StockRegion region, UUID agent, double hz)
+        private async Task<Joined> JoinCall(StockRegion region, UUID agent, double hz)
         {
             CapAnswer call = await region.ChatSessionAsync(agent, Chat("call"));
             {
