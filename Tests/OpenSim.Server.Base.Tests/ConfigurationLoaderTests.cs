@@ -140,6 +140,41 @@ public sealed class ConfigurationLoaderTests : IDisposable
         Assert.Equal("valueB", source.Configs["SectionTwo"].GetString("keyB"));
     }
 
+    [Fact]
+    public void LoadConfigSettings_ConfigRootOverride_LoadsRelativeIniDirectory()
+    {
+        string configRoot = Path.Combine(_basePath, "config-root");
+        string? previous = Environment.GetEnvironmentVariable("CONFIGDIR");
+        try
+        {
+            IniConfigSource ini = new IniConfigSource();
+            ini.AddConfig("Main").Set("name", "main");
+            CreateIni(Path.Combine(configRoot, "main.ini"), ini);
+
+            ini = new IniConfigSource();
+            ini.AddConfig("Override").Set("name", "loaded");
+            CreateIni(Path.Combine(configRoot, "overrides", "override.ini"), ini);
+
+            Environment.SetEnvironmentVariable("CONFIGDIR", configRoot);
+            IConfigSource argv = new IniConfigSource();
+            IConfig startup = argv.AddConfig("Startup");
+            startup.Set("inimaster", "none");
+            startup.Set("inifile", "main.ini");
+            startup.Set("inidirectory", "overrides");
+            argv.AddConfig("Network");
+
+            IConfigSource result = new ConfigurationLoader().LoadConfigSettings(
+                argv, out ConfigSettings _, out NetworkServersInfo _);
+
+            Assert.NotNull(result.Configs["Override"]);
+            Assert.Equal("loaded", result.Configs["Override"].GetString("name"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CONFIGDIR", previous);
+        }
+    }
+
     /// <summary>
     /// A standalone set up as BUILDING.md says, with the shipped RegionServerDefaults.ini and config-include files
     /// and StandaloneCommon.ini copied from its example, loads with no missing include file, and the asset cache

@@ -106,7 +106,7 @@ services:
         target: /app/data
         bind:
           create_host_path: false
-    command: ["--inimaster", "RegionServerDefaults.ini", "--inifile", "/app/config/RegionServer.ini", "--inidirectory", "/app/config/regions/Welcome", "--console", "local"]
+    command: ["--inimaster", "/app/RegionServerDefaults.ini", "--inifile", "/app/config/RegionServer.ini", "--inidirectory", "/app/config/regions/Welcome", "--console", "local"]
     networks:
       - private-network
     build:

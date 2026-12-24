@@ -122,6 +122,25 @@ even when starting just one service. Config directories are mounted read-only at
 `/app/config`. Any referenced include files must also be accessible inside the
 container.
 
+The `Util` directory helpers also accept process environment variables. An unset
+or empty variable retains the existing `.` (working-directory) default:
+
+| variable | helper | use |
+|---|---|---|
+| `HOMEDIR` | `homeDir()` | Home directory |
+| `CONFIGDIR` | `configDir()` | Base for region configuration and includes; `assetsDir()` and `inventoryDir()` use its `assets` and `inventory` subdirectories |
+| `DATADIR` | `dataDir()` | Base for the user-statistics `wwwroot` resources |
+
+Relative values are resolved against the process working directory. The images set
+`CONFIGDIR=/app/config` and `DATADIR=/app/data` inside the container. Compose's
+host-side variables of the same names choose mount sources, not those container
+values. RegionServer uses the absolute `/app/RegionServerDefaults.ini` path for
+its packaged master file; relative includes must exist under `/app/config`.
+Region and estate loaders and console history may write under the config directory,
+so a read-only mount requires suitable writable paths or other configuration.
+`DATADIR=/app/data` requires the relevant `wwwroot` files there if user statistics
+are enabled; it does not automatically redirect database files or caches.
+
 Log directories are mounted at `/app/logdata`. The images run as the `app`
 user (UID 1654 in the current images), so each host log directory must be
 writable by that user. Config directories must be readable by it. The images

@@ -78,6 +78,10 @@ have some of the fixes below.
    - the grid server reads `GridServer.Grid.ini`, the money server
      `MoneyServer.ini`, and the region server `RegionServer.ini` and the folder
      `regions/Welcome/`, all from the configuration folder.
+   - inside the container `CONFIGDIR=/app/config` is also the region
+     configuration and relative-include root. Provide the required include files
+     there and configure writable paths for region files and console history.
+     `DATADIR=/app/data` is the root for user-statistics `wwwroot` files.
 
    Check the ports each service publishes against your `Regions.ini`. See
    [Building](BUILDING.md).

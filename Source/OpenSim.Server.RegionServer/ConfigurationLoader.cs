@@ -165,7 +165,7 @@ public class ConfigurationLoader
             m_log.LogInformation("[CONFIG]: Searching folder {0} for config ini files", iniDirPath);
             List<string> overrideSources = new List<string>();
 
-            string[] fileEntries = Directory.GetFiles(iniDirName);
+            string[] fileEntries = Directory.GetFiles(iniDirPath);
             foreach (string filePath in fileEntries)
             {
                 if (Path.GetExtension(filePath).ToLower() == ".ini")
