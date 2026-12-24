@@ -128,6 +128,10 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llTransferOwnership(LSL_Key agent, int flags, LSL_List options) =>
+        m_LSL_Functions.llTransferOwnership(agent, flags, options);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void llAttachToAvatar(LSL_Integer attachment)
     {
         m_LSL_Functions.llAttachToAvatar(attachment);

@@ -2950,6 +2950,15 @@ public partial class Scene : SceneBase
     /// <param name="removeScripts">If true, then scripts are removed.  If false, then they are only stopped.</para>
     public void DeleteSceneObject(SceneObjectGroup group, bool silent, bool removeScripts)
     {
+        lock (group.OwnershipLock)
+        {
+            if (!group.IsDeleted)
+                DeleteSceneObjectCore(group, silent, removeScripts);
+        }
+    }
+
+    private void DeleteSceneObjectCore(SceneObjectGroup group, bool silent, bool removeScripts)
+    {
         // m_log.LogDebug("[SCENE]: Deleting scene object {0} {1}", group.Name, group.UUID);
 
         if (removeScripts)

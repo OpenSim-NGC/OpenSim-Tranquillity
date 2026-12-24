@@ -115,6 +115,18 @@ public class BuySellModule : IBuySellModule, INonSharedRegionModule
         if(group == null || group.IsDeleted || group.inTransit)
             return false;
 
+        UUID seller = group.OwnerID;
+        lock (group.OwnershipLock)
+        {
+            if (group.IsDeleted || group.inTransit || group.IsAttachment || group.OwnerID != seller)
+                return false;
+            return BuyUnderLock(remoteClient, categoryID, localID, saleType, salePrice, group, rootpart);
+        }
+    }
+
+    private bool BuyUnderLock(IClientAPI remoteClient, UUID categoryID, uint localID, byte saleType,
+                              int salePrice, SceneObjectGroup group, SceneObjectPart rootpart)
+    {
         // make sure we are not buying a child part
         rootpart = group.RootPart;            
 
