@@ -180,8 +180,14 @@ when it fails early, as SL documents; InWorldz returned at once from an early fa
 - `llGetEnv` ([LlGetEnv](https://wiki.secondlife.com/wiki/LlGetEnv)):
   - `dynamic_pathfinding` is always `"disabled"`;
   - `region_cpu_ratio` is always `"1"`.
-  - These keys return `""`: `agent_limit_max`, `agent_reserved`, `agent_unreserved`,
-    `region_rating`, and the damage-system keys.
+  - These keys return `""`: `agent_limit_max`, `agent_reserved`, `agent_unreserved` and
+    `region_rating`.
+  - The combat settings (`allow_damage_adjust`, `restrict_combat_log`, `restore_health`,
+    `invulnerability_time`, `damage_throttle`, `damage_limit`, `health_regen_rate`, `death_action`)
+    are the region's, kept in its database. Switches read `"1"` or `"0"`; SL does not document the
+    form. `health_regen_rate` is `0.5` unless set, OpenSim's rate; SL's default is 1/6. They are changed
+    with `set`, `get` and `unset` in the viewer's Region Debug Console, or `combat show`,
+    `combat set` and `combat unset` in the simulator console. They are not saved in an OAR.
 - `llSetRegionPos` follows SL ([LlSetRegionPos](https://wiki.secondlife.com/wiki/LlSetRegionPos)), with one
   difference: up to 10 m past the region edge the object crosses into the region there only if there is one;
   where there is none the call returns FALSE and the object stays. Halcyon kept every request inside the region

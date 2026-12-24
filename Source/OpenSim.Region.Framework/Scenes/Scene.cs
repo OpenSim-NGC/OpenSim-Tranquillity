@@ -5741,6 +5741,18 @@ Label_GroupsDone:
         return GetLandData(pos.X, pos.Y);
     }
 
+    /// <summary>
+    /// A script at this position may deal damage: the region or the parcel there allows it. The target's own
+    /// parcel is checked through <see cref="ScenePresence.Invulnerable"/>.
+    /// </summary>
+    public bool AllowsDamageAt(Vector3 pos)
+    {
+        if (RegionInfo.RegionSettings.AllowDamage)
+            return true;
+        LandData land = GetLandData(pos);
+        return land is not null && (land.Flags & (uint)ParcelFlags.AllowDamage) != 0;
+    }
+
     public LandData GetLandData(uint x, uint y)
     {
 //            m_log.LogDebug("[SCENE]: returning land for {0},{1}", x, y);
@@ -6912,6 +6924,16 @@ Environment.Exit(1);
 
         callback(asset);
     }
+
+    private CombatSettings m_combatSettings;
+
+    private CombatLog m_combatLog;
+
+    /// <summary>Says damage and deaths on COMBAT_CHANNEL.</summary>
+    public CombatLog CombatLog => LazyInitializer.EnsureInitialized(ref m_combatLog, () => new CombatLog(this));
+
+    /// <summary>The region's Combat 2.0 settings.</summary>
+    public CombatSettings CombatSettings => LazyInitializer.EnsureInitialized(ref m_combatSettings, () => new CombatSettings(this));
 
     public string GetExtraSetting(string name)
     {

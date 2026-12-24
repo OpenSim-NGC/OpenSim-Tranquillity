@@ -11,7 +11,9 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using OpenMetaverse;
+using OpenSim.Framework;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Region.PhysicsModules.SharedBase;
 using OpenSim.Tests.Common;
 using Xunit;
 
@@ -155,5 +157,130 @@ public class DamageEventsTests
         Assert.Contains("after", h.Said);
         Assert.Contains(h.SaidOn, s => s.Channel == 0x7FFFFFFF && s.Message.Contains("llAdjustDamage"));
         Assert.Equal(100f, sp.Health);
+    }
+
+    private const string Reporter = @"default {
+        state_entry() { llSay(0, ""rup""); }
+        on_damage(integer n) { llSay(0, ""on "" + (string)n + "" "" + llDetectedName(0) + "" rez "" + (string)llDetectedRezzer(0)); }
+        final_damage(integer n) { llSay(0, ""final "" + (string)n + "" "" + llDetectedName(0) + "" rez "" + (string)llDetectedRezzer(0)); }
+    }";
+
+    private static void WearReporter(SchedulerHarness h, ScenePresence sp)
+    {
+        var worn = SceneHelpers.AddSceneObject(h.Scene, "reporter", sp.UUID);
+        h.RezScriptInto(worn.RootPart, Reporter);
+        h.PumpUntil(() => h.Said.Contains("rup"));
+        Assert.Contains("rup", h.Said);
+        Wear(sp, worn);
+    }
+
+    /// <summary>
+    /// A bullet dies on contact, but both damage events still say what it was and who fired it:
+    /// final_damage runs after it has left the scene.
+    /// </summary>
+    [Fact]
+    public void ABulletIsStillKnownInOnDamageAndFinalDamage()
+    {
+        using var h = new SchedulerHarness();
+        var sp = Vulnerable(h);
+        WearReporter(h, sp);
+        var gun = UUID.Random();
+        var bullet = SceneHelpers.AddSceneObject(h.Scene, "bullet", UUID.Random());
+        bullet.Damage = 10f;
+        bullet.RezzerID = gun;
+        uint id = bullet.RootPart.LocalId;
+
+        DamageWhilePumping(h, () => sp.PhysicsCollisionUpdate(new CollisionEventUpdate(new Dictionary<uint, ContactPoint>
+            { { id, new ContactPoint(Vector3.Zero, Vector3.UnitZ, 0f) } })), () => h.Said.Any(s => s.StartsWith("final")));
+
+        _out.WriteLine("said=[" + string.Join(" | ", h.Said) + "]");
+        Assert.Contains("on 1 bullet rez " + gun, h.Said);
+        Assert.Contains("final 1 bullet rez " + gun, h.Said);
+        Assert.Equal(90f, sp.Health);
+        Assert.Null(h.Scene.GetSceneObjectPart(id));
+    }
+
+    /// <summary>A linked bullet that touches with two prims in one frame still deals its damage once.</summary>
+    [Fact]
+    public void ALinkedBulletDealsItsDamageOnce()
+    {
+        using var h = new SchedulerHarness();
+        var sp = Vulnerable(h);
+        var bullet = SceneHelpers.CreateSceneObject(2, UUID.Random(), "bullet", 0x40);
+        h.Scene.AddNewSceneObject(bullet, false);
+        bullet.Damage = 10f;
+        var contacts = bullet.Parts.ToDictionary(p => p.LocalId, _ => new ContactPoint(Vector3.Zero, Vector3.UnitZ, 0f));
+        Assert.Equal(2, contacts.Count);
+
+        sp.PhysicsCollisionUpdate(new CollisionEventUpdate(contacts));
+
+        Assert.Equal(90f, sp.Health);
+        Assert.All(contacts.Keys, id => Assert.Null(h.Scene.GetSceneObjectPart(id)));
+    }
+
+    /// <summary>Damage allowed on the parcel alone is enough for llDamage; allowed nowhere, it does nothing.</summary>
+    [Theory]
+    [InlineData(true, 90f)]
+    [InlineData(false, 100f)]
+    public void LlDamageFollowsTheParcelWhenTheRegionForbidsDamage(bool parcelAllows, float expected)
+    {
+        using var h = new SchedulerHarness();
+        var sp = Vulnerable(h);
+        h.Scene.RegionInfo.RegionSettings.AllowDamage = false;
+        // The scene's stand-in land channel makes a new parcel for each lookup, so its flags cannot be set
+        var lmm = new OpenSim.Region.CoreModules.World.Land.LandManagementModule();
+        SceneHelpers.SetupSceneModules(h.Scene, h.Config, lmm);
+        lmm.EventManagerOnNoLandDataFromStorage();
+        LandData land = h.Scene.GetLandData(h.Prim.GetWorldPosition());
+        Assert.NotNull(land);
+        if (parcelAllows) land.Flags |= (uint)ParcelFlags.AllowDamage;
+        else land.Flags &= ~(uint)ParcelFlags.AllowDamage;
+        sp.Invulnerable = false;
+
+        h.RezScript("default { state_entry() { llDamage(\"" + sp.UUID + "\", 10, DAMAGE_TYPE_GENERIC); llSay(0, \"shot\"); } }");
+        h.PumpUntil(() => h.Said.Contains("shot"));
+
+        Assert.Contains("shot", h.Said);
+        Assert.Equal(expected, sp.Health);
+    }
+
+    /// <summary>SL wiki, llDamage: on_damage is not raised for an attachment of the target; final_damage is.</summary>
+    [Fact]
+    public void DamageFromTheTargetsOwnAttachmentSkipsOnDamage()
+    {
+        using var h = new SchedulerHarness();
+        var sp = Vulnerable(h);
+        WearReporter(h, sp);
+        Wear(sp, h.Prim.ParentGroup);
+
+        h.RezScript("default { state_entry() { llDamage(\"" + sp.UUID + "\", 10, DAMAGE_TYPE_GENERIC); llSay(0, \"shot\"); } }");
+        h.PumpUntil(() => h.Said.Contains("shot") && h.Said.Any(s => s.StartsWith("final")));
+        h.PumpFor(TimeSpan.FromMilliseconds(300));
+
+        _out.WriteLine("said=[" + string.Join(" | ", h.Said) + "]");
+        Assert.DoesNotContain(h.Said, s => s.StartsWith("on "));
+        Assert.Contains(h.Said, s => s.StartsWith("final 1 "));
+        Assert.Equal(90f, sp.Health);
+    }
+
+    /// <summary>The same for the object the target sits on.</summary>
+    [Fact]
+    public void DamageFromTheTargetsSeatSkipsOnDamage()
+    {
+        using var h = new SchedulerHarness();
+        var sp = Vulnerable(h);
+        WearReporter(h, sp);
+        h.Prim.SitTargetPosition = new Vector3(0, 0, 1);
+        sp.AbsolutePosition = h.Prim.AbsolutePosition;
+        sp.HandleAgentRequestSit(sp.ControllingClient, sp.UUID, h.Prim.UUID, Vector3.Zero);
+        sp.HandleAgentSit(sp.ControllingClient, sp.UUID);
+        Assert.Same(h.Prim, sp.ParentPart);
+
+        sp.ApplyDamage(h.Prim.UUID, h.Prim.OwnerID, h.Prim.LocalId, 10f, 0, true);
+        h.PumpUntil(() => h.Said.Any(s => s.StartsWith("final")));
+
+        Assert.DoesNotContain(h.Said, s => s.StartsWith("on "));
+        Assert.Contains(h.Said, s => s.StartsWith("final 1 "));
+        Assert.Equal(90f, sp.Health);
     }
 }

@@ -39,6 +39,80 @@ public sealed class DamageEntry
     /// <summary>A DAMAGE_TYPE_* value.</summary>
     public int DamageType;
 
+    // What the llDetected* functions report about the source. Read while the source is still in the
+    // scene (CaptureSource): a bullet dies on contact, and final_damage runs after that.
+    public string SourceName = string.Empty;
+    public UUID SourceGroup;
+    /// <summary>What rezzed the source object: an avatar or a prim. UUID.Zero when unknown.</summary>
+    public UUID SourceRezzer;
+    public Vector3 SourcePosition;
+    public Quaternion SourceRotation = Quaternion.Identity;
+    public Vector3 SourceVelocity;
+    public bool SourceScripted;
+    /// <summary>The source object was in the scene when it was captured.</summary>
+    public bool SourceCaptured;
+    /// <summary>The avatar wearing the source; UUID.Zero when it is not an attachment.</summary>
+    public UUID SourceWearer;
+    /// <summary>The source object's root prim, to tell whether the target sits on it.</summary>
+    public UUID SourceRoot;
+
+    /// <summary>One llAdjustDamage: the amount it set, the prim it ran in and the script's name.</summary>
+    public readonly record struct Modification(UUID Prim, string Script, float NewDamage);
+
+    /// <summary>What scripts did to the amount, in order, for the combat log; null when none did.</summary>
+    public List<Modification> Modifications { get; private set; }
+
+    private const int MaxModifications = 32;
+
+    /// <summary>llAdjustDamage. The caller makes sure that only one script at a time does this.</summary>
+    public void Adjust(float newDamage, UUID prim, string script)
+    {
+        Amount = newDamage;
+        Modifications ??= new List<Modification>();
+        // A script that adjusts in a loop does not fill the log: past the limit the last ones are kept
+        if (Modifications.Count >= MaxModifications)
+            Modifications.RemoveAt(0);
+        Modifications.Add(new Modification(prim, script ?? string.Empty, newDamage));
+    }
+
+    /// <summary>Records the source's details from the scene, once.</summary>
+    public void CaptureSource(Scene scene)
+    {
+        if (SourceCaptured || SourceObject.IsZero())
+            return;
+        SceneObjectPart part = scene?.GetSceneObjectPart(SourceObject);
+        SceneObjectGroup group = part?.ParentGroup;
+        if (group is null)
+            return;
+
+        SourceName = part.Name ?? string.Empty;
+        SourceGroup = part.GroupID;
+        SourceRezzer = group.RezzerID;
+        SourcePosition = part.AbsolutePosition;
+        SourceRotation = part.GetWorldRotation();
+        SourceVelocity = group.RootPart.Velocity;
+        SourceScripted = group.ContainsScripts();
+        SourceWearer = group.AttachedAvatar;
+        SourceRoot = group.RootPart.UUID;
+        SourceCaptured = true;
+    }
+
+    /// <summary>
+    /// A bullet or a scripted hit, which damage_limit and damage_throttle hold down. False for falls, bumps into
+    /// ordinary prims and a script setting health outright.
+    /// </summary>
+    public bool IsWeapon = true;
+
+    /// <summary>
+    /// Who damage_throttle counts this against: a bullet is a new object each time, so it counts against what
+    /// fired it; anything else is its own source.
+    /// </summary>
+    public UUID ThrottleKey => IsBullet && !SourceRezzer.IsZero() ? SourceRezzer
+        : SourceCaptured ? SourceRoot : SourceObject;
+
+    /// <summary>The source is a damage-bearing object that hit the target (llSetDamage).</summary>
+    public bool IsBullet;
+
     public DamageEntry(UUID sourceObject, UUID sourceOwner, uint sourceLocalId, float amount, int damageType)
     {
         SourceObject = sourceObject;
