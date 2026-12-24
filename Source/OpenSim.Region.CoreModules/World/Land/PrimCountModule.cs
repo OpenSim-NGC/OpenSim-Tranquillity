@@ -66,6 +66,17 @@ public class PrimCountModule : IPrimCountModule, INonSharedRegionModule
     /// We start out tainted so that the first get call resets the various prim counts.
     /// </value>
     private bool m_Tainted = true;
+    private int m_RegionTotal;
+
+    internal int OtherOwnersUsage(UUID owner)
+    {
+        lock (m_TaintLock)
+        {
+            if (m_Tainted)
+                Recount();
+            return m_RegionTotal - m_SimwideCounts.GetValueOrDefault(owner);
+        }
+    }
 
     private Object m_TaintLock = new Object();
 
@@ -201,6 +212,7 @@ public class PrimCountModule : IPrimCountModule, INonSharedRegionModule
             int partCount = obj.GetPartCount();
 
             m_SimwideCounts[landOwner] += partCount;
+            m_RegionTotal += partCount;
             if (parcelCounts.Users.ContainsKey(obj.OwnerID))
                 parcelCounts.Users[obj.OwnerID] += partCount;
             else
@@ -223,7 +235,8 @@ public class PrimCountModule : IPrimCountModule, INonSharedRegionModule
     {
 //            m_log.LogDebug("[PRIM COUNT MODULE]: Removing object {0} {1} from prim count", obj.Name, obj.UUID);
 
-        // Currently this is being done by tainting the count instead.
+        // Rebuild from the remaining scene on the next read.
+        m_Tainted = true;
     }
 
     public IPrimCounts GetPrimCounts(UUID parcelID)
@@ -448,6 +461,7 @@ public class PrimCountModule : IPrimCountModule, INonSharedRegionModule
 
         m_OwnerMap.Clear();
         m_SimwideCounts.Clear();
+        m_RegionTotal = 0;
         m_ParcelCounts.Clear();
 
         List<ILandObject> land = m_Scene.LandChannel.AllParcels();
@@ -485,6 +499,8 @@ public class PrimCounts : IPrimCounts
     private PrimCountModule m_Parent;
     private UUID m_ParcelID;
     private UserPrimCounts m_UserPrimCounts;
+
+    internal int OtherOwnersUsage(UUID owner) => m_Parent.OtherOwnersUsage(owner);
 
     public PrimCounts (UUID parcelID, PrimCountModule parent)
     {
