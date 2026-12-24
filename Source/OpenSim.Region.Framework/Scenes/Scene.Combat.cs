@@ -54,12 +54,12 @@ public partial class Scene
             place = hit.GetWorldPosition();
         }
 
-        // A call that can do nothing is not counted either
-        bool healing = amount < 0f;
-        if (hit is null ? !avatar.CanTakeDamage || (!healing && avatar.IsRecovering)
-                : !hit.ParentGroup.CanTakeDamage(healing) || !AllowsDamageAt(place))
+        // A call that can do nothing is not counted either. Zero does something: on_damage gets it, and may change it
+        bool hurts = amount > 0f;
+        if (hit is null ? !avatar.CanTakeDamage || (hurts && avatar.IsRecovering)
+                : !hit.ParentGroup.CanTakeDamage(hurts) || !AllowsDamageAt(place))
             return true;
-        if (!healing && IsRecovering(source.OwnerID))
+        if (hurts && IsRecovering(source.OwnerID))
             return true;
         // An object is one recipient, whichever of its prims or passengers the script names
         UUID recipient = hit?.ParentGroup.UUID ?? target;

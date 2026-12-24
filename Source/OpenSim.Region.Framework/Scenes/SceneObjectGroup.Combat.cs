@@ -45,11 +45,11 @@ public partial class SceneObjectGroup
     private bool HasVulnerableSitter => GetSittingAvatars().Exists(sp => sp.CanTakeDamage && PassesDamageTo(sp));
 
     /// <summary>
-    /// Damage to the object does something: its scripts handle it, or it reaches who sits there. Healing also reaches
-    /// someone who died a moment ago.
+    /// Damage to the object does something: its scripts handle it, or it reaches who sits there. Only what hurts is
+    /// kept from someone who died a moment ago.
     /// </summary>
-    internal bool CanTakeDamage(bool healing) => IsDamageable
-        || GetSittingAvatars().Exists(sp => sp.CanTakeDamage && PassesDamageTo(sp) && (healing || !sp.IsRecovering));
+    internal bool CanTakeDamage(bool hurts) => IsDamageable
+        || GetSittingAvatars().Exists(sp => sp.CanTakeDamage && PassesDamageTo(sp) && (!hurts || !sp.IsRecovering));
 
     /// <summary>
     /// llSetDamage, PRIM_DAMAGE and REZ_DAMAGE: what the object does to what it hits, from -100, which heals, to 100.

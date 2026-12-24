@@ -167,8 +167,8 @@ public class ObjectDamageTests : IDisposable
     }
 
     /// <summary>
-    /// The physics step does not wait for on_damage: with nothing pumping Phlox here, waiting would take its 500 ms for
-    /// each bullet. The bullets then land one after the other, in the order they hit.
+    /// The physics step does not wait for on_damage, which is held here until the last bullet has hit. The bullets then
+    /// land one after the other, in the order they hit.
     /// </summary>
     [Fact]
     public void BulletsDoNotHoldUpThePhysicsStep()
@@ -186,12 +186,15 @@ public class ObjectDamageTests : IDisposable
             return b;
         }).ToArray();
 
-        var clock = System.Diagnostics.Stopwatch.StartNew();
+        using var stepped = new System.Threading.ManualResetEventSlim();
+        bool waited = false;
+        h.Scene.EventManager.OnObjectDamage += (_, _) => waited = waited || !stepped.Wait(TimeSpan.FromSeconds(20));
         foreach (var b in bullets) b.RootPart.PhysicsCollision(Contact(target.LocalId));
-        Assert.True(clock.ElapsedMilliseconds < 2000, "ten bullets took " + clock.ElapsedMilliseconds + " ms");
+        stepped.Set();
         Assert.All(bullets, b => Assert.True(b.IsDeleted));
 
         WaitFor(() => h.Said.Count(s => s.StartsWith("type ")) == 10);
+        Assert.False(waited, "the physics step waited for on_damage");
         Assert.Equal(Enumerable.Range(0, 10).Select(i => "type " + i), h.Said.Where(s => s.StartsWith("type ")));
     }
 
@@ -210,9 +213,13 @@ public class ObjectDamageTests : IDisposable
         h.Scene.RegionInfo.RegionSettings.AllowDamage = false;
         bullet.RootPart.PhysicsCollision(Contact(target.LocalId));
         Assert.False(bullet.IsDeleted);
-        Assert.True(h.Scene.DealDamage(bullet.RootPart, target.UUID, 10f, 0));
-        h.PumpFor(TimeSpan.FromMilliseconds(300));
-        Assert.DoesNotContain(h.Said, s => s.StartsWith("hit"));
+        bool reported = false;
+        h.Scene.EventManager.OnObjectDamageApplied += (_, _) => reported = true;   // before DealDamage returns
+        Damage(bullet.RootPart, target.UUID, 10f);
+        Assert.False(reported);
+        h.Scene.RegionInfo.RegionSettings.AllowDamage = true;
+        Damage(bullet.RootPart, target.UUID, 10f);
+        Assert.True(reported);
     }
 
     [Theory]
@@ -608,8 +615,9 @@ public class ObjectDamageTests : IDisposable
 
     /// <summary>
     /// SL leaves on_damage out only for an avatar's own attachment and seat. The script that called llDamage has a
-    /// handler too, which cannot run until the call returns, so the region does not wait for that one: 9 waits would be
-    /// 4.5 s in Phlox and 2.25 s in YEngine.
+    /// handler too, which cannot run until the call returns, so the region does not wait for that one: every call would
+    /// take 500 ms in Phlox and 250 ms in YEngine. The fastest of nine is judged, as any of them may be held up by
+    /// something else.
     /// </summary>
     [Theory]
     [InlineData(true)]
@@ -631,15 +639,20 @@ public class ObjectDamageTests : IDisposable
         Start(yengine, bomb.RootPart, @"default {
             state_entry() {
                 integer i;
-                llResetTime();
-                for (i = 0; i < 9; ++i) llDamage(llGetKey(), 1.0, 0);
-                llSay(0, ""took "" + (string)llRound(llGetTime() * 1000.0));
+                float fastest = 1000.0;
+                for (i = 0; i < 9; ++i) {
+                    float start = llGetTime();
+                    llDamage(llGetKey(), 1.0, 0);
+                    float took = llGetTime() - start;
+                    if (took < fastest) fastest = took;
+                }
+                llSay(0, ""took "" + (string)llRound(fastest * 1000.0));
                 llSay(0, ""up"");
             }
             on_damage(integer n) { llSay(0, ""told""); }
         }");
         int took = int.Parse(h.Said.Single(s => s.StartsWith("took ")).AsSpan(5));
-        Assert.True(took < 2000, "nine calls took " + took + " ms");
+        Assert.True(took < 200, "the fastest of nine calls took " + took + " ms");
         WaitFor(() => h.Said.Count(s => s == "told") == 9);   // once the calls have returned
     }
 
@@ -651,7 +664,8 @@ public class ObjectDamageTests : IDisposable
         Start(false, target.RootPart, Reporter);
         var dealer = Avatar();
         var gun = SceneHelpers.AddSceneObject(h.Scene, "gun", dealer.UUID);
-        bool died = false;
+        bool died = false, reported = false;
+        h.Scene.EventManager.OnObjectDamageApplied += (_, _) => reported = true;   // before DealDamage returns
         h.Scene.EventManager.OnObjectDamage += (_, _) =>
         {
             dealer.ApplyDamage(UUID.Zero, UUID.Zero, 0, 200f, 0, true);
@@ -659,10 +673,41 @@ public class ObjectDamageTests : IDisposable
         };
 
         Damage(gun.RootPart, target.UUID, 10f);
-        h.PumpFor(TimeSpan.FromMilliseconds(300));
 
         Assert.True(died);
-        Assert.DoesNotContain(h.Said, s => s.StartsWith("hit"));
+        Assert.False(reported);
+    }
+
+    /// <summary>
+    /// llDamage with 0 hurts nobody but is still an event, whose on_damage may turn it into something else. So a recent
+    /// death, the target's or the dealer's, does not stop it.
+    /// </summary>
+    [Fact]
+    public void ZeroIsReportedAlsoAfterADeath()
+    {
+        Assert.True(h.Scene.CombatSettings.TrySet("invulnerability_time", "3600", out _));
+        ScenePresence dealer = Avatar(), stands = Avatar(), sits = Avatar();
+        var chair = Object("chair");
+        Sit(sits, chair.RootPart);
+        foreach (ScenePresence sp in new[] { dealer, stands, sits })
+            sp.ApplyDamage(UUID.Zero, UUID.Zero, 0, 200f, 0, true);
+        Assert.True(dealer.IsRecovering && stands.IsRecovering && sits.IsRecovering);
+        Assert.Same(chair.RootPart, sits.ParentPart);
+        var target = Object("target");
+        Start(false, target.RootPart, Reporter);
+        var theirs = SceneHelpers.AddSceneObject(h.Scene, "theirs", dealer.UUID);
+        var told = new List<UUID>();
+        h.Scene.EventManager.OnObjectDamageApplied += (sog, batch) => { if (batch.Count == 1) told.Add(sog.UUID); };
+        h.Scene.EventManager.OnAvatarDamageApplied += (sp, batch) => { if (batch.Count == 1) told.Add(sp.UUID); };
+
+        foreach (UUID id in new[] { target.UUID, stands.UUID, sits.UUID })
+        {
+            Damage(theirs.RootPart, id, 1f, 7);
+            Assert.Empty(told);
+            Damage(theirs.RootPart, id, 0f, 7);
+            Assert.Equal(new[] { id }, told);
+            told.Clear();
+        }
     }
 
     /// <summary>A sensor and the damage events say the same of a weapon that can itself be damaged.</summary>
