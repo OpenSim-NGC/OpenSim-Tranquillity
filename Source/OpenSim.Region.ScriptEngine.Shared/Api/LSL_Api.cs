@@ -19142,6 +19142,24 @@ public void llDetachFromAvatar()
         // The Experience service and the script engine are called with the inventory lock released.
         if (answer != 0)
         {
+            // Recheck admission at acceptance time: a parcel block applied after the
+            // prompt but before the answer must not install a grant.
+            ScenePresence answering = World.GetScenePresence(client.AgentId);
+            if (answering == null
+                || !CheckExperienceAccessAtPos(m_host.AbsolutePosition, m_item.ExperienceID)
+                || !CheckExperienceAccessAtPos(answering.AbsolutePosition, m_item.ExperienceID))
+            {
+                if (!SetOwnPermissions(UUID.Zero, 0))
+                    return;   // the script was removed meanwhile
+
+                m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
+                    "experience_permissions_denied", new Object[] {
+                        new LSL_Key(client.AgentId.ToString()),
+                        new LSL_Integer(ScriptBaseClass.XP_ERROR_NOT_PERMITTED_LAND)},
+                    new DetectParams[0]));
+                return;
+            }
+
             m_log.LogInformation("[EXPERIENCE] Permissions granted by {0} to {1}", client.AgentId, m_item.ExperienceID);
 
             World.ExperienceModule.SetExperiencePermission(client.AgentId, m_item.ExperienceID, ExperiencePermission.Allowed);
@@ -19247,6 +19265,76 @@ public void llDetachFromAvatar()
             });
         }
         return new LSL_List();
+    }
+
+    public void llClearExperience(LSL_String agentid, LSL_String experienceid)
+    {
+        if (World.ExperienceModule is null
+            || !UUID.TryParse(agentid, out UUID agentID)
+            || !UUID.TryParse(experienceid, out UUID experienceID)
+            || agentID.IsZero() || experienceID.IsZero())
+            return;
+
+        // Only an experience admin may clear an experience for an agent.
+        if (!World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, experienceID))
+            return;
+
+        World.ExperienceModule.ForgetExperiencePermissions(agentID, experienceID);
+    }
+
+    public void llClearExperiencePermissions(LSL_String agentid)
+    {
+        if (World.ExperienceModule is null || !UUID.TryParse(agentid, out UUID agentID) || agentID.IsZero())
+            return;
+
+        // Clear only the experiences this script's owner administers, walking the avatar's
+        // permission rows, not the experiences it owns.
+        foreach (UUID experienceID in World.ExperienceModule.FetchExperiencePermissions(agentID).Keys)
+        {
+            if (World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, experienceID))
+                World.ExperienceModule.ForgetExperiencePermissions(agentID, experienceID);
+        }
+    }
+
+    public LSL_List llGetExperienceList(LSL_String agentid)
+    {
+        LSL_List result = new();
+        if (World.ExperienceModule is null || !UUID.TryParse(agentid, out UUID agentID) || agentID.IsZero())
+            return result;
+
+        // Another avatar's allowed experiences are private consent data: the avatar
+        // itself may list all of them, but a third party sees only the experiences
+        // the script's owner administers.
+        // The experiences the agent has allowed, from its permission rows (not the ones it owns).
+        List<UUID> experienceIDs = World.ExperienceModule.FetchExperiencePermissions(agentID)
+            .Where(pair => pair.Value).Select(pair => pair.Key).ToList();
+        if (agentID != m_host.OwnerID)
+            experienceIDs = experienceIDs
+                .Where(id => World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, id)).ToList();
+        if (experienceIDs.Count == 0)
+            return result;
+
+        foreach (ExperienceInfo info in World.ExperienceModule.GetExperienceInfos(experienceIDs.ToArray()))
+        {
+            if (info is null)
+                continue;
+            result.Add(new LSL_Key(info.public_id.ToString()));
+            result.Add(new LSL_String(info.name));
+        }
+        return result;
+    }
+
+    public LSL_Integer llSetExperienceKey(LSL_String experienceid)
+    {
+        if (World.ExperienceModule is null || !UUID.TryParse(experienceid, out UUID experienceID) || experienceID.IsZero())
+            return 0;
+
+        if (!World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, experienceID)
+            || !World.ExperienceModule.IsExperienceEnabled(experienceID))
+            return 0;
+
+        m_item.ExperienceID = experienceID;
+        return 1;
     }
 
     public LSL_String llGetExperienceErrorMessage(LSL_Integer error)
