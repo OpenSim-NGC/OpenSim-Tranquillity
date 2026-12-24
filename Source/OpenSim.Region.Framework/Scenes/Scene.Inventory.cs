@@ -657,8 +657,18 @@ public partial class Scene
 
             if (originalFolder.IsNotZero())
             {
-                // Tell the viewer that the item didn't go there
-                ChangePlacement(item, f);
+                // Tell the viewer that the item didn't go there. The item is already
+                // persisted, so a notification failure must not report delivery as
+                // failed (the derez worker would restore the original and duplicate
+                // a no-copy object).
+                try
+                {
+                    ChangePlacement(item, f);
+                }
+                catch (Exception ex)
+                {
+                    m_log.LogWarning("[AGENT INVENTORY]: ChangePlacement notification failed for item {0}: {1}", item.ID, ex.Message);
+                }
             }
 
             return true;
@@ -1942,10 +1952,7 @@ public partial class Scene
         if (group.GetInventoryItem(localID, itemID) is not null)
         {
             if (item.Type == (int)InventoryType.LSL)
-            {
                 part.RemoveScriptEvents(itemID);
-                part.ParentGroup.AddActiveScriptCount(-1);
-            }
 
             group.RemoveInventoryItem(localID, itemID);
             group.InvalidateEffectivePerms();
@@ -2048,10 +2055,7 @@ public partial class Scene
             if ((taskItem.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
             {
                 if (taskItem.Type == (int)AssetType.LSLText)
-                {
                     part.RemoveScriptEvents(itemId);
-                    part.ParentGroup.AddActiveScriptCount(-1);
-                }
 
                 part.Inventory.RemoveInventoryItem(itemId);
             }
@@ -2925,19 +2929,27 @@ public partial class Scene
         // this will do it on allowed objects
         // current viewers only ask if all allowed
 
+        HashSet<uint> processedLocalIDs = new();
+        HashSet<UUID> processedGroups = new();
         foreach (uint localID in localIDs)
         {
-            // Invalid id
-            SceneObjectPart part = GetSceneObjectPart(localID);
-            if (part is null)
+            if (!processedLocalIDs.Add(localID))
+                continue;
+
+            // A child prim's local ID resolves to its group; GetSceneObjectGroup only
+            // searches roots, so a valid child was treated as a ghost and killed.
+            SceneObjectGroup grp = m_sceneGraph.GetGroupByPrim(localID);
+            if (grp is null)
             {
                 //Client still thinks the object exists, kill it
                 deleteIDs.Add(localID);
                 continue;
             }
+            if (grp.IsDeletePending)
+                continue;
 
-            SceneObjectGroup grp = part.ParentGroup;
-            if (grp is null || grp.IsDeleted)
+            SceneObjectPart part = GetSceneObjectPart(localID);
+            if (part is null || grp.IsDeleted)
             {
                 //Client still thinks the object exists, kill it
                 deleteIDs.Add(localID);
@@ -2946,6 +2958,9 @@ public partial class Scene
 
             // Can't delete child prims
             if (part != grp.RootPart)
+                continue;
+
+            if (!processedGroups.Add(grp.UUID))
                 continue;
 
             // Attachments are never derezzed here, by gods included: deleting one would leave the wearer's presence

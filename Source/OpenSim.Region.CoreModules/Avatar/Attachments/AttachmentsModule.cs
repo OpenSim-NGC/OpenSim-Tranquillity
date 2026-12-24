@@ -706,9 +706,44 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
             return false;
         }
 
-        group.DetachFromBackup();
+        // Set the attachment point and offset before the inventory copy: its
+        // serialization reads them, and copying first saved stale metadata.
+        // Roll back on failure (null return or exception), or a refused attach
+        // leaves the live group marked as an attachment (and forgotten by
+        // parcel tracking, with a mutated LastAttachPoint).
+        uint previousPoint = group.AttachmentPoint;
+        Vector3 previousPos = group.RootPart.AttachedPos;
+        byte previousLastAttachPoint = group.RootPart.Shape.LastAttachPoint;
         group.AttachmentPoint = attachmentPt;
         group.RootPart.AttachedPos = attachPos;
+
+        if (addToInventory && sp.PresenceType != PresenceType.Npc && group.FromItemID.IsZero())
+        {
+            InventoryItemBase created = null;
+            bool copyFailed = false;
+            try
+            {
+                created = AddSceneObjectAsNewAttachmentInInv(sp, group);
+            }
+            catch (Exception ex)
+            {
+                m_log.LogWarning("[ATTACHMENTS MODULE]: Inventory copy for attachment {0} failed: {1}", group.UUID, ex.Message);
+                copyFailed = true;
+            }
+            if (copyFailed || created is null)
+            {
+                group.AttachmentPoint = previousPoint;
+                group.RootPart.AttachedPos = previousPos;
+                group.RootPart.Shape.LastAttachPoint = previousLastAttachPoint;
+                // Restoring a ground object re-records its parcel now, instead
+                // of leaving it unrecorded until the next move.
+                if (previousPoint == 0)
+                    group.CheckParcelCrossing();
+                return false;
+            }
+        }
+
+        group.DetachFromBackup();
 
         // If we're not appending, remove the rest as well
         lock (sp.AttachmentsSyncLock)
@@ -747,10 +782,9 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
 
     private void UpdateUserInventoryWithAttachment(IScenePresence sp, SceneObjectGroup group, uint attachmentPt, bool append)
     {
-        // Add the new attachment to inventory if we don't already have it.
         UUID newAttachmentItemID = group.FromItemID;
         if (newAttachmentItemID.IsZero())
-            newAttachmentItemID = AddSceneObjectAsNewAttachmentInInv(sp, group).ID;
+            return;
 
         ShowAttachInUserInventory(sp, attachmentPt, newAttachmentItemID, group, append);
     }
@@ -1195,11 +1229,19 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
             m_log.LogDebug(
                 $"[ATTACHMENTS MODULE]: Called AddSceneObjectAsAttachment for object {grp.Name} {grp.LocalId} for {sp.Name}");
 
-        InventoryItemBase newItem = m_invAccessModule.CopyToInventory(
+        InventoryFolderBase objectsFolder = m_scene.InventoryService.GetFolderForType(sp.UUID, FolderType.Object);
+        if (objectsFolder is null)
+            return null;
+
+        List<InventoryItemBase> items = m_invAccessModule.CopyToInventory(
                 DeRezAction.TakeCopy,
-                m_scene.InventoryService.GetFolderForType(sp.UUID, FolderType.Object).ID,
+                objectsFolder.ID,
                 new List<SceneObjectGroup> { grp },
-                sp.ControllingClient, true)[0];
+                sp.ControllingClient, true);
+        if (items is null || items.Count == 0 || items[0] is null)
+            return null;
+
+        InventoryItemBase newItem = items[0];
 
         // sets itemID so client can show item as 'attached' in inventory
         grp.FromItemID = newItem.ID;

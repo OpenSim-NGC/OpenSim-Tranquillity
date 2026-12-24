@@ -67,6 +67,14 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
     /// </summary>
     protected TaskInventoryDictionary m_items = [];
     protected Dictionary<UUID, TaskInventoryItem> m_scripts = null;
+
+    // Script item IDs this inventory has counted in the scene's active
+    // script total. RemoveScriptInstance decrements only for these, so
+    // removing an unstarted or already-removed instance cannot drive
+    // the count below zero.
+    private readonly HashSet<UUID> m_countedScripts = new();
+    private readonly object m_scriptCountLock = new();
+    private readonly object m_scriptLifecycleLock = new();
     /// <summary>
     /// Tracks whether inventory has changed since the last persistent backup
     /// </summary>
@@ -523,10 +531,14 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
 
             selectedEngine ??= scene.ResolveScriptEngine(engine, String.Empty, item);
             engine = selectedEngine?.ScriptEngineName ?? engine;
-            m_part.ParentGroup.Scene.EventManager.TriggerRezScript(
-                m_part.LocalId, itemID, String.Empty, startParam, postOnRez, engine, stateSource, item);
-            StoreScriptErrors(itemID, null);
-            m_part.ParentGroup.AddActiveScriptCount(1);
+            lock (m_scriptLifecycleLock)
+            {
+                if (!TryAddScriptToActiveCountIfPresent(itemID))
+                    return false;
+                m_part.ParentGroup.Scene.EventManager.TriggerRezScript(
+                    m_part.LocalId, itemID, String.Empty, startParam, postOnRez, engine, stateSource, item);
+                StoreScriptErrors(itemID, null);
+            }
             m_part.ScheduleFullUpdate();
             return true;
         }
@@ -555,11 +567,14 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
         // Resolve once: an engine may consume carried state as soon as its rez callback runs.
         selectedEngine ??= scene.ResolveScriptEngine(engine, script, item);
         engine = selectedEngine?.ScriptEngineName ?? engine;
-        m_part.ParentGroup.Scene.EventManager.TriggerRezScript(
-            m_part.LocalId, itemID, script, startParam, postOnRez, engine, stateSource, item);
-        StoreScriptErrors(itemID, null);
-        //if (item.ScriptRunning)
-            m_part.ParentGroup.AddActiveScriptCount(1);
+        lock (m_scriptLifecycleLock)
+        {
+            if (!TryAddScriptToActiveCountIfPresent(itemID))
+                return false;
+            m_part.ParentGroup.Scene.EventManager.TriggerRezScript(
+                m_part.LocalId, itemID, script, startParam, postOnRez, engine, stateSource, item);
+            StoreScriptErrors(itemID, null);
+        }
 
         return true;
     }
@@ -772,6 +787,45 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
         StoreScriptErrors(itemId, errors);
     }
 
+    private bool TryAddScriptToActiveCountIfPresent(UUID itemId)
+    {
+        lock (m_scriptLifecycleLock)
+        {
+            m_items.LockItemsForRead(true);
+            bool found;
+            try
+            {
+                found = m_items.ContainsKey(itemId);
+            }
+            finally
+            {
+                m_items.LockItemsForRead(false);
+            }
+            if (!found)
+                return false;
+            AddScriptToActiveCount(itemId);
+            return true;
+        }
+    }
+
+    private void AddScriptToActiveCount(UUID itemId)
+    {
+        lock (m_scriptCountLock)
+        {
+            if (m_countedScripts.Add(itemId))
+                m_part.ParentGroup.AddActiveScriptCount(1);
+        }
+    }
+
+    private void RemoveScriptFromActiveCount(UUID itemId)
+    {
+        lock (m_scriptCountLock)
+        {
+            if (m_countedScripts.Remove(itemId))
+                m_part.ParentGroup.AddActiveScriptCount(-1);
+        }
+    }
+
     /// <summary>
     /// Stop and remove a script which is in this prim's inventory.
     /// </summary>
@@ -782,21 +836,35 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
     /// </param>
     public void RemoveScriptInstance(UUID itemId, bool sceneObjectBeingDeleted)
     {
-        if (m_items.ContainsKey(itemId))
+        lock (m_scriptLifecycleLock)
         {
-            if (!sceneObjectBeingDeleted)
-                m_part.RemoveScriptEvents(itemId);
+            m_items.LockItemsForRead(true);
+            bool found;
+            try
+            {
+                found = m_items.ContainsKey(itemId);
+            }
+            finally
+            {
+                m_items.LockItemsForRead(false);
+            }
 
-            m_part.ParentGroup.Scene.EventManager.TriggerRemoveScript(m_part.LocalId, itemId);
-            m_part.ParentGroup.AddActiveScriptCount(-1);
-        }
-        else
-        {
-            m_log.LogWarning(
-                "[PRIM INVENTORY]: " +
-                "Couldn't stop script with ID {0} since it couldn't be found for prim {1}, {2} at {3} in {4}",
-                itemId, m_part.Name, m_part.UUID,
-                m_part.AbsolutePosition, m_part.ParentGroup.Scene.RegionInfo.RegionName);
+            if (found)
+            {
+                if (!sceneObjectBeingDeleted)
+                    m_part.RemoveScriptEvents(itemId);
+
+                m_part.ParentGroup.Scene.EventManager.TriggerRemoveScript(m_part.LocalId, itemId);
+                RemoveScriptFromActiveCount(itemId);
+            }
+            else
+            {
+                m_log.LogWarning(
+                    "[PRIM INVENTORY]: " +
+                    "Couldn't stop script with ID {0} since it couldn't be found for prim {1}, {2} at {3} in {4}",
+                    itemId, m_part.Name, m_part.UUID,
+                    m_part.AbsolutePosition, m_part.ParentGroup.Scene.RegionInfo.RegionName);
+            }
         }
     }
 
@@ -1473,46 +1541,52 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
     /// in this prim's inventory.</returns>
     public int RemoveInventoryItem(UUID itemID)
     {
-        m_items.LockItemsForWrite(true);
-        try
+        lock (m_scriptLifecycleLock)
         {
-            if (m_items.Remove(itemID, out TaskInventoryItem olditem))
+            m_items.LockItemsForWrite(true);
+            try
             {
-                int type = olditem.InvType;
-                if(m_scripts != null)
+                if (m_items.Remove(itemID, out TaskInventoryItem olditem))
                 {
-                    m_scripts.Remove(itemID);
-                    if(m_scripts.Count == 0)
-                        m_scripts = null;
+                    int type = olditem.InvType;
+                    if(m_scripts != null)
+                    {
+                        m_scripts.Remove(itemID);
+                        if(m_scripts.Count == 0)
+                            m_scripts = null;
+                    }
+                    if (m_scripts == null)
+                        m_part.RemFlag(PrimFlags.Scripted);
+
+                    m_part.ParentGroup.InvalidateDeepEffectivePerms();
+                    m_inventorySerial++;
+                    HasInventoryChanged = true;
+
+                    m_part.ParentGroup.HasGroupChanged = true;
+                    m_part.ScheduleFullUpdate();
+
+                    if (type == (int)InventoryType.LSL) // Script
+                    {
+                        RemoveScriptFromActiveCount(itemID);
+                        m_part.ParentGroup.Scene.EventManager.TriggerRemoveScript(m_part.LocalId, itemID);
+                    }
+                    if (m_scripts != null)
+                        m_part.TriggerScriptChangedEvent(Changed.INVENTORY);
+                    return type;
                 }
-                if (m_scripts == null)
-                    m_part.RemFlag(PrimFlags.Scripted);
-
-                m_part.ParentGroup.InvalidateDeepEffectivePerms();
-                m_inventorySerial++;
-                HasInventoryChanged = true;
-
-                m_part.ParentGroup.HasGroupChanged = true;
-                m_part.ScheduleFullUpdate();
-
-                if (type == (int)InventoryType.LSL) // Script
-                    m_part.ParentGroup.Scene.EventManager.TriggerRemoveScript(m_part.LocalId, itemID);
-                if (m_scripts != null)
-                    m_part.TriggerScriptChangedEvent(Changed.INVENTORY);
-                return type;
+                else
+                {
+                    m_log.LogError(
+                        "[PRIM INVENTORY]: Tried to remove item ID " +
+                        $"{itemID} from prim {m_part.Name}, {m_part.UUID} but the item does not exist in this inventory");
+                }
             }
-            else
+            finally
             {
-                m_log.LogError(
-                    "[PRIM INVENTORY]: Tried to remove item ID " +
-                    $"{itemID} from prim {m_part.Name}, {m_part.UUID} but the item does not exist in this inventory");
+                m_items.LockItemsForWrite(false);
             }
+            return -1;
         }
-        finally
-        {
-            m_items.LockItemsForWrite(false);
-        }
-        return -1;
     }
 
 

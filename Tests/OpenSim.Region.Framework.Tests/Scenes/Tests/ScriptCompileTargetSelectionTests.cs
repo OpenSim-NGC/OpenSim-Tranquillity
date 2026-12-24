@@ -319,4 +319,71 @@ public class ScriptCompileTargetSelectionTests : OpenSimTestCase
         Assert.Equal(0x40000000u, (uint)stored.Flags & ~(ScriptCompileTargets.SubtypeMask | ScriptCompileTargets.LslOnLuauFlag));
         Assert.Equal(newAsset, stored.AssetID);
     }
+
+    [Fact]
+    public void RemovingAnUnstartedInstanceLeavesScriptCountAlone()
+    {
+        Rig rig = new();
+        int before = rig.Scene.SceneGraph.GetActiveScriptsCount();
+
+        rig.Part.Inventory.RemoveScriptInstance(rig.Item.ItemID, true);
+
+        Assert.Equal(before, rig.Scene.SceneGraph.GetActiveScriptsCount());
+    }
+
+    [Fact]
+    public void SecondRemovalDoesNotCountTheInstanceAgain()
+    {
+        Rig rig = new();
+        int before = rig.Scene.SceneGraph.GetActiveScriptsCount();
+        rig.Start();
+
+        rig.Part.Inventory.RemoveScriptInstance(rig.Item.ItemID, true);
+        Assert.Equal(before, rig.Scene.SceneGraph.GetActiveScriptsCount());
+        rig.Part.Inventory.RemoveScriptInstance(rig.Item.ItemID, true);
+
+        Assert.Equal(before, rig.Scene.SceneGraph.GetActiveScriptsCount());
+    }
+
+    [Fact]
+    public void RepeatedStartDoesNotIncrementScriptCountAgain()
+    {
+        Rig rig = new();
+        int before = rig.Scene.SceneGraph.GetActiveScriptsCount();
+        rig.Start();
+        Assert.Equal(before + 1, rig.Scene.SceneGraph.GetActiveScriptsCount());
+
+        rig.Start();
+
+        Assert.Equal(before + 1, rig.Scene.SceneGraph.GetActiveScriptsCount());
+    }
+
+    [Fact]
+    public void RemovalDuringStartLeavesScriptCountBalanced()
+    {
+        Rig rig = new();
+        int before = rig.Scene.SceneGraph.GetActiveScriptsCount();
+        rig.Scene.EventManager.OnRezScript += (_, _, _, _, _, _, _) =>
+            rig.Part.Inventory.RemoveScriptInstance(rig.Item.ItemID, true);
+
+        bool started = rig.Part.Inventory.CreateScriptInstance(rig.Item, 0, false, Default, 0);
+
+        Assert.True(started);
+        Assert.Equal(before, rig.Scene.SceneGraph.GetActiveScriptsCount());
+    }
+
+    [Fact]
+    public void RemovingStartedInventoryItemBalancesScriptCount()
+    {
+        Rig rig = new();
+        int before = rig.Scene.SceneGraph.GetActiveScriptsCount();
+        rig.Start();
+        Assert.Equal(before + 1, rig.Scene.SceneGraph.GetActiveScriptsCount());
+
+        rig.Part.Inventory.RemoveInventoryItem(rig.Item.ItemID);
+        Assert.Equal(before, rig.Scene.SceneGraph.GetActiveScriptsCount());
+        rig.Part.Inventory.RemoveInventoryItem(rig.Item.ItemID);
+
+        Assert.Equal(before, rig.Scene.SceneGraph.GetActiveScriptsCount());
+    }
 }
