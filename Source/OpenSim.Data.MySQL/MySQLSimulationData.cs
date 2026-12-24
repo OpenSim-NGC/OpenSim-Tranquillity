@@ -833,7 +833,26 @@ public class MySQLSimulationData : ISimulationDataStore
 
                     foreach (LandAccessEntry entry in parcel.LandData.ParcelAccessList)
                     {
+                        // Parcel experience lists live on LandData; legacy flag-8 / flag-16 entries are
+                        // migrated into the lists below, never stored twice.
+                        if ((uint)entry.Flags == 8u || (uint)entry.Flags == 0x10u)
+                            continue;
                         FillLandAccessCommand(cmd, entry, parcel.LandData.GlobalID);
+                        ExecuteNonQuery(cmd);
+                        cmd.Parameters.Clear();
+                    }
+
+                    // Parcel experience lists persist as landaccesslist rows (Flags 8 = allowed,
+                    // 16 = blocked); LoadLandObjects splits them back out.
+                    foreach (UUID experience in ExperienceListEntries(parcel.LandData.AllowedExperiences, parcel.LandData.ParcelAccessList, 8u))
+                    {
+                        FillLandAccessCommand(cmd, new LandAccessEntry { AgentID = experience, Flags = (AccessList)8u }, parcel.LandData.GlobalID);
+                        ExecuteNonQuery(cmd);
+                        cmd.Parameters.Clear();
+                    }
+                    foreach (UUID experience in ExperienceListEntries(parcel.LandData.BlockedExperiences, parcel.LandData.ParcelAccessList, 0x10u))
+                    {
+                        FillLandAccessCommand(cmd, new LandAccessEntry { AgentID = experience, Flags = (AccessList)0x10u }, parcel.LandData.GlobalID);
                         ExecuteNonQuery(cmd);
                         cmd.Parameters.Clear();
                     }
@@ -1046,13 +1065,31 @@ public class MySQLSimulationData : ISimulationDataStore
                         cmd.CommandText = "select * from landaccesslist where LandUUID = ?LandUUID";
                         cmd.Parameters.AddWithValue("LandUUID", land.GlobalID.ToString());
 
+                        List<UUID> allowedExperiences = new();
+                        List<UUID> blockedExperiences = new();
                         using (IDataReader reader = ExecuteReader(cmd))
                         {
                             while (reader.Read())
                             {
-                                land.ParcelAccessList.Add(BuildLandAccessData(reader));
+                                LandAccessEntry entry = BuildLandAccessData(reader);
+                                if ((uint)entry.Flags == 8u)
+                                {
+                                    if (!allowedExperiences.Contains(entry.AgentID))
+                                        allowedExperiences.Add(entry.AgentID);
+                                }
+                                else if ((uint)entry.Flags == 0x10u)
+                                {
+                                    if (!blockedExperiences.Contains(entry.AgentID))
+                                        blockedExperiences.Add(entry.AgentID);
+                                }
+                                else
+                                {
+                                    land.ParcelAccessList.Add(entry);
+                                }
                             }
                         }
+                        land.AllowedExperiences = allowedExperiences.ToArray();
+                        land.BlockedExperiences = blockedExperiences.ToArray();
                     }
                 }
                 dbcon.Close();
@@ -1577,6 +1614,35 @@ public class MySQLSimulationData : ISimulationDataStore
         entry.Flags = (AccessList) Convert.ToInt32(row["Flags"]);
         entry.Expires = Convert.ToInt32(row["Expires"]);
         return entry;
+    }
+
+    // Parcel experience lists persist as landaccesslist rows, split back out on load by flag.
+    private static IEnumerable<UUID> ExperienceListEntries(UUID[] ids)
+    {
+        HashSet<UUID> seen = new();
+        foreach (UUID id in ids ?? Array.Empty<UUID>())
+        {
+            if (id.IsNotZero() && seen.Add(id))
+                yield return id;
+        }
+    }
+
+    // Store-side merge: legacy flag-8 / flag-16 ParcelAccessList entries are skipped from
+    // the access-list write, so they must be folded into the experience rows here or a
+    // legacy allowance vanishes on the next save.
+    private static IEnumerable<UUID> ExperienceListEntries(UUID[] ids, IEnumerable<LandAccessEntry> accessList, uint legacyFlag)
+    {
+        HashSet<UUID> seen = new();
+        foreach (UUID id in ids ?? Array.Empty<UUID>())
+        {
+            if (id.IsNotZero() && seen.Add(id))
+                yield return id;
+        }
+        foreach (LandAccessEntry entry in accessList ?? Array.Empty<LandAccessEntry>())
+        {
+            if ((uint)entry.Flags == legacyFlag && entry.AgentID.IsNotZero() && seen.Add(entry.AgentID))
+                yield return entry.AgentID;
+        }
     }
 
     /// <summary>

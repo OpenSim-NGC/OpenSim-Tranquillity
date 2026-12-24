@@ -42,33 +42,23 @@ public class RegionInfoCache
     public const ulong HANDLEMASK = 0xffffff00ffffff00ul;
     public const ulong HANDLECOORDMASK = 0xffffff00ul;
 
-    private static readonly object m_creationLock = new object();
-
-    private static readonly Dictionary<ulong, int> m_expireControl = new Dictionary<ulong, int>();
-    private static readonly Dictionary<ulong, GridRegion> m_byHandler = new Dictionary<ulong, GridRegion>();
-    private static readonly Dictionary<string, GridRegion> m_byName = new Dictionary<string, GridRegion>();
-    private static readonly Dictionary<UUID, GridRegion> m_byUUID = new Dictionary<UUID, GridRegion>();
+    // Instance state, not static: each connector owns its cache. A process-wide cache leaked
+    // regions between independent grids (e.g. test scenes), so a region cached by one
+    // connector answered lookups for another connector's neighbours.
+    private readonly Dictionary<ulong, int> m_expireControl = new Dictionary<ulong, int>();
+    private readonly Dictionary<ulong, GridRegion> m_byHandler = new Dictionary<ulong, GridRegion>();
+    private readonly Dictionary<string, GridRegion> m_byName = new Dictionary<string, GridRegion>();
+    private readonly Dictionary<UUID, GridRegion> m_byUUID = new Dictionary<UUID, GridRegion>();
     // includes handles to the inside of large regions
-    private static readonly Dictionary<ulong, GridRegion> m_innerHandles = new Dictionary<ulong, GridRegion>();
+    private readonly Dictionary<ulong, GridRegion> m_innerHandles = new Dictionary<ulong, GridRegion>();
 
-    //private static bool disposed;
-    private static ReaderWriterLockSlim m_rwLock;
-    private static Timer m_timer;
-    private static double starttimeS;
+    private readonly ReaderWriterLockSlim m_rwLock = new ReaderWriterLockSlim();
+    private Timer m_timer;
+    private readonly double starttimeS = Util.GetTimeStamp();
 
     public RegionInfoCache()
     {
-        lock(m_creationLock)
-        {
-            if(m_rwLock == null)
-            {
-                starttimeS = Util.GetTimeStamp();
-
-                m_rwLock = new ReaderWriterLockSlim();
-                if (m_timer == null)
-                    m_timer = new Timer(PurgeCache, null, CACHE_PURGE_TIME, Timeout.Infinite);
-            }
-        }
+        m_timer = new Timer(PurgeCache, null, CACHE_PURGE_TIME, Timeout.Infinite);
     }
     /* not if static
     ~RegionInfoCache()

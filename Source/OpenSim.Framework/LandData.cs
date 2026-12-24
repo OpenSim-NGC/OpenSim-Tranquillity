@@ -89,6 +89,8 @@ public class LandData
     private bool _mediaLoop = false;
     private bool _obscureMusic = false;
     private bool _obscureMedia = false;
+    private UUID[] _allowedExperiences = Array.Empty<UUID>();
+    private UUID[] _blockedExperiences = Array.Empty<UUID>();
 
     private float m_dwell = 0;
     public double LastDwellTimeMS;
@@ -568,6 +570,20 @@ public class LandData
         }
     }
 
+    /// <summary>Experiences this parcel allows to run, regardless of the estate lists.</summary>
+    public UUID[] AllowedExperiences
+    {
+        get { return _allowedExperiences ?? Array.Empty<UUID>(); }
+        set { _allowedExperiences = value ?? Array.Empty<UUID>(); }
+    }
+
+    /// <summary>Experiences this parcel blocks; a parcel block wins over estate allow and trusted.</summary>
+    public UUID[] BlockedExperiences
+    {
+        get { return _blockedExperiences ?? Array.Empty<UUID>(); }
+        set { _blockedExperiences = value ?? Array.Empty<UUID>(); }
+    }
+
     /// <summary>
     /// List of access data for the parcel.  User data, some bitflags, and a time
     /// </summary>
@@ -800,6 +816,8 @@ public class LandData
             _mediaLoop = _mediaLoop,
             _obscureMusic = _obscureMusic,
             _obscureMedia = _obscureMedia,
+            _allowedExperiences = _allowedExperiences != null ? (UUID[])_allowedExperiences.Clone() : Array.Empty<UUID>(),
+            _blockedExperiences = _blockedExperiences != null ? (UUID[])_blockedExperiences.Clone() : Array.Empty<UUID>(),
             _simwideArea = _simwideArea,
             _simwidePrims = _simwidePrims,
             m_dwell = m_dwell,

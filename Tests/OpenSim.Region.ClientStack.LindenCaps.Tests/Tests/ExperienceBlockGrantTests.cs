@@ -33,6 +33,7 @@ using OpenMetaverse;
 
 using OpenSim.Framework;
 using OpenSim.Region.ClientStack.LindenCaps;
+using OpenSim.Region.CoreModules.World.Land;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Services.Interfaces;
@@ -230,6 +231,144 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Equal(new object[] { m_avatar.UUID.ToString(), XP_ERROR_NOT_PERMITTED_LAND }, post.args);
             var revoked = Assert.Single(m_revoked);
             Assert.Equal((part.UUID, yengine.ItemID, m_avatar.UUID, m_blocked, YEngineExperienceMask, XP_ERROR_NOT_PERMITTED_LAND), revoked);
+        }
+
+        /// <summary>
+        /// The default TestLandChannel hands out a fresh LandObject per lookup, so parcel edits made
+        /// through it are invisible to the module. Swap in one channel holding a single parcel.
+        /// </summary>
+        private SingleParcelLand UseSingleParcel()
+        {
+            var land = new SingleParcelLand(m_scene);
+            m_scene.LandChannel = land;
+            return land;
+        }
+
+        private sealed class SingleParcelLand : ILandChannel
+        {
+            public readonly LandObject Parcel;
+
+            public SingleParcelLand(Scene scene)
+            {
+                Parcel = new LandObject(UUID.Zero, false, scene);
+            }
+
+            public float BanLineSafeHeight => 100f;
+            public List<ILandObject> AllParcels() => new() { Parcel };
+            public List<ILandObject> ParcelsNearPoint(Vector3 position) => new() { Parcel };
+            public ILandObject GetLandObject(Vector3 position) => Parcel;
+            public ILandObject GetLandObject(int x, int y) => Parcel;
+            public ILandObject GetLandObject(float x, float y) => Parcel;
+            public ILandObject GetLandObjectClippedXY(float x, float y) => Parcel;
+            public ILandObject GetLandObject(int localID) => Parcel;
+            public ILandObject GetLandObject(UUID ID) => Parcel;
+            public void Clear(bool setupDefaultParcel) { }
+            public bool IsForcefulBansAllowed() => false;
+            public void UpdateLandObject(int localID, LandData data) { }
+            public void SendParcelsOverlay(IClientAPI client) { }
+            public void ReturnObjectsInParcel(int localID, uint returnType, UUID[] agentIDs, UUID[] taskIDs, IClientAPI remoteClient) { }
+            public void setParcelObjectMaxOverride(overrideParcelMaxPrimCountDelegate overrideDel) { }
+            public void setSimulatorObjectMaxOverride(overrideSimulatorMaxPrimCountDelegate overrideDel) { }
+            public void SetParcelOtherCleanTime(IClientAPI remoteClient, int localID, int otherCleanTime) { }
+            public void Join(int start_x, int start_y, int end_x, int end_y, UUID attempting_user_id) { }
+            public void Subdivide(int start_x, int start_y, int end_x, int end_y, UUID attempting_user_id) { }
+            public void sendClientInitialLandInfo(IClientAPI remoteClient, bool overlay) { }
+            public void ClearAllEnvironments() { }
+        }
+
+        private LandData LandAtAvatar()
+            => m_scene.LandChannel.GetLandObject(m_avatar.AbsolutePosition).LandData;
+
+        [Fact]
+        public void ParcelAllowKeepsAGrantOnParcelEntryWhenTheEstateDoesNotAllow()
+        {
+            UseSingleParcel();
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, YEngineExperienceMask);
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+            LandAtAvatar().AllowedExperiences = new[] { m_blocked };
+
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(m_avatar, 1, m_scene.RegionInfo.RegionID);
+
+            AssertGrant(item, m_avatar.UUID, YEngineExperienceMask);
+            Assert.Empty(m_revoked);
+        }
+
+        [Fact]
+        public void ParcelBlockEndsAGrantOnParcelEntryEvenWhenTheEstateAllows()
+        {
+            UseSingleParcel();
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, YEngineExperienceMask);
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            LandAtAvatar().BlockedExperiences = new[] { m_blocked };
+
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(m_avatar, 1, m_scene.RegionInfo.RegionID);
+
+            Assert.Equal(UUID.Zero, item.PermsGranter);
+            Assert.Equal(0, item.PermsMask);
+            Assert.Single(m_revoked);
+        }
+
+        [Fact]
+        public void EstateBlockEndsAGrantOnParcelEntryEvenWhenTheEstateAllows()
+        {
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, YEngineExperienceMask);
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            m_scene.RegionInfo.EstateSettings.BlockedExperiences = new[] { m_blocked };
+
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(m_avatar, 1, m_scene.RegionInfo.RegionID);
+
+            Assert.Equal(UUID.Zero, item.PermsGranter);
+            Assert.Equal(0, item.PermsMask);
+            Assert.Single(m_revoked);
+        }
+
+        [Fact]
+        public void LegacyFlagEightAccessListEntryStillAllowsOnParcelEntry()
+        {
+            UseSingleParcel();
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, YEngineExperienceMask);
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+            LandAtAvatar().ParcelAccessList.Add(new LandAccessEntry
+            {
+                AgentID = m_blocked,
+                Flags = (AccessList)ExperienceModule.ACCESS_LIST_ALLOWED,
+                Expires = 0
+            });
+
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(m_avatar, 1, m_scene.RegionInfo.RegionID);
+
+            AssertGrant(item, m_avatar.UUID, YEngineExperienceMask);
+            Assert.Empty(m_revoked);
+        }
+
+        [Fact]
+        public void IsExperienceAllowedAtFollowsEstateParcelAndConsent()
+        {
+            UseSingleParcel();
+            Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true));
+
+            // Consented, but no allow list names it anywhere.
+            Assert.False(m_module.IsExperienceAllowedAt(m_scene, m_avatar.UUID, m_blocked, m_avatar.AbsolutePosition));
+
+            // Estate allow admits.
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            Assert.True(m_module.IsExperienceAllowedAt(m_scene, m_avatar.UUID, m_blocked, m_avatar.AbsolutePosition));
+
+            // Parcel allow admits even with the estate list empty.
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = Array.Empty<UUID>();
+            LandAtAvatar().AllowedExperiences = new[] { m_blocked };
+            Assert.True(m_module.IsExperienceAllowedAt(m_scene, m_avatar.UUID, m_blocked, m_avatar.AbsolutePosition));
+
+            // A parcel block wins over the parcel allow.
+            LandAtAvatar().BlockedExperiences = new[] { m_blocked };
+            Assert.False(m_module.IsExperienceAllowedAt(m_scene, m_avatar.UUID, m_blocked, m_avatar.AbsolutePosition));
+
+            // Without the avatar's consent nothing admits.
+            LandAtAvatar().BlockedExperiences = Array.Empty<UUID>();
+            Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
+            Assert.False(m_module.IsExperienceAllowedAt(m_scene, m_avatar.UUID, m_blocked, m_avatar.AbsolutePosition));
         }
 
         public class RecordingAttachments : DispatchProxy

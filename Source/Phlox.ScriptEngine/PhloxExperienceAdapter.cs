@@ -169,7 +169,9 @@ namespace Phlox.ScriptEngine
             // TODO(sl-semantics): the port source's allow-list is per-REGION. NGC exposes estate-scoped
             // (GetEstateAllowedExperiences) and avatar-scoped lists, not a direct per-region list.
             // Estate scope is the closest analogue for gating an experience inside the region.
-            UUID[] allowed = m_module?.GetEstateAllowedExperiences();
+            UUID[] allowed = m_module is IRegionExperienceModule regional
+                ? regional.GetEstateAllowedExperiences(regionId)
+                : m_module?.GetEstateAllowedExperiences();
             return allowed != null ? new List<UUID>(allowed) : new List<UUID>();
         }
 
@@ -181,7 +183,9 @@ namespace Phlox.ScriptEngine
         /// </summary>
         public List<UUID> GetTrustedExperiences(UUID regionId)
         {
-            UUID[] trusted = m_module?.GetEstateKeyExperiences();
+            UUID[] trusted = m_module is IRegionExperienceModule regional
+                ? regional.GetEstateKeyExperiences(regionId)
+                : m_module?.GetEstateKeyExperiences();
             return trusted != null ? new List<UUID>(trusted) : new List<UUID>();
         }
 
@@ -192,8 +196,65 @@ namespace Phlox.ScriptEngine
         /// </summary>
         public List<UUID> GetBlockedExperiences(UUID regionId)
         {
-            UUID[] blocked = m_module?.GetEstateBlockedExperiences();
+            UUID[] blocked = m_module is IRegionExperienceModule regional
+                ? regional.GetEstateBlockedExperiences(regionId)
+                : m_module?.GetEstateBlockedExperiences();
             return blocked != null ? new List<UUID>(blocked) : new List<UUID>();
+        }
+
+        // ────────────────────────── Parcel allow / block lists ──────────────────────────
+
+        private LandData LandAt(Vector3 pos)
+            => m_scene?.LandChannel?.GetLandObject(pos)?.LandData;
+
+        /// <summary>Experiences the parcel at <paramref name="pos"/> allows, on top of the estate lists.</summary>
+        public List<UUID> GetParcelAllowedExperiences(Vector3 pos)
+            => ParcelExperienceList(pos, allowed: true);
+
+        /// <summary>Experiences the parcel at <paramref name="pos"/> blocks; a parcel block wins over estate allow.</summary>
+        public List<UUID> GetParcelBlockedExperiences(Vector3 pos)
+            => ParcelExperienceList(pos, allowed: false);
+
+        // Dedicated LandData lists first, then legacy flag-8 / flag-16 ParcelAccessList
+        // entries written before the move (Shared and the core module honor both).
+        private List<UUID> ParcelExperienceList(Vector3 pos, bool allowed)
+        {
+            LandData land = LandAt(pos);
+            if (land == null)
+                return new List<UUID>();
+
+            uint legacyFlag = allowed ? 8u : 0x10u;
+            HashSet<UUID> seen = new();
+            List<UUID> result = new();
+            foreach (UUID id in allowed ? land.AllowedExperiences ?? Array.Empty<UUID>()
+                                        : land.BlockedExperiences ?? Array.Empty<UUID>())
+            {
+                if (id.IsNotZero() && seen.Add(id))
+                    result.Add(id);
+            }
+            foreach (LandAccessEntry entry in land.ParcelAccessList ?? new List<LandAccessEntry>())
+            {
+                if ((uint)entry.Flags == legacyFlag && entry.AgentID.IsNotZero() && seen.Add(entry.AgentID))
+                    result.Add(entry.AgentID);
+            }
+            return result;
+        }
+
+        /// <summary>Block-wins at a position: estate-blocked or parcel-blocked.</summary>
+        public bool IsBlockedAt(Vector3 pos, UUID experienceId)
+        {
+            UUID regionId = m_scene?.RegionInfo?.RegionID ?? UUID.Zero;
+            return GetBlockedExperiences(regionId).Contains(experienceId)
+                || GetParcelBlockedExperiences(pos).Contains(experienceId);
+        }
+
+        /// <summary>Admitted at a position: estate allow, estate trusted, or parcel allow.</summary>
+        public bool IsAdmittedAt(Vector3 pos, UUID experienceId)
+        {
+            UUID regionId = m_scene?.RegionInfo?.RegionID ?? UUID.Zero;
+            return GetAllowedExperiences(regionId).Contains(experienceId)
+                || GetTrustedExperiences(regionId).Contains(experienceId)
+                || GetParcelAllowedExperiences(pos).Contains(experienceId);
         }
 
         // ────────────────────────── Experience metadata ──────────────────────────
@@ -242,6 +303,39 @@ namespace Phlox.ScriptEngine
             // call flushed. The NGC path reads permissions live, so there is nothing to invalidate.
             // Intentionally a no-op — must NOT call ForgetExperiencePermissions (that would REVOKE
             // the grant rather than just drop a cache entry).
+        }
+
+        // ────────────────────────── Admin functions (llClearExperience, llSetExperienceKey) ──────────────────────────
+
+        /// <summary>Whether <paramref name="agentId"/> administers <paramref name="experienceId"/>; false without a module.</summary>
+        public bool IsExperienceAdmin(UUID agentId, UUID experienceId)
+            => m_module?.IsExperienceAdmin(agentId, experienceId) ?? false;
+
+        /// <summary>Whether <paramref name="experienceId"/> may run; false without a module.</summary>
+        public bool IsExperienceEnabled(UUID experienceId)
+            => m_module?.IsExperienceEnabled(experienceId) ?? false;
+
+        /// <summary>Revokes every grant of <paramref name="experienceId"/> held by <paramref name="avatarId"/>.</summary>
+        public bool ForgetExperiencePermissions(UUID avatarId, UUID experienceId)
+            => m_module?.ForgetExperiencePermissions(avatarId, experienceId) ?? false;
+
+        /// <summary>Every permission row for <paramref name="agentId"/>: experience to allowed or blocked.
+        /// Empty without a module. (GetAgentExperiences returns the experiences the avatar owns instead.)</summary>
+        public Dictionary<UUID, bool> FetchExperiencePermissions(UUID agentId)
+            => m_module?.FetchExperiencePermissions(agentId) ?? new Dictionary<UUID, bool>();
+
+        /// <summary>Records for <paramref name="experienceIds"/>; null without a module.</summary>
+        public ExperienceInfo[] GetExperienceInfos(UUID[] experienceIds)
+            => m_module?.GetExperienceInfos(experienceIds);
+
+        /// <summary>Binds the script's task item to <paramref name="experienceId"/> (llSetExperienceKey).</summary>
+        public bool SetScriptExperience(UUID scriptItemId, UUID experienceId)
+        {
+            TaskInventoryItem item = m_host?.Inventory?.GetInventoryItem(scriptItemId);
+            if (item == null)
+                return false;
+            item.ExperienceID = experienceId;
+            return true;
         }
     }
 }

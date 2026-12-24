@@ -26,6 +26,7 @@
  */
 
 using System.Collections.Frozen;
+using System.Collections.Generic;
 using System.Text;
 using System.Xml;
 using OpenMetaverse;
@@ -76,6 +77,8 @@ public class LandDataSerializer
             { "OwnerID",          (ld, xtr) => ld.OwnerID  = UUID.Parse(xtr.ReadElementString("OwnerID")) },
 
             { "ParcelAccessList", ProcessParcelAccessList },
+
+            { "ParcelExperiences", ProcessParcelExperiences },
 
             { "Environment", ProcessParcelEnvironment },
 
@@ -135,6 +138,45 @@ public class LandDataSerializer
                     ld.ParcelAccessList.Add(lae);
                 }
                 xtr.Skip();
+            }
+        }
+        _ = xtr.Read();
+    }
+
+    public static void ProcessParcelExperiences(LandData ld, XmlReader xtr)
+    {
+        if (!xtr.IsEmptyElement)
+        {
+            int depth = xtr.Depth;
+            _ = xtr.Read();
+            while (!xtr.EOF && xtr.Depth > depth)
+            {
+                if (xtr.NodeType == XmlNodeType.Element && xtr.Depth == depth + 1 && !xtr.IsEmptyElement
+                    && (xtr.Name == "Allowed" || xtr.Name == "Blocked"))
+                {
+                    bool allowed = xtr.Name == "Allowed";
+                    int innerDepth = xtr.Depth;
+                    _ = xtr.Read();
+                    var ids = new List<UUID>();
+                    while (!xtr.EOF && xtr.Depth > innerDepth)
+                    {
+                        if (xtr.NodeType == XmlNodeType.Element && xtr.Depth == innerDepth + 1)
+                        {
+                            if (UUID.TryParse(xtr.ReadElementString(), out UUID id))
+                                ids.Add(id);
+                        }
+                        else
+                            xtr.Skip();
+                    }
+                    if (allowed)
+                        ld.AllowedExperiences = ids.ToArray();
+                    else
+                        ld.BlockedExperiences = ids.ToArray();
+                }
+                else
+                {
+                    xtr.Skip();
+                }
             }
         }
         _ = xtr.Read();
@@ -237,6 +279,17 @@ public class LandDataSerializer
             xtw.WriteElementString("AccessList",  Convert.ToString((uint)pal.Flags));
             xtw.WriteEndElement();
         }
+        xtw.WriteEndElement();
+
+        xtw.WriteStartElement("ParcelExperiences");
+        xtw.WriteStartElement("Allowed");
+        foreach (UUID id in landData.AllowedExperiences)
+            xtw.WriteElementString("UUID", id.ToString());
+        xtw.WriteEndElement();
+        xtw.WriteStartElement("Blocked");
+        foreach (UUID id in landData.BlockedExperiences)
+            xtw.WriteElementString("UUID", id.ToString());
+        xtw.WriteEndElement();
         xtw.WriteEndElement();
 
         xtw.WriteElementString("PassHours",       Convert.ToString(landData.PassHours));

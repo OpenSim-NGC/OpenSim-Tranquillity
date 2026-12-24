@@ -7012,6 +7012,34 @@ namespace InWorldz.Phlox.Types
                 ParamNames = new string[] { "scriptName", "target" },
                 TableIndex = 984
             }},
+            {"llClearExperience", new FunctionSig {
+                FunctionName = "llClearExperience",
+                ReturnType = VarType.Void,
+                ParamTypes = new VarType[] { VarType.String, VarType.String },
+                ParamNames = new string[] { "agentid", "experienceid" },
+                TableIndex = 987
+            }},
+            {"llClearExperiencePermissions", new FunctionSig {
+                FunctionName = "llClearExperiencePermissions",
+                ReturnType = VarType.Void,
+                ParamTypes = new VarType[] { VarType.String },
+                ParamNames = new string[] { "agentid" },
+                TableIndex = 988
+            }},
+            {"llGetExperienceList", new FunctionSig {
+                FunctionName = "llGetExperienceList",
+                ReturnType = VarType.List,
+                ParamTypes = new VarType[] { VarType.String },
+                ParamNames = new string[] { "agentid" },
+                TableIndex = 989
+            }},
+            {"llSetExperienceKey", new FunctionSig {
+                FunctionName = "llSetExperienceKey",
+                ReturnType = VarType.Integer,
+                ParamTypes = new VarType[] { VarType.String },
+                ParamNames = new string[] { "experienceid" },
+                TableIndex = 990
+            }},
          };
 
         /// <summary>

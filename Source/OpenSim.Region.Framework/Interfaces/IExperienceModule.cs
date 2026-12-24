@@ -1,4 +1,6 @@
-﻿using OpenMetaverse;
+﻿using System.Collections.Generic;
+using OpenMetaverse;
+using OpenSim.Region.Framework.Scenes;
 using OpenSim.Services.Interfaces;
 
 namespace OpenSim.Region.Framework.Interfaces;
@@ -14,6 +16,11 @@ public interface IExperienceModule
     UUID[] GetBlockedExperiences(UUID avatar_id);
 
     UUID[] GetAgentExperiences(UUID agent_id);
+
+    /// <summary>Every permission row for an avatar: experience to allowed (true) or blocked (false).
+    /// Distinct from <see cref="GetAgentExperiences"/>, which returns the experiences the avatar owns.</summary>
+    Dictionary<UUID, bool> FetchExperiencePermissions(UUID agent_id);
+
     UUID[] GetAdminExperiences(UUID agent_id);
     UUID[] GetConributorExperiences(UUID agent_id);
 
@@ -33,6 +40,14 @@ public interface IExperienceModule
     UUID[] GetEstateKeyExperiences();
     UUID[] GetEstateBlockedExperiences();
 
+    /// <summary>
+    /// Whether an Experience may run for an avatar at a position in a scene: estate allow or
+    /// trusted, or the parcel's allow list (legacy flag-8 entries included), minus estate and
+    /// parcel blocks, and the avatar's own consent. Used to keep Land-scope attachments off
+    /// parcels where their Experience cannot run.
+    /// </summary>
+    bool IsExperienceAllowedAt(Scene scene, UUID avatar_id, UUID experience_id, Vector3 position);
+
     bool IsExperienceEnabled(UUID experience_id);
 
     string GetKeyValue(UUID experience, string key);
@@ -42,4 +57,14 @@ public interface IExperienceModule
     int GetKeyCount(UUID experience);
     string[] GetKeys(UUID experience, int start, int count);
     int GetSize(UUID experience);
+}
+
+public interface IRegionExperienceModule : IExperienceModule
+{
+    UUID[] GetEstateAllowedExperiences(UUID regionId);
+    UUID[] GetEstateKeyExperiences(UUID regionId);
+    UUID[] GetEstateBlockedExperiences(UUID regionId);
+
+    /// <summary>All three estate lists for one region, read as one snapshot.</summary>
+    (UUID[] Allowed, UUID[] Trusted, UUID[] Blocked) GetEstateExperiences(UUID regionId);
 }

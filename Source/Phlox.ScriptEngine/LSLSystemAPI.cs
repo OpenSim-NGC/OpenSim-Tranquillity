@@ -20207,7 +20207,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         // Before SL's dataserver form these were the bodies of llCreateKeyValue / llReadKeyValue / llUpdateKeyValue(3).
         private int SyncCreateKeyValue(string key, string value)
         {
-            if (string.IsNullOrEmpty(key) || key.Length > MAX_EXPERIENCE_KEY_LENGTH) return -1;
+            if (BadKvKey(key)) return -1;
             if (BadKvValue(value)) return -6;   // SL's 4095-byte value limit
             var expService = GetExperienceAdapter();
             UUID expId = GetScriptExperienceId();
@@ -20235,28 +20235,29 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             }
         }
 
+        // Null means no stored value (missing key, no store, or a failed read); an empty string is a
+        // stored empty value and must not be reported as missing.
         private string SyncReadKeyValue(string key)
         {
-            if (string.IsNullOrEmpty(key)) return string.Empty;
+            if (string.IsNullOrEmpty(key)) return null;
             var expService = GetExperienceAdapter();
             UUID expId = GetScriptExperienceId();
             if (expService == null || expId == UUID.Zero)
                 expId = m_host.OwnerID;
             try
             {
-                string val = expService?.ReadKeyValue(expId, key);
-                return val ?? string.Empty;
+                return expService?.ReadKeyValue(expId, key);
             }
             catch (Exception ex)
             {
                 m_log.LogWarning("[PhloxAPI]: llReadKeyValueSL failed: {0}", ex.Message);
-                return string.Empty;
+                return null;
             }
         }
 
         private int SyncUpdateKeyValue(string key, string value, string check)
         {
-            if (string.IsNullOrEmpty(key) || key.Length > MAX_EXPERIENCE_KEY_LENGTH) return -1;
+            if (BadKvKey(key)) return -1;
             if (BadKvValue(value)) return -6;   // SL's 4095-byte value limit
             var expService = GetExperienceAdapter();
             UUID expId = GetScriptExperienceId();
@@ -20449,17 +20450,28 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             // Clear all KV pairs for this experience — delete all keys
             var expService = GetExperienceAdapter();
+            if (expService == null)
+                return -1;
             UUID expId = GetScriptExperienceId();
-            if (expService == null || expId == UUID.Zero)
+            if (expId == UUID.Zero)
                 expId = m_host.OwnerID;
             try
             {
-                var keys = expService?.KeysKeyValue(expId, 0, 10000);
-                if (keys != null)
+                // Collect every key before deleting any: deleting while paging by offset would
+                // shift rows and skip keys, and a single page left stores over 10,000 keys uncleared.
+                const int pageSize = 1000;
+                var keys = new List<string>();
+                for (int start = 0; ; start += pageSize)
                 {
-                    foreach (var k in keys)
-                        expService.DeleteKeyValue(expId, k);
+                    List<string> page = expService.KeysKeyValue(expId, start, pageSize);
+                    if (page.Count == 0)
+                        break;
+                    keys.AddRange(page);
+                    if (page.Count < pageSize)
+                        break;
                 }
+                foreach (string k in keys)
+                    expService.DeleteKeyValue(expId, k);
                 return 0;
             }
             catch (Exception ex)
@@ -20490,7 +20502,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public string llReadKeyValueSL(string key)
         {
             string val = SyncReadKeyValue(key);
-            if (!string.IsNullOrEmpty(val))
+            if (val != null)
                 return "1," + val;
             // SL: a missing key => XP_ERROR_KEY_NOT_FOUND (14).
             return "0," + XP_ERROR_KEY_NOT_FOUND;
@@ -21631,11 +21643,19 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             var expService = GetExperienceAdapter();
             if (expService == null) return false;
 
-            // Check region allows this experience
-            var allowed = expService.GetAllowedExperiences(World.RegionInfo.RegionID);
-            if (!allowed.Contains(experienceId)) return false;
+            // Use the same block-wins and admission ladder as llAgentInExperience. Checking only the
+            // allowed list would admit trusted-only experiences and ignore region or avatar blocks.
+            if (IsExperienceBlockedInRegion(expService, experienceId)) return false;
+            if (expService.IsAgentBlocked(experienceId, agentId)) return false;
+            if (!IsExperienceAdmitted(expService, experienceId)) return false;
 
-            // Check agent has granted permission
+            // The agent's own parcel counts as well: standing on land that blocks or does not admit
+            // the experience ends the permission even when the script sits on allowed land.
+            ScenePresence sp = World?.GetScenePresence(agentId);
+            if (sp != null && (expService.IsBlockedAt(sp.AbsolutePosition, experienceId)
+                || !expService.IsAdmittedAt(sp.AbsolutePosition, experienceId)))
+                return false;
+
             return expService.IsAgentGranted(experienceId, agentId);
         }
 
@@ -21801,6 +21821,16 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 return ExperienceAnswer.Denied;
             }
 
+            // The agent's own parcel counts too (Shared checks both positions): an avatar standing on
+            // land that blocks or does not admit the experience cannot hold a grant from this script,
+            // even when the script itself sits on allowed land.
+            if (expService.IsBlockedAt(sp.AbsolutePosition, experienceId)
+                || !expService.IsAdmittedAt(sp.AbsolutePosition, experienceId))
+            {
+                denial = XP_ERROR_NOT_PERMITTED_LAND;
+                return ExperienceAnswer.Denied;
+            }
+
             // Gate order (as the port source): the agent's PERSONAL block wins over everything below and is
             // checked BEFORE the already-granted short-circuit, so a resident who blocked this experience
             // is never re-granted (SL code 4).
@@ -21844,7 +21874,24 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         // trusted-bypass path and the accepted-answer path.
         private void GrantExperienceAndNotify(PhloxExperienceAdapter expService, UUID experienceId, UUID agentId, string agent)
         {
-            expService.GrantPermission(experienceId, agentId);
+            bool persisted;
+            try
+            {
+                persisted = expService.GrantPermission(experienceId, agentId);
+            }
+            catch (Exception ex)
+            {
+                // A store exception must not escape: the pending request is already
+                // resolved, and the caller still has to unhook the client.
+                m_log.LogWarning("[PhloxAPI]: Could not persist experience permission for agent={0} experience={1}: {2}", agentId, experienceId, ex.Message);
+                persisted = false;
+            }
+            if (!persisted)
+            {
+                m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                    "experience_permissions_denied", new object[] { agent, XP_ERROR_STORAGE_EXCEPTION }, new DetectParams[0]));
+                return;
+            }
             expService.InvalidatePermission(experienceId, agentId);
             SetExperienceGrant(experienceId, agentId);
             m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
@@ -21970,7 +22017,20 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 string agent = pending.AgentId.ToString();
                 var expService = GetExperienceAdapter();
                 if (granted && expService != null)
-                    GrantExperienceAndNotify(expService, pending.ExperienceId, pending.AgentId, agent);
+                {
+                    // Recheck admission at acceptance time: a parcel block or estate
+                    // change applied after the prompt but before the answer must not
+                    // install a grant no revocation pass can see.
+                    if (DecideExperienceRequest(expService, pending.ExperienceId, pending.AgentId, out int denial) == ExperienceAnswer.Denied)
+                    {
+                        m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                            "experience_permissions_denied",
+                            new object[] { agent, denial },
+                            new DetectParams[0]));
+                    }
+                    else
+                        GrantExperienceAndNotify(expService, pending.ExperienceId, pending.AgentId, agent);
+                }
                 else
                     m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                         "experience_permissions_denied",
@@ -21984,25 +22044,16 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             }
         }
 
-        // Admission — the portable subset of the port source's ladder (IsExperienceAdmittedAt): an experience
-        // is admitted on this land if the estate ALLOWS it OR it is region-TRUSTED (estate KeyExperiences).
-        // The port source's grid-wide + parcel-ALLOW admission tiers and the region/parcel BLOCK-wins tier have no
-        // NGC source and are not represented here.
+        // Admission — the port source's ladder (IsExperienceAdmittedAt), at the script's parcel:
+        // admitted if the estate ALLOWS it, it is region-TRUSTED (estate KeyExperiences), or the parcel
+        // ALLOWS it. Parcel lists live on LandData; a parcel with no lists falls back to estate alone.
         private bool IsExperienceAdmitted(PhloxExperienceAdapter expService, UUID experienceId)
-        {
-            UUID regionId = World.RegionInfo.RegionID;
-            return expService.GetAllowedExperiences(regionId).Contains(experienceId)
-                || expService.GetTrustedExperiences(regionId).Contains(experienceId);
-        }
+            => expService.IsAdmittedAt(m_host?.AbsolutePosition ?? Vector3.Zero, experienceId);
 
-        // Block-wins tier (the port source's IsExperienceBlockedInRegion): an experience on the estate
-        // BlockedExperiences list is denied regardless of allow/trusted/prior-grant. Region granularity
-        // only — the port source also has a parcel-block tier with no NGC parcel-experience source (deferred).
+        // Block-wins tier (the port source's IsExperienceBlockedInRegion): denied if the estate or the
+        // script's parcel BLOCKS it, regardless of allow/trusted/prior-grant.
         private bool IsExperienceBlockedInRegion(PhloxExperienceAdapter expService, UUID experienceId)
-        {
-            UUID regionId = World.RegionInfo.RegionID;
-            return expService.GetBlockedExperiences(regionId).Contains(experienceId);
-        }
+            => expService.IsBlockedAt(m_host?.AbsolutePosition ?? Vector3.Zero, experienceId);
 
         /// <summary>
         /// The land refuses <paramref name="experienceId"/> as llRequestExperiencePermissions does with
@@ -22026,14 +22077,16 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
             // The target agent
             // must be PARTICIPATING here — a ROOT presence in this region — with block-wins over grant, AND
-            // the experience must not be region-BLOCKED and must be ADMITTED on this land (estate allow OR
-            // trusted). The port source's HasExperiencePermission also applies a parcel BLOCK-wins tier, which has no
-            // NGC source — deferred to a separate project (region granularity only here).
+            // the experience must not be estate- or parcel-BLOCKED and must be ADMITTED on this land
+            // (estate allow, trusted, or parcel allow).
             ScenePresence sp = World?.GetScenePresence(agentId);
             if (sp == null || sp.IsChildAgent) return 0;
             if (IsExperienceBlockedInRegion(expService, experienceId)) return 0; // region block wins
             if (expService.IsAgentBlocked(experienceId, agentId)) return 0;    // agent block wins
             if (!IsExperienceAdmitted(expService, experienceId)) return 0;     // admitted on this land
+            // The agent's own parcel counts as well, as in DecideExperienceRequest.
+            if (expService.IsBlockedAt(sp.AbsolutePosition, experienceId)
+                || !expService.IsAdmittedAt(sp.AbsolutePosition, experienceId)) return 0;
             return expService.IsAgentGranted(experienceId, agentId) ? 1 : 0;
         }
 
@@ -22082,6 +22135,112 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 llGetExperienceErrorMessage(state),
                 exp.GroupId.ToString()
             });
+        }
+
+        // ── Experience admin functions (987–990) ──
+
+        /// <summary>
+        /// Revokes every grant of <paramref name="experienceid"/> held by <paramref name="agentid"/>. Only an
+        /// experience admin may do this; as in YEngine (LSL_Api llClearExperience), a non-admin, a bad key, or
+        /// no experience module is a silent no-op.
+        /// </summary>
+        public void llClearExperience(string agentid, string experienceid)
+        {
+            if (m_host == null || World == null
+                || !UUID.TryParse(agentid, out UUID agentID)
+                || !UUID.TryParse(experienceid, out UUID experienceID)
+                || agentID.IsZero() || experienceID.IsZero())
+                return;
+
+            PhloxExperienceAdapter expService = GetExperienceAdapter();
+            if (expService == null)
+                return;
+
+            if (!expService.IsExperienceAdmin(m_host.ParentGroup.RootPart.OwnerID, experienceID))
+                return;
+
+            expService.ForgetExperiencePermissions(agentID, experienceID);
+        }
+
+        /// <summary>
+        /// Revokes, for <paramref name="agentid"/>, only the experiences the script's owner administers.
+        /// Enumerates the avatar's permission rows, not the experiences it owns. A bad key or no
+        /// experience module is a silent no-op, as in YEngine.
+        /// </summary>
+        public void llClearExperiencePermissions(string agentid)
+        {
+            if (m_host == null || World == null
+                || !UUID.TryParse(agentid, out UUID agentID) || agentID.IsZero())
+                return;
+
+            PhloxExperienceAdapter expService = GetExperienceAdapter();
+            if (expService == null)
+                return;
+
+            UUID owner = m_host.ParentGroup.RootPart.OwnerID;
+            foreach (UUID experienceID in expService.FetchExperiencePermissions(agentID).Keys)
+            {
+                if (expService.IsExperienceAdmin(owner, experienceID))
+                    expService.ForgetExperiencePermissions(agentID, experienceID);
+            }
+        }
+
+        /// <summary>
+        /// The experiences <paramref name="agentid"/> has allowed, as [key, name] pairs. Enumerates the
+        /// avatar's permission rows (allowed only, not blocked), not the experiences it owns. A bad key,
+        /// no experience module, or an agent with none returns an empty list, as in YEngine.
+        /// </summary>
+        public LSLList llGetExperienceList(string agentid)
+        {
+            if (m_host == null || World == null
+                || !UUID.TryParse(agentid, out UUID agentID) || agentID.IsZero())
+                return new LSLList();
+
+            PhloxExperienceAdapter expService = GetExperienceAdapter();
+            if (expService == null)
+                return new LSLList();
+
+            // Another avatar's allowed experiences are private consent data: the avatar
+            // itself may list all of them, but a third party sees only the experiences
+            // the script's owner administers.
+            List<UUID> allowed = expService.FetchExperiencePermissions(agentID)
+                .Where(pair => pair.Value).Select(pair => pair.Key).ToList();
+            if (agentID != m_host.OwnerID)
+                allowed = allowed.Where(id => expService.IsExperienceAdmin(m_host.OwnerID, id)).ToList();
+            if (allowed.Count == 0)
+                return new LSLList();
+
+            var members = new List<object>();
+            foreach (ExperienceInfo info in expService.GetExperienceInfos(allowed.ToArray()) ?? Array.Empty<ExperienceInfo>())
+            {
+                if (info == null)
+                    continue;
+                members.Add(info.public_id.ToString());
+                members.Add(info.name ?? string.Empty);
+            }
+            return new LSLList(members);
+        }
+
+        /// <summary>
+        /// Binds this script to <paramref name="experienceid"/> and returns 1. Only an experience admin of an
+        /// enabled experience may do this; anything else (including no experience module) returns 0, as in
+        /// YEngine. The binding is the script item's ExperienceID, the same field GetScriptExperience reads.
+        /// </summary>
+        public int llSetExperienceKey(string experienceid)
+        {
+            if (m_host == null || World == null
+                || !UUID.TryParse(experienceid, out UUID experienceID) || experienceID.IsZero())
+                return 0;
+
+            PhloxExperienceAdapter expService = GetExperienceAdapter();
+            if (expService == null)
+                return 0;
+
+            if (!expService.IsExperienceAdmin(m_host.ParentGroup.RootPart.OwnerID, experienceID)
+                || !expService.IsExperienceEnabled(experienceID))
+                return 0;
+
+            return expService.SetScriptExperience(m_itemID, experienceID) ? 1 : 0;
         }
 
         // ══════════════════════════════════════════════════════════════════════

@@ -25,6 +25,7 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+using System.Linq;
 using Xunit;
 using OpenMetaverse;
 using OpenSim.Framework;
@@ -110,6 +111,113 @@ public class LandManagementModuleTests : OpenSimTestCase
         }
 
         public LandData Current => Module.GetLandObject(0, 0).LandData;
+
+        public void SendExperienceList(uint flag, UUID transaction, params UUID[] experiences)
+        {
+            List<LandAccessEntry> entries = new();
+            foreach (UUID experience in experiences)
+                entries.Add(new LandAccessEntry { AgentID = experience, Flags = (AccessList)flag, Expires = 0 });
+            Module.ClientOnParcelAccessListUpdateRequest(
+                OwnerId, flag, transaction, Parcel.LandData.LocalID, entries, Client);
+        }
+    }
+
+    // The viewer's Experiences tab edits parcel experiences through ParcelAccessListUpdate with
+    // flags 8 (allow) and 16 (block). They must land on LandData, not as access-list entries,
+    // and must be stored so they survive a restart.
+    [Fact]
+    public void TestParcelExperienceListsAreStoredOnLandData()
+    {
+        TestHelpers.InMethod();
+        ParcelFixture f = new ParcelFixture();
+        UUID allowed = TestHelpers.ParseTail(0x11);
+        UUID blocked = TestHelpers.ParseTail(0x12);
+
+        f.SendExperienceList(LandObject.AllowedExperienceFlag, UUID.Random(), allowed);
+        f.SendExperienceList(LandObject.BlockedExperienceFlag, UUID.Random(), blocked);
+
+        Assert.Equal(new[] { allowed }, f.Current.AllowedExperiences);
+        Assert.Equal(new[] { blocked }, f.Current.BlockedExperiences);
+        Assert.DoesNotContain(f.Current.ParcelAccessList, e => e.AgentID.Equals(allowed) || e.AgentID.Equals(blocked));
+        Assert.True(f.Stores > 0, "the parcel was not stored after the experience list update");
+    }
+
+    [Fact]
+    public void TestClearingAParcelExperienceListEmptiesIt()
+    {
+        TestHelpers.InMethod();
+        ParcelFixture f = new ParcelFixture();
+        f.SendExperienceList(LandObject.AllowedExperienceFlag, UUID.Random(), TestHelpers.ParseTail(0x11));
+
+        f.SendExperienceList(LandObject.AllowedExperienceFlag, UUID.Random(), UUID.Zero);
+
+        Assert.Empty(f.Current.AllowedExperiences);
+    }
+
+    [Fact]
+    public void TestParcelExperienceListIsCappedAt24()
+    {
+        TestHelpers.InMethod();
+        ParcelFixture f = new ParcelFixture();
+        UUID[] ids = Enumerable.Range(0x20, 25).Select(i => TestHelpers.ParseTail(i)).ToArray();
+
+        f.SendExperienceList(LandObject.AllowedExperienceFlag, UUID.Random(), ids);
+
+        Assert.Equal(24, f.Current.AllowedExperiences.Length);
+        Assert.Equal(ids.Take(24).ToArray(), f.Current.AllowedExperiences);
+    }
+
+    [Fact]
+    public void TestParcelExperienceListAppendsWithinATransaction()
+    {
+        TestHelpers.InMethod();
+        ParcelFixture f = new ParcelFixture();
+        UUID transaction = UUID.Random();
+
+        f.SendExperienceList(LandObject.AllowedExperienceFlag, transaction, TestHelpers.ParseTail(0x21));
+        f.SendExperienceList(LandObject.AllowedExperienceFlag, transaction, TestHelpers.ParseTail(0x22));
+
+        Assert.Equal(new[] { TestHelpers.ParseTail(0x21), TestHelpers.ParseTail(0x22) }, f.Current.AllowedExperiences);
+    }
+
+    [Fact]
+    public void TestParcelExperienceListsAreSentInAccessListReplies()
+    {
+        TestHelpers.InMethod();
+        ParcelFixture f = new ParcelFixture();
+        UUID allowed = TestHelpers.ParseTail(0x31);
+        UUID blocked = TestHelpers.ParseTail(0x32);
+        f.SendExperienceList(LandObject.AllowedExperienceFlag, UUID.Random(), allowed);
+        f.SendExperienceList(LandObject.BlockedExperienceFlag, UUID.Random(), blocked);
+        f.Client.SentAccessLists.Clear();
+
+        f.Module.ClientOnParcelAccessListRequest(
+            f.OwnerId, UUID.Random(), 0x1Bu, 1, f.Parcel.LandData.LocalID, f.Client);
+
+        var allowedReply = Assert.Single(f.Client.SentAccessLists, r => r.Flag == LandObject.AllowedExperienceFlag);
+        Assert.Equal(new[] { allowed }, allowedReply.Entries.Select(e => e.AgentID).ToArray());
+        var blockedReply = Assert.Single(f.Client.SentAccessLists, r => r.Flag == LandObject.BlockedExperienceFlag);
+        Assert.Equal(new[] { blocked }, blockedReply.Entries.Select(e => e.AgentID).ToArray());
+    }
+
+    [Fact]
+    public void TestLegacyFlagEightEntriesStillReplyAsAllowedExperiences()
+    {
+        TestHelpers.InMethod();
+        ParcelFixture f = new ParcelFixture();
+        UUID legacy = TestHelpers.ParseTail(0x41);
+        f.Current.ParcelAccessList.Add(new LandAccessEntry
+        {
+            AgentID = legacy,
+            Flags = (AccessList)LandObject.AllowedExperienceFlag,
+            Expires = 0
+        });
+
+        f.Module.ClientOnParcelAccessListRequest(
+            f.OwnerId, UUID.Random(), LandObject.AllowedExperienceFlag, 1, f.Parcel.LandData.LocalID, f.Client);
+
+        var reply = Assert.Single(f.Client.SentAccessLists, r => r.Flag == LandObject.AllowedExperienceFlag);
+        Assert.Equal(new[] { legacy }, reply.Entries.Select(e => e.AgentID).ToArray());
     }
 
     // The viewer's Access and Ban tabs send the list as one request, and the region stores the parcel as a result.
@@ -144,6 +252,28 @@ public class LandManagementModuleTests : OpenSimTestCase
         Assert.DoesNotContain(f.Current.ParcelAccessList, e => e.Flags == AccessList.Ban);
         Assert.Equal(0u, f.Current.Flags & (uint)ParcelFlags.UseBanList);
         Assert.True(f.Stores > 0, "the cleared list was not stored");
+    }
+
+    // Arrival (login, teleport, region crossing) sets the parcel directly, bypassing the movement
+    // handler that raises OnAvatarEnteringNewParcel. sendClientInitialLandInfo must raise it when
+    // the parcel changed, or Experience grants and Land-scope attachments are never re-checked
+    // for the parcel the avatar arrived on.
+    [Fact]
+    public void TestInitialLandInfoRaisesParcelEntryOnArrival()
+    {
+        TestHelpers.InMethod();
+        ParcelFixture f = new ParcelFixture();
+        ScenePresence avatar = SceneHelpers.AddScenePresence(f.Scene, f.OwnerId);
+        int entries = 0;
+        f.Scene.EventManager.OnAvatarEnteringNewParcel += (_, _, _) => entries++;
+
+        f.Module.sendClientInitialLandInfo(f.Client, false);
+        Assert.Equal(1, entries);
+
+        // Initial land info is an arrival signal each time it is sent (login, teleport, crossing),
+        // not a parcel-changed signal: the presence already carries the arrival parcel.
+        f.Module.sendClientInitialLandInfo(f.Client, false);
+        Assert.Equal(2, entries);
     }
 
     private static LandUpdateArgs PropertiesSave(LandData data, uint parcelFlags)

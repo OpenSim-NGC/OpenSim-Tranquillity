@@ -49,6 +49,12 @@ public class LandObject : ILandObject
 
     protected const int GROUPMEMBERCACHETIMEOUT = 30000;  // cache invalidation after 30s
 
+    // ParcelAccessListUpdate / ParcelAccessListRequest flags for the viewer's parcel
+    // Experiences tab (llparcelflags.h: AL_ALLOW_EXPERIENCE, AL_BLOCK_EXPERIENCE).
+    public const uint AllowedExperienceFlag = 8u;
+    public const uint BlockedExperienceFlag = 0x10u;
+    public const int MaxParcelExperienceList = 24;
+
     private int m_lastSeqId = 0;
     private int m_expiryCounter = 0;
 
@@ -1086,64 +1092,113 @@ public class LandObject : ILandObject
     public void SendAccessList(UUID agentID, UUID sessionID, uint flags, int sequenceID,
                                IClientAPI remote_client)
     {
+        // The viewer asks for one flag word (AL_ACCESS | AL_BAN | AL_ALLOW_EXPERIENCE |
+        // AL_BLOCK_EXPERIENCE) and dispatches each reply by its Flags, so answer one
+        // reply per requested list. With no flags at all, keep the old Access + Ban behaviour.
+        if (flags == 0)
+            flags = (uint)AccessList.Access | (uint)AccessList.Ban;
+
         int now = Util.UnixTimeSinceEpoch();
-        List<LandAccessEntry> accesslist = new();
-        List<LandAccessEntry> banlist = new();
-        List<LandAccessEntry> allowed = new();
-        List<LandAccessEntry> blocked = new();
+        if ((flags & (uint)AccessList.Access) != 0)
+        {
+            List<LandAccessEntry> accesslist = new();
+            foreach (LandAccessEntry entry in LandData.ParcelAccessList)
+            {
+                if (entry.Flags == AccessList.Access && (entry.Expires > now || entry.Expires == 0))
+                    accesslist.Add(entry);
+            }
+            SendAccessListReply(remote_client, accesslist.Count == 0
+                ? new List<LandAccessEntry> { new LandAccessEntry() } : accesslist, (uint)AccessList.Access);
+        }
+
+        if ((flags & (uint)AccessList.Ban) != 0)
+        {
+            List<LandAccessEntry> banlist = new();
+            foreach (LandAccessEntry entry in LandData.ParcelAccessList)
+            {
+                if (entry.Flags == AccessList.Ban && (entry.Expires > now || entry.Expires == 0))
+                    banlist.Add(entry);
+            }
+            SendAccessListReply(remote_client, banlist.Count == 0
+                ? new List<LandAccessEntry> { new LandAccessEntry() } : banlist, (uint)AccessList.Ban);
+        }
+
+        // Parcel experience lists live on LandData; legacy flag-8 / flag-16 ParcelAccessList
+        // entries written before that move still belong in the reply.
+        if ((flags & AllowedExperienceFlag) != 0)
+            SendExperienceList(remote_client, AllowedExperienceFlag,
+                ExperienceListWithLegacy(AllowedExperienceFlag, LandData.AllowedExperiences));
+        if ((flags & BlockedExperienceFlag) != 0)
+            SendExperienceList(remote_client, BlockedExperienceFlag,
+                ExperienceListWithLegacy(BlockedExperienceFlag, LandData.BlockedExperiences));
+    }
+
+    private void SendAccessListReply(IClientAPI remote_client, List<LandAccessEntry> list, uint flag)
+        => remote_client.SendLandAccessListData(list, flag, LandData.LocalID);
+
+    private void SendExperienceList(IClientAPI remote_client, uint flag, UUID[] ids)
+    {
+        List<LandAccessEntry> list = ids
+            .Select(id => new LandAccessEntry { AgentID = id, Expires = 0 }).ToList();
+        if (list.Count == 0)
+            list.Add(new LandAccessEntry());
+        remote_client.SendLandAccessListData(list, flag, LandData.LocalID);
+    }
+
+    private UUID[] ExperienceListWithLegacy(uint legacyFlag, UUID[] primary)
+    {
+        HashSet<UUID> seen = new();
+        List<UUID> result = new();
+        foreach (UUID id in primary ?? Array.Empty<UUID>())
+        {
+            if (id.IsNotZero() && seen.Add(id))
+                result.Add(id);
+        }
         foreach (LandAccessEntry entry in LandData.ParcelAccessList)
         {
-            if(entry.Expires > now || entry.Expires == 0)
-            {
-                if (entry.Flags == AccessList.Access)
-                    accesslist.Add(entry);
-                else if (entry.Flags == AccessList.Ban)
-                    banlist.Add(entry);
-                else if((uint)entry.Flags == 8u) // Todo: Update to AccessList.Allowed
-                    allowed.Add(entry);
-                else if((uint)entry.Flags == 0x10u) // Todo: Update to AccessList.Blocked
-                    blocked.Add(entry);
-            }
+            if ((uint)entry.Flags == legacyFlag && entry.AgentID.IsNotZero() && seen.Add(entry.AgentID))
+                result.Add(entry.AgentID);
         }
-
-        if (accesslist.Count == 0)
-        {
-            remote_client.SendLandAccessListData(new List<LandAccessEntry>() { new LandAccessEntry() },
-                (uint)AccessList.Access, LandData.LocalID);
-        }               
-        else
-            remote_client.SendLandAccessListData(accesslist, (uint)AccessList.Access, LandData.LocalID);
-
-        if (banlist.Count == 0)
-        {
-            remote_client.SendLandAccessListData(new List<LandAccessEntry>() { new LandAccessEntry() },
-                    (uint)AccessList.Ban, LandData.LocalID);
-        }
-        else
-            remote_client.SendLandAccessListData(banlist, (uint)AccessList.Ban, LandData.LocalID);
+        return result.ToArray();
     }
 
     public void UpdateAccessList(uint flags, UUID transactionID, List<LandAccessEntry> entries)
     {
-        flags &= 0x1Bu; // Todo: Update to AccessList.All
+        flags &= 0x1Bu; // Access, Ban, Allowed and Blocked experiences
         if (flags == 0)
-            return; // we only have access and ban
+            return;
 
-        // get a work copy of lists
-        List<LandAccessEntry> parcelAccessList = new(LandData.ParcelAccessList);
+        // The viewer's Experiences tab sends AL_ALLOW_EXPERIENCE / AL_BLOCK_EXPERIENCE updates
+        // through this same message. Those lists live on LandData, not in ParcelAccessList,
+        // and must never become access entries.
+        if ((flags & AllowedExperienceFlag) != 0)
+            UpdateParcelExperienceList(AllowedExperienceFlag, transactionID, entries, allowed: true);
+        if ((flags & BlockedExperienceFlag) != 0)
+            UpdateParcelExperienceList(BlockedExperienceFlag, transactionID, entries, allowed: false);
 
-        // first packet on a transaction clears before adding
-        // we need to this way because viewer protocol does not seem reliable
+        uint accessFlags = flags & ~(AllowedExperienceFlag | BlockedExperienceFlag);
+        if (accessFlags == 0)
+            return;
+
+        // The whole read-modify-write runs under the lock: releasing it between the
+        // first-packet clear and the append let concurrent updates lose entries or
+        // overwrite a newer transaction, and let readers see a transiently empty list.
         lock (m_listTransactionsLock)
         {
-            if ((!m_listTransactions.TryGetValue(flags, out UUID flagsID)) || flagsID.NotEqual(transactionID))
+            // get a work copy of lists
+            List<LandAccessEntry> parcelAccessList = new(LandData.ParcelAccessList);
+
+            // first packet on a transaction clears before adding
+            // we need to this way because viewer protocol does not seem reliable
+            if ((!m_listTransactions.TryGetValue(accessFlags, out UUID flagsID)) || flagsID.NotEqual(transactionID))
             {
-                m_listTransactions.Add(flags, transactionID);
+                m_listTransactions.Remove(accessFlags);
+                m_listTransactions.Add(accessFlags, transactionID);
 
                 List<LandAccessEntry> toRemove = new();
                 foreach (LandAccessEntry entry in parcelAccessList)
                 {
-                    if (((uint)entry.Flags & flags) != 0)
+                    if (((uint)entry.Flags & accessFlags) != 0)
                         toRemove.Add(entry);
                 }
                 foreach (LandAccessEntry entry in toRemove)
@@ -1153,33 +1208,90 @@ public class LandObject : ILandObject
                 if (entries.Count == 1 && entries[0].AgentID.IsZero())
                 {
                     LandData.ParcelAccessList = parcelAccessList;
-                    if ((flags & (uint)AccessList.Access) != 0)
+                    if ((accessFlags & (uint)AccessList.Access) != 0)
                         LandData.Flags &= ~(uint)ParcelFlags.UseAccessList;
-                    if ((flags & (uint)AccessList.Ban) != 0)
+                    if ((accessFlags & (uint)AccessList.Ban) != 0)
                         LandData.Flags &= ~(uint)ParcelFlags.UseBanList;
-                    m_listTransactions.Remove(flags);
+                    m_listTransactions.Remove(accessFlags);
                     return;
                 }
             }
-        }
 
-        foreach (LandAccessEntry entry in entries)
-        {
-            LandAccessEntry temp = new()
+            foreach (LandAccessEntry entry in entries)
             {
-                AgentID = entry.AgentID,
-                Expires = entry.Expires,
-                Flags = (AccessList)flags
-            };
+                LandAccessEntry temp = new()
+                {
+                    AgentID = entry.AgentID,
+                    Expires = entry.Expires,
+                    Flags = (AccessList)accessFlags
+                };
 
-            parcelAccessList.Add(temp);
+                parcelAccessList.Add(temp);
+            }
+
+            LandData.ParcelAccessList = parcelAccessList;
+            if ((accessFlags & (uint)AccessList.Access) != 0)
+                LandData.Flags |= (uint)ParcelFlags.UseAccessList;
+            if ((accessFlags & (uint)AccessList.Ban) != 0)
+                LandData.Flags |= (uint)ParcelFlags.UseBanList;
         }
+    }
 
-        LandData.ParcelAccessList = parcelAccessList;
-        if ((flags & (uint)AccessList.Access) != 0)
-            LandData.Flags |= (uint)ParcelFlags.UseAccessList;
-        if ((flags & (uint)AccessList.Ban) != 0)
-            LandData.Flags |= (uint)ParcelFlags.UseBanList;
+    /// <summary>
+    /// Replaces a parcel's experience list from a ParcelAccessListUpdate transaction, the
+    /// way the viewer sends it: the first packet of a new transaction clears the list,
+    /// later packets of the same transaction append. Zero ids are dropped, duplicates are
+    /// ignored, and the list is capped at 24 entries.
+    /// </summary>
+    private void UpdateParcelExperienceList(uint flag, UUID transactionID,
+                                            List<LandAccessEntry> entries, bool allowed)
+    {
+        // Hold the lock for the whole clear-read-append-replace: releasing it after the
+        // first-packet clear let a concurrent update append onto a stale copy (losing
+        // entries) and let readers observe a transiently empty list.
+        lock (m_listTransactionsLock)
+        {
+            bool firstPacket = !m_listTransactions.TryGetValue(flag, out UUID seen)
+                               || seen.NotEqual(transactionID);
+            if (firstPacket)
+            {
+                m_listTransactions.Remove(flag);
+                m_listTransactions.Add(flag, transactionID);
+                // A first packet replaces the list wholesale: drop legacy flag-8/16
+                // ParcelAccessList entries too, or they keep granting admission and
+                // get merged back into storage on the next save.
+                LandData.ParcelAccessList?.RemoveAll(e => (uint)e.Flags == flag);
+            }
+
+            // A delete-all command: a single zero entry on the first packet.
+            if (firstPacket && entries.Count == 1 && entries[0].AgentID.IsZero())
+            {
+                m_listTransactions.Remove(flag);
+                if (allowed)
+                    LandData.AllowedExperiences = Array.Empty<UUID>();
+                else
+                    LandData.BlockedExperiences = Array.Empty<UUID>();
+                return;
+            }
+
+            // Build the replacement locally and publish once: clearing the array first
+            // let readers observe an empty intermediate list between packets.
+            List<UUID> current = new(firstPacket ? Array.Empty<UUID>()
+                : (allowed ? LandData.AllowedExperiences : LandData.BlockedExperiences));
+            foreach (LandAccessEntry entry in entries)
+            {
+                if (entry.AgentID.IsZero() || current.Contains(entry.AgentID))
+                    continue;
+                if (current.Count >= MaxParcelExperienceList)
+                    break;
+                current.Add(entry.AgentID);
+            }
+
+            if (allowed)
+                LandData.AllowedExperiences = current.ToArray();
+            else
+                LandData.BlockedExperiences = current.ToArray();
+        }
     }
 
     #endregion

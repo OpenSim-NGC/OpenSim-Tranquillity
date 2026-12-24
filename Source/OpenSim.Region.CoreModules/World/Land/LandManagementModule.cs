@@ -500,7 +500,14 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
             if (over is null)
                 return;
 
+            // Arrival (login, teleport, region crossing) sets the parcel directly, bypassing the
+            // movement handler that raises OnAvatarEnteringNewParcel. Raise it here, so Experience
+            // grants and Land-scope attachments are re-checked for the parcel the avatar arrived
+            // on. (CompleteMovement already set currentParcelUUID, so the check cannot be a
+            // parcel-changed comparison; the handler above sees it as already current and only
+            // the experience checks run.)
             avatar.currentParcelUUID = over.LandData.GlobalID;
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(avatar, over.LandData.LocalID, m_scene.RegionInfo.RegionID);
             over.SendLandUpdateToClient(avatar.ControllingClient);
         }
         if (overlay)
@@ -721,6 +728,21 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
                 // UpdateAccessList changes the parcel's lists and flags in memory only; store it, or the
                 // change is lost on restart.
                 UpdateLandObject(land.LandData.LocalID, land.LandData);
+
+                // An experience allow/block edit must take effect for avatars already standing on the
+                // parcel, not only on their next move: re-run the parcel-entry revalidation for each
+                // root avatar here (ExperienceModule ends grants the new lists no longer admit).
+                if ((flags & (uint)8u) != 0 || (flags & (uint)0x10u) != 0)
+                {
+                    foreach (ScenePresence avatar in m_scene.GetScenePresences())
+                    {
+                        if (avatar.IsChildAgent || avatar.IsDeleted)
+                            continue;
+                        ILandObject over = GetLandObject(avatar.AbsolutePosition.X, avatar.AbsolutePosition.Y);
+                        if (over is not null && over.LandData.LocalID == land.LandData.LocalID)
+                            m_scene.EventManager.TriggerAvatarEnteringNewParcel(avatar, over.LandData.LocalID, m_scene.RegionInfo.RegionID);
+                    }
+                }
             }
         }
         else
