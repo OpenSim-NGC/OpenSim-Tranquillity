@@ -425,8 +425,8 @@ public class PrimParamsSitCombatSoundTests
         Assert.Equal("0", f[1]);
         Assert.Equal("1", f[2]);
         Near(5f, f[3]);
-        Assert.Equal("0", f[4]);
-        Near(0f, f[5]);
+        Assert.Equal("3", f[4]);          // DAMAGE_TYPE_COLD
+        Near(9f, f[5]);
         Assert.Equal("4", f[6]);          // SCRIPTED_ONLY, ALLOW_UNSIT cleared
         Assert.Equal(NullKey, f[7]);
         Near(0f, f[8]);
