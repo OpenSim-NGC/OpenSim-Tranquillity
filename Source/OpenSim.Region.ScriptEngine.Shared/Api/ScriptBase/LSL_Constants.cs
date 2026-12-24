@@ -696,6 +696,32 @@ public partial class ScriptBaseClass
     public const int OBJECT_STREAMING_COST = 15;
     public const int OBJECT_PHYSICS_COST = 16;
     public const int OBJECT_CHARACTER_TIME = 17;
+
+    // Character (navmesh) option constants
+    public const int CHARACTER_DESIRED_SPEED = 1;
+    public const int CHARACTER_RADIUS = 2;
+    public const int CHARACTER_LENGTH = 3;
+    public const int CHARACTER_ORIENTATION = 4;
+    public const int CHARACTER_AVOIDANCE_MODE = 5;
+    public const int CHARACTER_TYPE = 6;
+    public const int CHARACTER_TYPE_A = 0;
+    public const int CHARACTER_TYPE_B = 1;
+    public const int CHARACTER_TYPE_C = 2;
+    public const int CHARACTER_TYPE_D = 3;
+    public const int CHARACTER_TYPE_NONE = 4;
+    public const int CHARACTER_MAX_ACCEL = 8;
+    public const int CHARACTER_MAX_DECEL = 9;
+    public const int CHARACTER_MAX_TURN_RADIUS = 10;
+    public const int CHARACTER_DESIRED_TURN_SPEED = 12;
+    public const int CHARACTER_MAX_SPEED = 13;
+    public const int CHARACTER_ACCOUNT_FOR_SKIPPED_FRAMES = 14;
+    public const int CHARACTER_STAY_WITHIN_PARCEL = 15;
+    public const int CHARACTER_CMD_STOP = 0;
+    public const int CHARACTER_CMD_JUMP = 1;
+    public const int CHARACTER_CMD_SMOOTH_STOP = 2;
+    public const int AVOID_NONE = 0;
+    public const int AVOID_CHARACTERS = 1;
+    public const int AVOID_DYNAMIC_OBSTACLES = 2;
     public const int OBJECT_ROOT = 18;
     public const int OBJECT_ATTACHED_POINT = 19;
     public const int OBJECT_PATHFINDING_TYPE = 20;
