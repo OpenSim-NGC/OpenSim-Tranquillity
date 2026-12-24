@@ -166,6 +166,35 @@ public class ObjectDamageTests : IDisposable
         Assert.True(bullet.IsDeleted);
     }
 
+    /// <summary>
+    /// The physics step does not wait for on_damage: with nothing pumping Phlox here, waiting would take its 500 ms for
+    /// each bullet. The bullets then land one after the other, in the order they hit.
+    /// </summary>
+    [Fact]
+    public void BulletsDoNotHoldUpThePhysicsStep()
+    {
+        var target = Object("target");
+        Start(false, target.RootPart, @"default {
+            state_entry() { llSay(0, ""up""); }
+            on_damage(integer n) { while (n--) llAdjustDamage(n, 1.0); }
+            final_damage(integer n) { integer i; for (i = 0; i < n; ++i) llSay(0, ""type "" + (string)llList2Integer(llDetectedDamage(i), 1)); }
+        }");
+        var bullets = Enumerable.Range(0, 10).Select(i =>
+        {
+            var b = Object("bullet");
+            b.SetCollisionDamage(25f, i);
+            return b;
+        }).ToArray();
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        foreach (var b in bullets) b.RootPart.PhysicsCollision(Contact(target.LocalId));
+        Assert.True(clock.ElapsedMilliseconds < 2000, "ten bullets took " + clock.ElapsedMilliseconds + " ms");
+        Assert.All(bullets, b => Assert.True(b.IsDeleted));
+
+        WaitFor(() => h.Said.Count(s => s.StartsWith("type ")) == 10);
+        Assert.Equal(Enumerable.Range(0, 10).Select(i => "type " + i), h.Said.Where(s => s.StartsWith("type ")));
+    }
+
     [Fact]
     public void ABulletIsNotSpentOnWhatItCannotDamage()
     {
@@ -215,6 +244,30 @@ public class ObjectDamageTests : IDisposable
         Assert.Equal(50f, sp.Health);
     }
 
+    /// <summary>The land under the seat decides, not that under the avatar.</summary>
+    [Theory]
+    [InlineData(20f, 100f)]
+    [InlineData(80f, 60f)]
+    public void DamageThroughASeatNeedsDamageLandUnderTheSeat(float seatX, float health)
+    {
+        var land = new StripLand(h.Scene, (50, UUID.Random()), (256, UUID.Random()));
+        land.GetLandObject(60, 10).LandData.Flags |= (uint)ParcelFlags.AllowDamage;
+        h.Scene.LandChannel = land;
+        h.Scene.RegionInfo.RegionSettings.AllowDamage = false;
+        var chair = Object("chair");
+        chair.AbsolutePosition = new Vector3(seatX, 10f, 25f);
+        var gun = Object("gun");
+        gun.AbsolutePosition = new Vector3(60f, 10f, 25f);
+        var sp = Avatar();
+        Sit(sp, chair.RootPart);
+        sp.OffsetPosition = new Vector3(60f - seatX, 0f, 0f);   // over the damage land either way
+        Assert.True(h.Scene.AllowsDamageAt(sp.AbsolutePosition));
+
+        Damage(gun.RootPart, sp.UUID, 40f);
+
+        Assert.Equal(health, sp.Health);
+    }
+
     [Fact]
     public void ABulletOnAVehicleHurtsEveryoneAboard()
     {
@@ -234,7 +287,7 @@ public class ObjectDamageTests : IDisposable
         Assert.True(car.UsesPhysics);
         bullet.RootPart.PhysicsCollision(Contact(car.LocalId));
         Assert.True(bullet.IsDeleted);
-        Assert.Equal((70f, 70f), (driver.Health, passenger.Health));
+        WaitFor(() => driver.Health == 70f && passenger.Health == 70f);
     }
 
     [Theory]
@@ -287,6 +340,8 @@ public class ObjectDamageTests : IDisposable
     public void ARezzedBulletHasTheDamageItWasRezzedWith(bool yengine)
     {
         var gun = Object("gun");
+        float whenAdded = 0f;
+        h.Scene.EventManager.OnObjectAddedToScene += sog => { if (sog != gun) whenAdded = sog.Damage; };
         TaskInventoryHelpers.AddSceneObject(h.Scene.AssetService, gun.RootPart, "bullet", UUID.Random(), gun.OwnerID);
         Start(yengine, gun.RootPart, @"default { state_entry() {
             llRezObjectWithParams(""bullet"", [REZ_DAMAGE, 35.0, REZ_DAMAGE_TYPE, DAMAGE_TYPE_FIRE]);
@@ -296,6 +351,7 @@ public class ObjectDamageTests : IDisposable
             llSay(0, ""rezzed "" + llDumpList2String(llGetObjectDetails(id, [OBJECT_DAMAGE, OBJECT_DAMAGE_TYPE]), "" ""));
         } }");
         WaitFor(() => h.Said.Contains("rezzed 35.000000 5"));
+        Assert.Equal(35f, whenAdded);   // before anything can touch it
     }
 
     [Theory]
@@ -364,6 +420,18 @@ public class ObjectDamageTests : IDisposable
         Assert.Contains("-100.000000 1 250.000000", h.Said);
         Assert.Contains("250.000000 12.000000 1", h.Said);
         Assert.Contains("60.000000 0.000000 0", h.Said);
+    }
+
+    [Fact]
+    public void WhatSeveralThreadsSetAtOnceIsAllSaved()
+    {
+        var part = Object("prim").RootPart;
+        for (int i = 1; i <= 2000; i++)
+        {
+            System.Threading.Tasks.Parallel.Invoke(() => part.Health = i, () => part.SitFlagsStored = i, () => part.DamageType = i);
+            Assert.True(part.DynAttrs.TryGetStore("OpenSim", "Combat", out var saved));
+            Assert.Equal((i, i, i), (saved["health"].AsInteger(), saved["sit"].AsInteger(), saved["type"].AsInteger()));
+        }
     }
 
     [Fact]

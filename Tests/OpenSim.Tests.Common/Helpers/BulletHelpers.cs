@@ -56,6 +56,16 @@ public static class BulletHelpers
         }
 
         Assert.True(bullet.IsDeleted, "the bullet was not spent; it is at " + bullet.AbsolutePosition);
+        // the damage is applied outside the physics step
+        while (clock.ElapsedMilliseconds < 25000)
+        {
+            lock (landed)
+            {
+                if (landed.Count > 0)
+                    break;
+            }
+            Thread.Sleep(10);
+        }
         lock (landed)
         {
             DamageEntry d = Assert.Single(landed);

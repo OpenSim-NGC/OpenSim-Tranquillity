@@ -61,25 +61,35 @@ public sealed class CombatLog
                 || (entry.Amount == 0f && entry.OriginalDamage == 0f))
                 continue;
 
-            Add(json =>
+            // An event has to fit in a message: of too many adjustments, the last ones are kept
+            List<DamageEntry.Modification> modifications = entry.Modifications;
+            string text = Write(json => WriteDamage(json, target, entry, modifications));
+            while (modifications?.Count > 0 && Encoding.UTF8.GetByteCount(text) > MaxMessageBytes - 2)
             {
-                json.WriteNumber("damage", entry.Amount);
-                json.WriteString("event", "DAMAGE");
-                json.WriteNumber("initial", entry.OriginalDamage);
-                if (entry.Modifications is not null)
-                    WriteModifications(json, entry.Modifications);
-                WriteParties(json, entry, target, null);
-            });
+                modifications = modifications.GetRange((modifications.Count + 1) / 2, modifications.Count / 2);
+                text = Write(json => WriteDamage(json, target, entry, modifications));
+            }
+            Add(text);
         }
+    }
+
+    private static void WriteDamage(Utf8JsonWriter json, UUID target, DamageEntry entry, List<DamageEntry.Modification> modifications)
+    {
+        json.WriteNumber("damage", entry.Amount);
+        json.WriteString("event", "DAMAGE");
+        json.WriteNumber("initial", entry.OriginalDamage);
+        if (modifications?.Count > 0)
+            WriteModifications(json, modifications);
+        WriteParties(json, entry, target, null);
     }
 
     /// <summary>A DEATH event; <paramref name="entry"/> is the damage that killed.</summary>
     public void Death(UUID target, Vector3 targetPosition, DamageEntry entry)
-        => Add(json =>
+        => Add(Write(json =>
         {
             json.WriteString("event", "DEATH");
             WriteParties(json, entry, target, targetPosition);
-        });
+        }));
 
     // SL's order of keys. The positions are a DEATH's only.
     private static void WriteParties(Utf8JsonWriter json, DamageEntry entry, UUID target, Vector3? targetPosition)
@@ -137,7 +147,7 @@ public sealed class CombatLog
         json.WriteEndArray();
     }
 
-    private void Add(Action<Utf8JsonWriter> write)
+    private static string Write(Action<Utf8JsonWriter> write)
     {
         ArrayBufferWriter<byte> buffer = new(400);
         using (Utf8JsonWriter json = new(buffer, s_json))
@@ -146,8 +156,11 @@ public sealed class CombatLog
             write(json);
             json.WriteEndObject();
         }
-        string text = Encoding.UTF8.GetString(buffer.WrittenSpan);
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
 
+    private void Add(string text)
+    {
         lock (m_lock)
         {
             if (m_waiting.Count >= MaxWaiting)

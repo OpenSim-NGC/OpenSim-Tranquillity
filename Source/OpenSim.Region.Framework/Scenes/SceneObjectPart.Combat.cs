@@ -20,6 +20,8 @@ public partial class SceneObjectPart
     private const string CombatStore = "Combat";
     private const int SitFlagNoDamage = 0x20;   // LSL's SIT_FLAG_NO_DAMAGE
 
+    // A value and the store it is saved in change together, whichever threads set them. A copy shares it, which is harmless.
+    private readonly object m_combatLock = new();
     private DAMap m_dynAttrs;
     private float m_damage;
     private int m_damageType;
@@ -34,14 +36,17 @@ public partial class SceneObjectPart
         get => m_dynAttrs;
         set
         {
-            m_dynAttrs = value;
-            if (value is null || !value.TryGetStore(CombatNamespace, CombatStore, out OSDMap store))
-                store = new OSDMap();
-            // A missing key reads as 0
-            m_damage = (float)store["damage"].AsReal();
-            m_damageType = store["type"].AsInteger();
-            m_health = (float)store["health"].AsReal();
-            m_sitFlagsStored = store["sit"].AsInteger();
+            lock (m_combatLock)
+            {
+                m_dynAttrs = value;
+                if (value is null || !value.TryGetStore(CombatNamespace, CombatStore, out OSDMap store))
+                    store = new OSDMap();
+                // A missing key reads as 0
+                m_damage = (float)store["damage"].AsReal();
+                m_damageType = store["type"].AsInteger();
+                m_health = (float)store["health"].AsReal();
+                m_sitFlagsStored = store["sit"].AsInteger();
+            }
         }
     }
 
@@ -52,10 +57,13 @@ public partial class SceneObjectPart
         get => m_damage;
         set
         {
-            if (m_damage == value)
-                return;
-            m_damage = value;
-            SaveCombat();
+            lock (m_combatLock)
+            {
+                if (m_damage == value)
+                    return;
+                m_damage = value;
+                SaveCombat();
+            }
             // Physics reports a damage-bearing object's collisions even when no script listens for them
             if (ParentGroup is not null && ParentGroup.RootPart == this)
             {
@@ -71,10 +79,13 @@ public partial class SceneObjectPart
         get => m_damageType;
         set
         {
-            if (m_damageType == value)
-                return;
-            m_damageType = value;
-            SaveCombat();
+            lock (m_combatLock)
+            {
+                if (m_damageType == value)
+                    return;
+                m_damageType = value;
+                SaveCombat();
+            }
         }
     }
 
@@ -84,10 +95,13 @@ public partial class SceneObjectPart
         get => m_health;
         set
         {
-            if (m_health == value || !float.IsFinite(value))
-                return;
-            m_health = value;
-            SaveCombat();
+            lock (m_combatLock)
+            {
+                if (m_health == value || !float.IsFinite(value))
+                    return;
+                m_health = value;
+                SaveCombat();
+            }
         }
     }
 
@@ -101,16 +115,20 @@ public partial class SceneObjectPart
         get => m_sitFlagsStored;
         set
         {
-            if (m_sitFlagsStored == value)
-                return;
-            m_sitFlagsStored = value;
-            SaveCombat();
+            lock (m_combatLock)
+            {
+                if (m_sitFlagsStored == value)
+                    return;
+                m_sitFlagsStored = value;
+                SaveCombat();
+            }
         }
     }
 
     /// <summary>SIT_FLAG_NO_DAMAGE: what hits the object does not hurt the avatar on this seat.</summary>
     public bool IsSeatWithoutDamage => (m_sitFlagsStored & SitFlagNoDamage) != 0;
 
+    // Under m_combatLock
     private void SaveCombat()
     {
         if (m_damage == 0f && m_damageType == 0 && m_health == 0f && m_sitFlagsStored == 0)

@@ -6438,14 +6438,13 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         private string RezObjectInternal(string inventory, Vector3 pos, Vector3 vel, Quaternion rot, int param, bool atRoot, string startString,
             float? damage = null, int? damageType = null)
         {
-            List<SceneObjectGroup> rezzed = RezChecked(inventory, pos, vel, rot, param, atRoot);
-            if (rezzed == null) return UUID.Zero.ToString();
-
-            foreach (SceneObjectGroup grp in rezzed)
+            List<SceneObjectGroup> rezzed = RezChecked(inventory, pos, vel, rot, param, atRoot, grp =>
             {
                 if (startString != null) grp.RezStringParameter = startString;
                 if (damage.HasValue || damageType.HasValue) grp.SetCollisionDamage(damage ?? grp.Damage, damageType);
-            }
+            });
+            if (rezzed == null) return UUID.Zero.ToString();
+
             string result = UUID.Zero.ToString();
             foreach (SceneObjectGroup grp in rezzed)
             {
@@ -6463,7 +6462,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// missing item; Phlox keeps its error for it (SL: an error is shouted). The scene does not say why a rez was
         /// refused, so the refusal names no reason. Null when nothing was rezzed.
         /// </summary>
-        private List<SceneObjectGroup> RezChecked(string inventory, Vector3 pos, Vector3 vel, Quaternion rot, int param, bool atRoot)
+        private List<SceneObjectGroup> RezChecked(string inventory, Vector3 pos, Vector3 vel, Quaternion rot, int param, bool atRoot,
+            Action<SceneObjectGroup> prepare = null)
         {
             if (OwnerBlockedFromRezzing())
             {
@@ -6495,7 +6495,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             List<SceneObjectGroup> rezzed = World.RezObject(
                 m_host, item,
                 m_host.OwnerID, m_host.GroupID,
-                pos, rot, vel, param, atRoot, false, false);
+                pos, rot, vel, param, atRoot, false, false, prepare);
 
             if (rezzed == null || rezzed.Count == 0)
             {

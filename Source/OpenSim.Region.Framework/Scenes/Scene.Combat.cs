@@ -18,6 +18,7 @@ public partial class Scene
     private const int DamageCalls = 10;
     private const int DamageCallsMs = 30000;
     private readonly Dictionary<(UUID Source, UUID Target), Queue<long>> m_damageCalls = new();
+    private long m_damageCallsSwept;
 
     /// <summary>
     /// llDamage (https://wiki.secondlife.com/wiki/LlDamage) for every script engine: damage from a prim to an avatar
@@ -42,7 +43,7 @@ public partial class Scene
             own = source.ParentGroup.AttachedAvatar == avatar.UUID || hit?.ParentGroup == source.ParentGroup;
             if (own)
                 hit = null;
-            place = avatar.AbsolutePosition;
+            place = hit?.GetWorldPosition() ?? avatar.AbsolutePosition;   // SL: the land of the prim that receives it
         }
         else
         {
@@ -50,6 +51,8 @@ public partial class Scene
             if (hit?.ParentGroup is null || hit.ParentGroup.IsDeleted || hit.ParentGroup.IsAttachment)
                 return true;
             place = hit.GetWorldPosition();
+            if (!hit.ParentGroup.IsDamageable && hit.ParentGroup.GetSittingAvatarsCount() == 0)
+                return true;   // nothing there to damage
         }
 
         if (hit is not null && !AllowsDamageAt(place))
@@ -77,8 +80,9 @@ public partial class Scene
         long now = Environment.TickCount64;
         lock (m_damageCalls)
         {
-            if (m_damageCalls.Count > 256)
+            if (m_damageCalls.Count > 256 && now - m_damageCallsSwept >= 5000)
             {
+                m_damageCallsSwept = now;
                 foreach (KeyValuePair<(UUID, UUID), Queue<long>> old in m_damageCalls)
                 {
                     while (old.Value.Count > 0 && now - old.Value.Peek() >= DamageCallsMs)

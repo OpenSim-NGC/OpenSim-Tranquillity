@@ -177,6 +177,20 @@ public class CombatLogTests : IDisposable
     }
 
     [Fact]
+    public void AnEventWithTooManyAdjustmentsStillFitsInAMessage()
+    {
+        var entry = new DamageEntry(UUID.Random(), UUID.Random(), 0, 50f, 0);
+        for (int i = 0; i < 32; i++)
+            entry.Adjust(i, UUID.Random(), new string('é', 250));
+        h.Scene.CombatLog.Damage(UUID.Random(), new List<DamageEntry> { entry });
+
+        JsonElement damage = WaitForEvents(1)[0];
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(m_messages[0]) <= 4096);
+        var last = damage.GetProperty("modifications").EnumerateArray().Last();
+        Assert.Equal(31f, last.GetProperty("events")[0].GetProperty("new_damage").GetSingle());
+    }
+
+    [Fact]
     public void ABusyMomentGoesOutInSeveralMessagesAndLosesNothing()
     {
         var sp = Vulnerable();
