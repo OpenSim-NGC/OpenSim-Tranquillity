@@ -107,8 +107,11 @@ public sealed class DamageEntry
     /// Who damage_throttle counts this against: a bullet is a new object each time, so it counts against what
     /// fired it; anything else is its own source.
     /// </summary>
-    public UUID ThrottleKey => DamageType == TYPE_IMPACT && !SourceRezzer.IsZero() ? SourceRezzer
+    public UUID ThrottleKey => IsBullet && !SourceRezzer.IsZero() ? SourceRezzer
         : SourceCaptured ? SourceRoot : SourceObject;
+
+    /// <summary>The source is a damage-bearing object that hit the target (llSetDamage).</summary>
+    public bool IsBullet;
 
     public DamageEntry(UUID sourceObject, UUID sourceOwner, uint sourceLocalId, float amount, int damageType)
     {

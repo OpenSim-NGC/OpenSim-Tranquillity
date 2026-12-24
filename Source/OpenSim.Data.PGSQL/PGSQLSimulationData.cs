@@ -2143,20 +2143,11 @@ public class PGSQLSimulationData : ISimulationDataStore
                                    """;
         using var connection = new NpgsqlConnection(m_connectionString);
         connection.Open();
-        using var command = new NpgsqlCommand(queryString, connection, connection.BeginTransaction());
-        try
-        {
-            command.Parameters.AddWithValue("RegionID", regionID.ToString());
-            command.Parameters.AddWithValue("Name", name);
-            command.Parameters.AddWithValue("Value", value);
-            command.ExecuteNonQuery();
-            command.Transaction.Commit();
-        }
-        catch (Exception e)
-        {
-            Console.WriteLine(e);
-            command.Transaction.Rollback();
-        }
+        using var command = new NpgsqlCommand(queryString, connection);
+        command.Parameters.AddWithValue("RegionID", regionID.ToString());
+        command.Parameters.AddWithValue("Name", name);
+        command.Parameters.AddWithValue("Value", value);
+        command.ExecuteNonQuery();
     }
 
     public void RemoveExtra(UUID regionID, string name)
@@ -2164,19 +2155,10 @@ public class PGSQLSimulationData : ISimulationDataStore
         const string queryString = """DELETE FROM regionextra WHERE "RegionID"=:RegionID AND "Name"=:Name""";
         using var connection = new NpgsqlConnection(m_connectionString);
         connection.Open();
-        using var command = new NpgsqlCommand(queryString, connection, connection.BeginTransaction());
-        try
-        {
-            command.Parameters.AddWithValue("RegionID", regionID.ToString());
-            command.Parameters.AddWithValue("Name", name);
-            command.ExecuteNonQuery();
-            command.Transaction.Commit();
-        }
-        catch (Exception e)
-        {
-            Console.WriteLine(e);
-            command.Transaction.Rollback();
-        }
+        using var command = new NpgsqlCommand(queryString, connection);
+        command.Parameters.AddWithValue("RegionID", regionID.ToString());
+        command.Parameters.AddWithValue("Name", name);
+        command.ExecuteNonQuery();
     }
 
     public Dictionary<string, string> GetExtra(UUID regionID)

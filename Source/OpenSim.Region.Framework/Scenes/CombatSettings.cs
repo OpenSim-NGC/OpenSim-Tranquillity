@@ -132,7 +132,7 @@ public sealed class CombatSettings
     {
         m_values = new Dictionary<string, float>(m_values) { [name] = value };
         if (name == "health_regen_rate")
-            m_scene.ForEachRootScenePresence(sp => sp.HealRate = value);
+            m_scene.ForEachScenePresence(sp => sp.HealRate = value);   // child agents too: one may walk in later
     }
 
     private static string Format(float value) => value.ToString(CultureInfo.InvariantCulture);

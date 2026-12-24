@@ -79,6 +79,30 @@ public class CombatSettingsPersistenceTests : OpenSimTestCase
         Assert.False(third.RestoreHealth);
     }
 
+    private void Sql(string sql)
+    {
+        using SQLiteCommand cmd = new(sql, _anchor);
+        cmd.ExecuteNonQuery();
+    }
+
+    [Fact]
+    public void AChangeThatCouldNotBeSavedIsSavedWhenItIsMadeAgain()
+    {
+        CombatSettings settings = StartRegion().CombatSettings;
+        Assert.True(settings.TrySet("damage_throttle", "7", out _));
+
+        Sql("ALTER TABLE regionextra RENAME TO away");
+        Assert.ThrowsAny<Exception>(() => settings.TrySet("damage_limit", "10", out _));
+        Assert.ThrowsAny<Exception>(() => settings.Unset("damage_throttle"));
+        Assert.Equal((0f, 7f), (settings.DamageLimit, settings.DamageThrottle));
+        Sql("ALTER TABLE away RENAME TO regionextra");
+
+        Assert.True(settings.TrySet("damage_limit", "10", out _));
+        Assert.True(settings.Unset("damage_throttle"));
+        CombatSettings after = StartRegion().CombatSettings;
+        Assert.Equal((10f, 0f), (after.DamageLimit, after.DamageThrottle));
+    }
+
     [Fact]
     public void AnUnusableSavedValueLeavesTheDefault()
     {
