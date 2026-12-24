@@ -99,6 +99,10 @@ namespace osWebRtcVoice.Tests
         public void AssertHearsNobody(IReadOnlyList<Measurement> heard, string what, params Joined[] speakers) =>
             Assert.True(Measurement.MedianRms(heard) < 0.005 && StillConnected(speakers), Report(heard, what, speakers));
 
+        /// <summary>The same when others are still heard: next to nothing of what is received is the tone at <paramref name="hz"/>.</summary>
+        public void AssertDoesNotHear(IReadOnlyList<Measurement> heard, double hz, string what, params Joined[] speakers) =>
+            Assert.True(Measurement.MedianShare(heard, hz) < 0.05 && StillConnected(speakers), Report(heard, what, speakers));
+
         /// <summary>At least <paramref name="share"/> of what is received is the tone at <paramref name="hz"/>.</summary>
         public void AssertHears(IReadOnlyList<Measurement> heard, double hz, double share, string what, params Joined[] speakers) =>
             Assert.True(Measurement.MedianShare(heard, hz) > share, Report(heard, what, speakers));

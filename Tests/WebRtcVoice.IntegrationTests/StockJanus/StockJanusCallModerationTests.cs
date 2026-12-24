@@ -136,10 +136,10 @@ namespace osWebRtcVoice.Tests
             CapAnswer muted = await region.ChatSessionAsync(Officer, MuteUpdate(Member, true));
             Assert.Equal(200, muted.Status);
             List<Measurement> afterMute = await Hear(late, OfficerHz, MemberHz);
-            Assert.True(Measurement.MedianShare(afterMute, MemberHz) < 0.05, "the muted member is no longer heard");
+            late.AssertDoesNotHear(afterMute, MemberHz, "the muted member is no longer heard", member);
             Assert.True(Measurement.MedianShare(afterMute, OfficerHz) > 0.5, "the others still are");
             List<Measurement> officerHears = await Hear(officer, MemberHz, LateHz);
-            Assert.True(Measurement.MedianShare(officerHears, MemberHz) < 0.05, "nor by the moderator");
+            officer.AssertDoesNotHear(officerHears, MemberHz, "nor by the moderator", member);
             Assert.True(Measurement.MedianShare(officerHears, LateHz) > 0.5);
 
             CapAnswer unmuted = await region.ChatSessionAsync(Officer, MuteUpdate(Member, false));
@@ -155,6 +155,31 @@ namespace osWebRtcVoice.Tests
             await region.LogoutAsync(officer);
             await region.LogoutAsync(member);
             await region.LogoutAsync(late);
+        }
+
+        /// <summary>The checks above must not take a lost speaker for a muted one, also when its process just dies.</summary>
+        [NeedsPlugin(JanusPluginKind.Any)]
+        [Fact(Timeout = 120000)]
+        public async Task ASpeakerWhoseConnectionIsGone_DoesNotCountAsMuted()
+        {
+            TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
+            StockJanusEnvironment.IgnoreUnlessPeerAvailable();
+            using StockRegion region = NewRegion();
+            using Joined officer = await JoinCall(region, Officer, OfficerHz);
+            using Joined member = await JoinCall(region, Member, MemberHz);
+            var silence = new List<Measurement> { new() { Power = { [MemberHz] = 0 } } };
+            officer.AssertHearsNobody(silence, "both are connected", member);
+            officer.AssertDoesNotHear(silence, MemberHz, "both are connected", member);
+
+            member.Peer.Crash();
+            for (int i = 0; i < 200 && member.Peer.ConnectionState == "connected"; i++)
+                await Task.Delay(50, TestContext.Current.CancellationToken);
+
+            Assert.Equal(AiortcPeer.Ended, member.Peer.ConnectionState);
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => officer.AssertHearsNobody(silence, "one is gone", member));
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => officer.AssertDoesNotHear(silence, MemberHz, "one is gone", member));
+            await region.LogoutAsync(officer);
+            await region.LogoutAsync(member);
         }
 
         [NeedsPlugin(JanusPluginKind.Any)]
@@ -183,10 +208,10 @@ namespace osWebRtcVoice.Tests
             Assert.Equal(200, muted.Status);
 
             List<Measurement> after = await Hear(officer, MemberHz, LateHz);
-            Assert.True(Measurement.MedianShare(after, MemberHz) < 0.05, "the one muted is no longer heard");
+            officer.AssertDoesNotHear(after, MemberHz, "the one muted is no longer heard", member);
             Assert.True(Measurement.MedianShare(after, LateHz) > 0.5, "the other, with the same name, still is");
             List<Measurement> lateHears = await Hear(late, OfficerHz, MemberHz);
-            Assert.True(Measurement.MedianShare(lateHears, MemberHz) < 0.05);
+            late.AssertDoesNotHear(lateHears, MemberHz, "nor by the other member", member);
             Assert.True(Measurement.MedianShare(lateHears, OfficerHz) > 0.5);
             await region.LogoutAsync(officer);
             await region.LogoutAsync(member);

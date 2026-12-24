@@ -180,15 +180,23 @@ namespace osWebRtcVoice.Tests.StockJanus
                 return ReadJson(http, Command(where, body, apiSecret));
             }
             static bool Succeeded(JsonObject answer) => answer["janus"]?.ToString() == "success";
-            static string Reason(JsonObject answer) => (answer["error"]?["reason"] ?? answer["janus"])?.ToString();
+            static string Reason(JsonObject answer) => (answer["error"]?["reason"] ?? answer["janus"])?.ToString() ?? answer.ToJsonString();
+            // Session and handle are numbers, which the service reads as such
+            static bool HasId(JsonObject answer, out long id)
+            {
+                id = 0;
+                return (answer["data"] as JsonObject)?["id"] is JsonValue v && v.TryGetValue(out id) && id > 0;
+            }
 
             JsonObject created;
             try { created = Ask(api, "create"); }
             catch (HttpRequestException e) when (SaysNotUp(e)) { throw new GatewayNotUpException(e); }
             if (created["janus"] is null)
                 return $"{UrlVariable} is {url}, but what answers there is not a Janus gateway's API.";
-            if (!Succeeded(created) || created["data"]?["id"] is not JsonNode id)
+            if (!Succeeded(created))
                 return $"The Janus gateway at {url} refused a session: {Reason(created)}.";
+            if (!HasId(created, out long id))
+                return $"The Janus gateway at {url} opened a session but gave no number for it.";
 
             // From here on the session is closed whatever happens
             string session = $"{api}/{id}";
@@ -198,7 +206,7 @@ namespace osWebRtcVoice.Tests.StockJanus
                 JsonObject attached = Ask(session, "attach", plugin);
                 if (!Succeeded(attached))
                     problem = $"The Janus gateway at {url} did not attach {plugin}: {Reason(attached)}.";
-                else if (attached["data"]?["id"] is null)
+                else if (!HasId(attached, out _))
                     problem = $"The Janus gateway at {url} attached {plugin} but gave no handle.";
             }
             catch (Exception e) when (IsBadAnswer(e))
@@ -333,7 +341,10 @@ namespace osWebRtcVoice.Tests.StockJanus
         private readonly StringBuilder _stderr = new();
 
         public string Offer { get; private set; }
-        public string ConnectionState { get; private set; } = "new";
+        private volatile string _connectionState = "new";
+        /// <summary>As the peer last reported it, or <see cref="Ended"/> when its process can report no more.</summary>
+        public string ConnectionState => _connectionState;
+        public const string Ended = "ended";
 
         private AiortcPeer(Process p) { _process = p; }
 
@@ -370,12 +381,16 @@ namespace osWebRtcVoice.Tests.StockJanus
                     JsonObject o = JsonNode.Parse(line) as JsonObject;
                     if (o is null) continue;
                     if (o["event"]?.GetValue<string>() == "state")
-                        ConnectionState = o["connection"].GetValue<string>();
+                        _connectionState = o["connection"].GetValue<string>();
                     await _events.Writer.WriteAsync(o);
                 }
             }
             catch (Exception) { }
-            finally { _events.Writer.TryComplete(); }
+            finally
+            {
+                _connectionState = Ended;
+                _events.Writer.TryComplete();
+            }
         }
 
         private async Task<JsonObject> NextAsync(string name, TimeSpan timeout)
@@ -412,8 +427,8 @@ namespace osWebRtcVoice.Tests.StockJanus
             DateTime until = DateTime.UtcNow + timeout;
             while (ConnectionState != "connected")
             {
-                if (DateTime.UtcNow > until)
-                    throw new TimeoutException($"peer connection state '{ConnectionState}' after {timeout.TotalSeconds:F0}s");
+                if (DateTime.UtcNow > until || ConnectionState == Ended)
+                    throw new TimeoutException($"peer connection state '{ConnectionState}' within {timeout.TotalSeconds:F0}s");
                 try { await NextAsync("state", TimeSpan.FromSeconds(1)); } catch (TimeoutException) { }
             }
         }
@@ -447,6 +462,9 @@ namespace osWebRtcVoice.Tests.StockJanus
                 list.Add(await MeasureAsync(secondsEach, freqs));
             return list;
         }
+
+        /// <summary>Ends the process as a crash would: it says nothing about its connection.</summary>
+        public void Crash() => _process.Kill();
 
         public void Dispose()
         {

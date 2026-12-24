@@ -38,7 +38,8 @@ namespace osWebRtcVoice.Tests
             private readonly string _fixedAnswer;
             private int _nextSession = 7;
             public string Url { get; }
-            public bool RefusesDestroy;
+            /// <summary>What destroy is answered with, instead of closing the session.</summary>
+            public string DestroyAnswer;
             /// <summary>What attach is answered with, instead of the right answer; empty for nothing, and the
             /// connection is dropped.</summary>
             public string AttachAnswer;
@@ -117,8 +118,8 @@ namespace osWebRtcVoice.Tests
                         return plugin == "janus.plugin.audiobridge" ? """{"janus":"success","data":{"id":99}}"""
                             : Error(460, $"No such plugin '{plugin}'");
                     case "destroy":
-                        if (RefusesDestroy)
-                            return Error(490, "it will not go");
+                        if (DestroyAnswer is not null)
+                            return DestroyAnswer;
                         OpenSessions.TryRemove(path, out _);
                         return """{"janus":"success"}""";
                     default:
@@ -194,6 +195,9 @@ namespace osWebRtcVoice.Tests
         [InlineData("", "did not answer when janus.plugin.audiobridge was attached")]
         [InlineData("<html>", "did not answer when janus.plugin.audiobridge was attached")]
         [InlineData("""{"janus":"success"}""", "gave no handle")]
+        [InlineData("""{"janus":"success","data":{"id":""}}""", "gave no handle")]
+        [InlineData("""{"janus":"success","data":{"id":{}}}""", "gave no handle")]
+        [InlineData("""{"janus":"success","data":{"id":0}}""", "gave no handle")]
         public async Task ABadAnswerToAttach_IsReported_AndTheSessionIsClosed(string answer, string problem)
         {
             using var gateway = new FakeGateway { AttachAnswer = answer };
@@ -205,12 +209,22 @@ namespace osWebRtcVoice.Tests
             Assert.Equal(0, retries);
         }
 
-        [Fact(Timeout = 60000)]
-        public async Task ASessionThatCannotBeClosed_IsReported()
+        [Theory(Timeout = 60000)]
+        [InlineData("""{"janus":"error","error":{"code":490,"reason":"it will not go"}}""", "it will not go")]
+        [InlineData("{}", "{}")]
+        [InlineData("[]", "{}")]
+        public async Task ASessionThatCannotBeClosed_IsReported(string answer, string reason)
         {
-            using var gateway = new FakeGateway { RefusesDestroy = true };
-            Assert.Contains("did not close a session: it will not go",
+            using var gateway = new FakeGateway { DestroyAnswer = answer };
+            Assert.Contains("did not close a session: " + reason,
                 await Check(() => Problem(gateway.Url), TestContext.Current.CancellationToken));
+        }
+
+        [Fact(Timeout = 60000)]
+        public async Task ASessionWithoutANumber_IsReported()
+        {
+            using var gateway = new FakeGateway("""{"janus":"success","data":{"id":"seven"}}""");
+            Assert.Contains("gave no number for it", await Check(() => Problem(gateway.Url), TestContext.Current.CancellationToken));
         }
 
         [Fact(Timeout = 60000)]

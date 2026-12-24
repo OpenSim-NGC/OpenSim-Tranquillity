@@ -54,8 +54,10 @@ namespace osWebRtcVoice.Tests
             if (string.IsNullOrEmpty(StockJanusEnvironment.Python))
                 Assert.Skip("WEBRTC_JANUS_TEST_PYTHON is not set");
             _connectors = StockJanusEnvironment.Get("WEBRTC_JANUS_TEST_CONNECTORS_DIR");
-            if (string.IsNullOrEmpty(_connectors) || !File.Exists(Path.Combine(_connectors, "recorder", "recorder.py")))
-                Assert.Skip("WEBRTC_JANUS_TEST_CONNECTORS_DIR is not set to the mixer repository's connectors directory");
+            if (string.IsNullOrEmpty(_connectors))
+                Assert.Skip("WEBRTC_JANUS_TEST_CONNECTORS_DIR is not set: it is the mixer repository's connectors directory");
+            Assert.True(File.Exists(Path.Combine(_connectors, "recorder", "recorder.py")),
+                $"WEBRTC_JANUS_TEST_CONNECTORS_DIR is {_connectors}, which is not the mixer repository's connectors directory: it has no recorder/recorder.py");
         }
 
         /// <summary>A connector program started as a child process. Its output is kept, never the environment it was given.</summary>
