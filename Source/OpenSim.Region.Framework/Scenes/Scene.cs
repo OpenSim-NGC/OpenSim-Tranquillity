@@ -6954,7 +6954,7 @@ Environment.Exit(1);
                 return;
         }
 
-        // Saved first: when that throws, the old value stays and the same change can be tried again
+        // The store first: if it throws, the setting keeps its old value and the same call writes again.
         m_SimulationDataService.SaveExtra(RegionInfo.RegionID, name, val);
 
         m_extraSettings[name] = val;
