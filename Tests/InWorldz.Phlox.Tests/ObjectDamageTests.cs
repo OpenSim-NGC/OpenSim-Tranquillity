@@ -476,13 +476,20 @@ public class ObjectDamageTests : IDisposable
         Sit(leaves, car.GetLinkNumPart(2));
         car.RootPart.AddFlag(PrimFlags.Physics);
         using var changed = new System.Threading.ManualResetEventSlim();
-        h.Scene.EventManager.OnObjectDamage += (_, _) => changed.Wait(TimeSpan.FromSeconds(20));
+        using var held = new System.Threading.ManualResetEventSlim();
+        h.Scene.EventManager.OnObjectDamage += (_, _) =>
+        {
+            held.Set();
+            changed.Wait(TimeSpan.FromSeconds(20));
+        };
 
         for (int i = 0; i < 2; i++)
         {
             var bullet = Object("bullet");
             bullet.SetCollisionDamage(30f);
             bullet.RootPart.PhysicsCollision(Contact(car.LocalId));
+            // Two that arrive before the first is taken up are one batch, of which the script reports one hit
+            Assert.True(held.Wait(TimeSpan.FromSeconds(20)), "on_damage did not come");
         }
         leaves.StandUp();
         Sit(arrives, car.GetLinkNumPart(2));
