@@ -20383,6 +20383,219 @@ public void llDetachFromAvatar()
         return update;
     }
 
+    // Region (pos -1,-1) changes need an estate owner, manager or god; parcel
+    // changes need the estate to allow parcel environments and the
+    // AllowEnvironment parcel right. A parcel with no environment of its
+    // own starts from a clone of the region's, so its first override can
+    // be created.
+    private int EnvironmentChangeTarget(LSL_Vector pos, out ILandObject parcel, out ViewerEnvironment env)
+    {
+        parcel = null;
+        env = null;
+        if (m_envModule is null)
+            return ScriptBaseClass.ENV_NO_ENVIRONMENT;
+
+        if (pos.x == -1f && pos.y == -1f)
+        {
+            if (!World.RegionInfo.EstateSettings.IsEstateManagerOrOwner(m_host.OwnerID)
+                && !World.Permissions.IsGod(m_host.OwnerID))
+                return ScriptBaseClass.ENV_NO_PERMISSIONS;
+
+            env = m_envModule.GetRegionEnvironment()?.Clone();
+        }
+        else
+        {
+            parcel = World.LandChannel.GetLandObject((float)pos.x, (float)pos.y);
+            if (parcel?.LandData is null)
+                return ScriptBaseClass.ENV_NO_ENVIRONMENT;
+
+            if (!World.RegionInfo.EstateSettings.AllowEnvironmentOverride
+                || !World.Permissions.CanEditParcelProperties(m_host.OwnerID, parcel, GroupPowers.AllowEnvironment, true))
+                return ScriptBaseClass.ENV_NO_PERMISSIONS;
+
+            env = parcel.LandData.Environment?.Clone() ?? m_envModule.GetRegionEnvironment()?.Clone();
+        }
+
+        return env is null ? ScriptBaseClass.ENV_NO_ENVIRONMENT : ScriptBaseClass.ENV_OK;
+    }
+
+    private void StoreEnvironment(ILandObject parcel, ViewerEnvironment env)
+    {
+        if (parcel is null)
+            m_envModule.StoreOnRegion(env);
+        else
+            parcel.StoreEnvironment(env);
+
+        m_envModule.WindlightRefresh(0, parcel is null);
+    }
+
+    public LSL_List llGetEnvironment(LSL_Vector pos, LSL_List paramList)
+    {
+        LSL_List result = new();
+        if (m_envModule is null)
+            return result;
+
+        Vector3 query = new((float)pos.x, (float)pos.y, (float)pos.z);
+        for (int i = 0; i < paramList.Length; i++)
+        {
+            int param;
+            try { param = paramList.GetIntegerItem(i); }
+            catch { continue; }
+
+            switch (param)
+            {
+                case ScriptBaseClass.ENV_DAY_LENGTH:
+                    result.Add(new LSL_Integer(m_envModule.GetDayLength(query)));
+                    break;
+                case ScriptBaseClass.ENV_DAY_OFFSET:
+                    result.Add(new LSL_Integer(m_envModule.GetDayOffset(query)));
+                    break;
+                case ScriptBaseClass.SKY_SUN:
+                    result.Add(new LSL_Rotation(m_envModule.GetSunRot(query)));
+                    result.Add(new LSL_Float(1.0));
+                    result.Add(new LSL_Vector(m_envModule.GetSunDir(query)));
+                    break;
+                case ScriptBaseClass.SKY_MOON:
+                    result.Add(new LSL_Rotation(m_envModule.GetMoonRot(query)));
+                    result.Add(new LSL_Float(0.5));
+                    result.Add(new LSL_Float(1.0));
+                    result.Add(new LSL_Integer(1));
+                    result.Add(new LSL_Vector(m_envModule.GetMoonDir(query)));
+                    break;
+                case ScriptBaseClass.SKY_TRACKS:
+                    foreach (float altitude in m_envModule.GetRegionEnvironment()?.Altitudes ?? Array.Empty<float>())
+                        result.Add(new LSL_Float(altitude));
+                    break;
+                default:
+                    Error("llGetEnvironment", "unknown parameter " + param);
+                    break;
+            }
+        }
+        return result;
+    }
+
+    public LSL_Integer llSetEnvironment(LSL_Vector pos, LSL_List paramList)
+    {
+        int check = EnvironmentChangeTarget(pos, out ILandObject parcel, out ViewerEnvironment env);
+        if (check != ScriptBaseClass.ENV_OK)
+        {
+            if (check == ScriptBaseClass.ENV_NO_PERMISSIONS)
+                Error("llSetEnvironment", "insufficient permissions");
+            return check;
+        }
+
+        bool changed = false;
+        for (int i = 0; i + 1 < paramList.Length; i += 2)
+        {
+            int param;
+            try { param = paramList.GetIntegerItem(i); }
+            catch { continue; }
+
+            switch (param)
+            {
+                case ScriptBaseClass.ENV_DAY_LENGTH:
+                    try
+                    {
+                        int dayLength = paramList.GetIntegerItem(i + 1);
+                        if (dayLength >= 14400 && dayLength <= 604800)
+                        {
+                            env.DayLength = dayLength;
+                            changed = true;
+                        }
+                    }
+                    catch { }
+                    break;
+                case ScriptBaseClass.ENV_DAY_OFFSET:
+                    try
+                    {
+                        env.DayOffset = paramList.GetIntegerItem(i + 1);
+                        changed = true;
+                    }
+                    catch { }
+                    break;
+                default:
+                    Error("llSetEnvironment", "parameter " + param + " not yet supported for setting");
+                    break;
+            }
+        }
+
+        if (changed)
+        {
+            StoreEnvironment(parcel, env);
+            return ScriptBaseClass.ENV_OK;
+        }
+
+        // Nothing was applied: report the rule failure instead of a
+        // success that changed nothing.
+        return paramList.Length == 0 ? ScriptBaseClass.ENV_OK : ScriptBaseClass.ENV_INVALID_RULE;
+    }
+
+    public LSL_Integer llReplaceEnvironment(LSL_Vector pos, LSL_String environment, LSL_Integer track, LSL_Integer dayLength, LSL_Integer dayOffset)
+    {
+        // Loading an EEP settings asset by name or UUID is not implemented
+        // yet, so a request that names one is refused rather than reporting
+        // success for a replacement that never happened.
+        if (!string.IsNullOrEmpty(environment) && environment != ScriptBaseClass.NULL_KEY)
+        {
+            Error("llReplaceEnvironment", "EEP settings asset loading is not yet supported");
+            return ScriptBaseClass.ENV_INVALID_RULE;
+        }
+
+        int check = EnvironmentChangeTarget(pos, out ILandObject parcel, out ViewerEnvironment env);
+        if (check != ScriptBaseClass.ENV_OK)
+        {
+            if (check == ScriptBaseClass.ENV_NO_PERMISSIONS)
+                Error("llReplaceEnvironment", "insufficient permissions");
+            return check;
+        }
+
+        bool changed = false;
+        if (dayLength > 0)
+        {
+            env.DayLength = Math.Clamp(dayLength, 14400, 604800);
+            changed = true;
+        }
+        if (dayOffset != -1)
+        {
+            env.DayOffset = dayOffset;
+            changed = true;
+        }
+
+        if (changed)
+            StoreEnvironment(parcel, env);
+
+        return ScriptBaseClass.ENV_OK;
+    }
+
+    public void llSetGroundTexture(LSL_String texture, LSL_Integer corner)
+    {
+        if (!World.RegionInfo.EstateSettings.IsEstateManagerOrOwner(m_host.OwnerID)
+            && !World.Permissions.IsGod(m_host.OwnerID))
+        {
+            Error("llSetGroundTexture", "requires estate manager permissions");
+            return;
+        }
+
+        UUID textureId;
+        if (!UUID.TryParse(texture, out textureId))
+        {
+            textureId = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, texture, AssetType.Texture);
+            if (textureId.IsZero())
+                return;
+        }
+
+        OpenSim.Framework.RegionSettings settings = World.RegionInfo.RegionSettings;
+        switch (Math.Clamp(corner, 0, 3))
+        {
+            case 0: settings.TerrainTexture1 = textureId; break;
+            case 1: settings.TerrainTexture2 = textureId; break;
+            case 2: settings.TerrainTexture3 = textureId; break;
+            case 3: settings.TerrainTexture4 = textureId; break;
+        }
+        settings.Save();
+        World.EventManager.TriggerEstateToolsSunUpdate(World.RegionInfo.RegionHandle);
+    }
+
     public LSL_Integer llSetAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_List param_list)
     {
         if (m_item.ExperienceID == UUID.Zero)

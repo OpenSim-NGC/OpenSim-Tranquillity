@@ -2926,4 +2926,41 @@ public partial class ScriptBaseClass
     {
         m_LSL_Functions.llSetLinkGLTFOverrides(link, face, options);
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetEnvironment(LSL_Vector pos, LSL_List paramList)
+    {
+        return m_LSL_Functions.llGetEnvironment(pos, paramList);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llSetEnvironment(LSL_Vector pos, LSL_List paramList)
+    {
+        return m_LSL_Functions.llSetEnvironment(pos, paramList);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llReplaceEnvironment(LSL_Vector pos, LSL_String environment, LSL_Integer track, LSL_Integer dayLength, LSL_Integer dayOffset)
+    {
+        return m_LSL_Functions.llReplaceEnvironment(pos, environment, track, dayLength, dayOffset);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llSetGroundTexture(LSL_String texture, LSL_Integer corner)
+    {
+        m_LSL_Functions.llSetGroundTexture(texture, corner);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llSetAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_List param_list)
+    {
+        return m_LSL_Functions.llSetAgentEnvironment(agent_id, transition, param_list);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llReplaceAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_String environment)
+    {
+        return m_LSL_Functions.llReplaceAgentEnvironment(agent_id, transition, environment);
+    }
+
 }
