@@ -98,6 +98,9 @@ public class MySqlExperienceData : MySqlFramework, IExperienceData
 
     public ExperienceInfoData[] GetExperienceInfos(UUID[] experiences)
     {
+        if (experiences == null || experiences.Length == 0)
+            return Array.Empty<ExperienceInfoData>();
+
         List<string> uuids = new List<string>();
         foreach (var u in experiences)
             uuids.Add("'" + u.ToString() + "'");
@@ -255,6 +258,9 @@ public class MySqlExperienceData : MySqlFramework, IExperienceData
 
     public UUID[] GetExperiencesForGroups(UUID[] groups)
     {
+        if (groups == null || groups.Length == 0)
+            return Array.Empty<UUID>();
+
         List<string> uuids = new List<string>();
         foreach (var u in groups)
             uuids.Add("'" + u.ToString() + "'");
