@@ -94,6 +94,7 @@ namespace osWebRtcVoice.Tests
             }
 
             Assert.True(fresh >= 3, "precondition: the refusal was re-evaluated in later windows");
+            Assert.True(clock.ElapsedMilliseconds >= 1900, "precondition: and not for each request");
             Assert.Single(RefusalLines());
         }
 

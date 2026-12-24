@@ -39,6 +39,10 @@ namespace osWebRtcVoice.Tests
             private int _nextSession = 7;
             public string Url { get; }
             public bool RefusesDestroy;
+            /// <summary>What attach is answered with, instead of the right answer; empty for a dropped connection.</summary>
+            public string AttachAnswer;
+            /// <summary>So many requests get a proxy's 503 first.</summary>
+            public int Unavailable;
             public readonly ConcurrentDictionary<string, bool> OpenSessions = new();
 
             public FakeGateway(string fixedAnswer = null, int port = 0)
@@ -57,7 +61,19 @@ namespace osWebRtcVoice.Tests
                     {
                         HttpListenerContext c = await _listener.GetContextAsync();
                         using var reader = new StreamReader(c.Request.InputStream);
+                        if (Unavailable > 0)
+                        {
+                            Unavailable--;
+                            c.Response.StatusCode = 503;
+                            c.Response.Close();
+                            continue;
+                        }
                         string answer = _fixedAnswer ?? Answer(c.Request, await reader.ReadToEndAsync());
+                        if (answer.Length == 0)
+                        {
+                            c.Response.Abort();
+                            continue;
+                        }
                         await c.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(answer));
                         c.Response.Close();
                     }
@@ -91,6 +107,8 @@ namespace osWebRtcVoice.Tests
                 switch (command)
                 {
                     case "attach":
+                        if (AttachAnswer is not null)
+                            return AttachAnswer;
                         string plugin = request["plugin"]?.ToString();
                         return plugin == "janus.plugin.audiobridge" ? """{"janus":"success","data":{"id":99}}"""
                             : Error(460, $"No such plugin '{plugin}'");
@@ -107,8 +125,10 @@ namespace osWebRtcVoice.Tests
             public void Dispose() => _listener.Close();
         }
 
-        private static string Problem(string url, string secret = Secret, string plugin = "janus.plugin.audiobridge", int startupSeconds = 0)
-            => StockJanusEnvironment.FindGatewayProblem(url, secret, plugin, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(startupSeconds));
+        private static string Problem(string url, string secret = Secret, string plugin = "janus.plugin.audiobridge",
+            int startupSeconds = 0, Action onRetry = null)
+            => StockJanusEnvironment.FindGatewayProblem(url, secret, plugin, TimeSpan.FromSeconds(20),
+                TimeSpan.FromSeconds(startupSeconds), onRetry);
 
         /// <summary>An address that refuses connections: a port this process holds and does not listen on.</summary>
         private static Socket HoldPort(out int port)
@@ -134,13 +154,49 @@ namespace osWebRtcVoice.Tests
         [Fact(Timeout = 60000)]
         public async Task AGatewayThatIsStillStarting_IsWaitedFor()
         {
-            Socket held = HoldPort(out int port);
-            Task<string> check = Check(() => Problem($"http://127.0.0.1:{port}/janus", startupSeconds: 40), TestContext.Current.CancellationToken);
-            await Task.Delay(700, TestContext.Current.CancellationToken);
-            Assert.False(check.IsCompleted, "it gave up at the first refused connection");
-            held.Dispose();
-            using var gateway = new FakeGateway(port: port);
-            Assert.Null(await check);
+            // The gateway starts only once the check has been refused. Another process may take the port in between; then again.
+            for (int attempt = 1; ; attempt++)
+            {
+                Socket held = HoldPort(out int port);
+                FakeGateway gateway = null;
+                bool taken = false;
+                string problem = await Check(() => Problem($"http://127.0.0.1:{port}/janus", startupSeconds: 40, onRetry: () =>
+                {
+                    if (gateway is not null || taken) return;
+                    held.Dispose();
+                    try { gateway = new FakeGateway(port: port); }
+                    catch (HttpListenerException) { taken = true; }
+                }), TestContext.Current.CancellationToken);
+                held.Dispose();
+                gateway?.Dispose();
+                if (taken && attempt < 3) continue;
+                Assert.NotNull(gateway);
+                Assert.Null(problem);
+                Assert.Empty(gateway.OpenSessions);
+                return;
+            }
+        }
+
+        [Fact(Timeout = 60000)]
+        public async Task AProxyThatSaysTheGatewayIsNotUp_IsWaitedFor()
+        {
+            using var gateway = new FakeGateway { Unavailable = 2 };
+            int retries = 0;
+            Assert.Null(await Check(() => Problem(gateway.Url, startupSeconds: 40, onRetry: () => retries++), TestContext.Current.CancellationToken));
+            Assert.Equal(2, retries);
+        }
+
+        [Theory(Timeout = 60000)]
+        [InlineData("", "did not answer when janus.plugin.audiobridge was attached")]
+        [InlineData("<html>", "did not answer when janus.plugin.audiobridge was attached")]
+        [InlineData("""{"janus":"success"}""", "gave no handle")]
+        public async Task ABadAnswerToAttach_IsReported_AndTheSessionIsClosed(string answer, string problem)
+        {
+            using var gateway = new FakeGateway { AttachAnswer = answer };
+            int retries = 0;
+            Assert.Contains(problem, await Check(() => Problem(gateway.Url, startupSeconds: 40, onRetry: () => retries++), TestContext.Current.CancellationToken));
+            Assert.Empty(gateway.OpenSessions);
+            Assert.Equal(0, retries);
         }
 
         [Fact(Timeout = 60000)]

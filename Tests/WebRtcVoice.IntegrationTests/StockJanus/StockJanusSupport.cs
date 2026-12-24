@@ -29,6 +29,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Text;
@@ -131,8 +132,10 @@ namespace osWebRtcVoice.Tests.StockJanus
         /// service does, this opens a session with the API secret and attaches the plugin. It then closes the session.</summary>
         /// <param name="timeout">For each request.</param>
         /// <param name="startup">How long to keep trying while nothing accepts a connection: the gateway may have been
-        /// started a moment ago.</param>
-        public static string FindGatewayProblem(string url, string apiSecret, string plugin, TimeSpan timeout, TimeSpan startup)
+        /// started a moment ago. The same while a proxy in front of it says so (502, 503, 504).</param>
+        /// <param name="onRetry">Called after each such attempt.</param>
+        public static string FindGatewayProblem(string url, string apiSecret, string plugin, TimeSpan timeout, TimeSpan startup,
+            Action onRetry = null)
         {
             string advice = $" Start the gateway or correct the WEBRTC_JANUS_TEST_* variables; unset {UrlVariable} to skip these tests.";
             string api = url.TrimEnd('/');
@@ -143,8 +146,9 @@ namespace osWebRtcVoice.Tests.StockJanus
                 {
                     return TryGateway(url, api, apiSecret, plugin, timeout) is { } problem ? problem + advice : null;
                 }
-                catch (HttpRequestException e) when (e.HttpRequestError == HttpRequestError.ConnectionError && waited.Elapsed < startup)
+                catch (GatewayNotUpException) when (waited.Elapsed < startup)
                 {
+                    onRetry?.Invoke();
                     Thread.Sleep(250);
                 }
                 catch (Exception e) when (e is HttpRequestException or OperationCanceledException or UriFormatException or InvalidOperationException)
@@ -158,6 +162,12 @@ namespace osWebRtcVoice.Tests.StockJanus
             }
         }
 
+        /// <summary>Nothing accepted the first request, so there is no session yet and it can be sent again.</summary>
+        private sealed class GatewayNotUpException(HttpRequestException e) : HttpRequestException(e.Message, e);
+
+        private static bool SaysNotUp(HttpRequestException e) => e.HttpRequestError == HttpRequestError.ConnectionError
+            || e.StatusCode is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
+
         private static string TryGateway(string url, string api, string apiSecret, string plugin, TimeSpan timeout)
         {
             using var http = new HttpClient { Timeout = timeout };
@@ -170,21 +180,47 @@ namespace osWebRtcVoice.Tests.StockJanus
             static bool Succeeded(JsonObject answer) => answer["janus"]?.ToString() == "success";
             static string Reason(JsonObject answer) => (answer["error"]?["reason"] ?? answer["janus"])?.ToString();
 
-            JsonObject created = Ask(api, "create");
+            JsonObject created;
+            try { created = Ask(api, "create"); }
+            catch (HttpRequestException e) when (SaysNotUp(e)) { throw new GatewayNotUpException(e); }
             if (created["janus"] is null)
                 return $"{UrlVariable} is {url}, but what answers there is not a Janus gateway's API.";
             if (!Succeeded(created) || created["data"]?["id"] is not JsonNode id)
                 return $"The Janus gateway at {url} refused a session: {Reason(created)}.";
 
+            // From here on the session is closed whatever happens
             string session = $"{api}/{id}";
-            JsonObject attached = Ask(session, "attach", plugin);
-            JsonObject destroyed = Ask(session, "destroy");
-            if (!Succeeded(attached))
-                return $"The Janus gateway at {url} did not attach {plugin}: {Reason(attached)}.";
-            if (!Succeeded(destroyed))
-                return $"The Janus gateway at {url} did not close a session: {Reason(destroyed)}.";
-            return null;
+            string problem = null;
+            try
+            {
+                JsonObject attached = Ask(session, "attach", plugin);
+                if (!Succeeded(attached))
+                    problem = $"The Janus gateway at {url} did not attach {plugin}: {Reason(attached)}.";
+                else if (attached["data"]?["id"] is null)
+                    problem = $"The Janus gateway at {url} attached {plugin} but gave no handle.";
+            }
+            catch (Exception e) when (IsBadAnswer(e))
+            {
+                problem = $"The Janus gateway at {url} did not answer when {plugin} was attached ({e.Message}).";
+            }
+            string unclosed = null;
+            try
+            {
+                JsonObject destroyed = Ask(session, "destroy");
+                if (!Succeeded(destroyed))
+                    unclosed = Reason(destroyed);
+            }
+            catch (Exception e) when (IsBadAnswer(e))
+            {
+                unclosed = e.Message;
+            }
+            if (unclosed is not null)
+                problem = (problem is null ? "" : problem + " ") + $"The Janus gateway at {url} did not close a session: {unclosed}.";
+            return problem;
         }
+
+        private static bool IsBadAnswer(Exception e)
+            => e is HttpRequestException or OperationCanceledException or IOException or InvalidOperationException or System.Text.Json.JsonException;
 
         private static HttpRequestMessage Command(string url, JsonObject body, string apiSecret)
         {
@@ -201,7 +237,11 @@ namespace osWebRtcVoice.Tests.StockJanus
             using (request)
             using (HttpResponseMessage response = http.Send(request))
             using (var reader = new StreamReader(response.Content.ReadAsStream()))
+            {
+                if ((int)response.StatusCode >= 500)
+                    response.EnsureSuccessStatusCode();
                 return JsonNode.Parse(reader.ReadToEnd()) as JsonObject ?? new JsonObject();
+            }
         }
 
         public static string GetConfigurationSkipReason(JanusPluginKind needs) =>

@@ -23,7 +23,10 @@ server and run every time.
   secret:** failed. Every test that would have used the gateway gives the same message, which says what is wrong. The
   gateway is the problem then, not the voice code. The check opens a session and attaches the plugin, as the service
   does, once for the whole run. It gives a gateway that was only just started 15 seconds to accept connections.
-- **Gateway fine, but a test needs something else** (the other plugin, Python, Docker, a secret): skipped, with the reason.
+- **Gateway fine, but a test needs something else** (the other plugin, or a variable below that is not set, such as the
+  one for Python): skipped, with the reason.
+- **A variable is set, but what it names does not work** (a Python without `aiortc`, a container on a machine without
+  Docker): failed.
 
 ## Run
 
