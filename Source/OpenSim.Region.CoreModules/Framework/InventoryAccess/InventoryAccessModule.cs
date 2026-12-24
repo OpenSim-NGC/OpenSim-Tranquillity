@@ -628,7 +628,15 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
             else
                AddPermissions(item, objlist[0], objlist, remoteClient);
 
-            m_Scene.AddInventoryItem(item);
+            if (!m_Scene.AddInventoryItem(item))
+            {
+                // The copy was not persisted, so report failure instead of
+                // handing back an item that does not exist in inventory.
+                // Callers that delete the in-world object on success (for
+                // example llTransferOwnership with TRANSFER_FLAG_TAKE)
+                // must not do so.
+                return null;
+            }
 
             if (isowner)
             {
