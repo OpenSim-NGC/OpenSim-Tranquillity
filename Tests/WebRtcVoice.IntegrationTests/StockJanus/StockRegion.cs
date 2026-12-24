@@ -91,6 +91,24 @@ namespace osWebRtcVoice.Tests
         public AiortcPeer Peer;
         public CapAnswer Answer;
         public void Dispose() => Peer?.Dispose();
+
+        /// <summary>
+        /// Somebody is silenced on purpose. A connection that dropped is silent too, so every end has to be connected still
+        /// for the silence to count.
+        /// </summary>
+        public void AssertHearsNobody(IReadOnlyList<Measurement> heard, string what, params Joined[] speakers) =>
+            Assert.True(Measurement.MedianRms(heard) < 0.005 && StillConnected(speakers), Report(heard, what, speakers));
+
+        /// <summary>At least <paramref name="share"/> of what is received is the tone at <paramref name="hz"/>.</summary>
+        public void AssertHears(IReadOnlyList<Measurement> heard, double hz, double share, string what, params Joined[] speakers) =>
+            Assert.True(Measurement.MedianShare(heard, hz) > share, Report(heard, what, speakers));
+
+        private bool StillConnected(Joined[] speakers) =>
+            Peer.ConnectionState == "connected" && speakers.All(s => s.Peer.ConnectionState == "connected");
+
+        private string Report(IReadOnlyList<Measurement> heard, string what, Joined[] speakers) =>
+            $"{what}. The listener is {Peer.ConnectionState}, the speakers are " +
+            $"[{string.Join(", ", speakers.Select(s => s.Peer.ConnectionState))}]; heard: {string.Join(" | ", heard)}";
     }
 
     internal sealed class StockRegion : IDisposable

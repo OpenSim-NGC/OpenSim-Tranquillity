@@ -145,7 +145,7 @@ namespace osWebRtcVoice.Tests
             CapAnswer unmuted = await region.ChatSessionAsync(Officer, MuteUpdate(Member, false));
             Assert.Equal(200, unmuted.Status);
             List<Measurement> afterUnmute = await Hear(late, OfficerHz, MemberHz);
-            Assert.True(Measurement.MedianShare(afterUnmute, MemberHz) > 0.3, "unmute restores the member");
+            late.AssertHears(afterUnmute, MemberHz, 0.3, "unmute restores the member", officer, member);
 
             CapAnswer refused = await region.ChatSessionAsync(Late, MuteUpdate(Member, true));
             {
@@ -209,21 +209,21 @@ namespace osWebRtcVoice.Tests
             CapAnswer all = await region.ChatSessionAsync(Officer, MuteAll(true));
             Assert.Equal(200, all.Status);
             List<Measurement> officerHears = await Hear(officer, MemberHz);
-            Assert.True(Measurement.MedianRms(officerHears) < 0.005, "the officer hears nobody now");
+            officer.AssertHearsNobody(officerHears, "the officer hears nobody now", member);
             List<Measurement> memberHears = await Hear(member, OfficerHz);
             Assert.True(Measurement.MedianShare(memberHears, OfficerHz) > 0.8, "the moderator is still heard");
 
             using Joined late = await JoinCall(region, Late, LateHz);
             await InRoom(officer.Answer.Room, 3);
             List<Measurement> lateIsSilent = await Hear(officer, MemberHz, LateHz);
-            Assert.True(Measurement.MedianRms(lateIsSilent) < 0.005, "whoever joins afterwards is silent");
+            officer.AssertHearsNobody(lateIsSilent, "whoever joins afterwards is silent", member, late);
             Assert.True(Measurement.MedianShare(await Hear(late, OfficerHz), OfficerHz) > 0.8, "and hears the moderator");
 
             CapAnswer none = await region.ChatSessionAsync(Officer, MuteAll(false));
             Assert.Equal(200, none.Status);
             List<Measurement> back = await Hear(officer, MemberHz, LateHz);
-            Assert.True(Measurement.MedianShare(back, MemberHz) > 0.3, "unmute all restores the member");
-            Assert.True(Measurement.MedianShare(back, LateHz) > 0.3, "and the later joiner");
+            officer.AssertHears(back, MemberHz, 0.3, "unmute all restores the member", member, late);
+            officer.AssertHears(back, LateHz, 0.3, "and the later joiner", member, late);
             await region.LogoutAsync(officer);
             await region.LogoutAsync(member);
             await region.LogoutAsync(late);
