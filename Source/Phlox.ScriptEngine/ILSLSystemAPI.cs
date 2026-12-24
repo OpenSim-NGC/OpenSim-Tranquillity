@@ -1002,7 +1002,7 @@ namespace Phlox.ScriptEngine
         int llReplaceAgentEnvironment(string agentID, float transition, string environment);
         string llGetExperienceErrorMessage(int error);
         void llSetAgentRot(Quaternion rot, int relative);
-        void llOpenFloater(string name, string url, LSLList paramList);
+        int llOpenFloater(string name, string url, LSLList paramList);
         void llCloseFloater(string name);
         int llSitOnLink(string agentID, int link);
         string llRezObjectWithParams(string inventory, LSLList paramList);

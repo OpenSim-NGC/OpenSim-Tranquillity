@@ -272,6 +272,8 @@ public interface ILSL_Api
       LSL_List llListSortStrided(LSL_List src, int stride, int stride_index, int ascending);
      LSL_Float llListStatistics(int operation, LSL_List src);
           void llLoadURL(string avatar_id, string message, string url);
+    LSL_List llGetStaticPath(LSL_Vector startPos, LSL_Vector endPos, LSL_Float radius, LSL_List parameters);
+    LSL_Integer llOpenFloater(LSL_String floaterName, LSL_String url, LSL_List paramList);
      LSL_Float llLog(double val);
      LSL_Float llLog10(double val);
           void llLookAt(LSL_Vector target, double strength, double damping);
