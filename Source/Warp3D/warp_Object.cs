@@ -8,8 +8,8 @@ public class warp_Object: warp_CoreObject
     public Object userData = null;  // Can be freely used
     public String user = null;      // Can be freely used
 
-    public List<warp_Vertex> vertexData = new List<warp_Vertex>(1024);
-    public List<warp_Triangle> triangleData = new List<warp_Triangle>(1024);
+    public List<warp_Vertex> vertexData;
+    public List<warp_Triangle> triangleData;
 
     public int id;  // This object's index
     public String name = "";  // This object's name
@@ -37,8 +37,12 @@ public class warp_Object: warp_CoreObject
     public int fasttbith;
     public int fastmode;
 
-    public warp_Object()
+    public warp_Object() : this(0, 0) { }
+
+    public warp_Object(int vertexCapacity, int triangleCapacity)
     {
+        vertexData = new List<warp_Vertex>(vertexCapacity);
+        triangleData = new List<warp_Triangle>(triangleCapacity);
     }
 
     public warp_Vertex vertex(int id)
