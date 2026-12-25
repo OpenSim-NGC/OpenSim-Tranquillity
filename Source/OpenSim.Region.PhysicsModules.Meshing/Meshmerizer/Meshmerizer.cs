@@ -651,7 +651,7 @@ public class Meshmerizer : IMesher, IMesherShapeData, INonSharedRegionModule
 
         if (cacheSculptMaps && !primShape.SculptTexture.IsZero())
         {
-            decodedSculptFileName = System.IO.Path.Combine(decodedSculptMapPath, "smap_" + primShape.SculptTexture.ToString());
+            decodedSculptFileName = System.IO.Path.Combine(decodedSculptMapPath, "smap2_" + primShape.SculptTexture.ToString());
             try
             {
                 if (File.Exists(decodedSculptFileName))
@@ -677,21 +677,32 @@ public class Meshmerizer : IMesher, IMesherShapeData, INonSharedRegionModule
             try
             {
                 var j2k = J2kImage.FromBytes(primShape.SculptData, decoderConfig);
-                idata = j2k?.As<SKBitmap>();
+                idata = OpenSim.Framework.SculptMapPixels.MakeOpaque(j2k?.As<SKBitmap>());
 
                 if (idata == null)
                 {
                      return false;
                 }
                 
-                if (cacheSculptMaps && idata != null)
+                if (decodedSculptFileName.Length != 0)
                 {
                     try
                     {
                         using var image = SKImage.FromBitmap(idata);
                         using var dataEncoded = image.Encode(SKEncodedImageFormat.Png, 100);
-                        using var fs = File.OpenWrite(decodedSculptFileName);
-                        dataEncoded.SaveTo(fs);
+                        // Multiple parts can decode the same texture concurrently. Readers
+                        // must always see a complete PNG, including on a shared cache.
+                        string temporary = decodedSculptFileName + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        try
+                        {
+                            using (var fs = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+                                dataEncoded.SaveTo(fs);
+                            File.Move(temporary, decodedSculptFileName, overwrite: true);
+                        }
+                        finally
+                        {
+                            File.Delete(temporary);
+                        }
                     }
                     catch (Exception e) 
                     { 
