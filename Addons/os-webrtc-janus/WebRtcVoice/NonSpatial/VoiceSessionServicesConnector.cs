@@ -42,6 +42,9 @@ namespace osWebRtcVoice.NonSpatial
 
         public string Url => m_url;
 
+        public SessionReply Redial(UUID sessionId, UUID caller, UUID peer, UUID originRegion)
+            => Call("redial", ("session", sessionId), ("caller", caller), ("peer", peer), ("origin", originRegion));
+
         public SessionReply Start(int type, UUID creator, UUID otherOrOwner, UUID tempSessionId, UUID originRegion, int requestedCap)
             => Call("start", ("type", type), ("creator", creator), ("other", otherOrOwner), ("temp", tempSessionId), ("origin", originRegion), ("cap", requestedCap));
 

@@ -172,6 +172,10 @@ namespace osWebRtcVoice
         /// there is no store at all.
         /// </summary>
         public A2ASession IssueToken(UUID sessionId, UUID agent, out bool unavailable)
+            => IssueToken(sessionId, agent, null, out unavailable);
+
+        // Only the IM "call" operation may reopen a pair after hang-up.
+        internal A2ASession IssueToken(UUID sessionId, UUID agent, UUID? redialOrigin, out bool unavailable)
         {
             unavailable = false;
             INonSpatialSessions sessions = _sessions();
@@ -179,7 +183,16 @@ namespace osWebRtcVoice
                 return null;
             // Look first: only a call between two people is issued here, never a group or a conference that
             // happens to carry the same id.
-            A2ASession live = TryGet(sessionId, agent, out unavailable);
+            NonSpatialVoiceSession stored = sessions.Get(sessionId, agent, out unavailable);
+            A2ASession live = Live(stored);
+            if (redialOrigin.HasValue && stored?.Type == NonSpatialSessionType.P2P && stored.IsDead
+                && stored.Find(agent) != null && stored.Callee != null)
+            {
+                UUID peer = agent == stored.Creator ? stored.Callee.AgentId : stored.Creator;
+                SessionOutcome next = sessions.Redial(sessionId, agent, peer, redialOrigin.Value);
+                unavailable = next.Decision == SessionOutcome.StoreUnavailable;
+                live = next.Ok ? Live(next.Session) : null;
+            }
             if (live == null || !live.IsParty(agent))
                 return null;
             if (string.IsNullOrEmpty(sessions.IssueToken(sessionId, agent, out unavailable)))

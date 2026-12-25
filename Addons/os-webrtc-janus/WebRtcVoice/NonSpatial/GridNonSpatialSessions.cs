@@ -78,6 +78,13 @@ namespace osWebRtcVoice.NonSpatial
             return r != null && r.Ok ? SessionWire.FromData(r.Session) : null;
         }
 
+        public SessionOutcome Redial(UUID sessionId, UUID caller, UUID peer, UUID originRegion)
+        {
+            AdmissionVerdict v = Admission(NonSpatialSessionType.P2P).CanStart(caller, UUID.Zero, new[] { peer });
+            if (!v.Admitted) return SessionOutcome.Fail(v.Decision);
+            return SeatTaken(Outcome(_service.Redial(sessionId, caller, peer, originRegion), "redial"), caller);
+        }
+
         public SessionOutcome Start(NonSpatialSessionType type, UUID creator, UUID otherOrOwner,
                                     UUID tempSessionId, UUID originRegion, int requestedCap = 0)
         {

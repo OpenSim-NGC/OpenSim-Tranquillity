@@ -79,6 +79,9 @@ namespace osWebRtcVoice.NonSpatial
                 case "start":
                     return Ids(r, out UUID[] s, "creator", "other", "temp", "origin") && Int(r, "type", out int type) && Int(r, "cap", out int cap)
                         ? m_service.Start(type, s[0], s[1], s[2], s[3], cap) : null;
+                case "redial":
+                    return Ids(r, out s, "session", "caller", "peer", "origin")
+                        ? m_service.Redial(s[0], s[1], s[2], s[3]) : null;
                 case "startadhoc":
                     return Ids(r, out s, "creator", "temp", "origin") && List(r, "invitees", out List<UUID> inv) && Int(r, "cap", out cap)
                         ? m_service.StartAdhoc(s[0], s[1], s[2], inv, cap) : null;
