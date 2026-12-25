@@ -69,6 +69,62 @@ public class FriendsInServiceTests : OpenSimTestCase
     private static FriendInfo Entry(UUID friend, int theirFlags) =>
         new FriendInfo { PrincipalID = User, Friend = friend.ToString(), MyFlags = 1, TheirFlags = theirFlags };
 
+    private sealed class ReceivingModule : FriendsModule
+    {
+        public List<Action> Work = new();
+        public List<bool> Delivered = new();
+        public void Change(bool online) => StatusChange(User, online);
+        protected override void QueueStatusWork(Action work) => Work.Add(work);
+        protected override void StatusNotify(List<FriendInfo> recipients, UUID sender, bool online)
+            => Delivered.Add(online);
+        public int Rights;
+        public bool? Cached;
+
+        public ReceivingModule(TestScene scene) => m_Scenes.Add(scene);
+        public void Load(UUID id, params FriendInfo[] entries)
+            => m_Friends[id] = new UserFriendData { PrincipalID = id, Refcount = 1, Friends = entries };
+        public override int GetRightsGrantedByFriend(UUID recipient, UUID sender)
+        {
+            Assert.Equal(Friend, recipient);
+            Assert.Equal(User, sender);
+            return Rights;
+        }
+        public override void CacheFriendOnline(UUID recipient, UUID sender, bool online) => Cached = online;
+    }
+
+    [Fact]
+    public void OnlineDelivery_UsesCurrentRightsAndAlwaysAllowsClearingStatus()
+    {
+        TestScene scene = new SceneHelpers().SetupScene();
+        SceneHelpers.AddScenePresence(scene, Friend);
+        var module = new ReceivingModule(scene) { Rights = 1 };
+
+        Assert.False(module.LocalStatusNotification(User, Friend, true));
+        Assert.Null(module.Cached);
+        module.Load(Friend);
+        Assert.True(module.LocalStatusNotification(User, Friend, true));
+        Assert.Equal(true, module.Cached);
+        module.Rights = 0;
+        Assert.True(module.LocalStatusNotification(User, Friend, false));
+        Assert.True(module.LocalStatusNotification(User, Friend, true));
+        Assert.Equal(false, module.Cached);
+    }
+
+    [Fact]
+    public void DelayedLoginCannotOvertakeLogout()
+    {
+        var module = new ReceivingModule(new SceneHelpers().SetupScene());
+        module.Load(User, Entry(Friend, 1));
+        module.Change(true);
+        module.Change(false);
+        Assert.Single(module.Work)();
+        Assert.False(Assert.Single(module.Delivered));
+        module.Change(true);
+        Assert.Equal(2, module.Work.Count);
+        module.Work[1]();
+        Assert.True(module.Delivered[1]);
+    }
+
     [Fact]
     public void AnAcceptedFriendIsAFriend()
     {
