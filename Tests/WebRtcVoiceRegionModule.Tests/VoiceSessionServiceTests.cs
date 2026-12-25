@@ -34,12 +34,7 @@ namespace osWebRtcVoice.Tests
             => new VoiceSessionService(GridId, limits, (clock ?? new FakeClock()).Get, inviteTtl: inviteTtl, seatLease: seatLease);
 
         internal static GridNonSpatialSessions NewRegion(IVoiceSessionService service)
-            => new GridNonSpatialSessions(service, new INonSpatialAdmission[]
-            {
-                new P2PAdmission(),
-                new AdhocAdmission(),
-                new GroupAdmission((agent, group) => true, (agent, group) => true),
-            });
+            => StoreScenarios.RegionOn(service);
 
         private static UUID[] Agents(int n) => Enumerable.Range(0, n).Select(_ => UUID.Random()).ToArray();
 

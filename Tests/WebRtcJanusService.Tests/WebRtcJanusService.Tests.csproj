@@ -3,7 +3,8 @@
   <!--
     Tests for the os-webrtc-janus addon (namespace osWebRtcVoice).
     Run with: dotnet test Tests/WebRtcJanusService.Tests
-    The tests in StockJanus/ are opt-in and skip unless WEBRTC_JANUS_TEST_URL is set.
+    Unit tests only: nothing here needs a server, so every test runs in every run. A test that needs a running
+    Janus gateway, mixer or call session service goes in Tests/WebRtcVoice.IntegrationTests.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -36,6 +37,10 @@
     <!-- VisibilityBatchSender (the peer_ctl_batch orchestrator under test) lives in the region module. -->
     <ProjectReference Include="..\..\Addons\os-webrtc-janus\WebRtcVoiceRegionModule\WebRtcVoiceRegionModule.csproj" />
     <ProjectReference Include="..\..\Addons\os-webrtc-janus\Visibility\Visibility.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="Golden\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

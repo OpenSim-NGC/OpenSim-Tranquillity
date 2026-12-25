@@ -33,37 +33,6 @@ using osWebRtcVoice.Tests.StockJanus;
 
 namespace osWebRtcVoice.Tests
 {
-    /// <summary>A POST carrying an LLSD XML body, as the viewer sends to a capability.</summary>
-    internal sealed class LlsdPost : IOSHttpRequest
-    {
-        public LlsdPost(OSDMap body)
-        {
-            InputStream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(OSDParser.SerializeLLSDXmlString(body)));
-        }
-        public string HttpMethod => "POST";
-        public Uri Url => new Uri("http://sim.example.org/cap");
-        public string RawUrl => "/cap";
-        public string UriPath => "/cap";
-        public Stream InputStream { get; set; }
-        public System.Collections.Specialized.NameValueCollection Headers { get; } = new();
-        public bool HasEntityBody => true;
-        public long ContentLength => InputStream.Length;
-        public long ContentLength64 => InputStream.Length;
-        public string ContentType => "application/llsd+xml";
-        public string[] AcceptTypes => Array.Empty<string>();
-        public System.Text.Encoding ContentEncoding => System.Text.Encoding.UTF8;
-        public bool IsSecured => false;
-        public bool KeepAlive => false;
-        public System.Collections.Specialized.NameValueCollection QueryString => throw new NotImplementedException();
-        public System.Collections.Hashtable Query => throw new NotImplementedException();
-        public HashSet<string> QueryFlags => throw new NotImplementedException();
-        public Dictionary<string, string> QueryAsDictionary => throw new NotImplementedException();
-        public IPEndPoint RemoteIPEndPoint => new(IPAddress.Parse("192.0.2.1"), 1);
-        public IPEndPoint LocalIPEndPoint => new(IPAddress.Parse("192.0.2.2"), 2);
-        public string UserAgent => "test";
-        public double ArrivalTS => 0;
-    }
-
     /// <summary>Records what the region sends to viewers; accepts everything.</summary>
     internal sealed class RecordingEventQueue : IEventQueue
     {
@@ -122,6 +91,28 @@ namespace osWebRtcVoice.Tests
         public AiortcPeer Peer;
         public CapAnswer Answer;
         public void Dispose() => Peer?.Dispose();
+
+        /// <summary>
+        /// Somebody is silenced on purpose. A connection that dropped is silent too, so every end has to be connected still
+        /// for the silence to count.
+        /// </summary>
+        public void AssertHearsNobody(IReadOnlyList<Measurement> heard, string what, params Joined[] speakers) =>
+            Assert.True(Measurement.MedianRms(heard) < 0.005 && StillConnected(speakers), Report(heard, what, speakers));
+
+        /// <summary>The same when others are still heard: next to nothing of what is received is the tone at <paramref name="hz"/>.</summary>
+        public void AssertDoesNotHear(IReadOnlyList<Measurement> heard, double hz, string what, params Joined[] speakers) =>
+            Assert.True(Measurement.MedianShare(heard, hz) < 0.05 && StillConnected(speakers), Report(heard, what, speakers));
+
+        /// <summary>At least <paramref name="share"/> of what is received is the tone at <paramref name="hz"/>.</summary>
+        public void AssertHears(IReadOnlyList<Measurement> heard, double hz, double share, string what, params Joined[] speakers) =>
+            Assert.True(Measurement.MedianShare(heard, hz) > share, Report(heard, what, speakers));
+
+        private bool StillConnected(Joined[] speakers) =>
+            Peer.ConnectionState == "connected" && speakers.All(s => s.Peer.ConnectionState == "connected");
+
+        private string Report(IReadOnlyList<Measurement> heard, string what, Joined[] speakers) =>
+            $"{what}. The listener is {Peer.ConnectionState}, the speakers are " +
+            $"[{string.Join(", ", speakers.Select(s => s.Peer.ConnectionState))}]; heard: {string.Join(" | ", heard)}";
     }
 
     internal sealed class StockRegion : IDisposable

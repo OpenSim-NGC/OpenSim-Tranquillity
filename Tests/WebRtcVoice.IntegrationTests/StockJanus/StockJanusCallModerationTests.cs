@@ -34,7 +34,8 @@ namespace osWebRtcVoice.Tests
         private static readonly UUID Officer = new UUID("a11ce000-0000-4000-8000-000000000001");
         private static readonly UUID Member = new UUID("b0b00000-0000-4000-8000-000000000002");
         private static readonly UUID Late = new UUID("c0de0000-0000-4000-8000-000000000003");
-        private static readonly UUID Group = new UUID("9a0a0000-0000-4000-8000-0000000000aa");
+        // Another for each test, as it gives the call its room: who is left there by a test that failed is in nobody's way
+        private readonly UUID Group = UUID.Random();
         private static readonly TimeSpan Settle = TimeSpan.FromSeconds(10);
         private const double OfficerHz = 440, MemberHz = 880, LateHz = 1320;
 
@@ -49,13 +50,13 @@ namespace osWebRtcVoice.Tests
                 voice.Set("CallModerationEnabled", "true");
                 voice.Set("CallModerationRevalidateSeconds", "0");
             });
-            CallModerationModuleTests.FakeGroups.Powers.Clear();
+            FakeGroups.Powers.Clear();
             ulong inCall = GroupVoicePolicy.PowerJoinSession | GroupVoicePolicy.PowerVoice;
-            CallModerationModuleTests.FakeGroups.Powers[Officer] = inCall | CallModerationPolicy.PowerModerateChat;
-            CallModerationModuleTests.FakeGroups.Powers[Member] = inCall;
-            CallModerationModuleTests.FakeGroups.Powers[Late] = inCall;
+            FakeGroups.Powers[Officer] = inCall | CallModerationPolicy.PowerModerateChat;
+            FakeGroups.Powers[Member] = inCall;
+            FakeGroups.Powers[Late] = inCall;
             region.Scene.RegisterModuleInterface<IGroupsModule>(
-                DispatchProxy.Create<IGroupsModule, CallModerationModuleTests.FakeGroups>());
+                DispatchProxy.Create<IGroupsModule, FakeGroups>());
             foreach (UUID a in new[] { Officer, Member, Late })
                 region.AddAvatar(a, StockRegion.InEstateChannelParcel);
             return region;
@@ -71,7 +72,7 @@ namespace osWebRtcVoice.Tests
                 await Task.Delay(2500);
         }
 
-        private static OSDMap Chat(string method, OSDMap @params = null)
+        private OSDMap Chat(string method, OSDMap @params = null)
         {
             var m = new OSDMap
             {
@@ -83,19 +84,19 @@ namespace osWebRtcVoice.Tests
             return m;
         }
 
-        private static OSDMap MuteUpdate(UUID target, bool muted) => Chat("mute update", new OSDMap
+        private OSDMap MuteUpdate(UUID target, bool muted) => Chat("mute update", new OSDMap
         {
             ["agent_id"] = OSD.FromUUID(target),
             ["mute_info"] = new OSDMap { ["voice"] = OSD.FromBoolean(muted) },
         });
 
-        private static OSDMap MuteAll(bool muted) => Chat("session update", new OSDMap
+        private OSDMap MuteAll(bool muted) => Chat("session update", new OSDMap
         {
             ["update_info"] = new OSDMap { ["moderated_mode"] = new OSDMap { ["voice"] = OSD.FromBoolean(muted) } },
         });
 
         /// <summary>The member calls the group (taking a seat) and joins the room with a tone.</summary>
-        private static async Task<Joined> JoinCall(StockRegion region, UUID agent, double hz)
+        private async Task<Joined> JoinCall(StockRegion region, UUID agent, double hz)
         {
             CapAnswer call = await region.ChatSessionAsync(agent, Chat("call"));
             {
@@ -136,16 +137,16 @@ namespace osWebRtcVoice.Tests
             CapAnswer muted = await region.ChatSessionAsync(Officer, MuteUpdate(Member, true));
             Assert.Equal(200, muted.Status);
             List<Measurement> afterMute = await Hear(late, OfficerHz, MemberHz);
-            Assert.True(Measurement.MedianShare(afterMute, MemberHz) < 0.05, "the muted member is no longer heard");
+            late.AssertDoesNotHear(afterMute, MemberHz, "the muted member is no longer heard", member);
             Assert.True(Measurement.MedianShare(afterMute, OfficerHz) > 0.5, "the others still are");
             List<Measurement> officerHears = await Hear(officer, MemberHz, LateHz);
-            Assert.True(Measurement.MedianShare(officerHears, MemberHz) < 0.05, "nor by the moderator");
+            officer.AssertDoesNotHear(officerHears, MemberHz, "nor by the moderator", member);
             Assert.True(Measurement.MedianShare(officerHears, LateHz) > 0.5);
 
             CapAnswer unmuted = await region.ChatSessionAsync(Officer, MuteUpdate(Member, false));
             Assert.Equal(200, unmuted.Status);
             List<Measurement> afterUnmute = await Hear(late, OfficerHz, MemberHz);
-            Assert.True(Measurement.MedianShare(afterUnmute, MemberHz) > 0.3, "unmute restores the member");
+            late.AssertHears(afterUnmute, MemberHz, 0.3, "unmute restores the member", officer, member);
 
             CapAnswer refused = await region.ChatSessionAsync(Late, MuteUpdate(Member, true));
             {
@@ -155,6 +156,31 @@ namespace osWebRtcVoice.Tests
             await region.LogoutAsync(officer);
             await region.LogoutAsync(member);
             await region.LogoutAsync(late);
+        }
+
+        /// <summary>The checks above must not take a lost speaker for a muted one, also when its process just dies.</summary>
+        [NeedsPlugin(JanusPluginKind.Any)]
+        [Fact(Timeout = 120000)]
+        public async Task ASpeakerWhoseConnectionIsGone_DoesNotCountAsMuted()
+        {
+            TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
+            StockJanusEnvironment.IgnoreUnlessPeerAvailable();
+            using StockRegion region = NewRegion();
+            using Joined officer = await JoinCall(region, Officer, OfficerHz);
+            using Joined member = await JoinCall(region, Member, MemberHz);
+            var silence = new List<Measurement> { new() { Power = { [MemberHz] = 0 } } };
+            officer.AssertHearsNobody(silence, "both are connected", member);
+            officer.AssertDoesNotHear(silence, MemberHz, "both are connected", member);
+
+            member.Peer.Crash();
+            for (int i = 0; i < 200 && member.Peer.ConnectionState == "connected"; i++)
+                await Task.Delay(50, TestContext.Current.CancellationToken);
+
+            Assert.Equal(AiortcPeer.Ended, member.Peer.ConnectionState);
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => officer.AssertHearsNobody(silence, "one is gone", member));
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => officer.AssertDoesNotHear(silence, MemberHz, "one is gone", member));
+            await region.LogoutAsync(officer);
+            await region.LogoutAsync(member);
         }
 
         [NeedsPlugin(JanusPluginKind.Any)]
@@ -183,10 +209,10 @@ namespace osWebRtcVoice.Tests
             Assert.Equal(200, muted.Status);
 
             List<Measurement> after = await Hear(officer, MemberHz, LateHz);
-            Assert.True(Measurement.MedianShare(after, MemberHz) < 0.05, "the one muted is no longer heard");
+            officer.AssertDoesNotHear(after, MemberHz, "the one muted is no longer heard", member);
             Assert.True(Measurement.MedianShare(after, LateHz) > 0.5, "the other, with the same name, still is");
             List<Measurement> lateHears = await Hear(late, OfficerHz, MemberHz);
-            Assert.True(Measurement.MedianShare(lateHears, MemberHz) < 0.05);
+            late.AssertDoesNotHear(lateHears, MemberHz, "nor by the other member", member);
             Assert.True(Measurement.MedianShare(lateHears, OfficerHz) > 0.5);
             await region.LogoutAsync(officer);
             await region.LogoutAsync(member);
@@ -209,21 +235,21 @@ namespace osWebRtcVoice.Tests
             CapAnswer all = await region.ChatSessionAsync(Officer, MuteAll(true));
             Assert.Equal(200, all.Status);
             List<Measurement> officerHears = await Hear(officer, MemberHz);
-            Assert.True(Measurement.MedianRms(officerHears) < 0.005, "the officer hears nobody now");
+            officer.AssertHearsNobody(officerHears, "the officer hears nobody now", member);
             List<Measurement> memberHears = await Hear(member, OfficerHz);
             Assert.True(Measurement.MedianShare(memberHears, OfficerHz) > 0.8, "the moderator is still heard");
 
             using Joined late = await JoinCall(region, Late, LateHz);
             await InRoom(officer.Answer.Room, 3);
             List<Measurement> lateIsSilent = await Hear(officer, MemberHz, LateHz);
-            Assert.True(Measurement.MedianRms(lateIsSilent) < 0.005, "whoever joins afterwards is silent");
+            officer.AssertHearsNobody(lateIsSilent, "whoever joins afterwards is silent", member, late);
             Assert.True(Measurement.MedianShare(await Hear(late, OfficerHz), OfficerHz) > 0.8, "and hears the moderator");
 
             CapAnswer none = await region.ChatSessionAsync(Officer, MuteAll(false));
             Assert.Equal(200, none.Status);
             List<Measurement> back = await Hear(officer, MemberHz, LateHz);
-            Assert.True(Measurement.MedianShare(back, MemberHz) > 0.3, "unmute all restores the member");
-            Assert.True(Measurement.MedianShare(back, LateHz) > 0.3, "and the later joiner");
+            officer.AssertHears(back, MemberHz, 0.3, "unmute all restores the member", member, late);
+            officer.AssertHears(back, LateHz, 0.3, "and the later joiner", member, late);
             await region.LogoutAsync(officer);
             await region.LogoutAsync(member);
             await region.LogoutAsync(late);

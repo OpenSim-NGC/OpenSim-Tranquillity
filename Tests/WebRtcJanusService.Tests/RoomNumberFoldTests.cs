@@ -83,7 +83,7 @@ namespace osWebRtcVoice.Tests
                 hasher.Add("local");
                 hasher.Add(parcel);
                 int hc = hasher.Finish().GetHashCode();
-                Assert.SkipWhen(hc == int.MinValue, "fixed-input hash is not the 1-in-2^32 crash value");
+                Assert.NotEqual(int.MinValue, hc);   // the 1-in-2^32 crash value
 
                 int oldRoom = Math.Abs(hc);
                 int liveRoom = JanusAudioBridge.CalcRoomNumber(string.Empty, region, "local", parcel, string.Empty);
