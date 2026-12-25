@@ -75,6 +75,10 @@ public class ViewerAddressDnsServerTests
             {
                 while (!_stop.IsCancellationRequested)
                 {
+                    // Closing a socket while Receive blocks can hang on macOS.
+                    // Keep the dedicated thread, but let it observe cancellation.
+                    if (!_udp.Client.Poll(TimeSpan.FromMilliseconds(50), SelectMode.SelectRead))
+                        continue;
                     IPEndPoint remote = new(IPAddress.Any, 0);
                     byte[] query = _udp.Receive(ref remote);
                     string name;
@@ -109,8 +113,9 @@ public class ViewerAddressDnsServerTests
         public void Dispose()
         {
             _stop.Cancel();
+            bool stopped = _loop.Join(TimeSpan.FromSeconds(5));
             _udp.Dispose();
-            _loop.Join(TimeSpan.FromSeconds(5));
+            Assert.True(stopped, "The loopback DNS server did not stop.");
             _stop.Dispose();
         }
     }
