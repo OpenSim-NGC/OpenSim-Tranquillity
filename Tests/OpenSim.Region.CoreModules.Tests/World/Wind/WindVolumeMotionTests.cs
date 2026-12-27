@@ -330,12 +330,18 @@ public class WindVolumeMotionTests
         for (int i = 0; i < 2000; i++)
             sink += store.Sample(new Vector3(100 + (i % 7), 100, 50), clock.Ms + i).X;
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 200_000; i++)
-            sink += store.Sample(new Vector3(100 + (i % 13), 100, 50), clock.Ms + i).X;
-        long after = GC.GetAllocatedBytesForCurrentThread();
+        // The runtime itself may allocate on this thread, the likely source of 4,440 bytes once seen on a busy
+        // build server; a sample that allocates shows in every round.
+        long least = long.MaxValue;
+        for (int round = 0; round < 3 && least > 0; round++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 200_000; i++)
+                sink += store.Sample(new Vector3(100 + (i % 13), 100, 50), clock.Ms + i).X;
+            least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
 
-        Assert.Equal(0L, after - before);
+        Assert.Equal(0L, least);
         Assert.False(float.IsNaN(sink));
     }
 
