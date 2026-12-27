@@ -28,6 +28,7 @@
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.ScriptEngine.Interfaces;
+using OpenSim.Region.ScriptEngine.Shared.ScriptBase;
 
 using Microsoft.Extensions.Logging;
 
@@ -59,12 +60,9 @@ public class HttpRequest
         IHttpServiceRequest httpInfo = iHttpReq.GetNextCompletedRequest();
         while (httpInfo != null)
         {
-            // Deliver data to prim's remote_data handler
-            //
-            // TODO: Returning null for metadata, since the lsl function
-            // only returns the byte for HTTP_BODY_TRUNCATED, which is not
-            // implemented here yet anyway.  Should be fixed if/when maxsize
-            // is supported
+            // The metadata holds HTTP_BODY_TRUNCATED and where the body was cut, or nothing for a whole body
+            // (https://wiki.secondlife.com/wiki/Http_response).
+            int cut = httpInfo.BodyTruncatedAt;
 
             // The region's completed queue is drained by every script engine's pump, and this
             // pump took the response: the scripts in the prim may run in any engine of the region.
@@ -82,14 +80,15 @@ public class HttpRequest
                     {
                         new LSL_Types.LSLString(httpInfo.ReqID.ToString()),
                         new LSL_Types.LSLInteger(httpInfo.Status),
-                        new LSL_Types.list(),
+                        cut < 0 ? new LSL_Types.list() : new LSL_Types.list(
+                            new LSL_Types.LSLInteger(ScriptBaseClass.HTTP_BODY_TRUNCATED), new LSL_Types.LSLInteger(cut)),
                         new LSL_Types.LSLString(httpInfo.ResponseBody)
                     }
                     : new object[]
                     {
                         httpInfo.ReqID.ToString(),
                         httpInfo.Status,
-                        new object[0],
+                        cut < 0 ? new object[0] : new object[] { ScriptBaseClass.HTTP_BODY_TRUNCATED, cut },
                         httpInfo.ResponseBody
                     };
 

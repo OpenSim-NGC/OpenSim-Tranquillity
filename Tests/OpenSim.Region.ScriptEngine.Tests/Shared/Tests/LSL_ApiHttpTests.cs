@@ -34,6 +34,7 @@ using OpenSim.Framework;
 using OpenSim.Framework.Servers;
 using OpenSim.Framework.Servers.HttpServer;
 using OpenSim.Region.CoreModules.Scripting.LSLHttp;
+using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.ScriptEngine.Shared.Api;
 using OpenSim.Region.ScriptEngine.Shared.ScriptBase;
@@ -191,6 +192,102 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
                 m_lslApi.llReleaseURL(returnedUri);
                 Assert.Equal(m_urlModule.TotalUrls, m_lslApi.llGetFreeURLs().value);
             }
+        }
+
+        /// <summary>The HTTP module as llHTTPRequest sees it; no request leaves it.</summary>
+        private sealed class StubHttp : IHttpRequestModule
+        {
+            public bool Throttled;
+            public bool AcceptAndUserAgent { get; init; } = true;
+            public List<string> Parameters;
+            public UUID MakeHttpRequest(string url, string parameters, string body) => UUID.Zero;
+            public UUID StartHttpRequest(uint localID, UUID itemID, string url, List<string> parameters, Dictionary<string, string> headers, string body)
+            {
+                Parameters = parameters;
+                return UUID.Random();
+            }
+            public void StopHttpRequest(uint localID, UUID itemID) { }
+            public IHttpServiceRequest GetNextCompletedRequest() => null;
+            public void RemoveCompletedRequest(UUID id) { }
+            public bool CheckThrottle(uint localID, UUID ownerID) => !Throttled;
+            public bool CheckAllowed(Uri url) => true;
+        }
+
+        private StubHttp AddStubHttp(List<string> errors, bool acceptAndUserAgent = true)
+        {
+            StubHttp http = new() { AcceptAndUserAgent = acceptAndUserAgent };
+            m_scene.RegisterModuleInterface<IHttpRequestModule>(http);
+            m_scene.EventManager.OnChatFromWorld += (_, chat) =>
+            {
+                if (chat.Channel == ScriptBaseClass.DEBUG_CHANNEL)
+                    errors.Add(chat.Message);
+            };
+            return http;
+        }
+
+        [Fact]
+        public void LlHTTPRequest_WithTheLaterOptions_PassesThemOn()
+        {
+            List<string> errors = new();
+            StubHttp http = AddStubHttp(errors);
+
+            string id = m_lslApi.llHTTPRequest("http://example.org/", new LSL_Types.list(
+                new LSL_Types.LSLInteger(ScriptBaseClass.HTTP_USER_AGENT), new LSL_Types.LSLString("MyScript/2.0"),
+                new LSL_Types.LSLInteger(ScriptBaseClass.HTTP_ACCEPT), new LSL_Types.LSLString("application/json"),
+                new LSL_Types.LSLInteger(ScriptBaseClass.HTTP_EXTENDED_ERROR), new LSL_Types.LSLInteger(1)), "");
+
+            Assert.True(UUID.TryParse(id, out UUID key) && !key.IsZero());
+            Assert.Equal(new[] { "7", "MyScript/2.0", "8", "application/json", "9", "1" }, http.Parameters);
+            Assert.Empty(errors);
+        }
+
+        [Fact]
+        public void LlHTTPRequest_WithASpaceInTheUserAgent_IsAScriptError()
+        {
+            List<string> errors = new();
+            StubHttp http = AddStubHttp(errors);
+
+            string id = m_lslApi.llHTTPRequest("http://example.org/", new LSL_Types.list(
+                new LSL_Types.LSLInteger(ScriptBaseClass.HTTP_USER_AGENT), new LSL_Types.LSLString("My Script/2.0")), "");
+
+            Assert.Equal("", id);
+            Assert.Null(http.Parameters);
+            Assert.Single(errors);
+        }
+
+        // [LL-Functions] HttpAcceptAndUserAgent = false: the values are not looked at, as the options do nothing.
+        [Fact]
+        public void LlHTTPRequest_WithoutHttpAcceptAndUserAgent_DoesNotCheckTheirValues()
+        {
+            List<string> errors = new();
+            AddStubHttp(errors, acceptAndUserAgent: false);
+
+            string id = m_lslApi.llHTTPRequest("http://example.org/", new LSL_Types.list(
+                new LSL_Types.LSLInteger(ScriptBaseClass.HTTP_USER_AGENT), new LSL_Types.LSLString("My Script/2.0"),
+                new LSL_Types.LSLInteger(ScriptBaseClass.HTTP_ACCEPT), new LSL_Types.LSLString("text")), "");
+
+            Assert.True(UUID.TryParse(id, out UUID key) && !key.IsZero());
+            Assert.Empty(errors);
+        }
+
+        [Theory]
+        [InlineData(null, 1)]
+        [InlineData(1, 1)]
+        [InlineData(0, 0)]
+        public void LlHTTPRequest_WhenThrottled_SaysSoUnlessTheScriptAskedNot(int? verbose, int expectedErrors)
+        {
+            List<string> errors = new();
+            AddStubHttp(errors).Throttled = true;
+            LSL_Types.list options = verbose is null
+                ? new LSL_Types.list()
+                : new LSL_Types.list(
+                    new LSL_Types.LSLInteger(ScriptBaseClass.HTTP_CUSTOM_HEADER), new LSL_Types.LSLString("X-A"), new LSL_Types.LSLString("b"),
+                    new LSL_Types.LSLInteger(ScriptBaseClass.HTTP_VERBOSE_THROTTLE), new LSL_Types.LSLInteger(verbose.Value));
+
+            string id = m_lslApi.llHTTPRequest("http://example.org/", options, "");
+
+            Assert.Equal(ScriptBaseClass.NULL_KEY, id);
+            Assert.Equal(expectedErrors, errors.Count);
         }
 
         [Fact]

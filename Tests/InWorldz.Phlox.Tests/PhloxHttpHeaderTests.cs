@@ -118,7 +118,7 @@ public class PhloxHttpHeaderTests
         public readonly Listener L = new();
         private readonly HttpRequestModule m_http = new();
 
-        public Rig()
+        public Rig(string userAgent = "", bool acceptAndUserAgent = true)
         {
             // The listener is on loopback, which the outbound filter refuses by default; this Except entry
             // lets these requests through as an operator's would.
@@ -126,6 +126,8 @@ public class PhloxHttpHeaderTests
             {
                 var n = cfg.AddConfig("Network");
                 n.Set("shard", Shard);
+                n.Set("user_agent", userAgent);
+                (cfg.Configs["LL-Functions"] ?? cfg.AddConfig("LL-Functions")).Set("HttpAcceptAndUserAgent", acceptAndUserAgent);
                 n.Set("OutboundDisallowForUserScriptsExcept", "127.0.0.1:" + L.Port);
             });
             m_http.Initialise(H.Config);
@@ -188,6 +190,44 @@ public class PhloxHttpHeaderTests
         Assert.Equal(new[] { string.Format(CultureInfo.InvariantCulture, "({0:0.000000}, {1:0.000000}, {2:0.000000})", p.X, p.Y, p.Z) },
                      ValuesOf(head, "X-SecondLife-Local-Position"));
         foreach (string t in Trusted) Assert.Single(ValuesOf(head, t));
+    }
+
+    [Fact]
+    public void HttpUserAgentIsAddedToTheOperatorsUserAgent()
+    {
+        using var r = new Rig("OpenSim LSL (Mozilla Compatible)");
+        string head = r.Request("[HTTP_USER_AGENT, \"MyScript/2.0\"]");
+        Assert.Equal(new[] { "OpenSim LSL (Mozilla Compatible) MyScript/2.0" }, ValuesOf(head, "User-Agent"));
+    }
+
+    [Fact]
+    public void HttpAcceptIsTheAcceptHeader()
+    {
+        using var r = new Rig();
+        string head = r.Request("[HTTP_ACCEPT, \"application/json\"]");
+        Assert.Equal(new[] { "application/json" }, ValuesOf(head, "Accept"));
+    }
+
+    [Theory]
+    [InlineData("[HTTP_USER_AGENT, \"My Script/2.0\"]", "HTTP_USER_AGENT")]
+    [InlineData("[HTTP_ACCEPT, \"text\"]", "HTTP_ACCEPT")]
+    public void AnInvalidUserAgentOrAcceptIsAScriptErrorAndNoRequest(string options, string named)
+    {
+        using var r = new Rig();
+        r.Request(options, expectSent: false);
+        lock (r.L.Heads) Assert.Empty(r.L.Heads);
+        Assert.Contains("req=", r.H.Said);
+        Assert.Contains(r.H.Said, s => s.StartsWith("llHTTPRequest: " + named));
+    }
+
+    // [LL-Functions] HttpAcceptAndUserAgent = false: Phlox ignored both options before they were added.
+    [Fact]
+    public void WithoutHttpAcceptAndUserAgentBothOptionsAreIgnoredEvenWithInvalidValues()
+    {
+        using var r = new Rig("Operator/1.0", acceptAndUserAgent: false);
+        string head = r.Request("[HTTP_USER_AGENT, \"My Script/2.0\", HTTP_ACCEPT, \"text\"]");
+        Assert.Equal(new[] { "Operator/1.0" }, ValuesOf(head, "User-Agent"));
+        Assert.Empty(ValuesOf(head, "Accept"));
     }
 
     // ── a script cannot set, replace or remove them ───────────────────────────

@@ -48,6 +48,9 @@ namespace Phlox.ScriptEngine.AsyncCommand.Plugins
     {
         private static readonly ILogger m_log = LoggerProvider.CreateLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
 
+        /// <summary>http_response's metadata: this code, then where the body was cut in bytes. Empty for a whole body.</summary>
+        private const int HTTP_BODY_TRUNCATED = 0;
+
         public AsyncCommandManager m_CmdManager;
 
         public HttpRequest(AsyncCommandManager CmdManager)
@@ -95,7 +98,7 @@ namespace Phlox.ScriptEngine.AsyncCommand.Plugins
                         {
                             req.ReqID.ToString(),
                             req.Status,
-                            new object[0],   // metadata — HTTP_BODY_TRUNCATED not implemented
+                            req.BodyTruncatedAt < 0 ? new object[0] : new object[] { HTTP_BODY_TRUNCATED, req.BodyTruncatedAt },
                             req.ResponseBody
                         };
 
@@ -117,7 +120,7 @@ namespace Phlox.ScriptEngine.AsyncCommand.Plugins
         /// <summary>
         /// The region's other script engines get the response for their scripts in the prim, each engine once, as
         /// the core's pump (OpenSim.Region.ScriptEngine.Shared/Api/Plugins/HttpRequest.cs) offers what it takes: the same
-        /// arguments (LSLString id, LSLInteger status, empty list, LSLString body), built for each engine, and no stopping
+        /// arguments (LSLString id, LSLInteger status, metadata list, LSLString body), built for each engine, and no stopping
         /// at the first that takes it - each engine posts only to its own scripts. Phlox is left out: it had it above.
         /// </summary>
         private void PostToOtherEngines(IHttpServiceRequest req)
@@ -134,7 +137,8 @@ namespace Phlox.ScriptEngine.AsyncCommand.Plugins
                 {
                     new LSL_Types.LSLString(req.ReqID.ToString()),
                     new LSL_Types.LSLInteger(req.Status),
-                    new LSL_Types.list(),
+                    req.BodyTruncatedAt < 0 ? new LSL_Types.list() : new LSL_Types.list(
+                        new LSL_Types.LSLInteger(HTTP_BODY_TRUNCATED), new LSL_Types.LSLInteger(req.BodyTruncatedAt)),
                     new LSL_Types.LSLString(req.ResponseBody)
                 };
                 e.PostObjectEvent(req.LocalID, new EventParams("http_response", resobj, new DetectParams[0]));

@@ -14922,6 +14922,18 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     ScriptSleep(1000);
                     return string.Empty;
                 }
+                if (option == (int)HttpRequestConstants.HTTP_USER_AGENT && httpMod.AcceptAndUserAgent && !HttpRequestUserAgent.IsValid(value))
+                {
+                    YEngineError("llHTTPRequest", HttpRequestUserAgent.InvalidMessage);
+                    ScriptSleep(1000);
+                    return string.Empty;
+                }
+                if (option == (int)HttpRequestConstants.HTTP_ACCEPT && httpMod.AcceptAndUserAgent && !HttpRequestMimeType.IsValid(value))
+                {
+                    YEngineError("llHTTPRequest", "HTTP_ACCEPT is not a valid media type");
+                    ScriptSleep(1000);
+                    return string.Empty;
+                }
 
                 paramList.Add(option.ToString());
                 paramList.Add(value);
@@ -15089,6 +15101,10 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             headers["X-SecondLife-Local-Rotation"] = string.Format(inv, "({0:0.000000}, {1:0.000000}, {2:0.000000}, {3:0.000000})", rotation.X, rotation.Y, rotation.Z, rotation.W);
             headers["X-SecondLife-Owner-Name"] = ownerName;
             headers["X-SecondLife-Owner-Key"] = owner.ToString();
+            // As YEngine: the operator's User-Agent, when there is one
+            string userAgent = m_ScriptEngine?.ConfigSource?.Configs["Network"]?.GetString("user_agent", string.Empty);
+            if (!string.IsNullOrWhiteSpace(userAgent))
+                headers["User-Agent"] = userAgent;
         }
 
         /// <summary>osKey2Name's lookup without its OSSL threat-level check: the account service, then user management.</summary>
