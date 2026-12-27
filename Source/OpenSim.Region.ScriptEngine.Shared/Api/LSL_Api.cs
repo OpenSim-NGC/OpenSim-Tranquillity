@@ -201,6 +201,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
     protected float m_avatarHeightCorrection = 0.2f;
     protected bool m_useSimpleBoxesInGetBoundingBox = false;
     protected bool m_addStatsInGetBoundingBox = false;
+    protected bool m_sameGroupNullKey = true;
+    protected bool m_accountLevelAvatarsOnly = true;
 
     //LSL Avatar Bounding Box (lABB), lower (1) and upper (2),
     //standing (Std), Groundsitting (Grs), Sitting (Sit),
@@ -555,6 +557,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
                 m_avatarHeightCorrection = lslConfig.GetFloat("AvatarHeightCorrection", m_avatarHeightCorrection);
                 m_useSimpleBoxesInGetBoundingBox = lslConfig.GetBoolean("UseSimpleBoxesInGetBoundingBox", m_useSimpleBoxesInGetBoundingBox);
                 m_addStatsInGetBoundingBox = lslConfig.GetBoolean("AddStatsInGetBoundingBox", m_addStatsInGetBoundingBox);
+                m_sameGroupNullKey = lslConfig.GetBoolean("SameGroupNullKey", m_sameGroupNullKey);
+                m_accountLevelAvatarsOnly = lslConfig.GetBoolean("AccountLevelAvatarsOnly", m_accountLevelAvatarsOnly);
                 m_lABB1StdX0 = lslConfig.GetFloat("LowerAvatarBoundingBoxStandingXconst", m_lABB1StdX0);
                 m_lABB2StdX0 = lslConfig.GetFloat("UpperAvatarBoundingBoxStandingXconst", m_lABB2StdX0);
                 m_lABB1StdY0 = lslConfig.GetFloat("LowerAvatarBoundingBoxStandingYconst", m_lABB1StdY0);
@@ -7688,8 +7692,13 @@ public void llDetachFromAvatar()
 
     public LSL_Integer llSameGroup(string id)
     {
-        if (!UUID.TryParse(id, out UUID uuid) || uuid.IsZero())
+        if (!UUID.TryParse(id, out UUID uuid))
             return 0;
+
+        // SL: an object with no group is in the same group as NULL_KEY (https://wiki.secondlife.com/wiki/LlSameGroup).
+        // [LL-Functions] SameGroupNullKey = false: never, as before.
+        if (uuid.IsZero())
+            return m_sameGroupNullKey && m_host.ParentGroup.RootPart.GroupID.IsZero() ? 1 : 0;
 
         // Check if it's a group key
         if (uuid.Equals(m_host.ParentGroup.RootPart.GroupID))
@@ -16059,7 +16068,7 @@ public void llDetachFromAvatar()
                         ret.Add(new LSL_Integer(0));
                         break;
                     case ScriptBaseClass.OBJECT_ACCOUNT_LEVEL:
-                        ret.Add(new LSL_Integer(1));
+                        ret.Add(new LSL_Integer(m_accountLevelAvatarsOnly ? -1 : 1)); // SL: -1 for anything but an avatar
                         break;
                     case ScriptBaseClass.OBJECT_MATERIAL:
                         ret.Add(new LSL_Integer(obj.Material));

@@ -123,5 +123,52 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
                 Thread.Sleep(10);
             }
         }
+
+        // SL: "TRUE ... if the object has no group and the argument is NULL_KEY" (https://wiki.secondlife.com/wiki/LlSameGroup).
+        [Theory]
+        [InlineData(false, 1)]
+        [InlineData(true, 0)]
+        public void LlSameGroup_NullKey_IsTrueOnlyWithoutAGroup(bool hasGroup, int expected)
+        {
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(m_scene);
+            so.RootPart.GroupID = hasGroup ? UUID.Random() : UUID.Zero;
+            LSL_Api api = new();
+            api.Initialize(m_engine, so.RootPart, TaskInventoryHelpers.AddScript(m_scene.AssetService, so.RootPart));
+
+            Assert.Equal(expected, api.llSameGroup(ScriptBaseClass.NULL_KEY).value);
+        }
+
+        // SL: OBJECT_ACCOUNT_LEVEL is -1 for anything but an avatar (https://wiki.secondlife.com/wiki/LlGetObjectDetails).
+        [Fact]
+        public void LlGetObjectDetails_AccountLevelOfAnObject_IsMinusOne()
+        {
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(m_scene);
+            LSL_Api api = new();
+            api.Initialize(m_engine, so.RootPart, TaskInventoryHelpers.AddScript(m_scene.AssetService, so.RootPart));
+
+            LSL_Types.list details = api.llGetObjectDetails(so.UUID.ToString(),
+                new LSL_Types.list(new LSL_Types.LSLInteger(ScriptBaseClass.OBJECT_ACCOUNT_LEVEL)));
+
+            Assert.Equal(-1, ((LSL_Types.LSLInteger)details.Data[0]).value);
+        }
+
+        // [LL-Functions] SameGroupNullKey and AccountLevelAvatarsOnly, both off: the results from before those two fixes.
+        [Fact]
+        public void WithTheirSettingsOff_NullKeyIsNeverTheSameGroupAndAnObjectsAccountLevelIsOne()
+        {
+            Nini.Config.IConfig llFunctions = m_engine.ConfigSource.AddConfig("LL-Functions");
+            llFunctions.Set("SameGroupNullKey", false);
+            llFunctions.Set("AccountLevelAvatarsOnly", false);
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(m_scene);
+            so.RootPart.GroupID = UUID.Zero;
+            LSL_Api api = new();
+            api.Initialize(m_engine, so.RootPart, TaskInventoryHelpers.AddScript(m_scene.AssetService, so.RootPart));
+
+            LSL_Types.list details = api.llGetObjectDetails(so.UUID.ToString(),
+                new LSL_Types.list(new LSL_Types.LSLInteger(ScriptBaseClass.OBJECT_ACCOUNT_LEVEL)));
+
+            Assert.Equal(0, api.llSameGroup(ScriptBaseClass.NULL_KEY).value);
+            Assert.Equal(1, ((LSL_Types.LSLInteger)details.Data[0]).value);
+        }
     }
 }
