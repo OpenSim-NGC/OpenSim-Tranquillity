@@ -166,7 +166,45 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             TotalUrls = llFunctionsConfig.GetInt("max_external_urls_per_simulator", DefaultTotalUrls);
         else
             TotalUrls = DefaultTotalUrls;
+
+        SecondLifeHttpIn = llFunctionsConfig?.GetBoolean("SecondLifeHttpIn", false) ?? false;
+        GoneScriptUrlNotFound = llFunctionsConfig?.GetBoolean("GoneScriptUrlNotFound", true) ?? true;
     }
+
+    /// <summary>
+    /// [LL-Functions] SecondLifeHttpIn: when on, llGetHTTPHeader's x-query-string is the query string as it was sent, and
+    /// a request the script never answers gets a 504, as in Second Life. Off, the query string is put together from the
+    /// decoded values and the unanswered request gets a 500, which existing content may rely on.
+    /// </summary>
+    public bool SecondLifeHttpIn { get; set; }
+
+    /// <summary>
+    /// [LL-Functions] GoneScriptUrlNotFound, on by default: a URL that was released, or whose script is gone, answers 404, and
+    /// a request that was waiting when it went is answered as one the script never answered. Off, both get an empty 200, as
+    /// before the fix.
+    /// </summary>
+    public bool GoneScriptUrlNotFound
+    {
+        get => m_goneScriptUrlNotFound;
+        set
+        {
+            m_goneScriptUrlNotFound = value;
+            TellServers();
+        }
+    }
+    private bool m_goneScriptUrlNotFound = true;
+
+    /// <summary>The server answers for a URL this module no longer has, so it needs the setting too.</summary>
+    private void TellServers()
+    {
+        if (m_HttpServer is BaseHttpServer http)
+            http.GoneScriptUrlNotFound = m_goneScriptUrlNotFound;
+        if (m_HttpsServer is BaseHttpServer https)
+            https.GoneScriptUrlNotFound = m_goneScriptUrlNotFound;
+    }
+
+    /// <summary>How long a request to a script's URL waits for llHTTPResponse, in milliseconds.</summary>
+    public int ResponseTimeoutMs { get; set; } = 25000;
 
     public void PostInitialise()
     {
@@ -184,6 +222,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             {
                 m_HttpsServer = MainServer.Instance.GetHttpServer(m_HttpsPort);
             }
+            TellServers();
         }
 
         scene.RegisterModuleInterface<IUrlModule>(this);
@@ -269,7 +308,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             string uri = "/lslhttp/" + urlcode.ToString();
 
             PollServiceEventArgs args
-                = new(HttpRequestHandler, uri, HasEvents, GetEvents, NoEvents, Drop, urlcode, 25000);
+                = new(HttpRequestHandler, uri, HasEvents, GetEvents, NoEvents, Drop, urlcode, ResponseTimeoutMs);
 
             m_HttpServer.AddPollServiceHTTPHandlerVarPath(args);
 
@@ -337,7 +376,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
 
             string uri = "/lslhttps/" + urlcode.ToString();
 
-            PollServiceEventArgs args = new(HttpRequestHandler, uri, HasEvents, GetEvents, NoEvents, Drop, urlcode, 25000);
+            PollServiceEventArgs args = new(HttpRequestHandler, uri, HasEvents, GetEvents, NoEvents, Drop, urlcode, ResponseTimeoutMs);
             m_HttpsServer.AddPollServiceHTTPHandlerVarPath(args);
 
             //m_log.LogDebug(
@@ -362,8 +401,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
 
             lock (m_RequestMap)
             {
-                foreach (UUID req in data.requests.Keys)
-                    m_RequestMap.Remove(req);
+                ForgetUnanswered(data);
             }
 
 //                m_log.LogDebug(
@@ -472,8 +510,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
                     removeURLs.Add(url.Key);
                     lock (m_RequestMap)
                     {
-                        foreach (UUID req in url.Value.requests.Keys)
-                            m_RequestMap.Remove(req);
+                        ForgetUnanswered(url.Value);
                     }
                 }
             }
@@ -497,8 +534,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
                     removeURLs.Add(url.Key);
                     lock (m_RequestMap)
                     {
-                        foreach (UUID req in url.Value.requests.Keys)
-                            m_RequestMap.Remove(req);
+                        ForgetUnanswered(url.Value);
                     }
                 }
             }
@@ -507,6 +543,40 @@ public class UrlModule : ISharedRegionModule, IUrlModule
                 m_UrlMap.Remove(urlname);
         }
     }
+
+    /// <summary>
+    /// Drop the requests of a URL that is going away, but not one the script has already answered: that answer is still
+    /// to be sent, often by a script that answers and then resets or deletes its object. The caller holds m_RequestMap.
+    /// </summary>
+    private void ForgetUnanswered(UrlData data)
+    {
+        lock (data.requests)
+        {
+            foreach (RequestData request in data.requests.Values)
+            {
+                if (!request.requestDone)
+                    m_RequestMap.Remove(request.requestID);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The answer to a request the script did not answer in time, and to one whose URL went away while it waited: Second
+    /// Life lets that one wait as long and answers it the same (seen on a main grid region, server 2026-11-24).
+    /// </summary>
+    private Hashtable NotAnswered()
+    {
+        return new Hashtable()
+        {
+            ["int_response_code"] = (int)(SecondLifeHttpIn ? HttpStatusCode.GatewayTimeout : HttpStatusCode.InternalServerError),
+            ["str_response_string"] = SecondLifeHttpIn ? "Timed out waiting for response from internal server." : "Script timeout",
+            ["content_type"] = "text/plain",
+            ["keepalive"] = false
+        };
+    }
+
+    /// <summary>The answer to a request whose URL went away while it waited.</summary>
+    private Hashtable UrlGone() => GoneScriptUrlNotFound ? NotAnswered() : new Hashtable();
 
     protected void RemoveUrl(UrlData data)
     {
@@ -525,19 +595,47 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         }
     }
 
+    /// <summary>
+    /// SL: "The text past the first "?" in the url" (https://wiki.secondlife.com/wiki/LlGetHTTPHeader). Decoding it would
+    /// turn an escaped & or = into one that separates values.
+    /// </summary>
+    private static string QueryStringAsSent(OSHttpRequest request)
+    {
+        string sent = request.Url.OriginalString;
+        int queryStart = sent.IndexOf('?');
+        return queryStart < 0 ? string.Empty : sent[(queryStart + 1)..];
+    }
+
+    private static string DecodedQueryString(OSHttpRequest request)
+    {
+        NameValueCollection query = request.QueryString;
+        if (query.Count == 0)
+            return string.Empty;
+
+        StringBuilder sb = new();
+        for (int i = 0; i < query.Count; ++i)
+        {
+            string key = query.GetKey(i);
+            if (string.IsNullOrEmpty(key))
+                sb.AppendFormat("{0}&", query[i]);
+            else
+                sb.AppendFormat("{0}={1}&", key, query[i]);
+        }
+        if (sb.Length > 1)
+            sb.Remove(sb.Length - 1, 1);
+        return sb.ToString();
+    }
+
     protected Hashtable NoEvents(UUID requestID, UUID sessionID)
     {
+        // The poll service calls this once, when the request's time is up, and sends what it returns. An empty table would
+        // be an empty 200, which the caller cannot tell from the script's own answer.
         UrlData url;
-        int startTime = 0;
         lock (m_RequestMap)
         {
             if (!m_RequestMap.TryGetValue(requestID, out url))
-                return new Hashtable();
-            startTime = url.requests[requestID].startTime;
+                return UrlGone();
         }
-
-        if (System.Environment.TickCount - startTime < 25000)
-            return new Hashtable();
 
         //remove from map
         lock (url.requests)
@@ -549,13 +647,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             m_RequestMap.Remove(requestID);
         }
 
-        return new Hashtable()
-        {
-            ["int_response_code"] = 500,
-            ["str_response_string"] = "Script timeout",
-            ["content_type"] = "text/plain",
-            ["keepalive"] = false
-        };
+        return NotAnswered();
     }
 
     protected bool HasEvents(UUID requestID, UUID sessionID)
@@ -564,14 +656,14 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         lock (m_RequestMap)
         {
             if (!m_RequestMap.TryGetValue(requestID, out url))
-                return false;
+                return false;    // the URL went away: NoEvents answers when the time is up
         }
         lock (url.requests)
         {
             if (!url.requests.TryGetValue(requestID, out RequestData rd) || rd == null)
                 return false;
 
-            if (System.Environment.TickCount - rd.startTime > 25000)
+            if (System.Environment.TickCount - rd.startTime > ResponseTimeoutMs)
                 return true;
 
             return rd.requestDone;
@@ -602,7 +694,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         lock (m_RequestMap)
         {
             if (!m_RequestMap.TryGetValue(requestID, out url))
-                return new Hashtable();
+                return UrlGone();
         }
 
         RequestData requestData = null;
@@ -610,13 +702,11 @@ public class UrlModule : ISharedRegionModule, IUrlModule
 
         lock (url.requests)
         {
-            requestData = url.requests[requestID];
-            if (requestData == null)
-                return new Hashtable();
+            if (!url.requests.TryGetValue(requestID, out requestData) || requestData == null)
+                return UrlGone();
 
-            timeout = System.Environment.TickCount - requestData.startTime > 25000;
-            if (!requestData.requestDone && !timeout)
-                return new Hashtable();
+            // HasEvents said the script has answered or the time is up
+            timeout = !requestData.requestDone;
 
             url.requests.Remove(requestID);
             lock (m_RequestMap)
@@ -626,15 +716,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         }
 
         if (timeout)
-        {
-            return new Hashtable()
-            {
-                ["int_response_code"] = 500,
-                ["str_response_string"] = "Script timeout",
-                ["content_type"] = "text/plain",
-                ["keepalive"] = false
-            };
-        }
+            return NotAnswered();
 
         Hashtable headers = new();
         if(url.scene is not null)
@@ -757,24 +839,8 @@ public class UrlModule : ISharedRegionModule, IUrlModule
                     }
                 }
 
-                NameValueCollection query = request.QueryString;
-                if (query.Count > 0)
-                {
-                    StringBuilder sb = new();
-                    for (int i = 0; i < query.Count; ++i)
-                    {
-                        string key = query.GetKey(i);
-                        if (string.IsNullOrEmpty(key))
-                            sb.AppendFormat("{0}&", query[i]);
-                        else
-                            sb.AppendFormat("{0}={1}&", key, query[i]);
-                    }
-                    if (sb.Length > 1)
-                        sb.Remove(sb.Length - 1, 1);
-                    requestData.headers["x-query-string"] = sb.ToString();
-                }
-                else
-                    requestData.headers["x-query-string"] = string.Empty;
+                requestData.headers["x-query-string"] = SecondLifeHttpIn
+                    ? QueryStringAsSent(request) : DecodedQueryString(request);
 
                 //if this machine is behind DNAT/port forwarding, currently this is being
                 //set to address of port forwarding router
