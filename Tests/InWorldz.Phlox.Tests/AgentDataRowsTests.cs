@@ -7,6 +7,7 @@
 
 using System;
 using System.Linq;
+using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
@@ -50,6 +51,22 @@ public class AgentDataRowsTests
         UserAccount acct = Account(r.H.Scene, "Far", "Away");
         Assert.Equal("", r.Api.llGetUsername(acct.PrincipalID.ToString()));
         Assert.Equal("", r.Api.llGetDisplayName(acct.PrincipalID.ToString()));
+    }
+
+    private static void SecondLifeUsernames(IConfigSource config)
+        => (config.Configs["LL-Functions"] ?? config.AddConfig("LL-Functions")).Set("SecondLifeUsernames", true);
+
+    // [LL-Functions] SecondLifeUsernames. SL: "first.last", or the single name of an account whose last name is Resident, in lower case
+    // (https://wiki.secondlife.com/wiki/LlGetUsername).
+    [Theory]
+    [InlineData("Fred", "Bloggs", "fred.bloggs")]
+    [InlineData("Fred", "Resident", "fred")]
+    public void LlGetUsername_WithTheSetting_IsTheAccountsUsername(string first, string last, string expected)
+    {
+        using var r = new ApiCallRig(SecondLifeUsernames);
+        ScenePresence sp = SceneHelpers.AddScenePresence(r.H.Scene, Account(r.H.Scene, first, last));
+        Assert.Equal(expected, r.Api.llGetUsername(sp.UUID.ToString()));
+        Assert.Equal(first + " " + last, r.Api.llGetDisplayName(sp.UUID.ToString()));
     }
 
     [Fact]

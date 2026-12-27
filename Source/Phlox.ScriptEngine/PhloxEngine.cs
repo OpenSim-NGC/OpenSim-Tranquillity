@@ -164,6 +164,14 @@ namespace Phlox.ScriptEngine
         /// <summary>[InWorldz.Phlox] AllowGodFunctions if set, else YEngine's [YEngine] AllowGodFunctions (default false).</summary>
         public bool AllowGodFunctions { get; private set; }
 
+        /// <summary>[LL-Functions] SecondLifeHash: llHash is SDBM, and llComputeHash's md5_sha1 is the MD5 followed by the
+        /// SHA-1. Off by default, because content may have stored the values Phlox gave before.</summary>
+        public bool SecondLifeHash { get; private set; }
+
+        /// <summary>[LL-Functions] SecondLifeUsernames: llGetUsername and llRequestUsername give "first.last" as Second
+        /// Life and YEngine do. Off by default, because content may compare them with "First Last".</summary>
+        public bool SecondLifeUsernames { get; private set; }
+
         /// <summary>
         /// YEngine's [YEngine] AutomaticLinkPermission (default false; LSL_Api.LoadConfig, LSL_Api.cs:519), read
         /// from the same key so one setting means the same for both engines: when true, llCreateLink and llBreakLink need no
@@ -299,6 +307,8 @@ namespace Phlox.ScriptEngine
             AutomaticLinkPermission = config.Configs["YEngine"]?.GetBoolean("AutomaticLinkPermission", false) ?? false;
             if (MinTimerInterval < 0f) MinTimerInterval = 0f;
             m_log.LogInformation("[PhloxEngine]: MinTimerInterval = {0}s", MinTimerInterval);
+            SecondLifeHash = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeHash", false) ?? false;
+            SecondLifeUsernames = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeUsernames", false) ?? false;
             ResetThrottle = m_Config.GetBoolean("ResetThrottle", true);
             // Halcyon's anti-abuse slowdowns, on by default; one line per region with every value.
             ChatThrottle = m_Config.GetBoolean("ChatThrottle", true);

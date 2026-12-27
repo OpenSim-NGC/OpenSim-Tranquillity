@@ -4884,18 +4884,31 @@ namespace Phlox.ScriptEngine
             return names != null ? names.GetDisplayName(key) ?? string.Empty : sp.Name;
         }
 
-        public void llRequestDisplayName(string id)
+        public void llRequestDisplayName(string id) => RequestName(id, name => name);
+
+        /// <summary>
+        /// The username of an account name. Phlox has always given the account name itself, "First Last", and content may
+        /// rely on that. With [LL-Functions] SecondLifeUsernames it is as YEngine writes it (LSL_Api.Name2Username):
+        /// "first.last" in lower case, or "first" for a last name of Resident
+        /// (https://wiki.secondlife.com/wiki/LlGetUsername).
+        /// </summary>
+        private string ToUsername(string name)
         {
-            llRequestUsername(id);
+            if (m_ScriptEngine == null || !m_ScriptEngine.SecondLifeUsernames) return name;
+            string[] parts = name.Split(' ');
+            return (parts.Length > 1 && parts[1] == "Resident" ? parts[0] : name.Replace(' ', '.')).ToLowerInvariant();
         }
 
         public string llGetUsername(string id)
         {
             if (!UUID.TryParse(id, out UUID key) || key == UUID.Zero) return string.Empty;
-            return World?.GetScenePresence(key)?.Name ?? string.Empty;
+            return ToUsername(World?.GetScenePresence(key)?.Name ?? string.Empty);
         }
 
-        public void llRequestUsername(string id)
+        public void llRequestUsername(string id) => RequestName(id, ToUsername);
+
+        /// <summary>llRequestUsername and llRequestDisplayName: the account's name, as each of them writes it.</summary>
+        private void RequestName(string id, Func<string, string> write)
         {
             if (!UUID.TryParse(id, out UUID key)) { ReturnQueryKey(UUID.Zero); return; }
             UUID requestID = NewDataserverQuery();   // On the one dataserver path
@@ -4925,7 +4938,7 @@ namespace Phlox.ScriptEngine
                 name = acct.FirstName + " " + acct.LastName;
             }
 
-            PostDataserverEvent(requestID, name);
+            PostDataserverEvent(requestID, write(name));
         }
 
         /// <summary>InWorldz's DATA_ACCOUNT_TYPE (11001): Halcyon's profile CustomType; here the account's UserTitle.</summary>
@@ -15732,14 +15745,18 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     using (var alg = System.Security.Cryptography.SHA512.Create())
                         hash = alg.ComputeHash(data);
                     break;
+                case "sha224":
+                    // .NET has no SHA-224: the class YEngine's llComputeHash uses
+                    using (var alg = OpenSim.Region.ScriptEngine.Shared.Api.SHA224.Create())
+                        hash = alg.ComputeHash(data);
+                    break;
                 case "md5_sha1":
-                    // SL-specific: MD5 hash of the input, then SHA1 hash of that MD5 hex string
-                    byte[] md5Hash;
-                    using (var md5 = System.Security.Cryptography.MD5.Create())
-                        md5Hash = md5.ComputeHash(data);
-                    string md5Hex = BitConverter.ToString(md5Hash).Replace("-", "").ToLower();
-                    using (var sha1 = System.Security.Cryptography.SHA1.Create())
-                        hash = sha1.ComputeHash(System.Text.Encoding.UTF8.GetBytes(md5Hex));
+                    // With [LL-Functions] SecondLifeHash, OpenSSL's digest of that name, as YEngine: the MD5 of the input
+                    // followed by its SHA-1, 36 bytes. Without it, as Phlox has always had it: the SHA-1 of the MD5's hex.
+                    byte[] md5 = System.Security.Cryptography.MD5.HashData(data);
+                    hash = SecondLifeHash
+                        ? [.. md5, .. System.Security.Cryptography.SHA1.HashData(data)]
+                        : System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(Convert.ToHexStringLower(md5)));
                     break;
                 default:
                     ShoutError("llComputeHash: unsupported algorithm '" + algorithm + "'");
@@ -21201,16 +21218,35 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         // ══════════════════════════════════════════════════════════════════════
 
         // ── 643: llHash ──
+        private bool SecondLifeHash => m_ScriptEngine != null && m_ScriptEngine.SecondLifeHash;
+
         public int llHash(string src)
         {
-            // SL-compatible fast integer hash of a string
-            // Uses DJB2 algorithm to match SL behavior
+            // SL uses SDBM, one step for each character as llOrd numbers it (https://wiki.secondlife.com/wiki/LlHash):
+            // hash = ord + (hash << 6) + (hash << 16) - hash, which is ord + hash * 65599. A pair of surrogates is one
+            // character; one without its partner gives 0, as YEngine's llHash does. Phlox has always used DJB2, and content
+            // may have stored its values, so Second Life's are opt-in ([LL-Functions] SecondLifeHash).
             if (string.IsNullOrEmpty(src)) return 0;
             unchecked
             {
-                int hash = 5381;
-                foreach (char c in src)
-                    hash = ((hash << 5) + hash) + c;
+                int hash = 0;
+                if (!SecondLifeHash)
+                {
+                    hash = 5381;
+                    foreach (char c in src)
+                        hash = ((hash << 5) + hash) + c;
+                    return hash;
+                }
+                for (int i = 0; i < src.Length; i++)
+                {
+                    int ord = src[i];
+                    if (char.IsSurrogate(src[i]))
+                    {
+                        if (i + 1 >= src.Length || !char.IsSurrogatePair(src[i], src[i + 1])) return 0;
+                        ord = char.ConvertToUtf32(src[i], src[++i]);
+                    }
+                    hash = hash * 65599 + ord;
+                }
                 return hash;
             }
         }

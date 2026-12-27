@@ -170,16 +170,19 @@ public class DataserverToPrimTests
         AllGotTheSame(r, sp.Name, "A", "B", "C");
     }
 
-    [Fact]
-    public void UsernameRequestReachesEveryScriptInThePrimOnTheOnePath()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UsernameRequestReachesEveryScriptInThePrimOnTheOnePath(bool secondLifeUsernames)
     {
-        using var r = new Rig();
+        using var r = new Rig(config => (config.Configs["LL-Functions"] ?? config.AddConfig("LL-Functions"))
+            .Set("SecondLifeUsernames", secondLifeUsernames));
         var client = r.H.AddClient();
         var sp = r.H.Scene.GetScenePresence(client.AgentId);
         Prim(r, $"llRequestUsername(\"{client.AgentId}\")");
         r.Say("ask");
         Assert.True(r.PumpUntil(() => r.CountStart("A asked ") == 1));
-        AllGotTheSame(r, sp.Name, "A", "B", "C");
+        AllGotTheSame(r, secondLifeUsernames ? sp.Name.Replace(' ', '.').ToLowerInvariant() : sp.Name, "A", "B", "C");
     }
 
     [Fact]
