@@ -148,6 +148,8 @@ public class VehicleCrossingStateTests
         sog.UpdateGroupPosition(new Vector3(128, -5, 30));
         Assert.True(WaitFor(() => b.Scene.GetSceneObjectGroup(objectId) != null), "the vehicle did not reach region B");
         Assert.True(WaitFor(() => Script(b, item) != null), "the script did not start in region B");
+        // The scheduler lists the script before it registers the script's listen again: chat said in between is not heard.
+        Assert.True(WaitFor(() => b.Engine.ListenManager.ListenCount == 1), "the listen did not come back in region B");
 
         var there = b.Scene.GetSceneObjectGroup(objectId);
         b.Scene.SimChat("go", OpenSim.Framework.ChatTypeEnum.Region, 5, there.AbsolutePosition, "tester", UUID.Random(), false);
