@@ -85,6 +85,10 @@ public class JobEngine
 
     private int m_numberThreads = 0;
 
+    // Jobs queued or running. A worker is needed for each, up to the concurrency: the queue alone leaves out the jobs that
+    // keep the present workers busy, and a job would wait for one of those to end while no more workers are started.
+    private int m_unfinishedJobs = 0;
+
     public JobEngine(string name, string loggingName, int timeout = -1, int concurrency = 1)
     {
         Name = name;
@@ -166,7 +170,11 @@ public class JobEngine
     public Job RemoveNextJob()
     {
         Job nextJob;
-        m_jobQueue.TryTake(out nextJob);
+        if (m_jobQueue.TryTake(out nextJob))
+        {
+            lock (JobLock)
+                --m_unfinishedJobs;
+        }
 
         return nextJob;
     }
@@ -202,8 +210,9 @@ public class JobEngine
             lock (JobLock)
             {
                 m_jobQueue.Add(job);
+                ++m_unfinishedJobs;
 
-                if (m_numberThreads < m_concurrency && m_numberThreads < m_jobQueue.Count)
+                if (m_numberThreads < m_concurrency && m_numberThreads < m_unfinishedJobs)
                 {
                     Util.FireAndForget(ProcessRequests, null, Name, false);
                     ++m_numberThreads;
@@ -268,6 +277,9 @@ public class JobEngine
                 m_log.LogDebug("[{0}]: Processed job {1}",LoggingName,currentJob.Name);
 
             currentJob.Action = null;
+
+            lock (JobLock)
+                --m_unfinishedJobs;
         }
         lock (JobLock)
             --m_numberThreads;
