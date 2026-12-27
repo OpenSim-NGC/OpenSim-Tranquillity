@@ -185,14 +185,18 @@ public class YEngineScriptControlOfPhloxTests
         r.Drive("stop");
         Assert.True(r.R.PumpUntil(() => !r.R.H.Engine.GetScriptState(r.VictimItem)), "the Phlox script was not stopped");
         Assert.False(r.R.H.Prim.Inventory.GetInventoryItem(r.VictimItem).ScriptRunning, "the item's Running flag is still set");
+        // GetScriptState answers the state asked for, which the scheduler applies on its next pass. Without that pass "two"
+        // could still reach the running script, which then heard it once it was started again.
+        r.R.H.PumpOnceBusy();
         int heard = r.R.CountStart("P heard ");
         r.SayToP("two");
         r.R.Quiet(700, "P heard ");
         Assert.Equal(heard, r.R.CountStart("P heard "));
 
         r.Drive("start");
-        // The start is applied on Phlox's own thread, which then takes up the script's listen again
-        Assert.True(r.R.PumpUntil(() => r.R.Count("P heard two") == 1 && r.R.H.Engine.ListenManager.ListenCount >= 1), "the Phlox script was not started: " + string.Join(" | ", r.R.H.Said));
+        r.R.H.PumpOnceBusy();   // Applied, as the stop was: a message is dropped until then
+        r.R.Quiet(700, "P heard ");
+        Assert.Equal(heard, r.R.CountStart("P heard "));   // Chat a stopped script misses is not kept for it
         Assert.True(r.PHears("three"), "the Phlox script does not hear after it was started: " + string.Join(" | ", r.R.H.Said));
         Assert.True(r.R.H.Prim.Inventory.GetInventoryItem(r.VictimItem).ScriptRunning);
     }
