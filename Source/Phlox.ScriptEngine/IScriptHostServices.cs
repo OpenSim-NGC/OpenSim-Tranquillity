@@ -35,6 +35,8 @@ namespace Phlox.ScriptEngine
         bool AllowGodFunctions { get; }
         bool AutomaticLinkPermission { get; }
         float MinTimerInterval { get; }
+        /// <summary>[LL-Functions] SecondLifeOnlineStatus: DATA_ONLINE ignores "Only friends and groups know I'm online".</summary>
+        bool SecondLifeOnlineStatus => false;
 
         // Halcyon's anti-abuse slowdowns, each on or off.
         bool ResetThrottle { get; }

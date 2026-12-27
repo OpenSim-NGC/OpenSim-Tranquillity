@@ -8,6 +8,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
+using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
@@ -131,6 +132,33 @@ public class DataOnlinePrivacyTests
         w.Profiles.Hidden.Add(who);
         Assert.Equal("0", Ask(h, who));
     }
+
+    // [LL-Functions] SecondLifeOnlineStatus. SL, main grid, 25 December 2026: a script was told "1" ten times out of ten about
+    // an avatar in the next region with "Only friends and groups know I'm online" ticked, the same as with it clear.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void WithTheSetting_AStrangerOnlineElsewhereIsOnlineWhateverItsPreference(bool profiles, bool hidden)
+    {
+        using var h = new SchedulerHarness(SecondLifeOnlineStatus);
+        var w = new World(h, profiles: profiles);
+        var who = UUID.Random();
+        w.Presence.OnlineElsewhere.Add(who);
+        if (hidden) w.Profiles.Hidden.Add(who);
+        Assert.Equal("1", Ask(h, who));
+    }
+
+    [Fact]
+    public void WithTheSetting_AnAvatarWhoIsOfflineIsStillNotOnline()
+    {
+        using var h = new SchedulerHarness(SecondLifeOnlineStatus);
+        _ = new World(h);
+        Assert.Equal("0", Ask(h, UUID.Random()));
+    }
+
+    private static void SecondLifeOnlineStatus(IConfigSource config)
+        => (config.Configs["LL-Functions"] ?? config.AddConfig("LL-Functions")).Set("SecondLifeOnlineStatus", true);
 
     /// <summary>A friendship the other side has not accepted is not a friendship.</summary>
     [Fact]

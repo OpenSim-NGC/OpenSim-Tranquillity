@@ -5472,7 +5472,10 @@ public void llDetachFromAvatar()
                     return;
 
                 UserData udt = umm.GetUserData(uuid);
-                if (udt == null || udt.IsUnknownUser)
+                bool unknown = udt == null || udt.IsUnknownUser;
+                // DATA_ONLINE needs no name or account: an avatar with a session is online even when this simulator holds
+                // it as unknown.
+                if (unknown && data != ScriptBaseClass.DATA_ONLINE)
                     return;
 
                 string reply = null;
@@ -5494,7 +5497,10 @@ public void llDetachFromAvatar()
                                 }
                                 m_PresenceInfoCache.AddOrUpdate(uuid, pinfo, m_llRequestAgentDataCacheTimeout);
                             }
-                            reply = pinfo == null ? "0" : "1";
+                            if (pinfo != null)
+                                reply = "1";
+                            else if (!unknown)
+                                reply = "0";
                         break;
                     case ScriptBaseClass.DATA_NAME:
                         reply = udt.FirstName + " " + udt.LastName;

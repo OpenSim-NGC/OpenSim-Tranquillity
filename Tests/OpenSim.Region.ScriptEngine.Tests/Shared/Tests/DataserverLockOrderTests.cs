@@ -52,6 +52,29 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests;
 /// </summary>
 public class DataserverLockOrderTests
 {
+    // The script never gets its dataserver event when the action fails, so the log must say why.
+    [Fact]
+    public void AnActionThatThrowsIsLogged()
+    {
+        FireAndForgetMethod before = Util.FireAndForgetMethod;
+        Util.FireAndForgetMethod = FireAndForgetMethod.RegressionTest;   // the work pool runs the action inline
+        try
+        {
+            using LogCapture log = new();
+            MockScriptEngine engine = new();
+            SceneHelpers.SetupSceneModules(new SceneHelpers().SetupScene(), engine);
+            InvalidOperationException failure = new("the presence service is away");
+
+            new AsyncCommandManager(engine).DataserverPlugin.RegisterRequest(1, UUID.Random(), _ => throw failure);
+
+            Assert.Contains(failure, log.Exceptions);
+        }
+        finally
+        {
+            Util.FireAndForgetMethod = before;
+        }
+    }
+
     [Fact]
     public void AnInlineActionThatReachesTheCommandManagerDoesNotDeadlockWithACommandPass()
     {
