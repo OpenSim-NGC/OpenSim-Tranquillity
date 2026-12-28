@@ -141,6 +141,20 @@ public class OdeCharacter : PhysicsActor
     private float m_jumpStart = 0f;
     private bool m_jumping = false;
 
+    // walking up steps. The highest step an avatar walks up, and what the last collision pass found
+    private const float MaxStepHeight = 0.5f;
+    private const float MaxStepLift = 0.1f; // per simulation step
+    private float m_maxStep = MaxStepHeight;
+    private bool m_stepFound = false;
+    private float m_stepTop;
+    private Vector2 m_stepInto;
+    private float m_wallAhead;
+    private Vector2 m_wallInto;
+    private bool m_headTouched;
+    private bool m_feetTouched;
+    private bool m_edgeTouched; // the feet are on an edge or a slope, not on a level floor
+    private bool m_climbing = false; // the upward speed comes from walking up something
+
     // private string m_name = String.Empty;
     // other filter control
 
@@ -885,19 +899,23 @@ public class OdeCharacter : PhysicsActor
     }
 
 
+    // the part of the avatar that counts as its feet, and how high a step they can take
+    private void SetFeet()
+    {
+        float sz = m_size.Z;
+        boneOff = 0.3f - sz;
+        float feetsz = MathF.Min(sz * 0.9f, 0.6f);
+        feetOff = feetsz - sz;
+        m_maxStep = MathF.Min(feetsz - 0.05f, MaxStepHeight);
+    }
+
     private void AvatarGeomAndBodyCreate()
     {
         float sx = m_size.X;
         float sy = m_size.Y;
         float sz = m_size.Z;
 
-        float bot = -sz;
-        boneOff = bot + 0.3f;
-
-        float feetsz = sz * 0.45f;
-        if (feetsz > 0.6f)
-            feetsz = 0.6f;
-        feetOff = bot + feetsz;
+        SetFeet();
 
         AvaSizeXsq = sx;
         AvaSizeXsq *= AvaSizeXsq;
@@ -1055,85 +1073,93 @@ public class OdeCharacter : PhysicsActor
         y = tx * sin + y * cos;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal bool Collide(IntPtr other, bool reverse, ref UBOdeNative.ContactGeom contact,
-        ref UBOdeNative.ContactGeom altContact, ref bool useAltcontact, ref bool feetcollision)
+    /// <summary>
+    /// Looks at one contact of the avatar with an object. False if the contact is to be ignored.
+    /// </summary>
+    internal bool Collide(IntPtr other, bool reverse, ref UBOdeNative.ContactGeom contact, ref bool feetcollision)
     {
         feetcollision = false;
-        useAltcontact = false;
-
-        Vector3 offset;
 
         float h = contact.pos.Z - _position.Z;
-        offset.Z = h - feetOff;
+        bool atFeet = h <= feetOff;
 
-        offset.X = contact.pos.X - _position.X;
-        offset.Y = contact.pos.Y - _position.Y;
-
-        UBOdeNative.GeomClassID gtype = UBOdeNative.GeomGetClass(other);
-
-        if (gtype == UBOdeNative.GeomClassID.SphereClass && UBOdeNative.GeomGetBody(other) != IntPtr.Zero)
+        if (UBOdeNative.GeomGetClass(other) == UBOdeNative.GeomClassID.SphereClass && UBOdeNative.GeomGetBody(other) != IntPtr.Zero)
         {
             if (UBOdeNative.GeomSphereGetRadius(other) < 0.5)
                 return true;
         }
 
-        if (offset.Z > 0 || contact.normal.Z > 0.35f)
-        {
-            if (offset.Z <= 0)
-            {
-                feetcollision = true;
-                if (h < boneOff)
-                {
-                    CollideNormal = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref contact.normal);
-                    IsColliding = true;
-                }
-            }
-            return true;
-        }
-
-        if (m_flying)
-            return true;
-
-        feetcollision = true;
-        if (h < boneOff)
-        {
-            CollideNormal = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref contact.normal);
-            IsColliding = true;
-        }
-
-        useAltcontact = true;
-
-        offset.Z -= 0.2f;
-
-        offset.Normalize();
-
-        float tdp = contact.depth;
-        float t = offset.X;
-        t = MathF.Abs(t);
-        if (t > 1e-6)
-        {
-            tdp /= t;
-            tdp *= contact.normal.X;
-        }
-        else
-            tdp *= 10;
-
-        if (tdp > 0.25f)
-            tdp = 0.25f;
-
-        altContact.pos = contact.pos;
-        altContact.depth = tdp;
-
+        // the normal that points from the object to the avatar
+        Vector3 normal = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref contact.normal);
         if (reverse)
+            normal = -normal;
+
+        if (atFeet && (normal.Z > 0.35f || !m_flying))
         {
-            altContact.normal = Unsafe.As<Vector3, UBOdeNative.Vector3>(ref offset);
+            feetcollision = true;
+            if (h < boneOff)
+            {
+                CollideNormal = normal;
+                IsColliding = true;
+                m_feetTouched = true;
+                if (normal.Z < 0.99f)
+                    m_edgeTouched = true;
+            }
         }
-        else
+
+        if (normal.Z < -0.35f)
         {
-            altContact.normal.X = -offset.X;
-            altContact.normal.Y = -offset.Y;
-            altContact.normal.Z = -offset.Z;
+            if (!atFeet)
+                m_headTouched = true;
+        }
+        else if (normal.Z <= 0.35f && !m_flying && !m_jumping)
+            return CheckStep(other, ref contact, normal, atFeet);
+
+        return true;
+    }
+
+    /// <summary>
+    /// A steep contact: if the avatar walks into it, finds out if it is a step low enough to walk up. The avatar is
+    /// lifted onto it in Move(). False if there is nothing to walk into, as at a seam in a floor.
+    /// </summary>
+    private bool CheckStep(IntPtr other, ref UBOdeNative.ContactGeom contact, Vector3 normal, bool atFeet)
+    {
+        Vector2 into = new(-normal.X, -normal.Y);
+        Vector2 walk = new(m_targetVelocity.X, m_targetVelocity.Y);
+        if (into.LengthSquared() < 1e-6f || walk.LengthSquared() < 1e-6f)
+            return true;
+        into.Normalize();
+        walk.Normalize();
+        float ahead = Vector2.Dot(into, walk);
+        if (ahead < 0.1f)
+            return true;
+
+        if (atFeet)
+        {
+            float feet = _position.Z - CapsuleSizeZ;
+            // just behind the edge, then further in for a front that leans back
+            for (float d = 0.03f; d < 0.12f; d += 0.07f)
+            {
+                Vector3 from = new(contact.pos.X + d * into.X, contact.pos.Y + d * into.Y, feet + m_maxStep + 0.02f);
+                if (!m_parent_scene.FindTopBelow(other, from, m_maxStep + 0.07f, out float top) || top < contact.pos.Z - 0.03f)
+                    continue;
+                if (top < feet + 0.01f)
+                    return false;
+                if (!m_stepFound || top > m_stepTop)
+                {
+                    m_stepFound = true;
+                    m_stepTop = top;
+                    m_stepInto = into;
+                }
+                return true;
+            }
+        }
+
+        // too high to walk up
+        if (ahead > m_wallAhead)
+        {
+            m_wallAhead = ahead;
+            m_wallInto = into;
         }
         return true;
     }
@@ -1405,11 +1431,13 @@ public class OdeCharacter : PhysicsActor
 
         // while a jump goes up, what the avatar touches does not hold it back
         bool onSurface = m_iscolliding && !m_jumping;
+        bool climbing = false;
 
         tviszero = ctv.IsZero();
         if (!tviszero)
         {
             m_freemove = false;
+            climbing = m_edgeTouched && !m_jumping;
 
             // movement relative to surface if moving on it
             // dont disturbe vertical movement, ie jumps
@@ -1421,6 +1449,7 @@ public class OdeCharacter : PhysicsActor
                 ctv.Z -= p;
                 if (ctv.Z < 0f)
                     ctv.Z *= 2f;
+                climbing |= ctv.Z > 0f;
             }
         }
 
@@ -1573,6 +1602,7 @@ public class OdeCharacter : PhysicsActor
 
         if (!m_flying && !hoverPIDActive && !m_freemove)
         {
+            float lift = m_jumping || tviszero ? 0f : StepLift();
             if (m_jumpStart > 0f)
             {
                 // half a step of gravity less, so that the height does not depend on the step time
@@ -1583,9 +1613,24 @@ public class OdeCharacter : PhysicsActor
                 // what the world's damping takes from the jump
                 vec.Z += vel.Z * ODEScene.LinearDamping * m_massInvTimeScaled;
             }
+            else if (lift > 0f)
+            {
+                vec.Z = (lift * m_sceneInverseTimeStep - vel.Z) * m_massInvTimeScaled - m_scenegravityForceZ;
+                climbing = true;
+            }
+            else if (m_climbing && !m_feetTouched && vel.Z > 0f)
+            {
+                // over the edge: the speed of walking up must not throw the avatar into the air
+                vec.Z = -vel.Z * m_massInvTimeScaled;
+                climbing = false;
+            }
         }
+        else
+            climbing = false;
 
         m_jumpStart = 0f;
+        m_climbing = climbing;
+        ClearContactMarks();
 
         if (m_flying || hoverPIDActive)
         {
@@ -1626,6 +1671,29 @@ public class OdeCharacter : PhysicsActor
 
             m_rotationalVelocity = UBOdeNative.BodyGetAngularVelOMVforAvatar(Body);
         }
+    }
+
+    /// <summary>
+    /// How far to lift the avatar in this step to get it onto the step it walks into. Zero if there is none.
+    /// </summary>
+    private float StepLift()
+    {
+        if (!m_stepFound || m_headTouched)
+            return 0f;
+        // a higher wall behind the step, facing the same way
+        if (m_wallAhead > 0f && Vector2.Dot(m_wallInto, m_stepInto) > 0.7f)
+            return 0f;
+        float rise = m_stepTop - (_position.Z - CapsuleSizeZ);
+        return rise > 0f && rise <= m_maxStep + 0.02f ? MathF.Min(rise + 0.005f, MaxStepLift) : 0f;
+    }
+
+    private void ClearContactMarks()
+    {
+        m_stepFound = false;
+        m_wallAhead = 0f;
+        m_headTouched = false;
+        m_feetTouched = false;
+        m_edgeTouched = false;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1907,13 +1975,7 @@ public class OdeCharacter : PhysicsActor
 
                 float sz = m_size.Z;
 
-                float bot = -sz;
-                boneOff = bot + 0.3f;
-
-                float feetsz = sz * 0.9f;
-                if (feetsz > 0.6f)
-                    feetsz = 0.6f;
-                feetOff = bot + feetsz;
+                SetFeet();
 
                 float sx = m_size.X;
                 AvaSizeXsq = sx;
@@ -2073,6 +2135,7 @@ public class OdeCharacter : PhysicsActor
     {
         m_jumping = false;
         m_jumpStart = 0f;
+        m_climbing = false;
         m_pidControllerActive = true;
         _zeroFlag = false;
         m_targetVelocity = Vector3.Zero;
@@ -2109,6 +2172,7 @@ public class OdeCharacter : PhysicsActor
 
         m_jumpStart = speed;
         m_jumping = true;
+        m_climbing = false;
 
         m_pidControllerActive = true;
         m_freemove = false;

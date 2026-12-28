@@ -257,6 +257,12 @@ public partial class ODEScene : PhysicsScene
     // the share of its speed a body loses in each simulation step
     internal const float LinearDamping = 0.001f;
 
+    // the ray that finds the top of a step an avatar walks into, with contacts of its own because it is cast while
+    // the contacts above are looked at
+    private IntPtr m_stepRay = IntPtr.Zero;
+    private readonly UBOdeNative.ContactGeom[] m_stepContacts = new UBOdeNative.ContactGeom[8];
+    private GCHandle m_stepContactsHandler;
+
     private IntPtr GlobalContactsArray;
 
     private UBOdeNative.Contact contactSharedForJoints = new();
@@ -485,6 +491,12 @@ public partial class ODEScene : PhysicsScene
         m_contactsHandler = GCHandle.Alloc(m_contacts, GCHandleType.Pinned);
         ContactgeomsArray = m_contactsHandler.AddrOfPinnedObject();
 
+        m_stepContactsHandler = GCHandle.Alloc(m_stepContacts, GCHandleType.Pinned);
+        m_stepRay = UBOdeNative.CreateRay(IntPtr.Zero, 1.0f);
+        UBOdeNative.GeomSetCategoryBits(m_stepRay, 0);
+        UBOdeNative.GeomRaySetParams(m_stepRay, 0, 0);
+        UBOdeNative.GeomRaySetClosestHit(m_stepRay, 0);
+
         GlobalContactsArray = Marshal.AllocHGlobal((maxContactJoints + 100) * UBOdeNative.SizeOfContact);
 
         contactSharedForJoints.geom.g1 = IntPtr.Zero;
@@ -572,7 +584,6 @@ public partial class ODEScene : PhysicsScene
         return UBOdeNative.JointCreateContactPtr(world, JointContactGroup, contact);
     }
 
-    UBOdeNative.ContactGeom altWorkContact = new();
 
     /// <summary>
     /// This is our near callback.  A geometry is near a body
@@ -790,7 +801,6 @@ public partial class ODEScene : PhysicsScene
         contactSharedForJoints.surface.mu = mu;
         contactSharedForJoints.surface.bounce = bounce;
 
-        bool useAltcontact;
         bool noskip;
 
         if (dop1ava || dop2ava)
@@ -803,11 +813,10 @@ public partial class ODEScene : PhysicsScene
         {
             ref UBOdeNative.ContactGeom curctc = ref m_contacts[i];
             noskip = true;
-            useAltcontact = false;
 
             if (dop1ava)
             {
-                if ((((OdeCharacter)p1).Collide(g2, false, ref curctc, ref altWorkContact, ref useAltcontact, ref FeetCollision)))
+                if ((((OdeCharacter)p1).Collide(g2, false, ref curctc, ref FeetCollision)))
                 {
                     if (p2.PhysicsActorType == (int)ActorTypes.Agent)
                     {
@@ -822,7 +831,7 @@ public partial class ODEScene : PhysicsScene
             }
             else if (dop2ava)
             {
-                if ((((OdeCharacter)p2).Collide(g1, true, ref curctc, ref altWorkContact, ref useAltcontact, ref FeetCollision)))
+                if ((((OdeCharacter)p2).Collide(g1, true, ref curctc, ref FeetCollision)))
                 {
                     if (p1.PhysicsActorType == (int)ActorTypes.Agent)
                     {
@@ -838,9 +847,7 @@ public partial class ODEScene : PhysicsScene
 
             if (noskip)
             {
-                Joint = useAltcontact ? 
-                            CreateContacJoint(ref altWorkContact, smoothMesh) : 
-                            CreateContacJoint(ref curctc, smoothMesh);
+                Joint = CreateContacJoint(ref curctc, smoothMesh);
                 if (Joint == IntPtr.Zero)
                     break;
 
@@ -868,6 +875,26 @@ public partial class ODEScene : PhysicsScene
         {
             Collision_accounting_events(p1, p2, ref maxDepthContact);
         }
+    }
+
+    /// <summary>
+    /// The height of the highest surface of a geom straight below a point, no deeper than length, that is flat
+    /// enough to stand on. Called on the simulation thread, also from within a collision pass.
+    /// </summary>
+    internal bool FindTopBelow(IntPtr geom, Vector3 from, float length, out float top)
+    {
+        top = float.MinValue;
+        UBOdeNative.GeomRaySetLength(m_stepRay, length);
+        UBOdeNative.GeomRaySet(m_stepRay, from.X, from.Y, from.Z, 0f, 0f, -1f);
+        int count = UBOdeNative.CollidePtr(m_stepRay, geom, m_stepContacts.Length,
+                        m_stepContactsHandler.AddrOfPinnedObject(), UBOdeNative.SizeOfContactGeom);
+        for (int i = 0; i < count; ++i)
+        {
+            ref UBOdeNative.ContactGeom hit = ref m_stepContacts[i];
+            if (hit.pos.Z > top && MathF.Abs(hit.normal.Z) > 0.5f)
+                top = hit.pos.Z;
+        }
+        return top > float.MinValue;
     }
 
     private void CharPrimNearCallback(IntPtr space, IntPtr g1, IntPtr g2)
@@ -968,24 +995,19 @@ public partial class ODEScene : PhysicsScene
         contactSharedForJoints.surface.mu = 0;
         contactSharedForJoints.surface.bounce = 0;
 
-        bool useAltcontact;
-
         IntPtr b1 = UBOdeNative.GeomGetBody(g1);
         IntPtr b2 = UBOdeNative.GeomGetBody(g2);
 
         for (int i = 0; i < count; ++i)
         {
             ref UBOdeNative.ContactGeom curctc = ref m_contacts[i];
-            useAltcontact = false;
-             
-            if ((((OdeCharacter)p1).Collide(g2, false, ref curctc, ref altWorkContact, ref useAltcontact, ref FeetCollision)))
+
+            if ((((OdeCharacter)p1).Collide(g2, false, ref curctc, ref FeetCollision)))
             {
                 if(p2.rootVelocity.LengthSquared() > 0.0f)
                     p2.CollidingObj = true;
 
-                Joint = useAltcontact ?
-                            CreateContacJoint(ref altWorkContact, false) :
-                            CreateContacJoint(ref curctc, false);
+                Joint = CreateContacJoint(ref curctc, false);
                 if (Joint == IntPtr.Zero)
                     break;
 
@@ -2264,6 +2286,14 @@ public partial class ODEScene : PhysicsScene
                 m_contactsHandler.Free();
                 ContactgeomsArray = IntPtr.Zero;
             }
+
+            if (m_stepRay != IntPtr.Zero)
+            {
+                UBOdeNative.GeomDestroy(m_stepRay);
+                m_stepRay = IntPtr.Zero;
+            }
+            if (m_stepContactsHandler.IsAllocated)
+                m_stepContactsHandler.Free();
 
             if (GlobalContactsArray != IntPtr.Zero)
             {
