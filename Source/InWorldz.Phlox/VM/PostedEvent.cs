@@ -30,6 +30,13 @@ namespace InWorldz.Phlox.VM
         public Action Completed;
 
         /// <summary>
+        /// The scheduler's count when an object event was handed to a pool thread on its way here; 0 for one posted
+        /// directly. The script's queue may be cleared in between, by a state change or a reset, and then the event goes
+        /// with the rest. Never serialized.
+        /// </summary>
+        public long PostedAt;
+
+        /// <summary>
         /// A dataserver answer to a request that another script of the prim made, decided when it is posted. The
         /// scheduler queues such an answer only while the script's queue is under half its limit. Never serialized: a
         /// restored event is not marked.

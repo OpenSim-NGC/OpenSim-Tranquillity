@@ -117,7 +117,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
     protected string m_GetWallclockTimeZone = String.Empty;     // Empty: llGetWallclock uses the server's local time (not UTC)
     protected double m_timer = Util.GetTimeStamp();
     
-    protected bool m_waitingForScriptAnswer = false;
+    /// <summary>Permission questions each avatar has not answered yet. Lock it to use it.</summary>
+    private readonly Dictionary<UUID, int> m_openQuestions = new();
     protected bool m_waitingForScriptExperienceAnswer = false;
     protected bool m_automaticLinkPermission = false;
     protected int m_notecardLineReadCharsMax = 255;
@@ -4831,13 +4832,14 @@ public void llDetachFromAvatar()
             if (ownerName == String.Empty)
                 ownerName = "(hippos)";
 
-            if (!m_waitingForScriptAnswer)
+            lock (m_openQuestions)
             {
-                if (!SetOwnPermissions(agentID, 0))
+                if (m_openQuestions.Count == 0 && !SetOwnPermissions(agentID, 0))
                     return;   // the script was removed meanwhile
 
-                presence.ControllingClient.OnScriptAnswer += handleScriptAnswer;
-                m_waitingForScriptAnswer=true;
+                if (!m_openQuestions.TryGetValue(agentID, out int open))
+                    presence.ControllingClient.OnScriptAnswer += handleScriptAnswer;
+                m_openQuestions[agentID] = open + 1;
             }
 
             presence.ControllingClient.SendScriptQuestion(
@@ -4880,16 +4882,27 @@ public void llDetachFromAvatar()
 
     void handleScriptAnswer(IClientAPI client, UUID taskID, UUID itemID, int answer)
     {
-        if (taskID != m_host.UUID)
+        if (taskID != m_host.UUID || itemID != m_item.ItemID)
             return;
 
-        client.OnScriptAnswer -= handleScriptAnswer;
-        m_waitingForScriptAnswer = false;
+        // A script may ask again before the first answer, and each question gets its own
+        lock (m_openQuestions)
+        {
+            if (!m_openQuestions.TryGetValue(client.AgentId, out int open))
+                return;
+            if (open > 1)
+                m_openQuestions[client.AgentId] = open - 1;
+            else
+            {
+                m_openQuestions.Remove(client.AgentId);
+                client.OnScriptAnswer -= handleScriptAnswer;
+            }
+        }
 
         if ((answer & ScriptBaseClass.PERMISSION_TAKE_CONTROLS) == 0)
             llReleaseControls();
 
-        if (!SetOwnPermissions(null, answer))
+        if (!SetOwnPermissions(client.AgentId, answer))
             return;   // the script was removed meanwhile
 
         m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
@@ -5275,7 +5288,7 @@ public void llDetachFromAvatar()
             return String.Empty;
         }
         keys.Sort();
-        if (keys.Count > number)
+        if (number >= 0 && keys.Count > number)
         {
             return (string)keys[number];
         }
@@ -6083,7 +6096,7 @@ public void llDetachFromAvatar()
         else
             linkedPart = m_host.ParentGroup.GetLinkNumPart(link);
 
-        return GetNumberOfSides(linkedPart);
+        return linkedPart is null ? 0 : GetNumberOfSides(linkedPart);
     }
 
     public LSL_Integer llGetNumberOfSides()
@@ -9477,6 +9490,21 @@ public void llDetachFromAvatar()
         if (group.IsAttachment)
             return;
 
+        try
+        {
+            SetKeyframedMotion(group, frames, options);
+        }
+        catch (Exception e) when (e is InvalidCastException or FormatException or OverflowException or IndexOutOfRangeException)
+        {
+            // A wrong list is an error the script hears of and goes on after, not its end
+            group.RootPart.KeyframeMotion?.Delete();
+            group.RootPart.KeyframeMotion = null;
+            Error("llSetKeyframedMotion", "a value is missing or of the wrong type");
+        }
+    }
+
+    private static void SetKeyframedMotion(SceneObjectGroup group, LSL_List frames, LSL_List options)
+    {
         if (frames.Data.Length > 0) // We are getting a new motion
         {
             group.RootPart.KeyframeMotion?.Delete();
@@ -12922,11 +12950,11 @@ public void llDetachFromAvatar()
                     break;
 
                 case ScriptBaseClass.PRIM_MEDIA_CURRENT_URL:
-                    res.Add(new LSL_String(me.CurrentURL));
+                    res.Add(new LSL_String(me.CurrentURL ?? string.Empty));
                     break;
 
                 case ScriptBaseClass.PRIM_MEDIA_HOME_URL:
-                    res.Add(new LSL_String(me.HomeURL));
+                    res.Add(new LSL_String(me.HomeURL ?? string.Empty));
                     break;
 
                 case ScriptBaseClass.PRIM_MEDIA_AUTO_LOOP:
@@ -12962,7 +12990,7 @@ public void llDetachFromAvatar()
                     break;
 
                 case ScriptBaseClass.PRIM_MEDIA_WHITELIST:
-                    string[] urls = (string[])me.WhiteList.Clone();
+                    string[] urls = (string[])me.WhiteList?.Clone() ?? [];
 
                     for (int j = 0; j < urls.Length; j++)
                         urls[j] = Uri.EscapeDataString(urls[j]);
@@ -14442,10 +14470,10 @@ public void llDetachFromAvatar()
         }
         int[] nPrice = new int[5];
         nPrice[0] = price;
-        nPrice[1] = quick_pay_buttons.GetIntegerItem(0);
-        nPrice[2] = quick_pay_buttons.GetIntegerItem(1);
-        nPrice[3] = quick_pay_buttons.GetIntegerItem(2);
-        nPrice[4] = quick_pay_buttons.GetIntegerItem(3);
+        nPrice[1] = llList2Integer(quick_pay_buttons, 0);
+        nPrice[2] = llList2Integer(quick_pay_buttons, 1);
+        nPrice[3] = llList2Integer(quick_pay_buttons, 2);
+        nPrice[4] = llList2Integer(quick_pay_buttons, 3);
         m_host.ParentGroup.RootPart.PayPrice = nPrice;
         m_host.ParentGroup.HasGroupChanged = true;
     }
@@ -15200,6 +15228,12 @@ public void llDetachFromAvatar()
 
         for (int i = 0; i < parameters.Data.Length; i += 2)
         {
+            if (i + 1 >= parameters.Data.Length)
+            {
+                Error("llHTTPRequest", "Parameter " + i.ToString() + " has no value");
+                return string.Empty;
+            }
+
             object di = parameters.Data[i];
             if(di is LSL_Integer li )
                 flag = li.value;

@@ -205,7 +205,8 @@ public class LinksetData : ICloneable
     public string[] FindLinksetDataKeys(string pattern, int start, int count)
     {
         List<string> all_keys = new List<string>(GetLinksetDataSubList(0, 0));
-        Regex rx = new Regex(pattern, RegexOptions.CultureInvariant);
+        if (!TryGetPattern(pattern, out Regex rx))
+            return Array.Empty<string>();
 
         if (count < 1)
             count = all_keys.Count;
@@ -218,6 +219,24 @@ public class LinksetData : ICloneable
         }
 
         return matches.Skip(start).Take(count).ToArray();
+    }
+
+    /// <summary>
+    /// A pattern that is not a valid expression matches nothing, as in Second Life: it is the script's text, and must
+    /// not stop the script.
+    /// </summary>
+    private static bool TryGetPattern(string pattern, out Regex regex)
+    {
+        try
+        {
+            regex = new Regex(pattern, RegexOptions.CultureInvariant);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            regex = null;
+            return false;
+        }
     }
 
     /// <summary>
@@ -254,7 +273,8 @@ public class LinksetData : ICloneable
             if (Data.Count <= 0)
                 return 0;
 
-            Regex reg = new Regex(pattern, RegexOptions.CultureInvariant);
+            if (!TryGetPattern(pattern, out Regex reg))
+                return 0;
 
             int count = 0;
             foreach (var kvp in Data)
@@ -277,7 +297,9 @@ public class LinksetData : ICloneable
             if (Data.Count <= 0)
                 return new string[0];
 
-            Regex reg = new Regex(pattern, RegexOptions.CultureInvariant);
+            if (!TryGetPattern(pattern, out Regex reg))
+                return new string[0];
+
             List<string> matches = new List<string>();
 
             // Take a copy so we can delete as we iterate

@@ -431,7 +431,7 @@ namespace InWorldz.Phlox.VM
             int b = ConvToInt(_state.Operands.Pop());
             int a = ConvToInt(_state.Operands.Pop());
 
-            SafeOperandsPush(a / b);
+            SafeOperandsPush(b == -1 ? unchecked(-a) : a / b);   // -2147483648 / -1 does not fit an int, and .NET throws
         }
 
         private void Op_Imod()
@@ -439,7 +439,7 @@ namespace InWorldz.Phlox.VM
             int b = ConvToInt(_state.Operands.Pop());
             int a = ConvToInt(_state.Operands.Pop());
 
-            SafeOperandsPush(a % b);
+            SafeOperandsPush(b == -1 ? 0 : a % b);
         }
 
         private void Op_Ibor()
@@ -1308,6 +1308,9 @@ namespace InWorldz.Phlox.VM
         {
             _state.RunState = RuntimeState.Status.Waiting;
         }
+
+        /// <summary>The scheduler's count at the last state change or reset (see PostedEvent.PostedAt).</summary>
+        public long QueueClearedAt { get; set; }
 
         private int _CastToInt(string s)
         {

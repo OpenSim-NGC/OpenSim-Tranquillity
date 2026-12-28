@@ -6285,9 +6285,12 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
         return 0;
     }
 
+    /// <summary>The last target's number: an object counts its own from 1, as in Second Life.</summary>
+    private int m_lastTarget;
+
     public int RegisterRotTargetWaypoint(UUID scriptID, Quaternion target, float tolerance)
     {
-        int handle = m_scene.AllocateIntId();
+        int handle = Interlocked.Increment(ref m_lastTarget);
         scriptRotTarget waypoint = new()
         {
             targetRot = target,
@@ -6339,7 +6342,7 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
 
     public int RegisterTargetWaypoint(UUID scriptID, Vector3 target, float tolerance)
     {
-        int handle = m_scene.AllocateIntId();
+        int handle = Interlocked.Increment(ref m_lastTarget);
         scriptPosTarget waypoint = new()
         {
             targetPos = target,
@@ -6464,7 +6467,8 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
             {
                 foreach (scriptRotTarget target in m_rotTargets.Values)
                 {
-                    double angle = 2 * Math.Acos(Quaternion.Dot(target.targetRot, rot));
+                    // Rounding can take the product of two equal rotations over 1, which has no arc cosine
+                    double angle = 2 * Math.Acos(Math.Clamp(Quaternion.Dot(target.targetRot, rot), -1f, 1f));
                     if (angle < 0)
                         angle = -angle;
                     if (angle > Math.PI)

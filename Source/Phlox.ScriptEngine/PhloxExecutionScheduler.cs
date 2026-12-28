@@ -751,6 +751,11 @@ namespace Phlox.ScriptEngine
         void IListenEventSink.ScriptChangedOutsideARun(UUID itemId) => ScriptChangedOutsideARun(itemId);
         void IListenEventSink.ShoutError(UUID itemId, string message) => FindScript(itemId)?.ShoutError(message);
 
+        /// <summary>Orders the object events under way on pool threads and the clearing of scripts' queues.</summary>
+        private long m_PostCount;
+
+        internal long NextPostCount() => Interlocked.Increment(ref m_PostCount);
+
         public void PostEvent(UUID itemId, PostedEvent evt)
         {
             lock (m_PendingEvents)
@@ -876,6 +881,7 @@ namespace Phlox.ScriptEngine
             lock (m_PendingEvents)
             {
                 DropPendingEventsLocked(itemId);
+                script.QueueClearedAt = NextPostCount();
                 var stateEntry = new PostedEvent
                 {
                     EventType = SupportedEventList.Events.STATE_ENTRY,
@@ -1804,6 +1810,13 @@ namespace Phlox.ScriptEngine
                     // script's late sensor, HTTP or dataserver event, another engine's script, a failed compile - is dropped.
                     if (m_Engine != null && m_Engine.IsLoading(pe.ItemId)) AddDeferredEvent(pe.ItemId, pe.Evt);
                     else m_DroppedForUnloaded++;
+                    continue;
+                }
+
+                // Posted before the script's queue was cleared, and still on its way here then (PostObjectEvent).
+                if (pe.Evt.PostedAt != 0 && pe.Evt.PostedAt < script.QueueClearedAt)
+                {
+                    pe.Evt.SignalCompleted();
                     continue;
                 }
 
@@ -3178,6 +3191,7 @@ namespace Phlox.ScriptEngine
             lock (m_PendingEvents)
             {
                 DropPendingEventsLocked(script.ItemId);
+                script.QueueClearedAt = NextPostCount();
                 PostEvent(script.ItemId, new PostedEvent
                 {
                     EventType = SupportedEventList.Events.STATE_EXIT,

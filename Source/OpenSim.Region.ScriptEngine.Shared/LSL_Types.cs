@@ -917,6 +917,9 @@ public partial class LSL_Types
             return (LSL_Types.LSLFloat)o;
         }
 
+        /// <summary>What a list's reader throws for text that is no number, as for any other value of the wrong type.</summary>
+        private static InvalidCastException NotA(Type wanted, string text) => new($"{wanted.Name} expected but the text '{text}' given");
+
         public float GetFloatItem(int itemIndex)
         {
             object o = Data[itemIndex];
@@ -931,7 +934,7 @@ public partial class LSL_Types
             if (o is Double dov)
                 return (float)dov;
             if (o is LSL_Types.LSLString lso)
-                return Convert.ToSingle(lso.m_string);
+                return float.TryParse(lso.m_string, out float number) ? number : throw NotA(typeof(LSL_Types.LSLFloat), lso.m_string);
             return Convert.ToSingle(o.ToString());
         }
 
@@ -949,7 +952,7 @@ public partial class LSL_Types
             if (o is double dov)
                 return (float)dov;
             if (o is LSL_Types.LSLString lso)
-                return Convert.ToSingle(lso.m_string);
+                return float.TryParse(lso.m_string, out float number) ? number : throw NotA(typeof(LSL_Types.LSLFloat), lso.m_string);
             throw new InvalidCastException(string.Format($"LSL float expected but {0} given", o is not null ? o.GetType().Name : "null"));
         }
 
@@ -1045,7 +1048,7 @@ public partial class LSL_Types
             if (o is double duo)
                 return (int)duo;
             if (o is LSL_Types.LSLString lso)
-                return Convert.ToInt32(lso.m_string);
+                return int.TryParse(lso.m_string, out int number) ? number : throw NotA(typeof(LSL_Types.LSLInteger), lso.m_string);
 
             throw new InvalidCastException(string.Format(
                 "{0} expected but {1} given",
