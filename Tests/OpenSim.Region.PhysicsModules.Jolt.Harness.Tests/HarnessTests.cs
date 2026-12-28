@@ -154,8 +154,8 @@ public class HarnessTests
     public void Avatar_jump_at_11_hz()
     {
         Summary m = Run("avatar-jump").Summary;
-        Assert.InRange(m.PeakRise, 0.80f, 0.817f);        // 0.806 m, the samples either side of 0.816 (was 0.644)
-        Assert.InRange(m.TimeToRest, 0.85, 0.95);          // back on the ground 0.909 s after the jump (was 0.818)
+        Assert.InRange(m.PeakRise, 4.49f, 4.506f);        // 4.497 m, the samples either side of 4.505
+        Assert.InRange(m.TimeToRest, 2.05, 2.15);          // the flight takes 1.917 s: on the ground at the sample at 2.0 s, at rest at 2.09
     }
 
     [Fact]

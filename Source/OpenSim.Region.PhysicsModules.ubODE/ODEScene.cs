@@ -112,6 +112,7 @@ public enum Changes : int
     Force,
     Torque,
     Momentum,
+    AvatarJump,         // arg float speed the avatar's jump starts with
 
     AddForce,
     AddAngForce,
@@ -252,6 +253,9 @@ public partial class ODEScene : PhysicsScene
     internal IntPtr ContactgeomsArray = IntPtr.Zero;
     internal UBOdeNative.ContactGeom[] m_contacts;
     internal GCHandle m_contactsHandler;
+
+    // the share of its speed a body loses in each simulation step
+    internal const float LinearDamping = 0.001f;
 
     private IntPtr GlobalContactsArray;
 
@@ -463,7 +467,7 @@ public partial class ODEScene : PhysicsScene
 
         UBOdeNative.WorldSetGravity(world, gravityx, gravityy, gravityz);
 
-        UBOdeNative.WorldSetLinearDamping(world, 0.001f);
+        UBOdeNative.WorldSetLinearDamping(world, LinearDamping);
         UBOdeNative.WorldSetAngularDamping(world, 0.002f);
         UBOdeNative.WorldSetAngularDampingThreshold(world, 0f);
         UBOdeNative.WorldSetLinearDampingThreshold(world, 0f);

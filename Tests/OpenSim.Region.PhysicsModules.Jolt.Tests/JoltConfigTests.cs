@@ -58,8 +58,7 @@ public class JoltConfigTests
             Assert.Equal(Today(sx, sy, expectedMaxBodies, expectedPairs, expectedContacts), s);
             Assert.Equal(expectedMaxBodies, s.MaxBodies);
             Assert.Equal(new Vector3(0f, 0f, -9.80665f), s.Gravity);
-            Assert.Equal(4.0f, c.AvatarJumpSpeed);
-            Assert.Equal(CharacterDesc.Default.JumpSpeed, c.AvatarJumpSpeed);
+            Assert.Equal(0f, c.AvatarJumpSpeed);   // the speed the simulator asks for
             Assert.Equal(65536, c.BodyUpdateBufferMax);
             Assert.Equal(1024, c.CharacterUpdateBufferMax);
             Assert.Equal(0, c.ContactBufferMax);
@@ -465,15 +464,6 @@ public class JoltConfigTests
         Assert.DoesNotContain("PhysicsBackendSettings.Default", body);
         Assert.DoesNotContain("settings.CollisionSteps = 6", body);
         Assert.Contains("JoltConfig.FromConfig(", s);
-    }
-
-    [Fact]
-    public void AvatarJumpSpeed_reaches_the_CharacterDesc()
-    {
-        var c = File.ReadAllText(Path.Combine(Path.GetDirectoryName(ScenePath())!, "JoltCharacter.cs"));
-        var at = c.IndexOf("private void CreateCharacterInternal()", StringComparison.Ordinal);
-        var body = c[at..c.IndexOf("_backend.CreateCharacter(desc)", at, StringComparison.Ordinal)];
-        Assert.Contains("desc.JumpSpeed = _module.AvatarJumpSpeed", body);
     }
 
     private static string ScenePath([CallerFilePath] string here = "")

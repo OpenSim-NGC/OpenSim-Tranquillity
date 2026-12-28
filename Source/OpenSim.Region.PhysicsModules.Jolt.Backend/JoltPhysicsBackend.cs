@@ -3405,7 +3405,6 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                     MaxSlopeAngle = desc.MaxSlopeAngle,
                     StepHeight = desc.StepHeight,
                     PushStrength = desc.PushStrength,
-                    JumpSpeed = desc.JumpSpeed,
                     PushAllowance = MathF.Max(0f, _settings.AvatarPushMaxSpeed),
                     Mass = desc.Mass,
                     Placed = true,
@@ -4302,15 +4301,16 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             }
         }
 
-        public void SetCharacterMovement(CharacterId character, Vector3 desiredVelocity, bool jump, bool flying)
+        public void SetCharacterMovement(CharacterId character, Vector3 desiredVelocity, bool jump, bool flying, float jumpSpeed = 0f)
         {
-            if (!IsFinite(desiredVelocity)) { CountRejectedNonFinite(); return; }
+            if (!IsFinite(desiredVelocity) || !float.IsFinite(jumpSpeed)) { CountRejectedNonFinite(); return; }
             lock (_characterGate)
             {
                 if (_characters.TryGet(character.Value, out JoltCharacterRecord rec))
                 {
                     rec.DesiredVelocity = desiredVelocity;
-                    rec.JumpRequested = jump;
+                    rec.JumpRequested = jump && jumpSpeed > 0f;
+                    rec.JumpSpeed = jumpSpeed;
                     rec.Flying = flying;
                 }
             }

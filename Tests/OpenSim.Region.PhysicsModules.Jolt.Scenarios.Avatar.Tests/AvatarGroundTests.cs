@@ -274,7 +274,7 @@ public class AvatarGroundTests
             var rec = new Recorder();
             JoltCharacter av = Arrive(scene, new Vector3(128f, 128f, Ground + StandHalf), false, rec);
             Step(scene, 22);
-            av.AvatarJump(1f);
+            av.AvatarJump(4f);
             float top = av.Position.Z;
             for (int i = 0; i < 33; i++)
             {

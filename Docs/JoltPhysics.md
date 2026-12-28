@@ -204,7 +204,7 @@ What changes at 45: vehicles and avatars integrate in 1/45 s steps, so anything 
 still depends on the step changes. The vehicle motors, friction, gravity, hover, the vertical
 attractor, banking and deflection, a jump's rise and walking speed do not: each is stepped exactly
 (see "Vehicle motors and friction" and the sections after it), so in the harness the test car on level ground leaves the key at 3.79 m/s
-either way and an avatar jump rises 0.82 m (under `[Jolt] VehicleBehaviour = SecondLife`; under `InWorldz` the two motors run on Halcyon's 15 ms
+either way and an avatar jump rises 4.5 m (under `[Jolt] VehicleBehaviour = SecondLife`; under `InWorldz` the two motors run on Halcyon's 15 ms
 clock, which gives the same speed at every step rate, see "Vehicle behaviour"). So does the sled's slope assist.
 Position updates to viewers, timers and sensors stay at the heartbeat rate. Physics costs more:
 in the harness the test car takes about 1.5 times the step time of one step per heartbeat
@@ -996,7 +996,7 @@ each, as for flying level:
 Each takes a number from 0.1 to 10; an invalid value logs a warning and the default is used. The
 factor multiplies what the simulator asks, so a script's or region's speed change on the avatar
 (`osSetSpeed`) still scales the speed. A velocity handed over at a region crossing or teleport is
-kept as it is. Jump height is set by `AvatarJumpSpeed`, not by these. All four are listed, commented
+kept as it is. Jump height is set by `AvatarJumpSpeed`, not by these: 0, the default, is the 4.5 m (9.4 m/s) of the other engines. All four are listed, commented
 out with their defaults, in the `[Jolt]` section of `OpenSimDefaults.ini`.
 
 A sideways step on its own asks less: the simulator's full speed needs the fast flag of the forward key

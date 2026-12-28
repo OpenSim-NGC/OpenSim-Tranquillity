@@ -1247,7 +1247,7 @@ public static class Harness
         {
             Name = "avatar-jump",
             Description = "An avatar standing on level ground jumps at t = 1 s.",
-            DefaultDuration = _ => 4f,
+            DefaultDuration = _ => 5f,
             Setup = r =>
             {
                 r.AddAvatar(170f, 60f);
@@ -1257,7 +1257,7 @@ public static class Harness
             {
                 if (!r.Released && r.Now >= r.ReleaseAt)
                 {
-                    r.Actor.AvatarJump(0f);
+                    r.Actor.AvatarJump(9.4f);   // ScenePresence.JumpSpeed
                     r.Released = true;
                 }
             },

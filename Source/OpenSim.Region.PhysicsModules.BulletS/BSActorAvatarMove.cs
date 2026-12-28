@@ -45,6 +45,9 @@ public class BSActorAvatarMove : BSActor
     //    stationary until some tick in the future and the real velocity drops.
     int m_waitingForLowVelocityForStationary = 0;
 
+    // The avatar is going up from a jump. Gravity alone changes its vertical speed until it comes down.
+    bool m_jumping = false;
+
     public BSActorAvatarMove(BSScene physicsScene, BSPhysObject pObj, string actorName)
         : base(physicsScene, pObj, actorName)
     {
@@ -113,6 +116,17 @@ public class BSActorAvatarMove : BSActor
         });
     }
 
+    // Called at taint-time, just before the avatar is given the speed of a jump.
+    public void StartJump()
+    {
+        m_jumping = true;
+        m_walkingUpStairs = 0;
+
+        // A wall the avatar walks against does not slow the jump. The mover sets the friction again afterwards.
+        m_controllingPrim.Friction = 0f;
+        m_physicsScene.PE.SetFriction(m_controllingPrim.PhysBody, 0f);
+    }
+
     public void SuppressStationayCheckUntilLowVelocity()
     {
         m_waitingForLowVelocityForStationary = 1;
@@ -179,6 +193,9 @@ public class BSActorAvatarMove : BSActor
         //   from real pushing.
         // The code below uses whether the collider is static or moving to decide whether to zero motion.
 
+        if (m_jumping && (m_controllingPrim.Flying || m_controllingPrim.RawVelocity.Z <= 0f))
+            m_jumping = false;
+
         m_velocityMotor.Step(timeStep);
         m_controllingPrim.IsStationary = false;
 
@@ -188,7 +205,7 @@ public class BSActorAvatarMove : BSActor
             // The avatar shouldn't be moving
             m_velocityMotor.Zero();
 
-            if (m_controllingPrim.IsColliding)
+            if (m_controllingPrim.IsColliding && !m_jumping)
             {
                 // if colliding with something stationary and we're not doing volume detect .
                 if (!m_controllingPrim.ColliderIsMoving && !m_controllingPrim.ColliderIsVolumeDetect)
@@ -217,7 +234,7 @@ public class BSActorAvatarMove : BSActor
                 }
 
                 // Standing has more friction on the ground
-                if (m_controllingPrim.Friction != BSParam.AvatarStandingFriction)
+                if (m_controllingPrim.Friction != BSParam.AvatarStandingFriction && !m_jumping)
                 {
                     m_controllingPrim.Friction = BSParam.AvatarStandingFriction;
                     m_physicsScene.PE.SetFriction(m_controllingPrim.PhysBody, m_controllingPrim.Friction);
@@ -251,7 +268,7 @@ public class BSActorAvatarMove : BSActor
             // Supposed to be moving.
             OMV.Vector3 stepVelocity = m_velocityMotor.CurrentValue;
 
-            if (m_controllingPrim.Friction != BSParam.AvatarFriction)
+            if (m_controllingPrim.Friction != BSParam.AvatarFriction && !m_jumping)
             {
                 // Probably starting to walk. Set friction to moving friction.
                 m_controllingPrim.Friction = BSParam.AvatarFriction;
@@ -264,7 +281,8 @@ public class BSActorAvatarMove : BSActor
             float realVelocityZ = m_controllingPrim.RawVelocity.Z;
 
             // If not flying and falling, we over-ride the stepping motor so we can fall to the ground
-            if (!m_controllingPrim.Flying && realVelocityZ < 0)
+            // The same while a jump goes up.
+            if (!m_controllingPrim.Flying && (realVelocityZ < 0 || m_jumping))
             {
                 // Can't fall faster than this
                 if (realVelocityZ < BSParam.AvatarTerminalVelocity)
@@ -296,7 +314,8 @@ public class BSActorAvatarMove : BSActor
             OMV.Vector3 moveForce = (stepVelocity - m_controllingPrim.RawVelocity) * m_controllingPrim.Mass;
 
             // Add special movement force to allow avatars to walk up stepped surfaces.
-            moveForce += WalkUpStairs();
+            if (!m_jumping)
+                moveForce += WalkUpStairs();
 
             m_physicsScene.DetailLog("{0},BSCharacter.MoveMotor,move,stepVel={1},vel={2},mass={3},moveForce={4}",
                             m_controllingPrim.LocalID, stepVelocity, m_controllingPrim.RawVelocity, m_controllingPrim.Mass, moveForce);

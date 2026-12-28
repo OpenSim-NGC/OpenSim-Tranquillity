@@ -54,6 +54,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         // consumes the jump. Holding the latch true across those pushes - and clearing it only once the
         // drain shows the avatar has actually left the ground - is what makes the jump survive.
         private bool _jumpLatched;
+        private float _jumpSpeed;             // what the latched jump starts with (m/s)
 
         private readonly float _feetOffset;   // capsule-centre -> visual feet gap; seats the avatar ON ground
 
@@ -160,7 +161,6 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             desc.CapsuleHalfHeight = _capsuleHalfHeight;
             desc.CapsuleRadius = _capsuleRadius;
             desc.Mass = _mass;
-            desc.JumpSpeed = _module.AvatarJumpSpeed;   // [Jolt] AvatarJumpSpeed (default 4.0 = CharacterDesc.Default)
             desc.WantsContactEvents = _subscribedMs > 0;
             desc.UserData = LocalID;   // echoed in every query hit / drain - the query-marker identity
 
@@ -242,7 +242,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
                 return;
             // Send the current latch state. StepCharacter jumps from solid ground when it sees jump=true and
             // clears its own request every step; the drain releases our latch on takeoff.
-            _backend.SetCharacterMovement(_character, ToS(DesiredVelocity()), _jumpLatched, _flying);
+            _backend.SetCharacterMovement(_character, ToS(DesiredVelocity()), _jumpLatched, _flying, _jumpSpeed);
             if (_jumpLatched && JoltScene.CharJumpTrace)
                 JoltScene.m_log.LogDebug($"{JoltScene.LogHeader} [charjump] id={LocalID} sent jump=true to backend (target={_targetVelocity} flying={_flying})");
         }
@@ -367,11 +367,16 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             set { if (_flying == value) return; _flying = value; PushMovement(); }
         }
 
-        public override void AvatarJump(float forceZ)
+        public override void AvatarJump(float speed)
         {
-            _jumpLatched = true;   // held until takeoff (see ApplyCharacterState); jump height is the JumpSpeed knob
+            if (!NonFiniteGuard.Ok(speed)) { NonFiniteGuard.Rejected(ref _nonFiniteLogTicks, "avatar", LocalID, "AvatarJump", speed.ToString()); return; }
+            // The speed the simulator asks for, the same in every engine, unless [Jolt] AvatarJumpSpeed sets one.
+            _jumpSpeed = _module.AvatarJumpSpeed > 0f ? _module.AvatarJumpSpeed : speed;
+            if (_jumpSpeed <= 0f)
+                return;
+            _jumpLatched = true;   // held until takeoff (see ApplyCharacterState)
             if (JoltScene.CharJumpTrace)
-                JoltScene.m_log.LogDebug($"{JoltScene.LogHeader} [charjump] id={LocalID} AvatarJump(forceZ={forceZ:0.00}) fired -> latch set (supported={_isSupported} flying={_flying})");
+                JoltScene.m_log.LogDebug($"{JoltScene.LogHeader} [charjump] id={LocalID} AvatarJump({speed:0.00}) fired at {_jumpSpeed:0.00} m/s -> latch set (supported={_isSupported} flying={_flying})");
             PushMovement();
         }
 

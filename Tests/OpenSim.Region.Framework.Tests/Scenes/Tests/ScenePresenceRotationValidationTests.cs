@@ -64,6 +64,22 @@ namespace OpenSim.Region.Framework.Scenes.Tests
             Assert.True(Vector3.Distance(actual, expected) < 0.001f, $"Expected {expected}, got {actual}");
         }
 
+        [Theory]
+        [InlineData(0f)]
+        [InlineData(120f)]
+        public void HoldingJumpDoesNotSlowTheAvatarDown(float yaw)
+        {
+            var scene = new SceneHelpers().SetupScene();
+            var avatar = SceneHelpers.AddScenePresence(scene, UUID.Random());
+            avatar.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, yaw * MathF.PI / 180);
+            avatar.AddNewMovement(Vector3.UnitX, 1f);
+            Vector3 walk = avatar.TargetVelocity;
+            avatar.AddNewMovement(new Vector3(1f, 0f, 1f), 1f);   // forward and up
+            Assert.True(Vector3.Distance(walk, avatar.TargetVelocity) < 0.001f, $"Expected {walk}, got {avatar.TargetVelocity}");
+            avatar.AddNewMovement(Vector3.UnitZ, 1f);   // up alone
+            Assert.Equal(Vector3.Zero, avatar.TargetVelocity);
+        }
+
         private static void AssertBitwiseEqual(Quaternion expected, Quaternion actual)
         {
             Assert.Equal(BitConverter.SingleToInt32Bits(expected.X), BitConverter.SingleToInt32Bits(actual.X));

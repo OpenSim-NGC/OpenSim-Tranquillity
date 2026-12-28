@@ -57,7 +57,7 @@ public class SubstepHarnessTests
     [InlineData("airplane", 0f, "steady", 14.967f, 1f)]
     [InlineData("balloon", 0f, "peak", 3.531f, 1f)]
     [InlineData("avatar-walk", 33f, "steady", 3.436f, 1f)]
-    [InlineData("avatar-jump", 0f, "rise", 0.815f, 2f)]
+    [InlineData("avatar-jump", 0f, "rise", 4.5f, 2f)]
     [InlineData("drop", 0f, "endz", 25.500f, 0.1f)]
     public void Steps_at_45_hz_inside_11_hz_heartbeats_match_a_45_hz_heartbeat(string scenario, float slope, string figure, float expected, float percent)
     {

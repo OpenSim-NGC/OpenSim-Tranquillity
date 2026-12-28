@@ -4043,6 +4043,10 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             rot = IsUsableRotation(rot) ? Quaternion.Normalize(rot) : Quaternion.Identity;
         }
 
+        // The up key makes the avatar jump, through the animator. It must not take a part of the walking speed.
+        if (!Flying && vec.Z > 0f)
+            vec.Z = 0f;
+
         Vector3 direc = vec * rot;
         direc.Normalize();
 
@@ -4080,11 +4084,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         }
         else if (IsColliding)
         {
-            if (((AgentControlFlags & (uint)ACFlags.AGENT_CONTROL_UP_POS) != 0) && notmvtrgt) // reinforce jumps
-            {
-                direc.Z = 0;
-            }
-            else if (direc.Z < 0) // on a surface moving down (pg down) only changes animation
+            if (direc.Z < 0) // on a surface moving down (pg down) only changes animation
                 direc.Z = 0;
         }
 
@@ -6353,9 +6353,14 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         return mass;
     }
 
-    internal void Jump(float impulseZ)
+    /// <summary>
+    /// The speed (m/s) an avatar's jump starts with. It takes the avatar 4.5 m up, as in Second Life.
+    /// </summary>
+    public const float JumpSpeed = 9.4f;
+
+    internal void Jump()
     {
-        PhysicsActor?.AvatarJump(impulseZ);
+        PhysicsActor?.AvatarJump(JumpSpeed);
     }
 
     internal void PushForce(Vector3 impulse)
