@@ -66,7 +66,7 @@ public class OsslAgentTests
         sp.AddAttachment(worn);
 
         h.RezScript("default { state_entry() { osCauseDamage(\"" + sp.UUID + "\", 10.0); llSay(0, \"shot\"); } }");
-        PumpUntil(h, () => h.Said.Any(s => s.StartsWith("hit by")));
+        PumpUntil(h, () => h.Said.Any(s => s.StartsWith("hit by")) && h.Said.Contains("shot"));   // either may come first
         _out.WriteLine("said=[" + string.Join(" | ", h.Said) + "] health=" + sp.Health + " errors=[" + Errors(h) + "]");
 
         Assert.Contains("hit by " + h.Prim.UUID + " amt 10.000000", h.Said);
