@@ -1841,8 +1841,13 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
             // Its m_SuspendCount > 0.
             // Don't put it on any queue and it won't run.
             // Since it's not IDLE, even queuing an event won't start it.
+            // It may have been resumed since RunOne() looked, so check again.
             case XMRInstState.SUSPENDED:
-                inst.m_IState = XMRInstState.SUSPENDED;
+                lock(inst.m_QueueLock)
+                {
+                    inst.m_IState = XMRInstState.SUSPENDED;
+                    inst.WakeFromSuspended();
+                }
                 break;
 
             // It has been disposed of.

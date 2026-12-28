@@ -140,6 +140,36 @@ public class DisableScriptsPauseTests
         HeldStaysSuspended(h, h.YEngine, held, other);
     }
 
+    // One handler that never ends: each count follows a pause, or a long stretch of work.
+    private const string Sleeper =
+        "integer n; default { state_entry() { while (TRUE) { llSleep(0.1); n++; llSay(0, \"n=\" + (string)n); } } }";
+    private const string Worker =
+        "integer n; default { state_entry() { while (TRUE) { integer i; for (i = 0; i < 20000; i++); n++; llSay(0, \"n=\" + (string)n); } } }";
+
+    /// <summary>
+    /// A YEngine script whose turn to run came while it was suspended goes on when it is resumed. It was left in a state
+    /// that nothing took it out of.
+    /// </summary>
+    [Theory]
+    [InlineData(Sleeper)]
+    [InlineData(Worker)]
+    public void YEngineScriptSuspendedInTheMiddleOfAnEventGoesOnWhenResumed(string script)
+    {
+        using var h = new SchedulerHarness(withYEngine: true);
+        UUID item = SchedulerHarnessYEngine.Rez(h, h.Prim, script);
+        Assert.True(h.PumpUntil(() => Counts(h).Length >= 3, TestWait.Default), "the script never counted to 3");
+
+        Assert.True(h.YEngine.SuspendScript(item));
+        h.PumpFor(TimeSpan.FromMilliseconds(500));
+        int last = Counts(h).Last();
+        h.PumpFor(TimeSpan.FromMilliseconds(300));
+        Assert.Equal(last, Counts(h).Last());
+
+        Assert.True(h.YEngine.ResumeScript(item));
+        Assert.True(h.PumpUntil(() => Counts(h).Last() > last, TimeSpan.FromSeconds(20)), "the script never went on");
+        Assert.Equal(last + 1, Counts(h).First(c => c > last));
+    }
+
     [Fact]
     public void TheViewersDebugRequestAndTheConsoleSwitchDoTheSame()
     {

@@ -371,21 +371,7 @@ public partial class XMRInstance
                 m_Running = value;
                 if(value)
                 {
-                    if (m_IState == XMRInstState.SUSPENDED && m_SuspendCount == 0)
-                    {
-                        if(eventCode != ScriptEventCode.None)
-                        {
-                            m_IState = XMRInstState.ONYIELDQ;
-                            m_Engine.QueueToYield(this);
-                        }
-                        else if ((m_EventQueue != null) && (m_EventQueue.First != null))
-                        {
-                            m_IState = XMRInstState.ONSTARTQ;
-                            m_Engine.QueueToStart(this);
-                        }
-                        else
-                            m_IState = XMRInstState.IDLE;
-                    }
+                    WakeFromSuspended();
                     //else if(m_SuspendCount != 0)
                     //    m_IState = XMRInstState.IDLE;
                 }
