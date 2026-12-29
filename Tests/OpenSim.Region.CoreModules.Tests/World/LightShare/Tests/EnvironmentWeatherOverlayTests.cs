@@ -12,6 +12,7 @@ using System.Text;
 using Nini.Config;
 using OpenMetaverse;
 using OpenMetaverse.StructuredData;
+using OpenSim.Data.Null;
 using OpenSim.Framework;
 using OpenSim.Framework.Servers.HttpServer;
 using OpenSim.Region.CoreModules.World.Land;
@@ -86,14 +87,14 @@ public class EnvironmentWeatherOverlayTests : OpenSimTestCase
     private static Hashtable ParcelQuery(int parcel)
         => parcel < 0 ? new Hashtable() : new Hashtable { { "parcelid", parcel.ToString() } };
 
-    private OSDMap Ext(string method, int parcel, UUID agent, OSD body = null)
+    private OSDMap Ext(string method, int parcel, UUID agent, OSD body = null, EnvironmentModule env = null)
     {
         var request = new TestOSHttpRequest { HttpMethod = method, Query = ParcelQuery(parcel) };
         if (body is not null)
             request.InputStream = new MemoryStream(OSDParser.SerializeLLSDXmlToBytes(body));
         var response = new TestOSHttpResponse();
         var caps = new Caps(new BaseHttpServer(9), "sim.example.org", 9000, "/CAPS/" + UUID.Random(), agent, "Weather");
-        _env.processExtEnv(request, response, agent, caps);
+        (env ?? _env).processExtEnv(request, response, agent, caps);
         Assert.Equal((int)HttpStatusCode.OK, response.StatusCode);
         return (OSDMap)OSDParser.Deserialize(response.RawBuffer);
     }
@@ -354,5 +355,158 @@ public class EnvironmentWeatherOverlayTests : OpenSimTestCase
         Assert.True(Ext("PUT", -1, _owner, NewSkySave())["success"].AsBoolean());
 
         Assert.Contains("New day", Stored());
+    }
+
+    /// <summary>The same region started again, with a new module, on the data it saved.</summary>
+    private EnvironmentModule Restart()
+    {
+        var env = new EnvironmentModule();
+        SceneHelpers.AddScenePresence(StartRegion(env), _owner);
+        return env;
+    }
+
+    private string RegionRead(EnvironmentModule env) => Text(Ext("GET", -1, _owner, env: env));
+
+    [Fact]
+    public void SetWeatherPreset_ThenRestart_ShowsTheSamePresetAndStoresNoEnvironment()
+    {
+        string regionBefore = Stored();
+        Parcel().StoreEnvironment(Environment(ParcelSky));
+        string parcelBefore = ParcelStored();
+
+        Assert.True(_env.SetWeatherPreset(_owner, "thunderstorm", 0));
+        EnvironmentModule restarted = Restart();
+
+        Assert.Contains("Weather thunderstorm", RegionRead(restarted));
+        Assert.Equal(-1, restarted.ViewerParcelEnvironmentVersion(7));
+        Assert.Equal(regionBefore, Stored());
+        Assert.Equal(parcelBefore, ParcelStored());
+    }
+
+    [Fact]
+    public void ClearWeatherOverlay_ThenRestart_ShowsTheOwnersSky()
+    {
+        Assert.True(_env.SetWeatherPreset(_owner, "thunderstorm", 0));
+        EnvironmentModule restarted = Restart();
+        Assert.Contains("Weather thunderstorm", RegionRead(restarted));
+
+        Assert.True(restarted.ClearWeatherOverlay(_owner, 0));
+        string read = RegionRead(Restart());
+
+        Assert.Contains(OwnerSky, read);
+        Assert.DoesNotContain("Weather thunderstorm", read);
+    }
+
+    [Fact]
+    public void SetWeatherPreset_Twice_RestartShowsTheLastOne()
+    {
+        Assert.True(_env.SetWeatherPreset(_owner, "rain", 0));
+        Assert.True(_env.SetWeatherPreset(_owner, "snow", 0));
+
+        Assert.Contains("Weather snow", RegionRead(Restart()));
+    }
+
+    [Fact]
+    public void SetWeatherPreset_OverASavedOne_ReplacesItWithoutRemovingItFirst()
+    {
+        Assert.True(_env.SetWeatherPreset(_owner, "rain", 0));
+        var changes = new List<string>();
+        _scene.EventManager.OnExtraSettingChanged += (_, name, value) =>
+        {
+            if (name == "weather_preset")
+                changes.Add(value);
+        };
+
+        Assert.True(_env.SetWeatherPreset(_owner, "snow", 0));
+
+        // A removal is announced with an empty value.
+        string saved = Assert.Single(changes);
+        Assert.Contains("snow", saved);
+        Assert.Contains("Weather snow", RegionRead(Restart()));
+    }
+
+    [Fact]
+    public void SetWeatherOverlay_AfterAPreset_RestartDoesNotBringThePresetBack()
+    {
+        Assert.True(_env.SetWeatherPreset(_owner, "rain", 0));
+        Assert.Contains("Weather rain", RegionRead(Restart()));
+
+        Assert.True(Show());
+
+        Assert.DoesNotContain("Weather rain", RegionRead(Restart()));
+    }
+
+    [Fact]
+    public void AnotherAvatar_CanNeitherSetNorRemoveTheSavedPreset()
+    {
+        Assert.False(_env.SetWeatherPreset(_visitor, "rain", 0));
+        Assert.DoesNotContain("Weather rain", RegionRead(Restart()));
+
+        Assert.True(_env.SetWeatherPreset(_owner, "snow", 0));
+        Assert.False(_env.SetWeatherPreset(_visitor, "rain", 0));
+        Assert.False(_env.ClearWeatherOverlay(_visitor, 0));
+
+        Assert.Contains("Weather snow", RegionRead(Restart()));
+    }
+
+    [Fact]
+    public void SetWeatherPreset_UnknownName_ChangesNothing()
+    {
+        Assert.True(_env.SetWeatherPreset(_owner, "snow", 0));
+
+        Assert.False(_env.SetWeatherPreset(_owner, "hail", 0));
+
+        Assert.Contains("Weather snow", RegionRead(Restart()));
+    }
+
+    private Exception ExtraWriteFailure
+    {
+        set => ((NullDataService)_helpers.SimDataService).ExtraWriteFailure = value;
+    }
+
+    [Fact]
+    public void SetWeatherPreset_WhenSavingFails_ReturnsFalseAndLeavesTheShownSky()
+    {
+        ExtraWriteFailure = new InvalidOperationException("store unreachable");
+
+        Assert.False(_env.SetWeatherPreset(_owner, "rain", 0));
+        Assert.Contains(OwnerSky, RegionRead(_env));
+
+        ExtraWriteFailure = null;
+        Assert.True(_env.SetWeatherPreset(_owner, "snow", 0));
+        ExtraWriteFailure = new InvalidOperationException("store unreachable");
+
+        Assert.False(_env.SetWeatherPreset(_owner, "rain", 0));
+        Assert.Contains("Weather snow", RegionRead(_env));
+
+        ExtraWriteFailure = null;
+        Assert.True(_env.SetWeatherPreset(_owner, "rain", 0));
+        Assert.Contains("Weather rain", RegionRead(Restart()));
+    }
+
+    [Fact]
+    public void ClearWeatherOverlay_WhenRemovingFails_ReturnsFalseAndLeavesTheShownSky()
+    {
+        Assert.True(_env.SetWeatherPreset(_owner, "snow", 0));
+        ExtraWriteFailure = new InvalidOperationException("store unreachable");
+
+        Assert.False(_env.ClearWeatherOverlay(_owner, 0));
+        Assert.Contains("Weather snow", RegionRead(_env));
+        Assert.False(Show());
+        Assert.Contains("Weather snow", RegionRead(_env));
+
+        ExtraWriteFailure = null;
+        Assert.True(_env.ClearWeatherOverlay(_owner, 0));
+        Assert.Contains(OwnerSky, RegionRead(Restart()));
+    }
+
+    [Theory]
+    [InlineData("not a saved preset")]
+    [InlineData("<llsd><map><key>preset</key><string>hail</string></map></llsd>")]
+    public void Restart_WithASavedValueItCannotRead_ShowsTheOwnersSky(string saved)
+    {
+        _scene.StoreExtraSetting("weather_preset", saved);
+
+        Assert.Contains(OwnerSky, RegionRead(Restart()));
     }
 }

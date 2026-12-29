@@ -148,7 +148,7 @@ namespace osWebRtcVoice.Tests
             }
             {
                 var assertedValue = sw.ElapsedMilliseconds;
-                TestAssert.WithMessage(() => Assert.InRange(assertedValue, 250, 2000), "returns in about the timeout, not longer");
+                TestAssert.WithMessage(() => Assert.True(assertedValue >= 250), "not before the timeout; Within has the upper bound");
             }
         }
 
