@@ -7860,38 +7860,10 @@ public void llDetachFromAvatar()
         return AttachmentsList;
     }
 
-    // Character functions drive a bot through IBotManager, keyed by the
-    // script's (region, local id) so a prim's character survives reloads
-    // of this API object. With no bot manager loaded every call is a
-    // no-op, as in Phlox.
-    // The bot stays its maker's when the prim is sold, so it is asked for
-    // what it does as that owner: it is the prim's scripts that direct it.
-    private static readonly Dictionary<(UUID, uint), UUID> s_primCharacters = new();
-    private static readonly object s_charLock = new();
-    private static readonly ConditionalWeakTable<Scene, object> s_charScenes = new();
-
-    private (UUID, uint) CharacterKey => (World.RegionInfo.RegionID, m_host.LocalId);
-
-    private IBotManager CharacterBotManager() => World.RequestModuleInterface<IBotManager>();
-
-    private UUID CharacterBot()
+    // Null when the options do not set a speed
+    private static float? CharacterSpeed(LSL_List options)
     {
-        lock (s_charLock)
-        {
-            if (s_primCharacters.TryGetValue(CharacterKey, out UUID botID))
-                return botID;
-        }
-        return UUID.Zero;
-    }
-
-    public void llCreateCharacter(LSL_List options)
-    {
-        llDeleteCharacter();
-        IBotManager manager = CharacterBotManager();
-        if (manager is null)
-            return;
-
-        float speed = 1.0f;
+        float? speed = null;
         for (int i = 0; i + 1 < options.Length; i += 2)
         {
             try
@@ -7899,231 +7871,75 @@ public void llDetachFromAvatar()
                 if (options.GetIntegerItem(i) == ScriptBaseClass.CHARACTER_DESIRED_SPEED)
                     speed = (float)options.GetLSLFloatItem(i + 1);
             }
-            catch { }
+            catch (InvalidCastException) { }
         }
-
-        UUID botID = manager.CreateBot(World, "Char", m_host.LocalId.ToString(), m_host.AbsolutePosition,
-            m_item.ItemID, m_host.OwnerID, out _);
-        if (botID.IsZero())
-            return;
-
-        if (speed != 1.0f)
-            manager.SetBotSpeed(botID, speed, manager.GetBotOwner(botID));
-
-        // Another script of the prim may have made one in the meantime
-        UUID replaced;
-        lock (s_charLock)
-        {
-            s_primCharacters.Remove(CharacterKey, out replaced);
-            s_primCharacters[CharacterKey] = botID;
-            if (!s_charScenes.TryGetValue(World, out _))
-            {
-                s_charScenes.Add(World, s_charLock);
-                Scene scene = World;
-                scene.EventManager.OnObjectBeingRemovedFromScene += group => RemoveCharactersOf(scene, group);
-            }
-        }
-        if (replaced.IsNotZero())
-            manager.RemoveBot(replaced, manager.GetBotOwner(replaced));
+        return speed;
     }
 
-    // A character is the prim's: it goes when the prim is deleted, taken or leaves the region
-    private static void RemoveCharactersOf(Scene scene, SceneObjectGroup group)
+    public void llCreateCharacter(LSL_List options)
     {
-        List<UUID> bots = [];
-        lock (s_charLock)
-        {
-            foreach (SceneObjectPart part in group.Parts)
-            {
-                if (s_primCharacters.Remove((scene.RegionInfo.RegionID, part.LocalId), out UUID botID))
-                    bots.Add(botID);
-            }
-        }
-        if (bots.Count == 0)
-            return;
-
-        IBotManager manager = scene.RequestModuleInterface<IBotManager>();
-        foreach (UUID botID in bots)
-            manager?.RemoveBot(botID, manager.GetBotOwner(botID));
+        ScriptCharacters.Create(m_host, m_item.ItemID, CharacterSpeed(options) ?? 1f);
     }
 
     public void llDeleteCharacter()
     {
-        UUID botID;
-        lock (s_charLock)
-        {
-            if (!s_primCharacters.TryGetValue(CharacterKey, out botID))
-                return;
-            s_primCharacters.Remove(CharacterKey);
-        }
-
-        IBotManager manager = CharacterBotManager();
-        manager?.RemoveBot(botID, manager.GetBotOwner(botID));
+        ScriptCharacters.Delete(m_host);
     }
 
     public void llNavigateTo(LSL_Vector pos, LSL_List options)
     {
-        UUID botID = CharacterBot();
-        if (botID.IsZero())
-            return;
-
-        IBotManager manager = CharacterBotManager();
-        if (manager is null)
-            return;
-
-        manager.SetBotNavigationPoints(botID,
-            new List<Vector3> { new Vector3((float)pos.x, (float)pos.y, (float)pos.z) },
-            new List<TravelMode> { TravelMode.Walk },
-            new Dictionary<int, object>(), manager.GetBotOwner(botID));
+        ScriptCharacters.NavigateTo(m_host, pos);
     }
 
     public void llUpdateCharacter(LSL_List options)
     {
-        UUID botID = CharacterBot();
-        if (botID.IsZero())
-            return;
-
-        IBotManager manager = CharacterBotManager();
-        if (manager is null)
-            return;
-
-        for (int i = 0; i + 1 < options.Length; i += 2)
-        {
-            try
-            {
-                if (options.GetIntegerItem(i) == ScriptBaseClass.CHARACTER_DESIRED_SPEED)
-                    manager.SetBotSpeed(botID, (float)options.GetLSLFloatItem(i + 1), manager.GetBotOwner(botID));
-            }
-            catch { }
-        }
+        if (CharacterSpeed(options) is float speed)
+            ScriptCharacters.SetSpeed(m_host, speed);
     }
 
     public void llPursue(LSL_Key targetID, LSL_List options)
     {
-        UUID botID = CharacterBot();
-        if (botID.IsZero() || !UUID.TryParse(targetID, out UUID target))
-            return;
-
-        IBotManager manager = CharacterBotManager();
-        manager?.StartFollowingAvatar(botID, target, new Dictionary<int, object>(), manager.GetBotOwner(botID));
+        if (UUID.TryParse(targetID, out UUID target))
+            ScriptCharacters.Pursue(m_host, target);
     }
 
     public void llEvade(LSL_Key targetID, LSL_List options)
     {
-        UUID botID = CharacterBot();
-        if (botID.IsZero() || !UUID.TryParse(targetID, out UUID target))
-            return;
-
-        IBotManager manager = CharacterBotManager();
-        ScenePresence sp = World.GetScenePresence(target);
-        if (manager is null || sp is null)
-            return;
-
-        float distance = Vector3.Distance(manager.GetBotPosition(botID, manager.GetBotOwner(botID)), sp.AbsolutePosition);
-        CharacterRunAway(manager, botID, sp.AbsolutePosition, distance + 30f);
-    }
-
-    // The character runs, from where it is now, until it is this far from a point. It stops short of the region's own
-    // edges, which are not at 256 m in a larger region.
-    private void CharacterRunAway(IBotManager manager, UUID botID, Vector3 from, float distance)
-    {
-        Vector3 dir = manager.GetBotPosition(botID, manager.GetBotOwner(botID)) - from;
-        float separation = dir.Length();
-        if (!float.IsFinite(separation) || !float.IsFinite(distance))
-            return;
-        if (separation >= distance)
-        {
-            // Far enough: whatever it was doing could take it back
-            manager.StopMovement(botID, manager.GetBotOwner(botID));
-            return;
-        }
-
-        // No direction is away from the point it stands on
-        dir = separation < 0.01f ? Vector3.UnitX : dir / separation;
-        Vector3 away = from + dir * distance;
-        away.X = Math.Clamp(away.X, 1f, World.RegionInfo.RegionSizeX - 2f);
-        away.Y = Math.Clamp(away.Y, 1f, World.RegionInfo.RegionSizeY - 2f);
-        manager.SetBotNavigationPoints(botID, new List<Vector3> { away },
-            new List<TravelMode> { TravelMode.Run }, new Dictionary<int, object>(), manager.GetBotOwner(botID));
+        if (UUID.TryParse(targetID, out UUID target))
+            ScriptCharacters.Evade(m_host, target);
     }
 
     public void llFleeFrom(LSL_Vector source, LSL_Float distance, LSL_List options)
     {
-        UUID botID = CharacterBot();
-        if (botID.IsZero())
-            return;
-
-        IBotManager manager = CharacterBotManager();
-        if (manager is null)
-            return;
-
-        CharacterRunAway(manager, botID, new Vector3((float)source.x, (float)source.y, (float)source.z), (float)distance);
+        ScriptCharacters.FleeFrom(m_host, source, (float)distance);
     }
 
     public void llWanderWithin(LSL_Vector origin, LSL_Vector distances, LSL_List options)
     {
-        UUID botID = CharacterBot();
-        if (botID.IsZero())
-            return;
-
-        IBotManager manager = CharacterBotManager();
-        manager?.WanderWithin(botID,
-            new Vector3((float)origin.x, (float)origin.y, (float)origin.z),
-            new Vector3((float)distances.x, (float)distances.y, (float)distances.z),
-            new Dictionary<int, object>(), manager.GetBotOwner(botID));
+        ScriptCharacters.WanderWithin(m_host, origin, distances);
     }
 
     public void llPatrolPoints(LSL_List points, LSL_List options)
     {
-        UUID botID = CharacterBot();
-        if (botID.IsZero())
-            return;
-
-        IBotManager manager = CharacterBotManager();
-        if (manager is null)
-            return;
-
-        List<Vector3> positions = new();
-        List<TravelMode> modes = new();
+        List<Vector3> positions = [];
         foreach (object item in points.Data)
         {
             if (item is LSL_Vector v)
-            {
-                positions.Add(new Vector3((float)v.x, (float)v.y, (float)v.z));
-                modes.Add(TravelMode.Walk);
-            }
+                positions.Add(v);
         }
-        if (positions.Count < 2)
-        {
+        if (!ScriptCharacters.Patrol(m_host, positions))
             Error("llPatrolPoints", "needs at least two points");
-            return;
-        }
-
-        // A patrol goes round until the script stops it: BOT_MOVEMENT_TYPE, BOT_MOVEMENT_FLAG_FOLLOW_INDEFINITELY
-        manager.SetBotNavigationPoints(botID, positions, modes, new Dictionary<int, object> { [0] = 1 }, manager.GetBotOwner(botID));
     }
 
     public void llExecCharacterCmd(LSL_Integer command, LSL_List parameters)
     {
-        UUID botID = CharacterBot();
-        if (botID.IsZero())
-            return;
-
-        IBotManager manager = CharacterBotManager();
-        if (manager is null)
-            return;
-
         if (command == ScriptBaseClass.CHARACTER_CMD_STOP || command == ScriptBaseClass.CHARACTER_CMD_SMOOTH_STOP)
-            manager.StopMovement(botID, manager.GetBotOwner(botID));
+            ScriptCharacters.Stop(m_host);
     }
 
     public LSL_List llGetClosestNavPoint(LSL_Vector point, LSL_List options)
     {
-        // There is no navmesh here: a character walks straight to any point of the region, so that point is its own
-        // closest one. Outside the region there is none.
-        bool inRegion = point.x >= 0 && point.x < World.RegionInfo.RegionSizeX
-            && point.y >= 0 && point.y < World.RegionInfo.RegionSizeY && double.IsFinite(point.z);
-        return inRegion ? new LSL_List(new LSL_Vector(point)) : new LSL_List();
+        return ScriptCharacters.IsNavigable(World, point) ? new LSL_List(new LSL_Vector(point)) : new LSL_List();
     }
 
     public LSL_List llGetAttachedListFiltered(LSL_Key id, LSL_List options)
