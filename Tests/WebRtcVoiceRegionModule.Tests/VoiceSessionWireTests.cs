@@ -37,7 +37,7 @@ namespace osWebRtcVoice.Tests
 
         private sealed class TestServer : IDisposable
         {
-            private readonly HttpListener _listener = new HttpListener();
+            private readonly HttpListener _listener;
             private readonly VoiceSessionPostHandler _handler;
             private readonly Task _loop;
             public string BaseUri { get; }
@@ -52,13 +52,8 @@ namespace osWebRtcVoice.Tests
             public TestServer(VoiceSessionPostHandler handler)
             {
                 _handler = handler;
-                TcpListener probe = new TcpListener(IPAddress.Loopback, 0);
-                probe.Start();
-                int port = ((IPEndPoint)probe.LocalEndpoint).Port;
-                probe.Stop();
-                BaseUri = $"http://127.0.0.1:{port}";
-                _listener.Prefixes.Add(BaseUri + "/");
-                _listener.Start();
+                (_listener, string address) = LoopbackHttp.Start();
+                BaseUri = address.TrimEnd('/');
                 _loop = Task.Run(Serve);
             }
 
@@ -146,6 +141,39 @@ namespace osWebRtcVoice.Tests
             Assert.Equal(RegionB, s.Find(Bob).OriginRegion);
             Assert.Equal(token, s.Token);
             Assert.Equal(1, service.SessionCount);
+        }
+
+        [Fact(Timeout = 60000)]
+        public void RedialAfterSweep_UsesTheStoredPairAcrossRegionConnections()
+        {
+            TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
+            VoiceSessionService service = VoiceSessionServiceTests.NewService();
+            using TestServer server = new TestServer(NewHandler(service));
+            var firstRegion = VoiceSessionServiceTests.NewRegion(NewClient(server));
+            var secondRegion = VoiceSessionServiceTests.NewRegion(NewClient(server));
+            UUID id = A2ACalls.ComputeSessionId(Alice, Bob);
+            Assert.True(firstRegion.Start(NonSpatialSessionType.P2P, Alice, Bob, id, RegionA).Ok);
+            string original = firstRegion.IssueToken(id, Alice);
+            Assert.False(string.IsNullOrEmpty(original));
+            Assert.True(firstRegion.Accept(id, Alice, RegionA, "first").Ok);
+            Assert.True(secondRegion.Accept(id, Bob, RegionB, "second").Ok);
+            firstRegion.DepartByViewerSession(Alice, "first", DepartureReason.VoiceTeardown);
+            secondRegion.DepartByViewerSession(Bob, "second", DepartureReason.VoiceTeardown);
+            service.Sweep();
+
+            Assert.False(secondRegion.Redial(id, Bob, UUID.Random(), RegionB).Ok);
+            SessionOutcome next = secondRegion.Redial(id, Bob, Alice, RegionB);
+            Assert.True(next.Created);
+            Assert.Equal(Bob, next.Session.Creator);
+            string token = secondRegion.IssueToken(id, Bob);
+            Assert.False(string.IsNullOrEmpty(token));
+            Assert.NotEqual(original, token);
+            // An overlapping request from the former caller sees the same new call.
+            SessionOutcome retry = firstRegion.Redial(id, Alice, Bob, RegionA);
+            Assert.True(retry.Ok);
+            Assert.False(retry.Created);
+            Assert.Equal(Bob, retry.Session.Creator);
+            Assert.Equal(token, firstRegion.IssueToken(id, Alice));
         }
 
         [Fact(Timeout = 60000)]
@@ -549,8 +577,8 @@ namespace osWebRtcVoice.Tests
         public void ARoundTripThroughTheHandlerOnLoopback_IsReportedAsNumbers()
         {
             TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
-            // Not a tight assertion: the figure that matters is the one measured between two hosts. This puts a number
-            // on the handler, the authentication and the serialisation alone.
+            // Only reported, as a busy machine can make any figure: the one that matters is measured between two hosts.
+            // This puts a number on the handler, the authentication and the serialisation alone.
             VoiceSessionService service = VoiceSessionServiceTests.NewService();
             using TestServer server = new TestServer(NewHandler(service));
             GridNonSpatialSessions region = VoiceSessionServiceTests.NewRegion(NewClient(server));
@@ -568,7 +596,6 @@ namespace osWebRtcVoice.Tests
             }
             ms.Sort();
             TestContext.Current.TestOutputHelper.WriteLine($"[loopback] get x{n}: median {ms[n / 2]:F2} ms, p95 {ms[(int)(n * 0.95)]:F2} ms, max {ms[n - 1]:F2} ms");
-            Assert.True((ms[n / 2]) < 250, "a loopback request is nowhere near a quarter of a second");
         }
 
         [Fact(Timeout = 60000)]

@@ -32,6 +32,7 @@ using System.Text;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Framework.Servers.HttpServer;
+using OpenSim.Tests.Common;
 using osWebRtcVoice.Tests.StockJanus;
 
 namespace osWebRtcVoice.Tests
@@ -53,8 +54,10 @@ namespace osWebRtcVoice.Tests
             if (string.IsNullOrEmpty(StockJanusEnvironment.Python))
                 Assert.Skip("WEBRTC_JANUS_TEST_PYTHON is not set");
             _connectors = StockJanusEnvironment.Get("WEBRTC_JANUS_TEST_CONNECTORS_DIR");
-            if (string.IsNullOrEmpty(_connectors) || !File.Exists(Path.Combine(_connectors, "recorder", "recorder.py")))
-                Assert.Skip("WEBRTC_JANUS_TEST_CONNECTORS_DIR is not set to the mixer repository's connectors directory");
+            if (string.IsNullOrEmpty(_connectors))
+                Assert.Skip("WEBRTC_JANUS_TEST_CONNECTORS_DIR is not set: it is the mixer repository's connectors directory");
+            Assert.True(File.Exists(Path.Combine(_connectors, "recorder", "recorder.py")),
+                $"WEBRTC_JANUS_TEST_CONNECTORS_DIR is {_connectors}, which is not the mixer repository's connectors directory: it has no recorder/recorder.py");
         }
 
         /// <summary>A connector program started as a child process. Its output is kept, never the environment it was given.</summary>
@@ -109,7 +112,7 @@ namespace osWebRtcVoice.Tests
         /// <summary>The connector module's endpoint, served on a local port the way the region's HTTP server serves it.</summary>
         private sealed class EndpointHost : IDisposable
         {
-            private readonly HttpListener _listener = new();
+            private readonly HttpListener _listener;
             private readonly VoiceConnectorJoinCapEndpoint _endpoint;
             private int _fetches;
             private readonly ConcurrentQueue<int> _statuses = new();
@@ -120,13 +123,7 @@ namespace osWebRtcVoice.Tests
 
             public EndpointHost(string name, VoiceConnectorRecord record, string mintSecret, Func<int?> ensure)
             {
-                var tcp = new TcpListener(IPAddress.Loopback, 0);
-                tcp.Start();
-                int port = ((IPEndPoint)tcp.LocalEndpoint).Port;
-                tcp.Stop();
-                string prefix = $"http://127.0.0.1:{port}/";
-                _listener.Prefixes.Add(prefix);
-                _listener.Start();
+                (_listener, string prefix) = LoopbackHttp.Start();
                 Url = $"{prefix}voice/connector/{name}/join-cap";
                 _endpoint = new VoiceConnectorJoinCapEndpoint(new BaseHttpServer(9), LoggerProvider.CreateLogger("test.connector"));
                 _endpoint.Attach(new VoiceConnectorJoinCapEndpoint.Source(() => new[] { record }, true, mintSecret,
