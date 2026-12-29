@@ -5,6 +5,7 @@ using OpenMetaverse.StructuredData;
 using OpenSim.Framework.Servers.HttpServer;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Region.Framework.Scenes.Scripting;
 using Caps = OpenSim.Framework.Capabilities.Caps;
 using System.Text;
 using System.Collections.Specialized;
@@ -152,9 +153,9 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
         caps.RegisterHandler("FindExperienceByName", new FindExperienceByNameGetHandler(agent, this));
         // A documented no-op: SL uses ExperienceQuery to clear
         // experience-driven per-agent ENVIRONMENT injections that are no longer permitted on the
-        // agent's new parcel. Tranquillity's per-agent EEP (llSetAgentEnvironment/
-        // llReplaceAgentEnvironment) is STUBBED (log-only), so no injection ever exists to police —
-        // we answer every queried experience as permitted (true), so the viewer clears nothing.
+        // agent's new parcel. What llSetAgentEnvironment and llReplaceAgentEnvironment set is not taken
+        // back for a parcel yet: we answer every queried experience as permitted (true), so the viewer
+        // clears nothing.
         caps.RegisterHandler("ExperienceQuery", new ExperienceQueryGetHandler(agent, this));
 
         caps.RegisterSimpleHandler("ExperiencePreferences",
@@ -378,6 +379,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
                 ScenePresence scenePresence;
                 if (m_scene.TryGetScenePresence(avatar_id, out scenePresence))
                 {
+                    ScriptAgentEnvironment.Forget(scenePresence, experience_id);
                     UpdateScriptExperiencePerms(scenePresence, true, experience_id);
                 }
             }
@@ -395,6 +397,8 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
                 if(updated)
                 {
                     m_ExperiencePermissions[avatar_id].Remove(experience_id);
+                    if (m_scene.TryGetScenePresence(avatar_id, out ScenePresence scenePresence))
+                        ScriptAgentEnvironment.Forget(scenePresence, experience_id);
                 }
                 return updated;
             }
@@ -863,9 +867,8 @@ public class FindExperienceByNameGetHandler : BaseStreamHandler
 // ExperienceQuery cap, a documented no-op.
 // SL calls this (llenvironment.cpp testExperiencesOnParcelCoro) to learn which of a set of
 // experiences may still inject a per-agent ENVIRONMENT on the agent's current parcel; a
-// `false` answer makes the viewer clearInjections(). Tranquillity's per-agent EEP
-// (llSetAgentEnvironment / llReplaceAgentEnvironment) is STUBBED (log-only — see
-// Phlox.ScriptEngine/LSLSystemAPI.cs), so no injection ever exists to police. We answer every
+// `false` answer makes the viewer clearInjections(). What llSetAgentEnvironment and
+// llReplaceAgentEnvironment set is not taken back for a parcel yet: we answer every
 // queried experience as permitted (true) so the viewer clears nothing. GET
 // ?experiences=<uuid>,<uuid>,... -> { experiences: { <uuid>: true, ... } }.
 public class ExperienceQueryGetHandler : BaseStreamHandler

@@ -7027,16 +7027,14 @@ private static string ConvToString(object o)
             LSLList p2 = ConvToLSLList(self._interpreter.ScriptState.Operands.Pop());
             float p1 = ConvToFloat(self._interpreter.ScriptState.Operands.Pop());
             string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
-            int ret = self._systemAPI.llSetAgentEnvironment(p0, p1, p2);
-            self._interpreter.ScriptState.Operands.Push(ConvToLSLType(ret));
+            Defer(self, "llSetAgentEnvironment", new object[] { p0, p1, p2 }, () => ConvToLSLType(self._systemAPI.llSetAgentEnvironment(p0, p1, p2)), -7, false);
         }
 		static private void Shim_llReplaceAgentEnvironment(SyscallShim self)
         {
             string p2 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
             float p1 = ConvToFloat(self._interpreter.ScriptState.Operands.Pop());
             string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
-            int ret = self._systemAPI.llReplaceAgentEnvironment(p0, p1, p2);
-            self._interpreter.ScriptState.Operands.Push(ConvToLSLType(ret));
+            Defer(self, "llReplaceAgentEnvironment", new object[] { p0, p1, p2 }, () => ConvToLSLType(self._systemAPI.llReplaceAgentEnvironment(p0, p1, p2)), -3, false);
         }
 		static private void Shim_llGetExperienceErrorMessage(SyscallShim self)
         {

@@ -171,6 +171,9 @@ namespace Phlox.ScriptEngine
                         TaskInventoryItem item = UUID.TryParse(name, out UUID nid) ? m_host.Inventory.GetInventoryItem(nid) : FindInventoryItem(name, (int)AssetType.Notecard);
                         return item != null && World?.AssetService?.GetCached(item.AssetID.ToString()) == null;
                     }
+                    case "llSetAgentEnvironment":
+                    case "llReplaceAgentEnvironment":
+                        return !GetScriptExperienceId().IsZero();              // without one they answer before any lookup
                     default:
                         return true;
                 }
@@ -701,8 +704,11 @@ namespace Phlox.ScriptEngine
         /// </summary>
         internal void OnFreshStart() => m_ScriptEngine?.ListenManager?.Remove(m_itemID);
         public void OnStateChange() => ReleaseScriptResources(ScriptEnd.StateChange);
+        private volatile bool m_unloaded;
+
         public void OnScriptUnloaded(ScriptUnloadReason reason, RuntimeState.LocalDisableFlag localFlag)
         {
+            m_unloaded = true;
             WhileHeld(() => m_host?.RemoveScriptEvents(m_itemID));
             ReleaseScriptResources(ScriptEnd.Unload);
             // Halcyon OnScriptUnloaded "silently release controls". The permissions and the Control record stay
@@ -20637,58 +20643,24 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
 
         public int llSetAgentEnvironment(string agentID, float transition, LSLList paramList)
-        {
-            // SL (https://wiki.secondlife.com/wiki/LlSetAgentEnvironment): an agent's own environment settings, as part
-            // of an experience. Phlox cannot apply the settings list yet (YEngine's parser, LSL_Api.ParamsToEnvUpdate,
-            // is bound to its own script instance), so after SL's checks it refuses the call with an error instead of
-            // reporting a success that changed nothing.
-            int check = CheckAgentEnvironmentCall(agentID, out _);
-            if (check != ENV_OK) return check;
-            ShoutError("llSetAgentEnvironment is not supported by Phlox yet; a //YEngine: script can use it.");
-            return ENV_INVALID_RULE;
-        }
+            => ScriptAgentEnvironment.Set(m_host, ExperienceWhileWaiting, agentID, transition, paramList.Data,
+                text => ShoutError("llSetAgentEnvironment: " + text));
 
         public int llReplaceAgentEnvironment(string agentID, float transition, string environment)
+            => ScriptAgentEnvironment.Replace(m_host, ExperienceWhileWaiting, agentID, transition, environment);
+
+        // The script's experience, or zero when it no longer waits for the call this thread runs: the call took too long and
+        // was answered, or the script was reset, removed or saved again. What such a call still does would undo what the script did since.
+        private UUID ExperienceWhileWaiting()
         {
-            // SL (https://wiki.secondlife.com/wiki/LlReplaceAgentEnvironment): the environment one agent sees, as part
-            // of an experience; NULL_KEY or "" restores the region's and parcel's. Sent as YEngine's LSL_Api does.
-            int check = CheckAgentEnvironmentCall(agentID, out UUID agent);
-            if (check != ENV_OK) return check;
-
-            IEventQueue eq = World.RequestModuleInterface<IEventQueue>();
-            if (eq == null) return ENV_NO_ENVIRONMENT;
-
-            if (string.IsNullOrEmpty(environment) || environment == UUID.Zero.ToString())
-            {
-                eq.SendEnvironmentUpdate(GetScriptExperienceId(), agent, new ClearEnvironmentUpdate { TransitionTime = transition });
-                return ENV_OK;
-            }
-
-            UUID envID = OpenSim.Region.Framework.Scenes.Scripting.ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, environment);
-            if (envID == UUID.Zero) return ENV_NO_ENVIRONMENT;
-            AssetBase asset = World.AssetService.Get(envID.ToString());
-            if (asset == null || asset.Type != (sbyte)AssetType.Settings) return ENV_NO_ENVIRONMENT;
-
-            eq.SendEnvironmentUpdate(GetScriptExperienceId(), agent,
-                new FullEnvironmentUpdate { AssetID = asset.FullID, TransitionTime = transition });
-            return ENV_OK;
-        }
-
-        /// <summary>
-        /// The checks llSetAgentEnvironment and llReplaceAgentEnvironment share, with SL's codes: ENV_NOT_EXPERIENCE
-        /// for a script outside an experience, ENV_INVALID_AGENT for a key that is not an agent in the region, and
-        /// ENV_NO_EXPERIENCE_PERMISSION when the agent has not granted the experience. ENV_OK otherwise.
-        /// </summary>
-        private int CheckAgentEnvironmentCall(string agentID, out UUID agent)
-        {
-            agent = UUID.Zero;
-            if (m_host == null || World == null) return ENV_INVALID_AGENT;
-            if (GetScriptExperienceId() == UUID.Zero) return ENV_NOT_EXPERIENCE;
-            if (!UUID.TryParse(agentID, out agent) || agent == UUID.Zero) return ENV_INVALID_AGENT;
-            ScenePresence sp = World.GetScenePresence(agent);
-            if (sp == null || sp.IsChildAgent) return ENV_INVALID_AGENT;
-            if (!HasExperiencePermission(agent)) return ENV_NO_EXPERIENCE_PERMISSION;
-            return ENV_OK;
+            var call = InWorldz.Phlox.Glue.SyscallContext.Current;
+            RuntimeState state = m_thisScript?.ScriptState;
+            // In this order: the unload that ends HasLetGo sets m_unloaded first
+            if (m_ScriptEngine.HasLetGo(m_itemID) || m_unloaded)
+                return UUID.Zero;
+            if (call != null && state != null && (state.SyscallSeq != call.Seq || state.RunState != RuntimeState.Status.Syscall))
+                return UUID.Zero;
+            return m_host.ParentGroup.IsDeleted || m_host.Inventory.GetInventoryItem(m_itemID) == null ? UUID.Zero : GetScriptExperienceId();
         }
 
         // ── Tier 8: Remaining SL Function Gaps (636–643) ──

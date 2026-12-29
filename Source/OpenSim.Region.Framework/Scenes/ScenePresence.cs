@@ -27,6 +27,7 @@
 
 using System.Reflection;
 using OpenMetaverse;
+using OpenMetaverse.StructuredData;
 using Nini.Config;
 using OpenSim.Framework;
 using OpenSim.Framework.Client;
@@ -109,6 +110,9 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             }
         }
     }
+
+    // The haze settings each experience changed for this avatar, see ScriptAgentEnvironment. Lock it to use it.
+    internal readonly Dictionary<UUID, OSDMap> ExperienceHaze = new();
 
     public void TriggerScenePresenceUpdated()
     {
@@ -1796,6 +1800,9 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         //Velocity = new Vector3(0, 0, 0);
 
         IsChildAgent = true;
+        // A viewer forgets them in another region
+        lock (ExperienceHaze)
+            ExperienceHaze.Clear();
         m_scene.SwapRootAgentCount(true, IsNPC);
         RemoveFromPhysicalScene();
         ClearConstantForce();

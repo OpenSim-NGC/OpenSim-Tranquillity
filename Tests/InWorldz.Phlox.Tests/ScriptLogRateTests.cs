@@ -358,10 +358,10 @@ public class ScriptLogRateTests
         {
             switch (function)
             {
-                // Phlox cannot apply llSetAgentEnvironment's settings list yet: SL's ENV_INVALID_RULE (-5) after the
-                // experience checks pass; "sunset" names no settings item, so ENV_NO_ENVIRONMENT (-3).
+                // A list with a rule short of its value, ENV_INVALID_RULE (-5); "sunset" names no settings item, so
+                // ENV_NO_ENVIRONMENT (-3).
                 case "llSetAgentEnvironment":
-                    Assert.Equal(-5, api.llSetAgentEnvironment(agent.ToString(), 1f, new LSLList(new List<object>())));
+                    Assert.Equal(-5, api.llSetAgentEnvironment(agent.ToString(), 1f, new LSLList(new List<object> { 5 })));
                     break;
                 case "llReplaceAgentEnvironment":
                     Assert.Equal(-3, api.llReplaceAgentEnvironment(agent.ToString(), 1f, "sunset"));

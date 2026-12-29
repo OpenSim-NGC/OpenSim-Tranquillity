@@ -278,6 +278,24 @@ public static class ScriptEnvironment
         module.WindlightRefresh(0, parcel is null);
     }
 
+    /// <summary>The sky over an avatar at this moment, or null without an environment.</summary>
+    internal static SkyData SkySeenBy(Scene scene, ScenePresence avatar)
+    {
+        Vector3 pos = avatar.AbsolutePosition;
+        ILandObject parcel = scene.RegionInfo.EstateSettings.AllowEnvironmentOverride ? ParcelAt(scene, pos) : null;
+        IEnvironmentModule module = scene.RequestModuleInterface<IEnvironmentModule>();
+        ViewerEnvironment env = avatar.Environment ?? module?.Weather ?? parcel?.LandData.Environment ?? module?.GetRegionEnvironment();
+        return env?.GetSky(pos.Z, TimeOfDay(env, Util.UnixTimeSinceEpochSecs(), out _));
+    }
+
+    // As a fraction of the day
+    private static float TimeOfDay(ViewerEnvironment env, double now, out double sinceMidnight)
+    {
+        double dayLength = Math.Max(env.DayLength, 1);
+        sinceMidnight = (now + env.DayOffset) % dayLength;
+        return (float)(sinceMidnight / dayLength);
+    }
+
     /// <summary>
     /// Adds the values of one rule to <paramref name="values"/>. False, with nothing added, for a rule that is not
     /// one of these.
@@ -289,9 +307,7 @@ public static class ScriptEnvironment
     private static bool TryRead(ViewerEnvironment region, ViewerEnvironment env, float altitude, double now, int rule,
         List<object> values)
     {
-        double dayLength = Math.Max(env.DayLength, 1);
-        double sinceMidnight = (now + env.DayOffset) % dayLength;
-        float dayFraction = (float)(sinceMidnight / dayLength);
+        float dayFraction = TimeOfDay(env, now, out double sinceMidnight);
 
         switch (rule)
         {

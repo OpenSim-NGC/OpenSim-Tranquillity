@@ -275,6 +275,8 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         return true;
     }
 
+    public ViewerEnvironment Weather => m_weather;
+
     // A viewer takes -1 as "this parcel has no environment of its own" and uses the region's, which is the weather.
     public int ViewerParcelEnvironmentVersion(int storedVersion) => m_weather is null ? storedVersion : -1;
 
