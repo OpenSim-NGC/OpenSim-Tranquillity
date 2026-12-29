@@ -40,6 +40,8 @@ public class TelehubRandomSpawnTests : OpenSimTestCase
         {
             object[] args = { telehub, new Vector3(10, 10, 30), false };
             Assert.True((bool)route.Invoke(sp, args));
+            // The position was set here, so the region must not search for ground above it.
+            Assert.True((bool)args[2], "positionChanged is not set");
             arrivals.Add((Vector3)args[1]);
         }
 

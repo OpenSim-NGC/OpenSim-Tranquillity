@@ -6978,6 +6978,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                         goto case "sequence";
 
                     pos = spawnPosition;
+                    positionChanged = true;
                     return true;
 
                 case "sequence":
