@@ -370,6 +370,9 @@ public class PGSQLSimulationData : ISimulationDataStore
                     _Log.LogInformation("[REGION DB]: Rollback of SceneObjectGroup store transaction failed with error: {0}", ex2.Message);
 
                 }
+
+                // As the MySQL and SQLite stores do: the scene keeps the object as still to be saved.
+                throw;
             }
         }
     }
