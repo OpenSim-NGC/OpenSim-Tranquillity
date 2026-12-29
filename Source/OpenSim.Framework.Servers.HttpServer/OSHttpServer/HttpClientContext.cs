@@ -135,11 +135,10 @@ public class HttpClientContext : IHttpClientContext, IDisposable
             }
         }
 
-        ++basecontextID;
-        if (basecontextID <= 0)
-            basecontextID = 1;
-
-        contextID = basecontextID;
+        // Connections are made at the same time; 0 and below mean a closed one
+        do
+            contextID = Interlocked.Increment(ref basecontextID) & int.MaxValue;
+        while (contextID == 0);
     }
 
     public bool CanSend()

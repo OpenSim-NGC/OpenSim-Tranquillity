@@ -113,10 +113,12 @@ public class BaseHttpServer : IHttpServer
     protected uint m_port;
     protected bool m_ssl;
     private X509Certificate2 m_cert;
+    private volatile HttpsCertificate m_certificate;
+    private readonly HttpsCertificateFiles m_certificateFiles;
+    private Timer m_certificateTimer;
+    private string m_certificateProblem;
+    private DateTime m_expiryWarned;
     protected string m_SSLCommonName = "";
-    protected List<string> m_certNames = new List<string>();
-    protected List<string> m_certIPs = new List<string>();
-    protected string m_certCN= "";
     protected RemoteCertificateValidationCallback m_certificateValidationCallback = null;
 
     protected IPAddress m_listenIPAddress = IPAddress.Any;
@@ -159,29 +161,34 @@ public class BaseHttpServer : IHttpServer
     }
 
     public BaseHttpServer(uint port, bool ssl, string CN, string CPath, string CPass)
+        : this(port, ssl, CN, new HttpsCertificateFiles(CPath, null, CPass))
+    {
+    }
+
+    public BaseHttpServer(uint port, bool ssl, string CN, HttpsCertificateFiles certificate)
     {
         m_port = port;
         if (ssl)
         {
-            if (string.IsNullOrEmpty(CPath))
+            if (string.IsNullOrEmpty(certificate.Path))
                 throw new Exception("invalid main http server cert path");
 
             if (Uri.CheckHostName(CN) == UriHostNameType.Unknown)
                 throw new Exception("invalid main http server CN (ExternalHostName)");
 
-            m_certNames.Clear();
-            m_certIPs.Clear();
-            m_certCN = "";
-
             m_ssl = true;
-            load_cert(CPath, CPass);
+            m_certificateFiles = certificate;
+            LoadCertificate();
 
             if (!CheckSSLCertHost(CN))
-                throw new Exception("invalid main http server CN (ExternalHostName)");
+                throw new Exception($"invalid main http server CN (ExternalHostName): the certificate is for {m_certificate}, not for {CN}");
 
             m_SSLCommonName = CN;
 
-            if (m_cert.Issuer == m_cert.Subject)
+            if (!m_certificate.Proves(CN))
+                m_log.LogWarning("The certificate is for {0}. Clients that check names refuse it for {1}", m_certificate, CN);
+
+            if (m_certificate.IsSelfSigned)
                 m_log.LogWarning("Self signed certificate. Clients need to allow this (some viewers debug option NoVerifySSLcert must be set to true");
         }
         else
@@ -191,12 +198,18 @@ public class BaseHttpServer : IHttpServer
     }
 
     public BaseHttpServer(uint port, bool ssl, string CPath, string CPass)
+        : this(port, ssl, new HttpsCertificateFiles(CPath, null, CPass))
+    {
+    }
+
+    public BaseHttpServer(uint port, bool ssl, HttpsCertificateFiles certificate)
     {
         m_port = port;
         if (ssl)
         {
-            load_cert(CPath, CPass);
-            if (m_cert.Issuer == m_cert.Subject)
+            m_certificateFiles = certificate;
+            LoadCertificate();
+            if (m_certificate.IsSelfSigned)
                 m_log.LogWarning("Self signed certificate. Http clients need to allow this");
             m_ssl = true;
         }
@@ -211,49 +224,18 @@ public class BaseHttpServer : IHttpServer
         set { m_certificateValidationCallback = value; }
     }
 
-    private void load_cert(string CPath, string CPass)
+    /// <summary>The certificate an HTTPS server proves itself with, null for an HTTP server.</summary>
+    public HttpsCertificate Certificate => m_certificate;
+
+    private void LoadCertificate()
     {
         try
         {
-            m_cert = X509Certificate2.GetCertContentType(CPath) == X509ContentType.Pkcs12
-                ? X509CertificateLoader.LoadPkcs12FromFile(CPath, CPass)
-                : X509CertificateLoader.LoadCertificateFromFile(CPath);
-            X509Extension ext = m_cert.Extensions["2.5.29.17"];
-            if(ext != null)
-            {
-                AsnEncodedData asndata = new AsnEncodedData(ext.Oid, ext.RawData);
-                string datastr = asndata.Format(true);
-                string[] lines = datastr.Split(new char[] {'\n','\r'});
-                foreach(string s in lines)
-                {
-                    if(String.IsNullOrEmpty(s))
-                        continue;
-                    string[] parts = s.Split(new char[] {'='});
-                    if(String.IsNullOrEmpty(parts[0]))
-                        continue;
-                    string entryName = parts[0].Replace(" ","");
-                    if(entryName == "DNSName")
-                        m_certNames.Add(parts[1]);
-                    else if(entryName == "IPAddress")
-                        m_certIPs.Add(parts[1]);
-                    else if(entryName == "Unknown(135)") // stupid mono
-                    {
-                        try
-                        {
-                            if(parts[1].Length == 8)
-                            {
-                                long tmp = long.Parse(parts[1], NumberStyles.AllowHexSpecifier);
-                                tmp = IPAddress.HostToNetworkOrder(tmp);
-                                tmp = (long)((ulong) tmp >> 32);
-                                IPAddress ia = new IPAddress(tmp);     
-                                m_certIPs.Add(ia.ToString());
-                            }
-                        }
-                        catch {}
-                    }
-                }
-            }
-            m_certCN = m_cert.GetNameInfo(X509NameType.SimpleName, false);
+            m_certificate = m_certificateFiles.Read();
+            m_cert = m_certificate.Certificate;
+            if (!m_certificate.IsSelfSigned && !m_certificate.HasIssuer)
+                m_log.LogWarning("[BASE HTTP SERVER]: {0} holds the server's certificate without the one of the authority that signed it. "
+                    + "Many clients refuse that: use the file with the whole chain (fullchain.pem)", m_certificateFiles.Path);
         }
         catch (Exception e)
         {
@@ -261,74 +243,109 @@ public class BaseHttpServer : IHttpServer
         }
     }
 
-    static bool MatchDNS(string hostname, string dns)
+    /// <summary>
+    /// Takes the certificate from its files again, if it was renewed. Connections made from now on get the new one.
+    /// Files that cannot be used, as while they are being replaced, leave the certificate as it is.
+    /// </summary>
+    /// <returns>Whether there was another certificate.</returns>
+    public bool ReloadCertificate()
     {
-        int indx = dns.IndexOf('*');
-        if (indx == -1)
-            return (String.Compare(hostname, dns, true, CultureInfo.InvariantCulture) == 0);
-
-        int dnslen = dns.Length;
-        dnslen--;
-        if (indx == dnslen)
-            return true; // just * ?
-
-        if (indx > dnslen - 2)
-            return false; // 2 short ?
-
-        if (dns[indx + 1] != '.')
+        if (m_certificateFiles is null)
             return false;
 
-        int indx2 = dns.IndexOf('*', indx + 1);
-        if (indx2 != -1)
-            return false; // there can only be one;
-
-        string end = dns[(indx + 1)..];
-        int hostlen = hostname.Length;
-        int endlen = end.Length;
-        int length = hostlen - endlen;
-        if (length <= 0)
-            return false;
-
-        if (String.Compare(hostname, length, end, 0, endlen, true, CultureInfo.InvariantCulture) != 0)
-            return false;
-
-        if (indx == 0)
-        {
-            indx2 = hostname.IndexOf('.');
-            return ((indx2 == -1) || (indx2 >= length));
-        }
-
-        string start = dns[..indx];
-        return (String.Compare(hostname, 0, start, 0, start.Length, true, CultureInfo.InvariantCulture) == 0);
+        lock (m_certificateFiles)
+            return TakeCertificateAgain();
     }
 
-    public bool CheckSSLCertHost(string hostname)
+    private bool TakeCertificateAgain()
     {
-        UriHostNameType htype = Uri.CheckHostName(hostname);
-
-        if(htype == UriHostNameType.Unknown || htype == UriHostNameType.Basic)
-            return false;
-        if(htype == UriHostNameType.Dns || htype == UriHostNameType.IPv4)
+        try
         {
-            foreach(string name in m_certNames)
+            HttpsCertificate renewed = m_certificateFiles.Read();
+            if (renewed.Fingerprint == m_certificate.Fingerprint)
             {
-                if(MatchDNS(hostname, name))
-                    return true;
+                m_certificateProblem = null;
+                return false;
             }
-            if(MatchDNS(hostname, m_certCN))
-                return true;
-        }
-        else
-        {
-            foreach(string ip in m_certIPs)
-            {
-                if (String.Compare(hostname, ip, true, CultureInfo.InvariantCulture) == 0)
-                    return true;
-            }               
-        }
 
-        return false;
+            RefuseIfWorse(renewed);
+            _ = renewed.Context;
+
+            // Not refused: authorities get new roots, which this machine may not know yet
+            if (renewed.EndsBeforeAnAuthority && !m_certificate.EndsBeforeAnAuthority)
+                m_log.LogWarning("[BASE HTTP SERVER]: This machine does not know the authority of the new certificate on port {0}. "
+                    + "If clients refuse it, look whether the file has the whole chain", m_port);
+
+            // Not refused: when a host is given up, the others still need the new certificate
+            string[] dropped = m_certificate.NamesMissingIn(renewed);
+            if (dropped.Length > 0)
+                m_log.LogWarning("[BASE HTTP SERVER]: The new certificate on port {0} is no longer for {1}", m_port, string.Join(", ", dropped));
+
+            m_certificate = renewed;
+            m_cert = renewed.Certificate;
+            m_certificateProblem = null;
+            m_expiryWarned = default;
+            m_log.LogInformation("[BASE HTTP SERVER]: New certificate on port {0}: {1}", m_port, renewed);
+            return true;
+        }
+        catch (Exception e)
+        {
+            // Once, not at every look at the files
+            if (m_certificateProblem != e.Message)
+                m_log.LogError("[BASE HTTP SERVER]: Cannot use the certificate now at {0} for port {1}, keeping the one in use ({2}): {3}",
+                    m_certificateFiles.Path, m_port, m_certificate, e.Message);
+            m_certificateProblem = e.Message;
+            return false;
+        }
     }
+
+    /// <summary>Throws when clients that accept the certificate in use would refuse this one.</summary>
+    private void RefuseIfWorse(HttpsCertificate renewed)
+    {
+        if (DateTime.UtcNow > renewed.ExpiresUtc)
+            throw new InvalidOperationException($"it has run out: {renewed}");
+        if (DateTime.UtcNow < renewed.Certificate.NotBefore.ToUniversalTime())
+            throw new InvalidOperationException($"it is not valid before {renewed.Certificate.NotBefore.ToUniversalTime():u}");
+        if (renewed.IsSelfSigned && !m_certificate.IsSelfSigned)
+            throw new InvalidOperationException("it is self signed, and the one in use is not");
+        if (m_certificate.HasIssuer && !renewed.HasIssuer && !renewed.IsSelfSigned)
+            throw new InvalidOperationException("the certificate of the authority that signed it is missing");
+        X509ChainStatusFlags faults = renewed.Faults & ~m_certificate.Faults;
+        if (faults != X509ChainStatusFlags.NoError)
+            throw new InvalidOperationException($"clients would refuse it or one on the way to the authority that signed it ({faults})");
+
+        bool sameHost = m_SSLCommonName.Length == 0
+            ? renewed.SharesNameWith(m_certificate)
+            : renewed.Proves(m_SSLCommonName) || (renewed.Covers(m_SSLCommonName) && !m_certificate.Proves(m_SSLCommonName));
+        if (!sameHost)
+            throw new InvalidOperationException($"it is for {renewed}, not for {(m_SSLCommonName.Length == 0 ? m_certificate : m_SSLCommonName)}");
+    }
+
+    /// <summary>How often a running server looks for a renewed certificate.</summary>
+    public TimeSpan CertificateInterval { get; set; } = TimeSpan.FromMinutes(1);
+
+    private void WatchCertificate()
+    {
+        ReloadCertificate();
+        WarnOfExpiry();
+    }
+
+    private void WarnOfExpiry()
+    {
+        // By now a renewal is overdue: certbot renews when a third of the time is left
+        HttpsCertificate current = m_certificate;
+        TimeSpan left = current.ExpiresUtc - DateTime.UtcNow;
+        TimeSpan lifetime = current.ExpiresUtc - current.Certificate.NotBefore.ToUniversalTime();
+        if (left < lifetime / 6 && DateTime.UtcNow - m_expiryWarned > TimeSpan.FromDays(1))
+        {
+            m_expiryWarned = DateTime.UtcNow;
+            m_log.LogWarning("[BASE HTTP SERVER]: The certificate on port {0} {1}: {2}",
+                m_port, left > TimeSpan.Zero ? "was not renewed and runs out soon" : "has run out, clients refuse it", current);
+        }
+    }
+
+    public bool CheckSSLCertHost(string hostname) => m_certificate is not null && m_certificate.Covers(hostname);
+
     /// <summary>
     /// Add a stream handler to the http server.  If the handler already exists, then nothing happens.
     /// </summary>
@@ -2008,7 +2025,8 @@ public class BaseHttpServer : IHttpServer
             }
             else
             {
-                m_httpListener = tinyHTTPListener.Create(m_listenIPAddress, (int)m_port, m_cert);
+                _ = m_certificate.Context;   // one that cannot be served stops the start, not every connection
+                m_httpListener = tinyHTTPListener.Create(m_listenIPAddress, (int)m_port, () => m_certificate.Context);
                 if(m_certificateValidationCallback is not null)
                     m_httpListener.CertificateValidationCallback = m_certificateValidationCallback;
                 m_httpListener.ExceptionThrown += httpServerException;
@@ -2021,6 +2039,13 @@ public class BaseHttpServer : IHttpServer
 
             m_httpListener.RequestReceived += OnRequest;
             m_httpListener.Start(64);
+
+            if (m_ssl)
+            {
+                m_log.LogInformation("[BASE HTTP SERVER]: Certificate on port {0}: {1}", m_port, m_certificate);
+                WarnOfExpiry();
+                m_certificateTimer = new Timer(_ => WatchCertificate(), null, CertificateInterval, CertificateInterval);
+            }
 
             lock(m_generalLock)
             {
@@ -2073,6 +2098,8 @@ public class BaseHttpServer : IHttpServer
     public void Stop(bool stopPool = false)
     {
         HTTPDRunning = false;
+        m_certificateTimer?.Dispose();
+        m_certificateTimer = null;
 
         StatsManager.DeregisterStat(m_requestsProcessedStat);
 

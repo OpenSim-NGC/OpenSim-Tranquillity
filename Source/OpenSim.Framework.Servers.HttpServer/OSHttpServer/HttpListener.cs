@@ -2,7 +2,6 @@
 using System.Net.Sockets;
 using System.Net.Security;
 using System.Security.Authentication;
-using System.Security.Cryptography.X509Certificates;
 using System.Runtime.CompilerServices;
 
 namespace OSHttpServer;
@@ -10,7 +9,7 @@ namespace OSHttpServer;
 public class OSHttpListener : IDisposable
 {
     private readonly IPAddress m_address;
-    private readonly X509Certificate m_certificate;
+    private readonly Func<SslStreamCertificateContext> m_certificate;
     private readonly IHttpContextFactory m_contextFactory;
     private readonly int m_port;
     private readonly ManualResetEvent m_shutdownEvent = new(false);
@@ -47,9 +46,8 @@ public class OSHttpListener : IDisposable
     /// </summary>
     /// <param name="address">IP Address to accept connections on</param>
     /// <param name="port">TCP Port to listen on, default HTTPS port is 443</param>
-    /// <param name="factory">Factory used to create <see cref="IHttpClientContext"/>es.</param>
-    /// <param name="certificate">Certificate to use</param>
-    protected OSHttpListener(IPAddress address, int port, X509Certificate certificate)
+    /// <param name="certificate">The certificate to use, asked for at every connection: it may be renewed</param>
+    protected OSHttpListener(IPAddress address, int port, Func<SslStreamCertificateContext> certificate)
         : this(address, port)
     {
         m_certificate = certificate;
@@ -60,10 +58,9 @@ public class OSHttpListener : IDisposable
     /// </summary>
     /// <param name="address">IP Address to accept connections on</param>
     /// <param name="port">TCP Port to listen on, default HTTPS port is 443</param>
-    /// <param name="factory">Factory used to create <see cref="IHttpClientContext"/>es.</param>
-    /// <param name="certificate">Certificate to use</param>
+    /// <param name="certificate">The certificate to use, asked for at every connection: it may be renewed</param>
     /// <param name="protocols">which HTTPS protocol to use, default is TLS.</param>
-    protected OSHttpListener(IPAddress address, int port, X509Certificate certificate, SslProtocols protocols)
+    protected OSHttpListener(IPAddress address, int port, Func<SslStreamCertificateContext> certificate, SslProtocols protocols)
         : this(address, port)
     {
         m_certificate = certificate;
@@ -75,12 +72,12 @@ public class OSHttpListener : IDisposable
         return new OSHttpListener(address, port);
     }
 
-    public static OSHttpListener Create(IPAddress address, int port, X509Certificate certificate)
+    public static OSHttpListener Create(IPAddress address, int port, Func<SslStreamCertificateContext> certificate)
     {
         return new OSHttpListener(address, port, certificate);
     }
 
-    public static OSHttpListener Create(IPAddress address, int port, X509Certificate certificate, SslProtocols protocols)
+    public static OSHttpListener Create(IPAddress address, int port, Func<SslStreamCertificateContext> certificate, SslProtocols protocols)
     {
         return new OSHttpListener(address, port, certificate, protocols);
     }
@@ -182,7 +179,11 @@ public class OSHttpListener : IDisposable
                     m_logWriter.Write(this, LogPrio.Debug, $"Accepted connection from: {socket.RemoteEndPoint}");
 
                     if (m_certificate is not null)
-                        m_contextFactory.CreateSecureContext(socket, m_certificate, m_sslProtocols, m_clientCertValCallback);
+                    {
+                        // Not waited for: a client that is slow to answer must not keep the others from connecting
+                        _ = m_contextFactory.CreateSecureContext(socket, m_certificate(), m_sslProtocols, m_CancellationSource.Token,
+                            m_clientCertValCallback);
+                    }
                     else
                         m_contextFactory.CreateContext(socket);
                 }

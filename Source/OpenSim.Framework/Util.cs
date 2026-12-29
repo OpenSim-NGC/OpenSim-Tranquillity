@@ -1574,9 +1574,16 @@ public static class Util
 
         // Convert .pem (like Let's Encrypt files) to X509Certificate2 certificate.
         X509Certificate2 certificate;
+        X509Certificate2Collection chain = new();
         try
         {
             certificate = X509Certificate2.CreateFromPemFile(certPath, keyPath);
+
+            // With the ones that lead to the authority: a viewer does not have them, and refuses the certificate alone
+            chain.ImportFromPemFile(certPath);
+            if (chain.Count > 0)
+                chain.RemoveAt(0);
+            chain.Insert(0, certificate);
         }
         catch(CryptographicException e)
         {
@@ -1591,15 +1598,14 @@ public static class Util
         string sslFileNames = System.IO.Path.Combine(pathSSLcerts, certFileName);
         // Export and store the .pfx and .p12 certificates in SSL\ssl\.
         byte[] pfxCertBytes = string.IsNullOrEmpty(outputPassword)
-                            ? certificate.Export(X509ContentType.Pfx)
-                            : certificate.Export(X509ContentType.Pfx, outputPassword);
+                            ? chain.Export(X509ContentType.Pfx)
+                            : chain.Export(X509ContentType.Pfx, outputPassword);
         File.WriteAllBytes(sslFileNames + ".pfx", pfxCertBytes);
 
-        byte[] p12CertBytes = string.IsNullOrEmpty(outputPassword) 
-                            ? certificate.Export(X509ContentType.Pkcs12) 
-                            : certificate.Export(X509ContentType.Pkcs12, outputPassword);
+        byte[] p12CertBytes = string.IsNullOrEmpty(outputPassword)
+                            ? chain.Export(X509ContentType.Pkcs12)
+                            : chain.Export(X509ContentType.Pkcs12, outputPassword);
         File.WriteAllBytes(sslFileNames + ".p12", p12CertBytes);
-        
     }
 
     public static int fast_distance2d(int x, int y)

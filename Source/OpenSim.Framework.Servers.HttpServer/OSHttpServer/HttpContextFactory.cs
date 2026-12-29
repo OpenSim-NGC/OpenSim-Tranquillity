@@ -3,7 +3,6 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
-using System.Security.Cryptography.X509Certificates;
 
 namespace OSHttpServer;
 
@@ -74,39 +73,48 @@ public class HttpContextFactory : IHttpContextFactory
     /// <param name="socket">Client socket (accepted by the <see cref="OSHttpListener"/>).</param>
     /// <param name="certificate">HTTPS certificate to use.</param>
     /// <param name="protocol">Kind of HTTPS protocol. Usually TLS or SSL.</param>
+    /// <param name="stop">Ends handshakes that are under way.</param>
     /// <returns>
-    /// A created <see cref="IHttpClientContext"/>.
+    /// A created <see cref="IHttpClientContext"/>, null if the client did not complete the handshake.
     /// </returns>
-    public IHttpClientContext CreateSecureContext(Socket socket, X509Certificate certificate,
-         SslProtocols protocol, RemoteCertificateValidationCallback _clientCallback = null)
+    public async Task<IHttpClientContext> CreateSecureContext(Socket socket, SslStreamCertificateContext certificate,
+         SslProtocols protocol, CancellationToken stop, RemoteCertificateValidationCallback _clientCallback = null)
     {
-        var networkStream = new NetworkStream(socket, true);
-        var remoteEndPoint = (IPEndPoint)socket.RemoteEndPoint;
-
         SslStream sslStream = null;
         try
         {
-            if (_clientCallback == null)
+            var remoteEndPoint = (IPEndPoint)socket.RemoteEndPoint;
+            sslStream = new SslStream(new NetworkStream(socket, true), false);
+            using CancellationTokenSource patience = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            patience.CancelAfter(HandshakeTimeout);
+            await sslStream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
             {
-                sslStream = new SslStream(networkStream, false);
-                sslStream.AuthenticateAsServer(certificate, false, protocol, false);
-            }
-            else
+                ServerCertificateContext = certificate,
+                EnabledSslProtocols = protocol,
+                ClientCertificateRequired = _clientCallback is not null,
+                RemoteCertificateValidationCallback = _clientCallback
+            }, patience.Token).ConfigureAwait(false);
+
+            // A handshake that ends while the server stops must not start a connection nobody looks after
+            lock (m_shutdownLock)
             {
-                sslStream = new SslStream(networkStream, false,
-                        new RemoteCertificateValidationCallback(_clientCallback));
-                sslStream.AuthenticateAsServer(certificate, true, protocol, false);
+                if (m_shutDown)
+                    throw new OperationCanceledException("The server has stopped");
+                return CreateContext(true, remoteEndPoint, sslStream, socket);
             }
         }
         catch (Exception e)
         {
             m_logWriter.Write(this, LogPrio.Error, e.Message);
-            sslStream.Close();
+            if (sslStream is not null)
+                sslStream.Close();
+            else
+                socket.Dispose();
             return null;
         }
-
-        return CreateContext(true, remoteEndPoint, sslStream, socket);
     }
+
+    private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>
     /// Creates a <see cref="IHttpClientContext"/> that handles a connected client.
@@ -130,11 +138,17 @@ public class HttpContextFactory : IHttpContextFactory
     public void Shutdown()
     {
         // Give back this factory's share of the shared send thread once, however often Shutdown is called.
-        if (Interlocked.Exchange(ref m_shutDown, 1) == 0)
+        lock (m_shutdownLock)
+        {
+            if (m_shutDown)
+                return;
+            m_shutDown = true;
             ContextTimeoutManager.Stop();
+        }
     }
 
-    private int m_shutDown;
+    private readonly object m_shutdownLock = new();
+    private bool m_shutDown;
 }
 
 /// <summary>
@@ -155,9 +169,10 @@ public interface IHttpContextFactory
     /// <param name="socket">Client socket (accepted by the <see cref="OSHttpListener"/>).</param>
     /// <param name="certificate">HTTPS certificate to use.</param>
     /// <param name="protocol">Kind of HTTPS protocol. Usually TLS or SSL.</param>
-    /// <returns>A created <see cref="IHttpClientContext"/>.</returns>
-    IHttpClientContext CreateSecureContext(Socket socket, X509Certificate certificate,
-         SslProtocols protocol, RemoteCertificateValidationCallback _clientCallback = null);
+    /// <param name="stop">Ends handshakes that are under way.</param>
+    /// <returns>A created <see cref="IHttpClientContext"/>, null if the client did not complete the handshake.</returns>
+    Task<IHttpClientContext> CreateSecureContext(Socket socket, SslStreamCertificateContext certificate,
+         SslProtocols protocol, CancellationToken stop, RemoteCertificateValidationCallback _clientCallback = null);
 
     /// <summary>
     /// A request have been received from one of the contexts.

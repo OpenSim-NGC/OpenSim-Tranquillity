@@ -109,6 +109,11 @@ public sealed class MainServer : IMainServer
             "Show all registered http handlers", HandleShowHttpHandlersCommand);
 
         console.Commands.AddCommand(
+            "Comms", false, "show certificates",
+            "show certificates",
+            "Show the certificate of each HTTPS port, after a look for renewed ones", HandleShowCertificatesCommand);
+
+        console.Commands.AddCommand(
             "Debug", false, "debug http", "debug http <in|out|all> [<level>]",
             "Turn on http request logging.",
             "If in or all and\n"
@@ -200,6 +205,21 @@ public sealed class MainServer : IMainServer
 
             if (allReqs || outReqs)
                 MainConsole.Instance.Output("Current OUT debug level is {0}", WebUtil.DebugLevel);
+        }
+    }
+
+    private void HandleShowCertificatesCommand(string module, string[] args)
+    {
+        BaseHttpServer[] servers;
+        lock (_httpServers)
+            servers = _httpServers.Values.OfType<BaseHttpServer>().Where(s => s.UseSSL).ToArray();
+
+        if (servers.Length == 0)
+            MainConsole.Instance.Output("No HTTPS port is open");
+        foreach (BaseHttpServer server in servers)
+        {
+            server.ReloadCertificate();
+            MainConsole.Instance.Output("Port {0}: {1}", server.Port, server.Certificate);
         }
     }
 
