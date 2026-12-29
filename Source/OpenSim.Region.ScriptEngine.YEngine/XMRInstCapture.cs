@@ -26,6 +26,7 @@
  */
 
 using System.Xml;
+using Microsoft.Extensions.Logging;
 using OpenSim.Framework;
 using OpenSim.Region.ScriptEngine.Shared;
 using OpenSim.Region.ScriptEngine.Shared.Api;
@@ -55,6 +56,21 @@ public partial class XMRInstance
      * Updates the .state file while we're at it.
      */
     public XmlElement GetExecutionState(XmlDocument doc)
+    {
+        try
+        {
+            return CaptureExecutionState(doc);
+        }
+        catch
+        {
+            // Let the script run again, unless it is being removed
+            if(!m_StateFileRemoved)
+                suspendOnCheckRunHold = false;
+            throw;
+        }
+    }
+
+    private XmlElement CaptureExecutionState(XmlDocument doc)
     {
         // When we're detaching an attachment, we need to wait here.
 
@@ -208,10 +224,21 @@ public partial class XMRInstance
 
         // scriptStateN represents the contents of the .state file so
         // write the .state file while we are here.
-        using(FileStream fs = File.Create(m_StateFileName))
+        // A file that cannot be written must not take the state from a caller that carries it with the object
+        // (a crossing, a take), nor keep the scripts after this one from being saved.
+        try
         {
-            using(StreamWriter sw = new StreamWriter(fs))
-                sw.Write(scriptStateN.OuterXml);
+            string xml = scriptStateN.OuterXml;
+            lock(StateFileLock(m_StateFileName))
+            {
+                if(!m_StateFileRemoved)
+                    WriteStateFile(m_StateFileName, xml);
+            }
+        }
+        catch(Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            m_log.LogError("[YEngine]: cannot save the state of {0} to {1}, its last saved state is kept: {2}",
+                m_ItemID, m_StateFileName, e.Message);
         }
 
         return scriptStateN;

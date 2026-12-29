@@ -219,6 +219,61 @@ public partial class XMRInstance
         return GetScriptFileName(scriptBasePath, itemID.ToString() + ".state");
     }
 
+    // One writer of a .state file at a time. Shared between files: there is no lock to keep for each script.
+    private static readonly object[] s_StateFileLocks = CreateStateFileLocks();
+
+    private static object[] CreateStateFileLocks()
+    {
+        object[] locks = new object[64];
+        for(int i = 0; i < locks.Length; i++)
+            locks[i] = new object();
+        return locks;
+    }
+
+    private static object StateFileLock(string stateFileName)
+        => s_StateFileLocks[(uint)stateFileName.GetHashCode() % (uint)s_StateFileLocks.Length];
+
+    /**
+     * @brief Delete the .state file of a script that is removed. A save that was under way ends first, and a later one
+     *        writes nothing: the file would give its state to a script that comes back with the same item ID.
+     */
+    internal void RemoveStateFile(string scriptBasePath, UUID itemID)
+    {
+        m_StateFileRemoved = true;   // first: also when the file cannot be reached now
+        string stateFileName = GetStateFileName(scriptBasePath, itemID);
+        lock(StateFileLock(stateFileName))
+        {
+            File.Delete(stateFileName);
+        }
+    }
+
+    /**
+     * @brief Write a .state file. The text goes to a file beside it, which takes its place once it is complete: a
+     *        simulator killed, or a disk that fills, part way leaves the last saved state instead of an empty or cut
+     *        off one, which would start the script fresh.
+     */
+    internal static void WriteStateFile(string stateFileName, string xml)
+    {
+        string partFileName = stateFileName + ".part";
+        lock(StateFileLock(stateFileName))
+        {
+            try
+            {
+                using(FileStream fs = File.Create(partFileName))
+                {
+                    using(StreamWriter sw = new StreamWriter(fs))
+                        sw.Write(xml);
+                }
+                File.Move(partFileName, stateFileName, true);
+            }
+            catch
+            {
+                try { File.Delete(partFileName); } catch { /* the write's error is the one to report */ }
+                throw;
+            }
+        }
+    }
+
     public static FileStream OpenSavedState(string scriptBasePath, UUID itemID)
     {
         var (oldPath, newPath) = GetScriptFilePaths(scriptBasePath, itemID.ToString() + ".state");

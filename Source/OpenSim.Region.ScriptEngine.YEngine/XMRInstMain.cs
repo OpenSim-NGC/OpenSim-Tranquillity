@@ -107,6 +107,7 @@ public partial class XMRInstance: XMRInstAbstract, IDisposable
     private Yengine m_Engine = null;
     private string m_ScriptBasePath;
     private string m_StateFileName;
+    private volatile bool m_StateFileRemoved;  // the script is gone: no save brings its .state file back
     public string m_SourceCode;
     public bool m_PostOnRez;
     private DetectParams[] m_DetectParams = null;
