@@ -7012,6 +7012,13 @@ namespace InWorldz.Phlox.Types
                 ParamNames = new string[] { "scriptName", "target" },
                 TableIndex = 984
             }},
+            {"llSetGroundTexture__1", new FunctionSig {
+                FunctionName = "llSetGroundTexture",
+                ReturnType = VarType.Integer,
+                ParamTypes = new VarType[] { VarType.List },
+                ParamNames = new string[] { "changes" },
+                TableIndex = 987
+            }},
          };
 
         /// <summary>
