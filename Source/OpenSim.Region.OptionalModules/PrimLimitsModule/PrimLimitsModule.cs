@@ -105,6 +105,10 @@ public class PrimLimitsModule : INonSharedRegionModule
     {
         ILandObject lo = m_scene.LandChannel.GetLandObject(objectPosition.X, objectPosition.Y);
 
+        // Outside the region there is no parcel to count for
+        if (lo == null)
+            return true;
+
         string response = DoCommonChecks(objectCount, ownerID, lo);
 
         if (response != null)
