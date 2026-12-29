@@ -18,7 +18,7 @@ namespace InWorldz.Phlox.Tests;
 /// The script editor's Save waits for its compile (SceneObjectPartInventory.CreateScriptInstanceEr asks the engine's
 /// GetScriptErrors, bounded by 15 s). The compile runs on its own thread, but the loader used to hand its result to the
 /// waiting Save only from the scheduler thread, after the finished compile had been taken up there and the script
-/// started. That thread runs at the lowest priority, so on a busy machine a compile that had long finished could still
+/// started. On a busy machine a compile that had long finished could still
 /// leave the Save waiting until its limit ("timedout waiting for errors"). The compile thread now answers the editor
 /// itself, the moment its compile ends.
 ///
