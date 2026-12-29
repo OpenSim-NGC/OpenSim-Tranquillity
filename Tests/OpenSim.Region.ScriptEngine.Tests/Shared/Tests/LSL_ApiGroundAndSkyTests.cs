@@ -539,6 +539,16 @@ public class LSL_ApiGroundAndSkyTests
         Assert.Null(land.LandData.Environment);
     }
 
+    [Fact]
+    public void TheDaysNumbers_MayBeFloats()
+    {
+        LandObject land = AddParcel();
+
+        Assert.Equal(ScriptBaseClass.ENV_OK, _api.llSetEnvironment(s_onParcel, new LSL_List(I(200), new LSL_Float(20000.0), I(201), new LSL_Float(77.0))).value);
+
+        Assert.Equal((20000, 77), (land.LandData.Environment.DayLength, land.LandData.Environment.DayOffset));
+    }
+
     // The first script is held with its change made and not yet stored. The second has to wait for it, and so sees it.
     [Fact]
     public async Task TwoScriptsChangingTheEnvironmentAtOnce_KeepBothChanges()

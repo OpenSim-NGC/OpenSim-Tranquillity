@@ -130,14 +130,14 @@ public static class ScriptEnvironment
                 switch (rule)
                 {
                     case SetDayLength:
-                        if (rules[i + 1] is int length and >= MinDayLength and <= MaxDayLength)
+                        if (TryInteger(rules[i + 1], out int length) && length is >= MinDayLength and <= MaxDayLength)
                         {
                             env.DayLength = length;
                             changed = true;
                         }
                         break;
                     case SetDayOffset:
-                        if (rules[i + 1] is int offset)
+                        if (TryInteger(rules[i + 1], out int offset))
                         {
                             env.DayOffset = offset;
                             changed = true;
@@ -213,6 +213,13 @@ public static class ScriptEnvironment
             Store(module, parcel, env);
             return Ok;
         }
+    }
+
+    // A float is cut off, as LSL does
+    private static bool TryInteger(object value, out int number)
+    {
+        number = value switch { int n => n, float f when MathF.Abs(f) < int.MaxValue => (int)f, _ => 0 };
+        return value is int || value is float x && MathF.Abs(x) < int.MaxValue;
     }
 
     private static bool IsWholeRegion(Vector3 pos) => pos.X == -1f && pos.Y == -1f;
