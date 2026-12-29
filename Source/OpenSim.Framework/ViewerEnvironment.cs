@@ -582,14 +582,15 @@ public class ViewerEnvironment
                 break;
         }
 
-        List<DayCycle.TrackEntry> track = null;
+        // An altitude without a sky of its own has the one below it, down to the ground's
+        List<DayCycle.TrackEntry> track;
         while (--altindx >= 0)
         {
             track = Cycle.skyTracks[altindx];
             if (track != null && track.Count > 0)
-                break;
+                return track;
         }
-        return track;
+        return Cycle.skyTrack0;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -678,10 +679,7 @@ public class ViewerEnvironment
     /// <summary>The sky at an altitude and a time of day (0 to 1), between the two frames of the day cycle around it.</summary>
     public SkyData GetSky(float altitude, float dayfrac)
     {
-        // A track without frames shows the ground's sky
         List<DayCycle.TrackEntry> track = FindTrack(altitude);
-        if (track is null || track.Count == 0)
-            track = Cycle.skyTrack0;
         if (track is null || track.Count == 0 || !FindSkies(track, dayfrac, out float amount, out SkyData sky, out SkyData next))
             return new SkyData();
 

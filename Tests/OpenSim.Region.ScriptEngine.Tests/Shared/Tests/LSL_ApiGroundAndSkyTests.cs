@@ -485,7 +485,11 @@ public class LSL_ApiGroundAndSkyTests
 
         Assert.Equal(ScriptBaseClass.ENV_OK, Replace(s_onParcel, 2));
 
-        Assert.Equal(5f, land.LandData.Environment.GetSky(1500, 0.25f).gamma);
+        ViewerEnvironment left = land.LandData.Environment;
+        Assert.Equal(5f, left.GetSky(1500, 0.25f).gamma);
+        Assert.True(left.getPositions(1500, 0.25f, out Vector3 sun, out _, out _, out _));
+        Assert.True(left.getPositions(0, 0.25f, out Vector3 sunOnTheGround, out _, out _, out _));
+        Assert.Equal(sunOnTheGround, sun);
     }
 
     [Theory]
