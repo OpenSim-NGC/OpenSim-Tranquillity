@@ -155,6 +155,17 @@ namespace Phlox.ScriptEngine
                     }
                     case "llRequestPermissions":
                         return !AccountCached(m_host.ParentGroup.RootPart.OwnerID, requireAccount: false);
+                    case "osGiveLinkInventory":
+                    case "osGiveLinkInventoryList":
+                        // A prim's inventory is the region's; an avatar's is the inventory service's.
+                        return UUID.TryParse(a[1] as string, out UUID to) && !to.IsZero() && World?.GetSceneObjectPart(to) == null;
+                    case "osReplaceAgentEnvironment":
+                        return !NamesNoDayCycle(a[2] as string);     // loads the settings asset
+                    case "osReplaceParcelEnvironment":
+                        return !NamesNoDayCycle(a[1] as string);
+                    case "osReplaceRegionEnvironment":
+                    case "osResetEnvironment":
+                        return true;                                 // the region's or parcel's change is saved at once
                     case "llGetNotecardLineSync":
                     case "llFindNotecardTextSync":
                     {
@@ -13079,6 +13090,303 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (attachMod != null && sp != null) attachMod.DetachSingleAttachmentToGround(sp, m_host.ParentGroup.LocalId, pos, rot);
         }
 
+        /// <summary>
+        /// OSSL_Api osGiveLinkInventory - ungated upstream: llGiveInventory from one prim of the linkset. A give to an
+        /// avatar waits 3 s. As upstream, an avatar, prim or item that is not there gives nothing and is no error.
+        /// </summary>
+        public void osGiveLinkInventory(int linkNumber, string destination, string inventory)
+        {
+            if (World == null || !UUID.TryParse(destination, out UUID destId) || destId.IsZero()) return;
+            SceneObjectPart part = OsslSingleLinkPart(linkNumber);
+            TaskInventoryItem item = part?.Inventory.GetInventoryItem(inventory);
+            if (item == null) return;
+
+            bool toPrim = GivesToPrim(destination);
+            if (!toPrim && !AvatarKnown(destId)) return;
+            if (!GiveRefusedByMute(destId, "inventory") && GiveTaskItem(part, item, destId, out string failure) != IW_DELIVER_OK)
+            {
+                ShoutError($"osGiveLinkInventory: Failed to give '{inventory}': {failure}");
+                return;
+            }
+            if (!toPrim) ScriptSleep(3000);
+        }
+
+        /// <summary>
+        /// OSSL_Api osGiveLinkInventoryList - ungated upstream: llGiveInventoryList from one prim of the linkset. Items that
+        /// are not there, cannot be copied or may not go to the destination are left out and the rest is given. The
+        /// avatar must be in the region. An avatar's give waits 3 s; a prim's, and one that fails, 0.1 s.
+        /// </summary>
+        public void osGiveLinkInventoryList(int linkNumber, string destination, string folderName, LSLList inventory)
+        {
+            if (World == null || inventory == null || inventory.Length == 0) return;
+            SceneObjectPart part = OsslSingleLinkPart(linkNumber);
+            if (part == null || !UUID.TryParse(destination, out UUID destId) || destId.IsZero()) return;
+
+            SceneObjectPart destPart = World.GetSceneObjectPart(destId);
+            if (destPart == null && World.GetScenePresence(destId) == null)
+            {
+                ShoutError("osGiveLinkInventoryList: Unable to give list, destination not found");
+                ScriptSleep(100);
+                return;
+            }
+            if (GiveRefusedByMute(destId, "inventory list"))
+            {
+                ScriptSleep(3000);
+                return;
+            }
+
+            // A key names an item before a name does, and an item listed twice is given twice.
+            List<UUID> items = Enumerable.Range(0, inventory.Length).Select(i => inventory.GetLSLStringItem(i))
+                .Select(entry => UUID.TryParse(entry, out UUID id) ? part.Inventory.GetInventoryItem(id) : part.Inventory.GetInventoryItem(entry))
+                .Where(item => MayGiveInList(part, item, destId, destPart)).Select(item => item.ItemID).ToList();
+            if (items.Count == 0)
+            {
+                ShoutError("osGiveLinkInventoryList: Unable to give list, no items found");
+                ScriptSleep(100);
+                return;
+            }
+            // Not GiveTaskItems, which also gives to avatars who are not in the region
+            UUID folder = World.MoveTaskInventoryItems(destId, folderName, part, items, false);
+            if (folder.IsZero()) ShoutError("osGiveLinkInventoryList: Unable to give list");
+            if (destPart != null || folder.IsZero())
+            {
+                ScriptSleep(100);
+                return;
+            }
+            SendGiveNotice(part, destId, "'" + folderName + "'", folder, (byte)AssetType.Folder);
+            ScriptSleep(3000);
+        }
+
+        /// <summary>Whether osGiveLinkInventoryList gives an item: it can be copied, and may go to the prim or avatar.</summary>
+        private bool MayGiveInList(SceneObjectPart source, TaskInventoryItem item, UUID destId, SceneObjectPart destPart)
+        {
+            if (item == null || (item.CurrentPermissions & (uint)OpenSim.Framework.PermissionMask.Copy) == 0) return false;
+            if (destPart != null) return World.Permissions.CanDoObjectInvToObjectInv(item, source, destPart);
+            return destId == item.OwnerID || (item.CurrentPermissions & (uint)OpenSim.Framework.PermissionMask.Transfer) != 0;
+        }
+
+        private const int OS_ATTACH_MSG_ALL = -65535, OS_ATTACH_MSG_INVERT_POINTS = 1, OS_ATTACH_MSG_OBJECT_CREATOR = 2,
+            OS_ATTACH_MSG_SCRIPT_CREATOR = 4;
+
+        /// <summary>
+        /// OSSL_Api osMessageAttachments - Moderate. osMessageObject to every prim with a dataserver handler in what the
+        /// avatar wears on the points listed, in their order and as often as listed, or with OS_ATTACH_MSG_INVERT_POINTS on
+        /// all others. The two creator flags leave out attachments whose creator is not this object's, or not this script's.
+        /// </summary>
+        public void osMessageAttachments(string avatar, string message, LSLList attachmentPoints, int flags)
+        {
+            OsslCheck(TlModerate, "osMessageAttachments");
+            if (!UUID.TryParse(avatar, out UUID avatarId) || avatarId.IsZero()) return;
+            ScenePresence sp = World?.GetScenePresence(avatarId);
+            if (sp == null || sp.IsDeleted || sp.IsInTransit) return;
+
+            bool invert = (flags & OS_ATTACH_MSG_INVERT_POINTS) != 0, all = false;
+            var points = new List<int>();
+            foreach (object entry in attachmentPoints?.Data ?? Array.Empty<object>())
+            {
+                // As upstream: an entry that is no integer, or "all" inverted, sends nothing.
+                if (entry is not int point && !int.TryParse(entry as string, out point)) return;
+                if (point == OS_ATTACH_MSG_ALL)
+                {
+                    if (invert) return;
+                    all = true;
+                    break;
+                }
+                if (point > 0) points.Add(point);
+            }
+            if (points.Count == 0 && !invert && !all) return;
+
+            IEnumerable<SceneObjectGroup> chosen = all ? sp.GetAttachments()
+                : invert ? sp.GetAttachments().Where(g => !points.Contains((int)g.AttachmentPoint))
+                : points.SelectMany(point => sp.GetAttachments((uint)point));
+            foreach (SceneObjectGroup worn in chosen)
+            {
+                if (worn.IsDeleted || worn.inTransit) continue;
+                UUID creator = worn.RootPart.CreatorID;
+                if ((flags & OS_ATTACH_MSG_OBJECT_CREATOR) != 0 && creator != m_host.CreatorID) continue;
+                if ((flags & OS_ATTACH_MSG_SCRIPT_CREATOR) != 0 && creator != OsslItem?.CreatorID) continue;
+                foreach (SceneObjectPart part in worn.Parts)
+                    if ((part.ScriptEvents & scriptEvents.dataserver) != 0) MessageObject("osMessageAttachments", part, message);
+            }
+        }
+
+        // osReplace*Environment: a settings asset that cannot be used, by why
+        private enum DayCycleResult { Applied, NotADayCycle, Unreadable }
+
+        /// <summary>The settings asset a key, or an item in this prim, names. Asks the asset service. Null when there is none.</summary>
+        private AssetBase SettingsAsset(string keyOrItem)
+        {
+            UUID id = OpenSim.Region.Framework.Scenes.Scripting.ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, keyOrItem);
+            AssetBase asset = id.IsZero() ? null : World.AssetService.Get(id.ToString());
+            return asset?.Type == (sbyte)AssetType.Settings ? asset : null;
+        }
+
+        private static DayCycleResult ApplyDayCycle(ViewerEnvironment env, AssetBase asset)
+        {
+            try
+            {
+                return env.CycleFromOSD(OSDParser.Deserialize(asset.Data)) ? DayCycleResult.Applied : DayCycleResult.NotADayCycle;
+            }
+            catch (Exception)
+            {
+                return DayCycleResult.Unreadable;
+            }
+        }
+
+        private static bool NamesNoDayCycle(string daycycle) => string.IsNullOrEmpty(daycycle) || daycycle == UUID.Zero.ToString();
+
+        /// <summary>
+        /// OSSL_Api osReplaceAgentEnvironment - Moderate, answered and not an error. The day cycle one avatar sees; "" or
+        /// NULL_KEY takes it away. The codes are upstream's: 1 done, -2 not allowed, -3 no day cycle, -4 no such avatar here,
+        /// -5 unreadable. Unlike upstream, an unreadable one leaves what the avatar sees as it is.
+        /// </summary>
+        public int osReplaceAgentEnvironment(string agentkey, int transition, string daycycle)
+        {
+            if (!string.IsNullOrEmpty(m_ScriptEngine.Ossl.Test(TlModerate, "osReplaceAgentEnvironment", World, m_host, OsslItem))) return -2;
+            if (!UUID.TryParse(agentkey, out UUID agentId)) return -4;
+            ScenePresence sp = World.GetScenePresence(agentId);
+            if (sp == null || sp.IsChildAgent || sp.IsNPC || sp.IsInTransit) return -4;
+            var module = World.RequestModuleInterface<IEnvironmentModule>();
+            if (module == null) return -5;
+
+            ViewerEnvironment env = null;
+            if (!NamesNoDayCycle(daycycle))
+            {
+                AssetBase asset = SettingsAsset(daycycle);
+                if (asset == null) return -3;
+                env = module.GetRegionEnvironment().Clone();
+                DayCycleResult result = ApplyDayCycle(env, asset);
+                if (result != DayCycleResult.Applied) return result == DayCycleResult.NotADayCycle ? -3 : -5;
+            }
+            sp.Environment = env;
+            module.WindlightRefreshForced(sp, transition);
+            return 1;
+        }
+
+        /// <summary>The parcel this prim is over when the owner may change its environment, or upstream's code: -1 the estate
+        /// does not allow it, -2 no parcel, -3 not the owner's to change.</summary>
+        private int EnvironmentParcel(out ILandObject parcel)
+        {
+            parcel = null;
+            if (!World.RegionInfo.EstateSettings.AllowEnvironmentOverride) return -1;
+            Vector3 pos = m_host.GetWorldPosition();
+            parcel = World.LandChannel.GetLandObject(pos.X, pos.Y);
+            if (parcel == null) return -2;
+            return World.Permissions.CanEditParcelProperties(m_host.OwnerID, parcel, GroupPowers.AllowEnvironment, true) ? 1 : -3;
+        }
+
+        /// <summary>
+        /// OSSL_Api osReplaceParcelEnvironment - ungated upstream. The day cycle of the parcel this prim is over; "" or NULL_KEY
+        /// changes nothing. The codes are upstream's: 1 done, those of <see cref="EnvironmentParcel"/>, -4 no settings asset,
+        /// -5 no day cycle in it.
+        /// </summary>
+        public int osReplaceParcelEnvironment(int transition, string daycycle)
+        {
+            int check = EnvironmentParcel(out ILandObject parcel);
+            if (check != 1) return check;
+            var module = World.RequestModuleInterface<IEnvironmentModule>();
+            if (module == null) return -5;
+            if (NamesNoDayCycle(daycycle)) return 1;
+
+            AssetBase asset = SettingsAsset(daycycle);
+            if (asset == null) return -4;
+            // A copy: what the parcel has stays as it is when the asset holds no day cycle.
+            ViewerEnvironment env = (parcel.LandData.Environment ?? module.GetRegionEnvironment()).Clone();
+            if (ApplyDayCycle(env, asset) != DayCycleResult.Applied) return -5;
+            parcel.StoreEnvironment(env);
+            module.WindlightRefresh(transition, false);
+            return 1;
+        }
+
+        /// <summary>
+        /// OSSL_Api osReplaceRegionEnvironment - ungated upstream; the owner needs the estate's rights. The region's day cycle
+        /// ("" or NULL_KEY keeps it), day length (4 to 168 hours), day offset (-11.5 to 11.5 hours) and the altitudes of the
+        /// three upper skies (above 0, below 4000 m). A number outside its range keeps what there is. The codes are
+        /// upstream's: 1 done, -3 not allowed, -4 no settings asset, -5 no day cycle in it.
+        /// </summary>
+        public int osReplaceRegionEnvironment(int transition, string daycycle, float daylen, float dayoffset, float altitude1,
+            float altitude2, float altitude3)
+        {
+            if (!World.Permissions.CanIssueEstateCommand(m_host.OwnerID, true)) return -3;
+            var module = World.RequestModuleInterface<IEnvironmentModule>();
+            if (module == null) return -5;
+
+            bool changed = false;
+            AssetBase asset = null;
+            if (!NamesNoDayCycle(daycycle))
+            {
+                asset = SettingsAsset(daycycle);
+                if (asset == null) return -4;
+            }
+            ViewerEnvironment env = module.GetRegionEnvironment().Clone();
+            if (asset != null)
+            {
+                if (ApplyDayCycle(env, asset) != DayCycleResult.Applied) return -5;
+                changed = true;
+            }
+
+            if (daylen >= 4f && daylen <= 24f * 7f)
+            {
+                int length = (int)(daylen * 3600f);
+                changed |= length != env.DayLength;
+                env.DayLength = length;
+            }
+            if (dayoffset >= -11.5f && dayoffset <= 11.5f)
+            {
+                // Zero and before are the day after's, as viewers write it
+                int offset = (int)((dayoffset <= 0f ? dayoffset + 24f : dayoffset) * 3600f);
+                changed |= offset != env.DayOffset;
+                env.DayOffset = offset;
+            }
+
+            float[] altitudes = { altitude1, altitude2, altitude3 };
+            bool moved = false;
+            for (int i = 0; i < altitudes.Length; i++)
+            {
+                if (!(altitudes[i] > 0f && altitudes[i] < 4000f) || env.Altitudes[i] == altitudes[i]) continue;
+                env.Altitudes[i] = altitudes[i];
+                moved = true;
+            }
+            if (moved) env.SortAltitudes();
+
+            if (changed || moved)
+            {
+                module.StoreOnRegion(env);
+                module.WindlightRefresh(transition);
+            }
+            return 1;
+        }
+
+        /// <summary>
+        /// OSSL_Api osResetEnvironment - ungated upstream. The parcel this prim is over (above 0) shows the region's environment
+        /// again, or the region (otherwise) the default one. 1 done, or the codes of the replace functions.
+        /// </summary>
+        public int osResetEnvironment(int parcelOrRegion, int transition)
+        {
+            ILandObject parcel = null;
+            int check = parcelOrRegion > 0 ? EnvironmentParcel(out parcel)
+                : World.Permissions.CanIssueEstateCommand(m_host.OwnerID, true) ? 1 : -3;
+            if (check != 1) return check;
+            var module = World.RequestModuleInterface<IEnvironmentModule>();
+            if (module == null) return -5;
+            if (parcel == null)
+                module.StoreOnRegion(null);
+            else if (parcel.LandData.Environment == null)
+                return 1;
+            else
+                parcel.StoreEnvironment(null);
+            module.WindlightRefresh(transition, parcel == null);
+            return 1;
+        }
+
+        /// <summary>A dataserver event (this prim's key, message) on every script in <paramref name="target"/>, whatever engine runs it.</summary>
+        private void MessageObject(string caller, SceneObjectPart target, string message)
+        {
+            string sender = m_host.UUID.ToString(), text = message ?? string.Empty;
+            m_ScriptEngine.PostObjectEvent(target.LocalId, new EventParams("dataserver", new object[] { sender, text }, new DetectParams[0]));
+            OfferToOtherEngines(caller, () => ScriptItemsIn(new[] { target }), "dataserver", () => new object[] { sender, text });
+        }
+
         /// <summary>OSSL_Api.cs:2099-2124 - Low. A dataserver event (sender key, message) on every script in the target prim.</summary>
         public void osMessageObject(string objectUUID, string message)
         {
@@ -13086,11 +13394,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (!UUID.TryParse(objectUUID, out UUID objUUID)) { ShoutError("osMessageObject() cannot send messages to objects with invalid UUIDs"); return; }
             SceneObjectPart sceneOP = World?.GetSceneObjectPart(objUUID);
             if (sceneOP == null) { ShoutError("osMessageObject() cannot send message to " + objUUID + ", object was not found in scene."); return; }
-            m_ScriptEngine.PostObjectEvent(sceneOP.LocalId, new EventParams("dataserver",
-                new object[] { m_host.UUID.ToString(), message ?? string.Empty }, new DetectParams[0]));
-            // Every script in the target prim, whatever engine runs it.
-            string sender = m_host.UUID.ToString(), text = message ?? string.Empty;
-            OfferToOtherEngines("osMessageObject", () => ScriptItemsIn(new[] { sceneOP }), "dataserver", () => new object[] { sender, text });
+            MessageObject("osMessageObject", sceneOP, message);
         }
 
         /// <summary>OSSL_Api.cs:5941-5966 - ungated upstream. Every other script in the prim (or the linkset) is reset, then this one.</summary>
@@ -14544,6 +14848,58 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             OsslCheck(OpenSim.Region.ScriptEngine.Shared.Api.Interfaces.ThreatLevel.High, "osNpcWhisper");
             NpcChat(npc, channel, message, ChatTypeEnum.Whisper);
+        }
+
+        /// <summary>
+        /// OSSL_Api osNpcSayTo - High. llRegionSayTo in the NPC's name: to a prim's listens, or an avatar's attachments', and
+        /// on channel 0 to the avatar's own chat. Phlox's listens hear it from the core WorldComm, as they hear YEngine's.
+        /// </summary>
+        public void osNpcSayTo(string npc, string target, int channel, string msg)
+        {
+            OsslCheck(TlHigh, "osNpcSayTo");
+            var mgr = NpcMgr();
+            if (mgr == null || !NpcKey(npc, out UUID id) || !UUID.TryParse(target, out UUID targetId)) return;
+            if (!mgr.CheckPermission(id, m_host.OwnerID)) return;
+            ScenePresence sp = World.GetScenePresence(id);
+            if (sp == null || sp.IsDeleted || !sp.IsNPC) return;
+            World.RequestModuleInterface<IWorldComm>()?.DeliverMessageTo(targetId, channel, sp.AbsolutePosition, sp.Name, id,
+                CapChatBytes(msg ?? string.Empty));
+        }
+
+        private const int NPCLOOKAT_CLEAR = 10;
+
+        /// <summary>
+        /// OSSL_Api osNpcLookAt - ungated upstream. Tells every viewer here where the NPC looks: at an avatar or prim, plus the
+        /// offset, or with NULL_KEY at the offset. The codes are upstream's: 0 done, -1 the type, -2 the NPC's key, -3 not an
+        /// NPC, -4 the object's key, -5 no such object; 0 for anything while nobody is here to see it.
+        /// </summary>
+        public int osNpcLookAt(string npc, int type, string objkey, Vector3 offset)
+        {
+            if (World == null || World.GetNumberOfClients() == 0) return 0;
+            if (type < 0 || type > NPCLOOKAT_CLEAR) return -1;
+            if (!UUID.TryParse(npc, out UUID npcId)) return -2;
+            if (World.GetScenePresence(npcId)?.IsNPC != true) return -3;
+            if (!UUID.TryParse(objkey, out UUID objId)) return -4;
+            if (!objId.IsZero() && World.GetScenePresence(objId) == null && World.GetSceneObjectPart(objId) == null) return -5;
+
+            // The viewers' look-at effect: source, target, offset (three doubles), kind
+            byte[] data = new byte[57];
+            npcId.ToBytes(data, 0);
+            objId.ToBytes(data, 16);
+            new Vector3d(offset.X, offset.Y, offset.Z).ToBytes(data, 32);
+            data[56] = (byte)type;
+            ViewerEffectPacket.EffectBlock[] effect =
+            {
+                new ViewerEffectPacket.EffectBlock
+                {
+                    AgentID = npcId, Color = new byte[4], Duration = 0, ID = UUID.Random(), Type = (byte)EffectType.LookAt, TypeData = data
+                }
+            };
+            World.ForEachScenePresence(sp =>
+            {
+                if (!sp.IsNPC && !sp.IsDeleted) sp.ControllingClient.SendViewerEffect(effect);
+            });
+            return 0;
         }
 
         /// <summary>OSSL_Api.cs:3290 - High (key osNpcSit).</summary>

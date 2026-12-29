@@ -949,3 +949,12 @@ llGetGameControlModeButtons 980
 osSetScriptEngine 984
 iwSetWeather 985
 iwGetWeather 986
+osGiveLinkInventory 987
+osGiveLinkInventoryList 988
+osMessageAttachments 989
+osNpcLookAt 990
+osNpcSayTo 991
+osReplaceAgentEnvironment 992
+osReplaceParcelEnvironment 993
+osReplaceRegionEnvironment 994
+osResetEnvironment 995

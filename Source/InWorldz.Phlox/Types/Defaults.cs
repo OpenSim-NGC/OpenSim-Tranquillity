@@ -7012,6 +7012,69 @@ namespace InWorldz.Phlox.Types
                 ParamNames = new string[] { "scriptName", "target" },
                 TableIndex = 984
             }},
+            {"osGiveLinkInventory", new FunctionSig {
+                FunctionName = "osGiveLinkInventory",
+                ReturnType = VarType.Void,
+                ParamTypes = new VarType[] { VarType.Integer, VarType.Key, VarType.String },
+                ParamNames = new string[] { "linkNumber", "destination", "inventory" },
+                TableIndex = 987
+            }},
+            {"osGiveLinkInventoryList", new FunctionSig {
+                FunctionName = "osGiveLinkInventoryList",
+                ReturnType = VarType.Void,
+                ParamTypes = new VarType[] { VarType.Integer, VarType.Key, VarType.String, VarType.List },
+                ParamNames = new string[] { "linkNumber", "destination", "folderName", "inventory" },
+                TableIndex = 988
+            }},
+            {"osMessageAttachments", new FunctionSig {
+                FunctionName = "osMessageAttachments",
+                ReturnType = VarType.Void,
+                ParamTypes = new VarType[] { VarType.Key, VarType.String, VarType.List, VarType.Integer },
+                ParamNames = new string[] { "avatar", "message", "attachmentPoints", "flags" },
+                TableIndex = 989
+            }},
+            {"osNpcLookAt", new FunctionSig {
+                FunctionName = "osNpcLookAt",
+                ReturnType = VarType.Integer,
+                ParamTypes = new VarType[] { VarType.Key, VarType.Integer, VarType.Key, VarType.Vector },
+                ParamNames = new string[] { "npc", "type", "object", "offset" },
+                TableIndex = 990
+            }},
+            {"osNpcSayTo", new FunctionSig {
+                FunctionName = "osNpcSayTo",
+                ReturnType = VarType.Void,
+                ParamTypes = new VarType[] { VarType.Key, VarType.Key, VarType.Integer, VarType.String },
+                ParamNames = new string[] { "npc", "target", "channel", "msg" },
+                TableIndex = 991
+            }},
+            {"osReplaceAgentEnvironment", new FunctionSig {
+                FunctionName = "osReplaceAgentEnvironment",
+                ReturnType = VarType.Integer,
+                ParamTypes = new VarType[] { VarType.Key, VarType.Integer, VarType.String },
+                ParamNames = new string[] { "agent", "transition", "daycycle" },
+                TableIndex = 992
+            }},
+            {"osReplaceParcelEnvironment", new FunctionSig {
+                FunctionName = "osReplaceParcelEnvironment",
+                ReturnType = VarType.Integer,
+                ParamTypes = new VarType[] { VarType.Integer, VarType.String },
+                ParamNames = new string[] { "transition", "daycycle" },
+                TableIndex = 993
+            }},
+            {"osReplaceRegionEnvironment", new FunctionSig {
+                FunctionName = "osReplaceRegionEnvironment",
+                ReturnType = VarType.Integer,
+                ParamTypes = new VarType[] { VarType.Integer, VarType.String, VarType.Float, VarType.Float, VarType.Float, VarType.Float, VarType.Float },
+                ParamNames = new string[] { "transition", "daycycle", "daylen", "dayoffset", "altitude1", "altitude2", "altitude3" },
+                TableIndex = 994
+            }},
+            {"osResetEnvironment", new FunctionSig {
+                FunctionName = "osResetEnvironment",
+                ReturnType = VarType.Integer,
+                ParamTypes = new VarType[] { VarType.Integer, VarType.Integer },
+                ParamNames = new string[] { "parcelOrRegion", "transition" },
+                TableIndex = 995
+            }},
          };
 
         /// <summary>

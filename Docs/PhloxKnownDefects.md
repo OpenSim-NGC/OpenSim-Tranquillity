@@ -518,16 +518,13 @@ These are facts about Phlox's compiler. Where SL's rule is known, it is cited.
 - **YEngine has, Phlox lacks:**
   - the LightShare `ls*` functions;
   - the `mod*` functions (`modInvoke*`, `modSendCommand`);
-  - `llRemoteLoadScript`;
-  - nine OSSL functions: `osGiveLinkInventory`, `osGiveLinkInventoryList`,
-    `osMessageAttachments`, `osNpcLookAt`, `osNpcSayTo`, `osReplaceAgentEnvironment`,
-    `osReplaceParcelEnvironment`, `osReplaceRegionEnvironment`, `osResetEnvironment`.
+  - `llRemoteLoadScript`.
 - **Spelled differently:** YEngine's `osTemperature2sRBG` is `osTemperature2sRGB` on Phlox.
 - **Phlox has, YEngine lacks:**
   - the `iw*` and `bot*` families (section 3);
   - some newer SL functions, for example `llSetAgentRot`, `llSortListStrided` and
     `llTransferOwnership`.
-- Phlox declares 259 OSSL functions. They honour the `[OSSL]` keys (`AllowOSFunctions`,
+- Phlox declares 269 OSSL functions. They honour the `[OSSL]` keys (`AllowOSFunctions`,
   `OSFunctionThreatLevel`, `PermissionErrorToOwner`, `Allow_<function>`,
   `Creators_<function>`) with the same meanings as YEngine.
 

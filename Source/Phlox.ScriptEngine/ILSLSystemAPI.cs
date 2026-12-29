@@ -748,6 +748,15 @@ namespace Phlox.ScriptEngine
         void osNpcPlayAnimation(string npc, string animation);
         void osNpcStopAnimation(string npc, string animation);
         void osNpcTouch(string npc, string object_key, int link_num);
+        void osGiveLinkInventory(int linkNumber, string destination, string inventory);
+        void osGiveLinkInventoryList(int linkNumber, string destination, string folderName, LSLList inventory);
+        void osMessageAttachments(string avatar, string message, LSLList attachmentPoints, int flags);
+        int osNpcLookAt(string npc, int type, string objkey, Vector3 offset);
+        void osNpcSayTo(string npc, string target, int channel, string msg);
+        int osReplaceAgentEnvironment(string agentkey, int transition, string daycycle);
+        int osReplaceParcelEnvironment(int transition, string daycycle);
+        int osReplaceRegionEnvironment(int transition, string daycycle, float daylen, float dayoffset, float altitude1, float altitude2, float altitude3);
+        int osResetEnvironment(int parcelOrRegion, int transition);
         LSLList osGetAvatarList();
         int llReturnObjectsByOwner(string owner, int scope);
         int llReturnObjectsByID(LSLList objects);
