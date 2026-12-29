@@ -7981,11 +7981,19 @@ public void llDetachFromAvatar()
         if (manager is null || sp is null)
             return;
 
-        Vector3 dir = m_host.AbsolutePosition - sp.AbsolutePosition;
+        CharacterRunAway(manager, botID, sp.AbsolutePosition, 30f);
+    }
+
+    // The character runs from where it is now, not from the scripted prim, and stops short of the region's own
+    // edges, which are not at 256 m in a larger region.
+    private void CharacterRunAway(IBotManager manager, UUID botID, Vector3 from, float distance)
+    {
+        Vector3 position = manager.GetBotPosition(botID, m_host.OwnerID);
+        Vector3 dir = position - from;
         dir.Normalize();
-        Vector3 away = m_host.AbsolutePosition + dir * 30f;
-        away.X = Math.Clamp(away.X, 1f, 254f);
-        away.Y = Math.Clamp(away.Y, 1f, 254f);
+        Vector3 away = position + dir * distance;
+        away.X = Math.Clamp(away.X, 1f, World.RegionInfo.RegionSizeX - 2f);
+        away.Y = Math.Clamp(away.Y, 1f, World.RegionInfo.RegionSizeY - 2f);
         manager.SetBotNavigationPoints(botID, new List<Vector3> { away },
             new List<TravelMode> { TravelMode.Run }, new Dictionary<int, object>(), m_host.OwnerID);
     }
@@ -8000,14 +8008,7 @@ public void llDetachFromAvatar()
         if (manager is null)
             return;
 
-        Vector3 from = new Vector3((float)source.x, (float)source.y, (float)source.z);
-        Vector3 dir = m_host.AbsolutePosition - from;
-        dir.Normalize();
-        Vector3 away = m_host.AbsolutePosition + dir * (float)distance;
-        away.X = Math.Clamp(away.X, 1f, 254f);
-        away.Y = Math.Clamp(away.Y, 1f, 254f);
-        manager.SetBotNavigationPoints(botID, new List<Vector3> { away },
-            new List<TravelMode> { TravelMode.Run }, new Dictionary<int, object>(), m_host.OwnerID);
+        CharacterRunAway(manager, botID, new Vector3((float)source.x, (float)source.y, (float)source.z), (float)distance);
     }
 
     public void llWanderWithin(LSL_Vector origin, LSL_Vector distances, LSL_List options)
