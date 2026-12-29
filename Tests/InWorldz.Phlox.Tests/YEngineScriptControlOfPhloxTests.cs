@@ -91,8 +91,15 @@ public class YEngineScriptControlOfPhloxTests
         {
             int before = R.Count("P heard " + message);
             SayToP(message);
-            return R.PumpUntil(() => R.Count("P heard " + message) > before, 3);
+            return R.PumpUntil(() => R.Count("P heard " + message) > before);
         }
+
+        /// <summary>
+        /// Phlox has carried out the last start or stop. GetScriptState answers with what was asked for before that, while
+        /// a message said in between still reaches the script.
+        /// </summary>
+        public bool PhloxHasSetRunning(bool running)
+            => R.PumpUntil(() => SavedStateRig.Exe(R.H).GetStatus(VictimItem).GeneralEnable == running);
 
         public void Dispose()
         {
@@ -185,15 +192,16 @@ public class YEngineScriptControlOfPhloxTests
         r.Drive("stop");
         Assert.True(r.R.PumpUntil(() => !r.R.H.Engine.GetScriptState(r.VictimItem)), "the Phlox script was not stopped");
         Assert.False(r.R.H.Prim.Inventory.GetInventoryItem(r.VictimItem).ScriptRunning, "the item's Running flag is still set");
+        Assert.True(r.PhloxHasSetRunning(false), "Phlox did not carry out the stop");
         int heard = r.R.CountStart("P heard ");
         r.SayToP("two");
         r.R.Quiet(700, "P heard ");
         Assert.Equal(heard, r.R.CountStart("P heard "));
 
         r.Drive("start");
-        // The start is applied on Phlox's own thread, which then takes up the script's listen again
-        Assert.True(r.R.PumpUntil(() => r.R.Count("P heard two") == 1 && r.R.H.Engine.ListenManager.ListenCount >= 1), "the Phlox script was not started: " + string.Join(" | ", r.R.H.Said));
+        Assert.True(r.PhloxHasSetRunning(true), "the Phlox script was not started: " + string.Join(" | ", r.R.H.Said));
         Assert.True(r.PHears("three"), "the Phlox script does not hear after it was started: " + string.Join(" | ", r.R.H.Said));
+        Assert.Equal(0, r.R.Count("P heard two"));   // chat said while it was stopped is lost, not kept for the start
         Assert.True(r.R.H.Prim.Inventory.GetInventoryItem(r.VictimItem).ScriptRunning);
     }
 

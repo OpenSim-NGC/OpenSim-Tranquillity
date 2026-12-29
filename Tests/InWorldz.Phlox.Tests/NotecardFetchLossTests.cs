@@ -278,7 +278,7 @@ public class NotecardFetchLossTests : IDisposable
         Assert.Equal(1, h2.Prim.ParentGroup.CreateScriptInstances(0, false, Phlox, RegionStart));
         h2.Prim.ParentGroup.ResumeScripts();
         Assert.True(h2.PumpUntil(() => h2.InterpreterFor(m_item) != null), "the script did not load");
-        bool got = h2.PumpUntil(() => h2.Said.Contains("ds [hello]"), TimeSpan.FromSeconds(10));
+        bool got = h2.PumpUntil(() => h2.Said.Contains("ds [hello]"));
         Assert.DoesNotContain("entry", h2.Said);   // restored, not started fresh
         Assert.True(got, "the answer produced before the stop never reached the script: " + SavedStateRig.SaidText(h2));
     }

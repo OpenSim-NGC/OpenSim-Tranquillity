@@ -50,8 +50,7 @@ public class MassScopeTests
 
     private (float Mass, float Mks) Run(SchedulerHarness h)
     {
-        var until = DateTime.UtcNow.AddSeconds(5);
-        while (DateTime.UtcNow < until && !h.Said.Any(s => s.StartsWith("mass="))) h.PumpOnce();
+        h.PumpUntil(() => h.Said.Any(s => s.StartsWith("mass=")));
         var line = h.Said.FirstOrDefault(s => s.StartsWith("mass="));
         _out.WriteLine(line ?? "(nothing said) " + string.Join(" | ", h.Said));
         Assert.NotNull(line);

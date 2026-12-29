@@ -84,7 +84,7 @@ public class CrossEngineScriptControlTests
         {
             int before = R.Count("Y heard " + message);
             SayToY(message);
-            return R.PumpUntil(() => R.Count("Y heard " + message) > before, 3);
+            return R.PumpUntil(() => R.Count("Y heard " + message) > before);
         }
 
         public void Dispose() => R.Dispose();

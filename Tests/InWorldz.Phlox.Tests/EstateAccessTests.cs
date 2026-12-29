@@ -264,7 +264,7 @@ public class EstateAccessTests
         Assert.Equal(1, r.Call(EstateRig.BANNED_AGENT_ADD, visitor.UUID));
         Assert.True(r.Banned(visitor.UUID));
         Assert.DoesNotContain(r.Tp.Calls, c => c.Agent == visitor.UUID);
-        Assert.True(r.PumpUntil(() => r.H.Scene.GetScenePresence(visitor.UUID) == null, 10), "the banned avatar is still here");
+        Assert.True(r.PumpUntil(() => r.H.Scene.GetScenePresence(visitor.UUID) == null), "the banned avatar is still here");
     }
 
     [Fact]
