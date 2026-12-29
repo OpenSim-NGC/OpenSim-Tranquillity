@@ -119,6 +119,10 @@ public static class ScriptCharacters
         }
         if (replaced.IsNotZero())
             manager.RemoveBot(replaced, manager.GetBotOwner(replaced));
+
+        // Or the prim is gone, and was before there was a character to take along
+        if (host.ParentGroup.IsDeleted)
+            Remove(scene, characters, host.LocalId);
     }
 
     public static void Delete(SceneObjectPart host)

@@ -7871,7 +7871,7 @@ public void llDetachFromAvatar()
                 if (options.GetIntegerItem(i) == ScriptBaseClass.CHARACTER_DESIRED_SPEED)
                     speed = (float)options.GetLSLFloatItem(i + 1);
             }
-            catch (InvalidCastException) { }
+            catch (Exception e) when (e is InvalidCastException or FormatException or OverflowException) { }
         }
         return speed;
     }

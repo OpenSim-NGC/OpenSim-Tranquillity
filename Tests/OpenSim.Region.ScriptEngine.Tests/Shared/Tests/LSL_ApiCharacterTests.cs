@@ -283,6 +283,29 @@ public class LSL_ApiCharacterTests
     }
 
     [Fact]
+    public void APrimDeletedWhileItsCharacterIsMade_LeavesNone()
+    {
+        LSL_Api api = MakeCharacter(new Vector3(200, 100, 25), out BotManagerStub bots, out SceneObjectPart part);
+
+        bots.WhileCreating = () => part.ParentGroup.Scene.DeleteSceneObject(part.ParentGroup, false);
+        api.llCreateCharacter(new LSL_List());
+
+        Assert.Empty(bots.Bots);
+    }
+
+    [Theory]
+    [InlineData("x")]
+    [InlineData("99999999999")]
+    public void AnOptionThatIsNoNumber_IsPassedOver(string option)
+    {
+        LSL_Api api = MakeCharacter(new Vector3(200, 100, 25), out BotManagerStub bots);
+
+        api.llCreateCharacter(new LSL_List(new LSL_Types.LSLString(option), new LSL_Types.LSLInteger(1)));
+
+        Assert.Single(bots.Bots);
+    }
+
+    [Fact]
     public void TwoScriptsMakingACharacterAtOnce_LeaveOne()
     {
         LSL_Api api = MakeCharacter(new Vector3(200, 100, 25), out BotManagerStub bots);
