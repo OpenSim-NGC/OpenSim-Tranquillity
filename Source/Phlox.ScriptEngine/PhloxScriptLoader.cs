@@ -788,8 +788,8 @@ namespace Phlox.ScriptEngine
 
         /// <summary>
         /// A compile has ended (compile thread): tell the editors waiting on its requests now. The editor needs the
-        /// compile's errors, not the script's start, and the start happens on the scheduler thread, which runs at the
-        /// lowest priority and on a busy machine can take longer than the region's 15 s wait to reach a compile that
+        /// compile's errors, not the script's start, and the start happens on the scheduler thread, which on a busy
+        /// machine can take longer than the region's 15 s wait to reach a compile that
         /// finished long before (FinishJob, then FinishedLoading). A request that joins the job after this point is
         /// answered by FinishJob as before. The load's own outcome (PublishOutcome) is still published only when the
         /// script has started or failed, because IsLoading and the pending state changes depend on that.
