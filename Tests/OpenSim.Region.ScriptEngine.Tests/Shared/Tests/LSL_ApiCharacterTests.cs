@@ -162,6 +162,7 @@ public class LSL_ApiCharacterTests
         public readonly List<UUID> Bots = [];
         public Action WhileCreating;
         public bool Stopped;
+        public float Speed;
 
         protected override object Invoke(MethodInfo method, object[] args)
         {
@@ -174,6 +175,9 @@ public class LSL_ApiCharacterTests
                     other?.Invoke();
                     Bots.Add(UUID.Random());
                     return Bots[^1];
+                case nameof(IBotManager.SetBotSpeed):
+                    Speed = (float)args[1];
+                    return null;
                 case nameof(IBotManager.StopMovement):
                     Stopped = true;
                     return null;
@@ -303,6 +307,17 @@ public class LSL_ApiCharacterTests
         api.llCreateCharacter(new LSL_List(new LSL_Types.LSLString(option), new LSL_Types.LSLInteger(1)));
 
         Assert.Single(bots.Bots);
+    }
+
+    [Fact]
+    public void ASpeedThatIsNoNumber_LeavesTheSpeed()
+    {
+        LSL_Api api = MakeCharacter(new Vector3(200, 100, 25), out BotManagerStub bots);
+        LSL_Types.LSLInteger desiredSpeed = ScriptBaseClass.CHARACTER_DESIRED_SPEED;
+
+        api.llCreateCharacter(new LSL_List(desiredSpeed, new LSL_Types.LSLFloat(2.5), desiredSpeed, new LSL_Types.LSLString("x")));
+
+        Assert.Equal(2.5f, bots.Speed);
     }
 
     [Fact]

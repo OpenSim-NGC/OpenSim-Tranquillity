@@ -7866,12 +7866,15 @@ public void llDetachFromAvatar()
         float? speed = null;
         for (int i = 0; i + 1 < options.Length; i += 2)
         {
-            try
+            if (options.Data[i] is LSL_Integer option && option.value == ScriptBaseClass.CHARACTER_DESIRED_SPEED)
             {
-                if (options.GetIntegerItem(i) == ScriptBaseClass.CHARACTER_DESIRED_SPEED)
-                    speed = (float)options.GetLSLFloatItem(i + 1);
+                speed = options.Data[i + 1] switch
+                {
+                    LSL_Float number => (float)number.value,
+                    LSL_Integer number => number.value,
+                    _ => speed
+                };
             }
-            catch (Exception e) when (e is InvalidCastException or FormatException or OverflowException) { }
         }
         return speed;
     }
