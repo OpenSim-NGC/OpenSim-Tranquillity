@@ -19619,7 +19619,8 @@ public void llDetachFromAvatar()
                 if (!deleted)
                     return -1;
             }
-            return 0;
+            // No keys is also what a remote store that could not list them answers
+            return World.ExperienceModule.GetKeyCount(m_item.ExperienceID) == 0 ? 0 : -1;
         }
         catch (Exception e)
         {

@@ -201,6 +201,7 @@ public class LSL_ApiParityRemainingTests
     {
         public readonly SortedDictionary<string, string> Values = [];
         public bool Refuses;
+        public bool CannotList;
 
         protected override object Invoke(MethodInfo method, object[] args)
         {
@@ -214,7 +215,9 @@ public class LSL_ApiParityRemainingTests
                     Values[(string)args[1]] = (string)args[2];
                     return "success";
                 case nameof(IExperienceModule.GetKeys):
-                    return Values.Keys.Skip((int)args[1]).Take((int)args[2]).ToArray();
+                    return CannotList ? [] : Values.Keys.Skip((int)args[1]).Take((int)args[2]).ToArray();
+                case nameof(IExperienceModule.GetKeyCount):
+                    return Values.Count;
                 case nameof(IExperienceModule.DeleteKey):
                     return Refuses ? "failed" : Values.Remove((string)args[1]) ? "success" : "missing";
             }
@@ -260,6 +263,9 @@ public class LSL_ApiParityRemainingTests
         store.Refuses = true;
         Assert.Equal(-1, api.llClearKeyValue().value);
         store.Refuses = false;
+        store.CannotList = true;
+        Assert.Equal(-1, api.llClearKeyValue().value);
+        store.CannotList = false;
         Assert.Equal(0, api.llClearKeyValue().value);
         Assert.Empty(store.Values);
     }
