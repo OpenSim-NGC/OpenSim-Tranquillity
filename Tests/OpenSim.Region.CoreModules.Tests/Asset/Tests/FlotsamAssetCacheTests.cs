@@ -297,6 +297,33 @@ public class FlotsamAssetCacheFileTests : OpenSimTestCase
         Assert.Empty(Directory.GetDirectories(m_root));
     }
 
+    [Fact]
+    public void RunStartPass_OldFormatFiles_AreAllLeft()
+    {
+        List<string> paths = new() { WriteLegacyFile(NewId(), 300), WriteLegacyFile(NewId(), 500), WriteLegacyFile(NewId(), 700) };
+        FlotsamAssetCache cache = CreateCache();
+
+        (int files, _) = cache.RunStartPass();
+
+        // It stops at the first one it finds: one is enough to say the folder holds some.
+        Assert.Equal(1, files);
+        Assert.All(paths, p => Assert.True(File.Exists(p)));
+    }
+
+    [Fact]
+    public void RemoveLegacyFiles_Count_RemovesNothingAndGivesWhatRemovingThenRemoves()
+    {
+        List<string> paths = new() { WriteLegacyFile(NewId(), 300), WriteLegacyFile(NewId(), 500) };
+        FlotsamAssetCache cache = CreateCache();
+
+        (int Files, long Bytes) counted = cache.RemoveLegacyFiles(FlotsamAssetCache.LegacyPass.Count);
+
+        Assert.All(paths, p => Assert.True(File.Exists(p)));
+        Assert.Equal((2, 800L), counted);
+        Assert.Equal(counted, cache.RemoveLegacyFiles(FlotsamAssetCache.LegacyPass.Remove));
+        Assert.All(paths, p => Assert.False(File.Exists(p)));
+    }
+
     private static long SizeOf(IEnumerable<string> paths) => paths.Where(File.Exists).Sum(p => new FileInfo(p).Length);
 
     /// <summary>Writes count files of about the same size; the first is the least recently used.</summary>

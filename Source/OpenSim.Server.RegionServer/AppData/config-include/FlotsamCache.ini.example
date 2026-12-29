@@ -10,10 +10,13 @@
     ; cache directory can be shared by multiple instances
     CacheDirectory = ./assetcache
     ; The cache files are kept in a format2 subfolder of this directory. Files that older builds
-    ; wrote directly in this directory in the old binary format cannot be read any more. They are
-    ; removed in the background when the region server starts (the console command
-    ; "fcache removelegacy" does the same on demand). Only files in the old format whose name is an
-    ; asset id are removed; nothing else in the directory is touched.
+    ; wrote directly in this directory in the old binary format cannot be read any more. The
+    ; region server does not remove them by itself: at start it logs one line when the directory
+    ; holds any. Console command "fcache removelegacy [confirm]":
+    ;     Count the cache files written by older builds in the old format, which are no longer read;
+    ;     with confirm, remove them.
+    ; Only files in the old format whose name is an asset id are counted or removed; nothing else
+    ; in the directory is touched.
     ; Other examples:
     ;CacheDirectory = /directory/writable/by/OpenSim/instance
 
