@@ -19584,7 +19584,9 @@ public void llDetachFromAvatar()
         if (!KeyValueSLAllowed())
             return new LSL_String($"0,{ScriptBaseClass.XP_ERROR_NO_EXPERIENCE}");
 
-        string update = World.ExperienceModule.UpdateKeyValue(m_item.ExperienceID, key, value, check == "1", string.Empty);
+        // A check that is not empty is the value the key must still have
+        string original = check;
+        string update = World.ExperienceModule.UpdateKeyValue(m_item.ExperienceID, key, value, !string.IsNullOrEmpty(original), original ?? string.Empty);
         return update switch
         {
             "success" => new LSL_String("1," + (string)value),
@@ -19602,8 +19604,21 @@ public void llDetachFromAvatar()
 
         try
         {
-            foreach (string key in World.ExperienceModule.GetKeys(m_item.ExperienceID, 0, 10000))
-                World.ExperienceModule.DeleteKey(m_item.ExperienceID, key);
+            // The keys that are left move up, so every batch is the first one
+            while (World.ExperienceModule.GetKeys(m_item.ExperienceID, 0, 1000) is { Length: > 0 } keys)
+            {
+                bool deleted = false;
+                foreach (string key in keys)
+                {
+                    string result = World.ExperienceModule.DeleteKey(m_item.ExperienceID, key);
+                    if (result == "success")
+                        deleted = true;
+                    else if (result != "missing")
+                        return -1;
+                }
+                if (!deleted)
+                    return -1;
+            }
             return 0;
         }
         catch (Exception e)
@@ -22042,9 +22057,12 @@ public void llDetachFromAvatar()
             GltfMaterialOverride.Edit(part, face, o => { foreach (var edit in edits) edit(o); });
     }
 
+    private static bool IsFaceOf(SceneObjectPart part, int face) =>
+        face == ScriptBaseClass.ALL_SIDES || (face >= 0 && face < part.GetNumberOfSides());
+
     public LSL_String llGetMaterialOverride(LSL_Integer face, LSL_List paramList)
     {
-        if (m_host.Shape?.RenderMaterials?.overrides is null)
+        if (m_host.Shape?.RenderMaterials?.overrides is null || !IsFaceOf(m_host, face))
             return LSL_String.Empty;
 
         foreach (var ovr in m_host.Shape.RenderMaterials.overrides)
@@ -22063,7 +22081,7 @@ public void llDetachFromAvatar()
         LSL_List result = new();
         foreach (SceneObjectPart part in GetLinkParts(link))
         {
-            if (part.Shape?.RenderMaterials?.overrides is null)
+            if (part.Shape?.RenderMaterials?.overrides is null || !IsFaceOf(part, face))
                 continue;
 
             foreach (var ovr in part.Shape.RenderMaterials.overrides)

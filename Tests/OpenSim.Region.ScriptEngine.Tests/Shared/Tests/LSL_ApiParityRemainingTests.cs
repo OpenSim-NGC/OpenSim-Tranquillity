@@ -195,4 +195,90 @@ public class LSL_ApiParityRemainingTests
     {
         Assert.Empty(YEngineCompiler.CompileUseOf(s_constants.Keys));
     }
+
+    // An experience's store: UpdateKeyValue, GetKeys and DeleteKey answer as the service does
+    public class StoreStub : DispatchProxy
+    {
+        public readonly SortedDictionary<string, string> Values = [];
+        public bool Refuses;
+
+        protected override object Invoke(MethodInfo method, object[] args)
+        {
+            switch (method.Name)
+            {
+                case nameof(IExperienceModule.UpdateKeyValue):
+                    if (!Values.TryGetValue((string)args[1], out string old))
+                        return "missing";
+                    if ((bool)args[3] && old != (string)args[4])
+                        return "mismatch";
+                    Values[(string)args[1]] = (string)args[2];
+                    return "success";
+                case nameof(IExperienceModule.GetKeys):
+                    return Values.Keys.Skip((int)args[1]).Take((int)args[2]).ToArray();
+                case nameof(IExperienceModule.DeleteKey):
+                    return Refuses ? "failed" : Values.Remove((string)args[1]) ? "success" : "missing";
+            }
+            Type type = method.ReturnType;
+            return type.IsValueType && type != typeof(void) ? Activator.CreateInstance(type) : null;
+        }
+    }
+
+    private static LSL_Api MakeApi(out StoreStub store, out SceneObjectPart part)
+    {
+        Scene scene = new SceneHelpers().SetupScene();
+        IExperienceModule module = DispatchProxy.Create<IExperienceModule, StoreStub>();
+        store = (StoreStub)(object)module;
+        scene.RegisterModuleInterface(module);
+        UUID experience = UUID.Random();
+        scene.RegionInfo.EstateSettings.AddKeyExperience(experience);
+        part = SceneHelpers.AddSceneObject(scene).RootPart;
+        var api = new LSL_Api();
+        api.Initialize(new StubEngine(scene), part, new TaskInventoryItem { ItemID = UUID.Random(), ExperienceID = experience });
+        return api;
+    }
+
+    [Theory]
+    [InlineData("stale", "0,15", "current")]        // XP_ERROR_RETRY_UPDATE
+    [InlineData("current", "1,new", "new")]
+    [InlineData("", "1,new", "new")]
+    public void llUpdateKeyValueSL_WritesOnlyOverTheValueItIsGiven(string check, string answer, string stored)
+    {
+        LSL_Api api = MakeApi(out StoreStub store, out _);
+        store.Values["k"] = "current";
+
+        Assert.Equal(answer, (string)api.llUpdateKeyValueSL("k", "new", check));
+        Assert.Equal(stored, store.Values["k"]);
+    }
+
+    [Fact]
+    public void llClearKeyValue_ClearsEveryKey_OrSaysItDidNot()
+    {
+        LSL_Api api = MakeApi(out StoreStub store, out _);
+        for (int i = 0; i < 10001; i++)
+            store.Values["key" + i] = "";
+
+        store.Refuses = true;
+        Assert.Equal(-1, api.llClearKeyValue().value);
+        store.Refuses = false;
+        Assert.Equal(0, api.llClearKeyValue().value);
+        Assert.Empty(store.Values);
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(ScriptBaseClass.ALL_SIDES, true)]
+    [InlineData(1, false)]
+    [InlineData(256, false)]
+    [InlineData(-256, false)]
+    public void MaterialOverrides_AreReadOnlyFromAFaceThePrimHas(int face, bool found)
+    {
+        LSL_Api api = MakeApi(out _, out SceneObjectPart part);
+        part.Shape.RenderMaterials = new Primitive.RenderMaterials
+        {
+            overrides = [new Primitive.RenderMaterials.RenderMaterialOverrideEntry { te_index = 0, data = "{'rf':r0.5}" }]
+        };
+
+        Assert.Equal(found, ((string)api.llGetMaterialOverride(face, new LSL_List())).Length > 0);
+        Assert.Equal(found, api.llGetLinkGLTFOverrides(ScriptBaseClass.LINK_THIS, face).Length > 0);
+    }
 }
