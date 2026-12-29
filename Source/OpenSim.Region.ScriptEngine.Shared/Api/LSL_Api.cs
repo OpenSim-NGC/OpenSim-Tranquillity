@@ -20383,98 +20383,10 @@ public void llDetachFromAvatar()
         return update;
     }
 
-    // A script changes a copy of the environment and stores it: another script's change in between would be lost
-    private static readonly object s_environmentLock = new();
-
-    // Null outside the region. The land channel cuts the fraction off, which would put -0.5 at 0.
-    private ILandObject EnvironmentParcel(LSL_Vector pos)
-    {
-        if (!(pos.x >= 0 && pos.x < World.RegionInfo.RegionSizeX && pos.y >= 0 && pos.y < World.RegionInfo.RegionSizeY))
-            return null;
-        ILandObject parcel = World.LandChannel.GetLandObject((float)pos.x, (float)pos.y);
-        return parcel?.LandData is null ? null : parcel;
-    }
-
-    // Region (pos -1,-1) changes need an estate owner, manager or god; parcel
-    // changes need the estate to allow parcel environments and the
-    // AllowEnvironment parcel right. A parcel with no environment of its
-    // own starts from a clone of the region's, so its first override can
-    // be created.
-    private int EnvironmentChangeTarget(LSL_Vector pos, out ILandObject parcel, out ViewerEnvironment env)
-    {
-        parcel = null;
-        env = null;
-        if (m_envModule is null)
-            return ScriptBaseClass.ENV_NO_ENVIRONMENT;
-
-        if (pos.x == -1f && pos.y == -1f)
-        {
-            if (!World.RegionInfo.EstateSettings.IsEstateManagerOrOwner(m_host.OwnerID)
-                && !World.Permissions.IsGod(m_host.OwnerID))
-                return ScriptBaseClass.ENV_NO_PERMISSIONS;
-
-            env = m_envModule.GetRegionEnvironment()?.Clone();
-        }
-        else
-        {
-            parcel = EnvironmentParcel(pos);
-            if (parcel is null)
-                return ScriptBaseClass.ENV_NO_ENVIRONMENT;
-
-            if (!World.RegionInfo.EstateSettings.AllowEnvironmentOverride
-                || !World.Permissions.CanEditParcelProperties(m_host.OwnerID, parcel, GroupPowers.AllowEnvironment, true))
-                return ScriptBaseClass.ENV_NO_PERMISSIONS;
-
-            env = parcel.LandData.Environment?.Clone() ?? m_envModule.GetRegionEnvironment()?.Clone();
-        }
-
-        return env is null ? ScriptBaseClass.ENV_NO_ENVIRONMENT : ScriptBaseClass.ENV_OK;
-    }
-
-    private void StoreEnvironment(ILandObject parcel, ViewerEnvironment env)
-    {
-        if (parcel is null)
-            m_envModule.StoreOnRegion(env);
-        else
-            parcel.StoreEnvironment(env);
-
-        m_envModule.WindlightRefresh(0, parcel is null);
-    }
-
     public LSL_List llGetEnvironment(LSL_Vector pos, LSL_List paramList)
     {
         LSL_List result = new();
-        ViewerEnvironment region = m_envModule?.GetRegionEnvironment();
-        if (region is null)
-            return result;
-
-        ViewerEnvironment env = region;
-        if (pos.x != -1 || pos.y != -1)
-        {
-            ILandObject parcel = EnvironmentParcel(pos);
-            if (parcel is null)
-            {
-                Error("llGetEnvironment", "the position is outside the region");
-                return result;
-            }
-            env = parcel.LandData.Environment ?? region;
-        }
-
-        double now = Util.UnixTimeSinceEpochSecs();
-        List<object> values = [];
-        for (int i = 0; i < paramList.Length; i++)
-        {
-            if (paramList.Data[i] is not (LSL_Integer or int))
-            {
-                Error("llGetEnvironment", "parameter " + i + " must be an integer");
-                continue;
-            }
-            int rule = paramList.GetIntegerItem(i);
-            if (!ScriptEnvironment.TryRead(region, env, (float)pos.z, now, rule, values))
-                Error("llGetEnvironment", "unknown or unsupported parameter " + rule);
-        }
-
-        foreach (object value in values)
+        foreach (object value in ScriptEnvironment.Get(World, pos, PlainValues(paramList), text => Error("llGetEnvironment", text)))
         {
             result.Add(value switch
             {
@@ -20488,139 +20400,36 @@ public void llDetachFromAvatar()
         return result;
     }
 
-    // The only two things llSetEnvironment can change so far, each followed by an integer
-    private const int SetDayLength = 200;
-    private const int SetDayOffset = 201;
-
     public LSL_Integer llSetEnvironment(LSL_Vector pos, LSL_List paramList)
     {
-        lock (s_environmentLock)
-        {
-            int check = EnvironmentChangeTarget(pos, out ILandObject parcel, out ViewerEnvironment env);
-            if (check != ScriptBaseClass.ENV_OK)
-            {
-                if (check == ScriptBaseClass.ENV_NO_PERMISSIONS)
-                    Error("llSetEnvironment", "insufficient permissions");
-                return check;
-            }
-
-            bool changed = false;
-            for (int i = 0; i + 1 < paramList.Length; i += 2)
-            {
-                int param;
-                try { param = paramList.GetIntegerItem(i); }
-                catch { continue; }
-
-                switch (param)
-                {
-                    case SetDayLength:
-                        try
-                        {
-                            int dayLength = paramList.GetIntegerItem(i + 1);
-                            if (dayLength >= 14400 && dayLength <= 604800)
-                            {
-                                env.DayLength = dayLength;
-                                changed = true;
-                            }
-                        }
-                        catch { }
-                        break;
-                    case SetDayOffset:
-                        try
-                        {
-                            env.DayOffset = paramList.GetIntegerItem(i + 1);
-                            changed = true;
-                        }
-                        catch { }
-                        break;
-                    default:
-                        Error("llSetEnvironment", "parameter " + param + " not yet supported for setting");
-                        break;
-                }
-            }
-
-            if (changed)
-            {
-                StoreEnvironment(parcel, env);
-                return ScriptBaseClass.ENV_OK;
-            }
-
-            // Nothing was applied: report the rule failure instead of a
-            // success that changed nothing.
-            return paramList.Length == 0 ? ScriptBaseClass.ENV_OK : ScriptBaseClass.ENV_INVALID_RULE;
-        }
+        return ScriptEnvironment.Set(m_host, pos, PlainValues(paramList), MayChangeEnvironment,
+            text => Error("llSetEnvironment", text));
     }
 
     public LSL_Integer llReplaceEnvironment(LSL_Vector pos, LSL_String environment, LSL_Integer track, LSL_Integer dayLength, LSL_Integer dayOffset)
     {
-        // Loading an EEP settings asset by name or UUID is not implemented
-        // yet, so a request that names one is refused rather than reporting
-        // success for a replacement that never happened.
-        if (!string.IsNullOrEmpty(environment) && environment != ScriptBaseClass.NULL_KEY)
-        {
-            Error("llReplaceEnvironment", "EEP settings asset loading is not yet supported");
-            return ScriptBaseClass.ENV_INVALID_RULE;
-        }
-
-        // -1 is every track, 0 the water, 1 the sky at the ground, 2 to 4 the skies over the three altitudes
-        if (track < -1 || track > 4)
-        {
-            Error("llReplaceEnvironment", "there is no track " + track.value);
-            return ScriptBaseClass.ENV_INVALID_RULE;
-        }
-
-        lock (s_environmentLock)
-        {
-            int check = EnvironmentChangeTarget(pos, out ILandObject parcel, out ViewerEnvironment env);
-            if (check != ScriptBaseClass.ENV_OK)
-            {
-                if (check == ScriptBaseClass.ENV_NO_PERMISSIONS)
-                    Error("llReplaceEnvironment", "insufficient permissions");
-                return check;
-            }
-
-            if (track == 0 || track == 1)
-            {
-                Error("llReplaceEnvironment", "tracks 0 and 1 cannot be removed");
-                return ScriptBaseClass.ENV_NO_PERMISSIONS;
-            }
-
-            bool setsDay = dayLength > 0 || dayOffset >= 0;
-            if (track == -1)
-            {
-                StoreEnvironment(parcel, null);
-                if (!setsDay)
-                    return ScriptBaseClass.ENV_OK;
-                // What shows without it, with the day that is asked for
-                env = m_envModule.GetRegionEnvironment().Clone();
-            }
-            else
-            {
-                env.RemoveSkyTrack(track - 2);
-            }
-
-            if (dayLength > 0)
-                env.DayLength = Math.Clamp(dayLength, 14400, 604800);
-            if (dayOffset >= 0)
-                env.DayOffset = dayOffset;
-            StoreEnvironment(parcel, env);
-            return ScriptBaseClass.ENV_OK;
-        }
+        return ScriptEnvironment.Replace(m_host, pos, environment, track, dayLength, dayOffset, MayChangeEnvironment,
+            text => Error("llReplaceEnvironment", text));
     }
+
+    private bool MayChangeEnvironment(ILandObject parcel) =>
+        World.Permissions.CanEditParcelProperties(m_host.OwnerID, parcel, GroupPowers.AllowEnvironment, true);
 
     public LSL_Integer llSetGroundTexture(LSL_List changes)
     {
-        if (!World.RegionInfo.EstateSettings.IsEstateManagerOrOwner(m_host.OwnerID)
-            && !World.Permissions.IsGod(m_host.OwnerID))
-        {
-            Error("llSetGroundTexture", "requires estate manager permissions");
-            return 0;
-        }
+        string notice = ScriptGroundTexture.Apply(m_host, PlainValues(changes));
+        if (notice is not null)
+            Error("llSetGroundTexture", notice);
+        return 0;
+    }
 
-        object[] values = new object[changes.Length];
+    // A list as int, float, string and Vector3, for the code that every script engine uses
+    private static object[] PlainValues(LSL_List list)
+    {
+        object[] values = new object[list.Length];
         for (int i = 0; i < values.Length; i++)
         {
-            values[i] = changes.Data[i] switch
+            values[i] = list.Data[i] switch
             {
                 LSL_Integer n => n.value,
                 LSL_Float x => (float)x.value,
@@ -20631,11 +20440,7 @@ public void llDetachFromAvatar()
                 _ => null
             };
         }
-
-        string notice = ScriptGroundTexture.Apply(m_host, values);
-        if (notice is not null)
-            Error("llSetGroundTexture", notice);
-        return 0;
+        return values;
     }
 
     public LSL_Integer llSetAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_List param_list)

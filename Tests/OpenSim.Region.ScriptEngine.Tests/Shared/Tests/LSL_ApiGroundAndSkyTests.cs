@@ -432,12 +432,14 @@ public class LSL_ApiGroundAndSkyTests
 
     // ---- llReplaceEnvironment ----
 
+    private Stub _parcels;
+
     private LandObject AddParcel()
     {
         LandObject land = new(_owner, false, _scene);
         land.LandData.Environment = MakeEnvironment(5);
-        ILandChannel channel = Stub.Of<ILandChannel>(out Stub parcels);
-        parcels.Answers[nameof(ILandChannel.GetLandObject)] = land;
+        ILandChannel channel = Stub.Of<ILandChannel>(out _parcels);
+        _parcels.Answers[nameof(ILandChannel.GetLandObject)] = land;
         _scene.LandChannel = channel;
         _scene.RegionInfo.EstateSettings.AllowEnvironmentOverride = true;
         return land;
@@ -525,20 +527,37 @@ public class LSL_ApiGroundAndSkyTests
         Assert.NotNull(land.LandData.Environment);
     }
 
-    // The first script is held after it began, before it stores its change. The second has to wait for it, and so sees it.
+    [Fact]
+    public void AParcelWithoutItsOwnEnvironment_IsNotChanged()
+    {
+        LandObject land = AddParcel();
+        land.LandData.Environment = null;
+
+        Assert.Equal(ScriptBaseClass.ENV_NO_ENVIRONMENT, _api.llSetEnvironment(s_onParcel, new LSL_List(I(200), I(20000))).value);
+        Assert.Equal(ScriptBaseClass.ENV_NO_ENVIRONMENT, Replace(s_onParcel, -1, 20000));
+
+        Assert.Null(land.LandData.Environment);
+    }
+
+    // The first script is held with its change made and not yet stored. The second has to wait for it, and so sees it.
     [Fact]
     public async Task TwoScriptsChangingTheEnvironmentAtOnce_KeepBothChanges()
     {
-        LandObject land = AddParcel();
+        LandData data = AddParcel().LandData;
+        ILandObject parcel = Stub.Of<ILandObject>(out Stub land);
+        land.Answers["get_LandData"] = data;
+        _parcels.Answers[nameof(ILandChannel.GetLandObject)] = parcel;
         using ManualResetEventSlim begun = new(), go = new();
-        land.LandData.Environment = null;
         int calls = 0;
-        _environment.OnCall[nameof(IEnvironmentModule.GetRegionEnvironment)] = () =>
+        land.OnCall[nameof(ILandObject.StoreEnvironment)] = () =>
         {
-            if (Interlocked.Increment(ref calls) != 1)
-                return;
-            begun.Set();
-            go.Wait(TimeSpan.FromSeconds(20));
+            object env = land.LastArguments[nameof(ILandObject.StoreEnvironment)][0];
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                begun.Set();
+                go.Wait(TimeSpan.FromSeconds(20));
+            }
+            data.Environment = (ViewerEnvironment)env;
         };
 
         Task first = Task.Run(() => _api.llSetEnvironment(s_onParcel, new LSL_List(I(200), I(20000))));
@@ -548,6 +567,6 @@ public class LSL_ApiGroundAndSkyTests
         go.Set();
         await Task.WhenAll(first, second);
 
-        Assert.Equal((20000, 77), (land.LandData.Environment.DayLength, land.LandData.Environment.DayOffset));
+        Assert.Equal((20000, 77), (data.Environment.DayLength, data.Environment.DayOffset));
     }
 }

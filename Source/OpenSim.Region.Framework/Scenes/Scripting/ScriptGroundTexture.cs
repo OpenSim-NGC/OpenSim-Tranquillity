@@ -56,11 +56,15 @@ public static class ScriptGroundTexture
 
     /// <summary>
     /// Changes the region's ground, saves it and tells the viewers. The list is read to its end first: an error in it
-    /// changes nothing. Returns what to say on the debug channel, or null.
+    /// changes nothing. The owner has to be an estate owner or manager, or a god. Returns what to say on the debug
+    /// channel, or null.
     /// </summary>
     public static string Apply(SceneObjectPart host, IReadOnlyList<object> changes)
     {
         Scene scene = host.ParentGroup.Scene;
+        if (!scene.RegionInfo.EstateSettings.IsEstateManagerOrOwner(host.OwnerID) && !scene.Permissions.IsGod(host.OwnerID))
+            return "requires estate manager permissions";
+
         List<Action<RegionSettings>> settings = [];
         string notice = null;
 
