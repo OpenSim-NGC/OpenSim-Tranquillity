@@ -161,6 +161,7 @@ public class LSL_ApiCharacterTests
         public Dictionary<int, object> Options;
         public readonly List<UUID> Bots = [];
         public Action WhileCreating;
+        public bool Stopped;
 
         protected override object Invoke(MethodInfo method, object[] args)
         {
@@ -173,6 +174,9 @@ public class LSL_ApiCharacterTests
                     other?.Invoke();
                     Bots.Add(UUID.Random());
                     return Bots[^1];
+                case nameof(IBotManager.StopMovement):
+                    Stopped = true;
+                    return null;
                 case nameof(IBotManager.RemoveBot):
                     Bots.Remove((UUID)args[0]);
                     return null;
@@ -226,6 +230,7 @@ public class LSL_ApiCharacterTests
         api.llFleeFrom(new LSL_Vector(170, 100, 25), 20.0, new LSL_List());
 
         Assert.Null(bots.SentTo);
+        Assert.True(bots.Stopped);      // it may have been on its way there
     }
 
     [Theory]
@@ -311,6 +316,9 @@ public class LSL_ApiCharacterTests
             api.llCreateCharacter(new LSL_List());
 
             Assert.NotNull(scene.GetScenePresence(Assert.Single(bots.GetAllBots())));
+
+            // The prim is sold: its scripts still have their character
+            part.ParentGroup.SetOwner(UUID.Random(), UUID.Zero);
             api.llDeleteCharacter();
             Assert.Empty(bots.GetAllBots());
         }

@@ -7864,6 +7864,8 @@ public void llDetachFromAvatar()
     // script's (region, local id) so a prim's character survives reloads
     // of this API object. With no bot manager loaded every call is a
     // no-op, as in Phlox.
+    // The bot stays its maker's when the prim is sold, so it is asked for
+    // what it does as that owner: it is the prim's scripts that direct it.
     private static readonly Dictionary<(UUID, uint), UUID> s_primCharacters = new();
     private static readonly object s_charLock = new();
     private static readonly ConditionalWeakTable<Scene, object> s_charScenes = new();
@@ -7906,7 +7908,7 @@ public void llDetachFromAvatar()
             return;
 
         if (speed != 1.0f)
-            manager.SetBotSpeed(botID, speed, m_host.OwnerID);
+            manager.SetBotSpeed(botID, speed, manager.GetBotOwner(botID));
 
         // Another script of the prim may have made one in the meantime
         UUID replaced;
@@ -7922,7 +7924,7 @@ public void llDetachFromAvatar()
             }
         }
         if (replaced.IsNotZero())
-            manager.RemoveBot(replaced, m_host.OwnerID);
+            manager.RemoveBot(replaced, manager.GetBotOwner(replaced));
     }
 
     // A character is the prim's: it goes when the prim is deleted, taken or leaves the region
@@ -7955,7 +7957,8 @@ public void llDetachFromAvatar()
             s_primCharacters.Remove(CharacterKey);
         }
 
-        CharacterBotManager()?.RemoveBot(botID, m_host.OwnerID);
+        IBotManager manager = CharacterBotManager();
+        manager?.RemoveBot(botID, manager.GetBotOwner(botID));
     }
 
     public void llNavigateTo(LSL_Vector pos, LSL_List options)
@@ -7971,7 +7974,7 @@ public void llDetachFromAvatar()
         manager.SetBotNavigationPoints(botID,
             new List<Vector3> { new Vector3((float)pos.x, (float)pos.y, (float)pos.z) },
             new List<TravelMode> { TravelMode.Walk },
-            new Dictionary<int, object>(), m_host.OwnerID);
+            new Dictionary<int, object>(), manager.GetBotOwner(botID));
     }
 
     public void llUpdateCharacter(LSL_List options)
@@ -7989,7 +7992,7 @@ public void llDetachFromAvatar()
             try
             {
                 if (options.GetIntegerItem(i) == ScriptBaseClass.CHARACTER_DESIRED_SPEED)
-                    manager.SetBotSpeed(botID, (float)options.GetLSLFloatItem(i + 1), m_host.OwnerID);
+                    manager.SetBotSpeed(botID, (float)options.GetLSLFloatItem(i + 1), manager.GetBotOwner(botID));
             }
             catch { }
         }
@@ -8001,7 +8004,8 @@ public void llDetachFromAvatar()
         if (botID.IsZero() || !UUID.TryParse(targetID, out UUID target))
             return;
 
-        CharacterBotManager()?.StartFollowingAvatar(botID, target, new Dictionary<int, object>(), m_host.OwnerID);
+        IBotManager manager = CharacterBotManager();
+        manager?.StartFollowingAvatar(botID, target, new Dictionary<int, object>(), manager.GetBotOwner(botID));
     }
 
     public void llEvade(LSL_Key targetID, LSL_List options)
@@ -8015,7 +8019,7 @@ public void llDetachFromAvatar()
         if (manager is null || sp is null)
             return;
 
-        float distance = Vector3.Distance(manager.GetBotPosition(botID, m_host.OwnerID), sp.AbsolutePosition);
+        float distance = Vector3.Distance(manager.GetBotPosition(botID, manager.GetBotOwner(botID)), sp.AbsolutePosition);
         CharacterRunAway(manager, botID, sp.AbsolutePosition, distance + 30f);
     }
 
@@ -8023,10 +8027,16 @@ public void llDetachFromAvatar()
     // edges, which are not at 256 m in a larger region.
     private void CharacterRunAway(IBotManager manager, UUID botID, Vector3 from, float distance)
     {
-        Vector3 dir = manager.GetBotPosition(botID, m_host.OwnerID) - from;
+        Vector3 dir = manager.GetBotPosition(botID, manager.GetBotOwner(botID)) - from;
         float separation = dir.Length();
-        if (!(separation < distance) || !float.IsFinite(distance))
+        if (!float.IsFinite(separation) || !float.IsFinite(distance))
             return;
+        if (separation >= distance)
+        {
+            // Far enough: whatever it was doing could take it back
+            manager.StopMovement(botID, manager.GetBotOwner(botID));
+            return;
+        }
 
         // No direction is away from the point it stands on
         dir = separation < 0.01f ? Vector3.UnitX : dir / separation;
@@ -8034,7 +8044,7 @@ public void llDetachFromAvatar()
         away.X = Math.Clamp(away.X, 1f, World.RegionInfo.RegionSizeX - 2f);
         away.Y = Math.Clamp(away.Y, 1f, World.RegionInfo.RegionSizeY - 2f);
         manager.SetBotNavigationPoints(botID, new List<Vector3> { away },
-            new List<TravelMode> { TravelMode.Run }, new Dictionary<int, object>(), m_host.OwnerID);
+            new List<TravelMode> { TravelMode.Run }, new Dictionary<int, object>(), manager.GetBotOwner(botID));
     }
 
     public void llFleeFrom(LSL_Vector source, LSL_Float distance, LSL_List options)
@@ -8056,10 +8066,11 @@ public void llDetachFromAvatar()
         if (botID.IsZero())
             return;
 
-        CharacterBotManager()?.WanderWithin(botID,
+        IBotManager manager = CharacterBotManager();
+        manager?.WanderWithin(botID,
             new Vector3((float)origin.x, (float)origin.y, (float)origin.z),
             new Vector3((float)distances.x, (float)distances.y, (float)distances.z),
-            new Dictionary<int, object>(), m_host.OwnerID);
+            new Dictionary<int, object>(), manager.GetBotOwner(botID));
     }
 
     public void llPatrolPoints(LSL_List points, LSL_List options)
@@ -8089,7 +8100,7 @@ public void llDetachFromAvatar()
         }
 
         // A patrol goes round until the script stops it: BOT_MOVEMENT_TYPE, BOT_MOVEMENT_FLAG_FOLLOW_INDEFINITELY
-        manager.SetBotNavigationPoints(botID, positions, modes, new Dictionary<int, object> { [0] = 1 }, m_host.OwnerID);
+        manager.SetBotNavigationPoints(botID, positions, modes, new Dictionary<int, object> { [0] = 1 }, manager.GetBotOwner(botID));
     }
 
     public void llExecCharacterCmd(LSL_Integer command, LSL_List parameters)
@@ -8103,7 +8114,7 @@ public void llDetachFromAvatar()
             return;
 
         if (command == ScriptBaseClass.CHARACTER_CMD_STOP || command == ScriptBaseClass.CHARACTER_CMD_SMOOTH_STOP)
-            manager.StopMovement(botID, m_host.OwnerID);
+            manager.StopMovement(botID, manager.GetBotOwner(botID));
     }
 
     public LSL_List llGetClosestNavPoint(LSL_Vector point, LSL_List options)
