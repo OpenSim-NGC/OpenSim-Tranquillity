@@ -20383,6 +20383,18 @@ public void llDetachFromAvatar()
         return update;
     }
 
+    // A script changes a copy of the environment and stores it: another script's change in between would be lost
+    private static readonly object s_environmentLock = new();
+
+    // Null outside the region. The land channel cuts the fraction off, which would put -0.5 at 0.
+    private ILandObject EnvironmentParcel(LSL_Vector pos)
+    {
+        if (!(pos.x >= 0 && pos.x < World.RegionInfo.RegionSizeX && pos.y >= 0 && pos.y < World.RegionInfo.RegionSizeY))
+            return null;
+        ILandObject parcel = World.LandChannel.GetLandObject((float)pos.x, (float)pos.y);
+        return parcel?.LandData is null ? null : parcel;
+    }
+
     // Region (pos -1,-1) changes need an estate owner, manager or god; parcel
     // changes need the estate to allow parcel environments and the
     // AllowEnvironment parcel right. A parcel with no environment of its
@@ -20405,8 +20417,8 @@ public void llDetachFromAvatar()
         }
         else
         {
-            parcel = World.LandChannel.GetLandObject((float)pos.x, (float)pos.y);
-            if (parcel?.LandData is null)
+            parcel = EnvironmentParcel(pos);
+            if (parcel is null)
                 return ScriptBaseClass.ENV_NO_ENVIRONMENT;
 
             if (!World.RegionInfo.EstateSettings.AllowEnvironmentOverride
@@ -20439,8 +20451,8 @@ public void llDetachFromAvatar()
         ViewerEnvironment env = region;
         if (pos.x != -1 || pos.y != -1)
         {
-            ILandObject parcel = World.LandChannel.GetLandObject((float)pos.x, (float)pos.y);
-            if (parcel?.LandData is null)
+            ILandObject parcel = EnvironmentParcel(pos);
+            if (parcel is null)
             {
                 Error("llGetEnvironment", "the position is outside the region");
                 return result;
@@ -20482,58 +20494,61 @@ public void llDetachFromAvatar()
 
     public LSL_Integer llSetEnvironment(LSL_Vector pos, LSL_List paramList)
     {
-        int check = EnvironmentChangeTarget(pos, out ILandObject parcel, out ViewerEnvironment env);
-        if (check != ScriptBaseClass.ENV_OK)
+        lock (s_environmentLock)
         {
-            if (check == ScriptBaseClass.ENV_NO_PERMISSIONS)
-                Error("llSetEnvironment", "insufficient permissions");
-            return check;
-        }
-
-        bool changed = false;
-        for (int i = 0; i + 1 < paramList.Length; i += 2)
-        {
-            int param;
-            try { param = paramList.GetIntegerItem(i); }
-            catch { continue; }
-
-            switch (param)
+            int check = EnvironmentChangeTarget(pos, out ILandObject parcel, out ViewerEnvironment env);
+            if (check != ScriptBaseClass.ENV_OK)
             {
-                case SetDayLength:
-                    try
-                    {
-                        int dayLength = paramList.GetIntegerItem(i + 1);
-                        if (dayLength >= 14400 && dayLength <= 604800)
+                if (check == ScriptBaseClass.ENV_NO_PERMISSIONS)
+                    Error("llSetEnvironment", "insufficient permissions");
+                return check;
+            }
+
+            bool changed = false;
+            for (int i = 0; i + 1 < paramList.Length; i += 2)
+            {
+                int param;
+                try { param = paramList.GetIntegerItem(i); }
+                catch { continue; }
+
+                switch (param)
+                {
+                    case SetDayLength:
+                        try
                         {
-                            env.DayLength = dayLength;
+                            int dayLength = paramList.GetIntegerItem(i + 1);
+                            if (dayLength >= 14400 && dayLength <= 604800)
+                            {
+                                env.DayLength = dayLength;
+                                changed = true;
+                            }
+                        }
+                        catch { }
+                        break;
+                    case SetDayOffset:
+                        try
+                        {
+                            env.DayOffset = paramList.GetIntegerItem(i + 1);
                             changed = true;
                         }
-                    }
-                    catch { }
-                    break;
-                case SetDayOffset:
-                    try
-                    {
-                        env.DayOffset = paramList.GetIntegerItem(i + 1);
-                        changed = true;
-                    }
-                    catch { }
-                    break;
-                default:
-                    Error("llSetEnvironment", "parameter " + param + " not yet supported for setting");
-                    break;
+                        catch { }
+                        break;
+                    default:
+                        Error("llSetEnvironment", "parameter " + param + " not yet supported for setting");
+                        break;
+                }
             }
-        }
 
-        if (changed)
-        {
-            StoreEnvironment(parcel, env);
-            return ScriptBaseClass.ENV_OK;
-        }
+            if (changed)
+            {
+                StoreEnvironment(parcel, env);
+                return ScriptBaseClass.ENV_OK;
+            }
 
-        // Nothing was applied: report the rule failure instead of a
-        // success that changed nothing.
-        return paramList.Length == 0 ? ScriptBaseClass.ENV_OK : ScriptBaseClass.ENV_INVALID_RULE;
+            // Nothing was applied: report the rule failure instead of a
+            // success that changed nothing.
+            return paramList.Length == 0 ? ScriptBaseClass.ENV_OK : ScriptBaseClass.ENV_INVALID_RULE;
+        }
     }
 
     public LSL_Integer llReplaceEnvironment(LSL_Vector pos, LSL_String environment, LSL_Integer track, LSL_Integer dayLength, LSL_Integer dayOffset)
@@ -20547,30 +20562,50 @@ public void llDetachFromAvatar()
             return ScriptBaseClass.ENV_INVALID_RULE;
         }
 
-        int check = EnvironmentChangeTarget(pos, out ILandObject parcel, out ViewerEnvironment env);
-        if (check != ScriptBaseClass.ENV_OK)
+        // -1 is every track, 0 the water, 1 the sky at the ground, 2 to 4 the skies over the three altitudes
+        if (track < -1 || track > 4)
         {
-            if (check == ScriptBaseClass.ENV_NO_PERMISSIONS)
-                Error("llReplaceEnvironment", "insufficient permissions");
-            return check;
+            Error("llReplaceEnvironment", "there is no track " + track.value);
+            return ScriptBaseClass.ENV_INVALID_RULE;
         }
 
-        bool changed = false;
-        if (dayLength > 0)
+        lock (s_environmentLock)
         {
-            env.DayLength = Math.Clamp(dayLength, 14400, 604800);
-            changed = true;
-        }
-        if (dayOffset != -1)
-        {
-            env.DayOffset = dayOffset;
-            changed = true;
-        }
+            int check = EnvironmentChangeTarget(pos, out ILandObject parcel, out ViewerEnvironment env);
+            if (check != ScriptBaseClass.ENV_OK)
+            {
+                if (check == ScriptBaseClass.ENV_NO_PERMISSIONS)
+                    Error("llReplaceEnvironment", "insufficient permissions");
+                return check;
+            }
 
-        if (changed)
+            if (track == 0 || track == 1)
+            {
+                Error("llReplaceEnvironment", "tracks 0 and 1 cannot be removed");
+                return ScriptBaseClass.ENV_NO_PERMISSIONS;
+            }
+
+            bool setsDay = dayLength > 0 || dayOffset >= 0;
+            if (track == -1)
+            {
+                StoreEnvironment(parcel, null);
+                if (!setsDay)
+                    return ScriptBaseClass.ENV_OK;
+                // What shows without it, with the day that is asked for
+                env = m_envModule.GetRegionEnvironment().Clone();
+            }
+            else
+            {
+                env.RemoveSkyTrack(track - 2);
+            }
+
+            if (dayLength > 0)
+                env.DayLength = Math.Clamp(dayLength, 14400, 604800);
+            if (dayOffset >= 0)
+                env.DayOffset = dayOffset;
             StoreEnvironment(parcel, env);
-
-        return ScriptBaseClass.ENV_OK;
+            return ScriptBaseClass.ENV_OK;
+        }
     }
 
     public LSL_Integer llSetGroundTexture(LSL_List changes)

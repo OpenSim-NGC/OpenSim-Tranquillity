@@ -7,6 +7,7 @@
 
 #nullable disable
 
+using System.Collections.Concurrent;
 using System.Reflection;
 using Nini.Config;
 using OpenMetaverse;
@@ -87,6 +88,8 @@ public class LSL_ApiGroundAndSkyTests
     {
         public readonly Dictionary<string, object> Answers = [];
         public readonly List<string> Calls = [];
+        public readonly Dictionary<string, object[]> LastArguments = [];
+        public readonly ConcurrentDictionary<string, Action> OnCall = [];
 
         public static T Of<T>(out Stub stub) where T : class
         {
@@ -97,7 +100,13 @@ public class LSL_ApiGroundAndSkyTests
 
         protected override object Invoke(MethodInfo method, object[] args)
         {
-            Calls.Add(method.Name);
+            lock (Calls)
+            {
+                Calls.Add(method.Name);
+                LastArguments[method.Name] = args;
+            }
+            if (OnCall.TryGetValue(method.Name, out Action onCall))
+                onCall();
             if (Answers.TryGetValue(method.Name, out object answer))
                 return answer;
             Type type = method.ReturnType;
@@ -110,6 +119,7 @@ public class LSL_ApiGroundAndSkyTests
     private readonly SceneObjectPart _part;
     private readonly LSL_Api _api = new();
     private readonly Stub _estate;
+    private readonly Stub _environment;
     private readonly List<string> _errors = [];
 
     public LSL_ApiGroundAndSkyTests()
@@ -117,8 +127,8 @@ public class LSL_ApiGroundAndSkyTests
         _scene = new SceneHelpers().SetupScene();
         _scene.RegionInfo.EstateSettings.EstateOwner = _owner;
         _scene.RegisterModuleInterface(Stub.Of<IEstateModule>(out _estate));
-        _scene.RegisterModuleInterface(Stub.Of<IEnvironmentModule>(out Stub environment));
-        environment.Answers[nameof(IEnvironmentModule.GetRegionEnvironment)] = _region;
+        _scene.RegisterModuleInterface(Stub.Of<IEnvironmentModule>(out _environment));
+        _environment.Answers[nameof(IEnvironmentModule.GetRegionEnvironment)] = _region;
         _scene.EventManager.OnChatFromWorld += (_, chat) => _errors.Add(chat.Message);
 
         _part = SceneHelpers.AddSceneObject(_scene, "ground", _owner).RootPart;
@@ -418,5 +428,122 @@ public class LSL_ApiGroundAndSkyTests
 
         Assert.Equal(1f, empty.GetSky(0, 0.5f).gamma);
         Assert.Equal(0.04f, empty.GetWater(0.5f).blurMultiplier);
+    }
+
+    // ---- llReplaceEnvironment ----
+
+    private LandObject AddParcel()
+    {
+        LandObject land = new(_owner, false, _scene);
+        land.LandData.Environment = MakeEnvironment(5);
+        ILandChannel channel = Stub.Of<ILandChannel>(out Stub parcels);
+        parcels.Answers[nameof(ILandChannel.GetLandObject)] = land;
+        _scene.LandChannel = channel;
+        _scene.RegionInfo.EstateSettings.AllowEnvironmentOverride = true;
+        return land;
+    }
+
+    private int Replace(LSL_Vector pos, int track, int dayLength = -1, int dayOffset = -1) =>
+        _api.llReplaceEnvironment(pos, "", I(track), I(dayLength), I(dayOffset)).value;
+
+    private static readonly LSL_Vector s_onParcel = new(10, 10, 0);
+
+    [Fact]
+    public void Replace_WithNoEnvironment_RemovesTheParcels()
+    {
+        LandObject land = AddParcel();
+
+        Assert.Equal(ScriptBaseClass.ENV_OK, Replace(s_onParcel, -1));
+
+        Assert.Null(land.LandData.Environment);
+    }
+
+    [Fact]
+    public void Replace_WithNoEnvironment_RemovesTheRegions()
+    {
+        Assert.Equal(ScriptBaseClass.ENV_OK, Replace(s_wholeRegion, -1));
+
+        Assert.Null(Assert.Single(_environment.LastArguments[nameof(IEnvironmentModule.StoreOnRegion)]));
+    }
+
+    [Fact]
+    public void Replace_WithADay_ShowsTheRegionsSkyWithThatDay()
+    {
+        LandObject land = AddParcel();
+
+        Assert.Equal(ScriptBaseClass.ENV_OK, Replace(s_onParcel, -1, 20000, -2));
+
+        Assert.Equal((20000, 3600), (land.LandData.Environment.DayLength, land.LandData.Environment.DayOffset));
+        Assert.Equal(1f, land.LandData.Environment.GetSky(0, 0.25f).gamma);
+    }
+
+    [Fact]
+    public void Replace_OneTrack_RemovesThatSkyOnly()
+    {
+        LandObject land = AddParcel();
+        Assert.Equal(9f, land.LandData.Environment.GetSky(1500, 0.25f).gamma);
+
+        Assert.Equal(ScriptBaseClass.ENV_OK, Replace(s_onParcel, 2));
+
+        Assert.Equal(5f, land.LandData.Environment.GetSky(1500, 0.25f).gamma);
+    }
+
+    [Theory]
+    [InlineData(0, ScriptBaseClass.ENV_NO_PERMISSIONS)]
+    [InlineData(1, ScriptBaseClass.ENV_NO_PERMISSIONS)]
+    [InlineData(5, ScriptBaseClass.ENV_INVALID_RULE)]
+    [InlineData(-2, ScriptBaseClass.ENV_INVALID_RULE)]
+    public void Replace_ATrackThatCannotGo_ChangesNothing(int track, int answer)
+    {
+        LandObject land = AddParcel();
+        ViewerEnvironment before = land.LandData.Environment;
+
+        Assert.Equal(answer, Replace(s_onParcel, track, 20000));
+
+        Assert.Same(before, land.LandData.Environment);
+        Assert.Single(_errors);
+    }
+
+    [Theory]
+    [InlineData(-0.5, 20)]
+    [InlineData(20, -0.5)]
+    [InlineData(256, 20)]
+    [InlineData(double.NaN, 20)]
+    public void APositionOutsideTheRegion_IsNoParcel(double x, double y)
+    {
+        LandObject land = AddParcel();
+        LSL_Vector pos = new(x, y, 0);
+
+        Assert.Empty(Get(pos, ScriptBaseClass.ENVIRONMENT_DAYINFO));
+        Assert.Equal(ScriptBaseClass.ENV_NO_ENVIRONMENT, Replace(pos, -1));
+        Assert.Equal(ScriptBaseClass.ENV_NO_ENVIRONMENT, _api.llSetEnvironment(pos, new LSL_List(I(200), I(20000))).value);
+
+        Assert.NotNull(land.LandData.Environment);
+    }
+
+    // The first script is held after it began, before it stores its change. The second has to wait for it, and so sees it.
+    [Fact]
+    public async Task TwoScriptsChangingTheEnvironmentAtOnce_KeepBothChanges()
+    {
+        LandObject land = AddParcel();
+        using ManualResetEventSlim begun = new(), go = new();
+        land.LandData.Environment = null;
+        int calls = 0;
+        _environment.OnCall[nameof(IEnvironmentModule.GetRegionEnvironment)] = () =>
+        {
+            if (Interlocked.Increment(ref calls) != 1)
+                return;
+            begun.Set();
+            go.Wait(TimeSpan.FromSeconds(20));
+        };
+
+        Task first = Task.Run(() => _api.llSetEnvironment(s_onParcel, new LSL_List(I(200), I(20000))));
+        Assert.True(begun.Wait(TimeSpan.FromSeconds(20)));
+        Task second = Task.Run(() => _api.llSetEnvironment(s_onParcel, new LSL_List(I(201), I(77))));
+        await Task.WhenAny(second, Task.Delay(300));
+        go.Set();
+        await Task.WhenAll(first, second);
+
+        Assert.Equal((20000, 77), (land.LandData.Environment.DayLength, land.LandData.Environment.DayOffset));
     }
 }

@@ -668,6 +668,13 @@ public class ViewerEnvironment
         return true;
     }
 
+    /// <summary>Clears the sky over one of the three <see cref="Altitudes"/>, which then shows the one below it.</summary>
+    public void RemoveSkyTrack(int index)
+    {
+        Cycle.skyTracks[index] = null;
+        InvalidateCaches();
+    }
+
     /// <summary>The sky at an altitude and a time of day (0 to 1), between the two frames of the day cycle around it.</summary>
     public SkyData GetSky(float altitude, float dayfrac)
     {
