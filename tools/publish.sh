@@ -28,8 +28,8 @@ docker build \
     -t opensim.server.regionserver:"$VERSION" \
     -t opensim.server.regionserver:latest .
 
-# dotnet publish "Source/OpenSim.Server.GridServer/OpenSim.Server.GridServer.csproj" -c Release -r win-x64 /t:PublishContainer -o ./publish/win-x64/OpenSim.Server.GridServer
-# dotnet publish "Source/OpenSim.Server.RegionServer/OpenSim.Server.RegionServer.csproj" -c Release -r win-x64 /t:PublishContainer -o ./publish/win-x64/OpenSim.Server.RegionServer
-# dotnet publish "Source/OpenSim.Server.MoneyServer/OpenSim.Server.MoneyServer.csproj" -c Release -r win-x64 -o ./publish/win-x64/OpenSim.Server.MoneyServer
+dotnet publish "Source/OpenSim.Server.GridServer/OpenSim.Server.GridServer.csproj" -c Release -r win-x64 -o ./publish/win-x64/OpenSim.Server.GridServer
+dotnet publish "Source/OpenSim.Server.RegionServer/OpenSim.Server.RegionServer.csproj" -c Release -r win-x64 -o ./publish/win-x64/OpenSim.Server.RegionServer
+dotnet publish "Source/OpenSim.Server.MoneyServer/OpenSim.Server.MoneyServer.csproj" -c Release -r win-x64 -o ./publish/win-x64/OpenSim.Server.MoneyServer
 
 
