@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using Nini.Config;
 using OpenMetaverse;
@@ -16,6 +17,7 @@ using OpenSim.Framework;
 using OpenSim.Region.CoreModules.World.LightShare;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Services.Interfaces;
 using OpenSim.Tests.Common;
 using Xunit;
 
@@ -251,6 +253,59 @@ public class OsslReplaceEnvironmentTests : IDisposable
         m_estateRights = false;
         ViewerEnvironment before = Region;
         Assert.Equal(-3, Call(call));
+        Assert.Same(before, Region);
+        Assert.Empty(m_refreshed);
+    }
+
+    // ------------------------------------------------------------------ rights that go meanwhile
+
+    /// <summary>Runs <paramref name="then"/> when a settings asset is fetched, before the caller has it.</summary>
+    private void WhenTheAssetIsFetched(Action then)
+    {
+        IAssetService real = H.Scene.AssetService;
+        string day = H.Prim.Inventory.GetInventoryItem("day").AssetID.ToString();
+        typeof(Scene).GetField("m_AssetService", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(H.Scene,
+            Fake<IAssetService>.Create((method, args) =>
+            {
+                if (method.Name == nameof(IAssetService.Get) && args[0] is string id && id == day) then();
+                return method.Invoke(real, args);
+            }));
+    }
+
+    [Fact]
+    public void LandThatChangesHandsWhileTheAssetIsFetchedIsLeftAlone()
+    {
+        m_land.Parcels[0].StoreEnvironment(Environment("its own"));
+        WhenTheAssetIsFetched(() => OwnLand.OwnerID = UUID.Random());
+        Assert.Equal(-3, Call("osReplaceParcelEnvironment(0, \"day\")"));
+        Assert.Equal("its own", CycleName(OwnLand.Environment));
+        Assert.Empty(m_refreshed);
+    }
+
+    [Fact]
+    public void RightsLostWhileTheAssetIsFetchedLeaveTheRegionAlone()
+    {
+        ViewerEnvironment before = Region;
+        WhenTheAssetIsFetched(() => m_estateRights = false);
+        Assert.Equal(-3, Call("osReplaceRegionEnvironment(0, \"day\", 6.0, 1.0, 10.0, 20.0, 30.0)"));
+        Assert.Same(before, Region);
+        Assert.Empty(m_refreshed);
+    }
+
+    [Fact]
+    public void ADeletedObjectChangesNothing()
+    {
+        UUID item = H.RezScript("default { state_entry() { llSay(99, \"ready\"); } }");
+        Assert.True(H.PumpUntil(() => H.Said.Contains("ready"), TestWait.Default));
+        var api = H.ApiFor(item);
+        m_land.Parcels[0].StoreEnvironment(Environment("its own"));
+        ViewerEnvironment before = Region;
+        H.Scene.DeleteSceneObject(H.Prim.ParentGroup, false);
+        Assert.Equal(-2, api.osReplaceParcelEnvironment(0, "day"));
+        Assert.Equal(-3, api.osReplaceRegionEnvironment(0, "day", 6f, 1f, 10f, 20f, 30f));
+        Assert.Equal(-2, api.osResetEnvironment(1, 0));
+        Assert.Equal(-3, api.osResetEnvironment(0, 0));
+        Assert.Equal("its own", CycleName(OwnLand.Environment));
         Assert.Same(before, Region);
         Assert.Empty(m_refreshed);
     }

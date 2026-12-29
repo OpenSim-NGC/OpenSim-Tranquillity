@@ -13263,11 +13263,17 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             return 1;
         }
 
+        // These calls run off the script thread, so the object can be deleted before its call is reached
+        private bool EnvironmentCallerIsGone => m_host.ParentGroup == null || m_host.ParentGroup.IsDeleted;
+
+        private bool MayChangeRegionEnvironment => !EnvironmentCallerIsGone && World.Permissions.CanIssueEstateCommand(m_host.OwnerID, true);
+
         /// <summary>The parcel this prim is over when the owner may change its environment, or upstream's code: -1 the estate
-        /// does not allow it, -2 no parcel, -3 not the owner's to change.</summary>
+        /// does not allow it, -2 no parcel (or the prim is gone), -3 not the owner's to change.</summary>
         private int EnvironmentParcel(out ILandObject parcel)
         {
             parcel = null;
+            if (EnvironmentCallerIsGone) return -2;
             if (!World.RegionInfo.EstateSettings.AllowEnvironmentOverride) return -1;
             Vector3 pos = m_host.GetWorldPosition();
             parcel = World.LandChannel.GetLandObject(pos.X, pos.Y);
@@ -13290,6 +13296,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
             AssetBase asset = SettingsAsset(daycycle);
             if (asset == null) return -4;
+            // Again: the land may have changed hands, or the prim moved, while the asset was fetched
+            check = EnvironmentParcel(out parcel);
+            if (check != 1) return check;
             // A copy: what the parcel has stays as it is when the asset holds no day cycle.
             ViewerEnvironment env = (parcel.LandData.Environment ?? module.GetRegionEnvironment()).Clone();
             if (ApplyDayCycle(env, asset) != DayCycleResult.Applied) return -5;
@@ -13307,7 +13316,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public int osReplaceRegionEnvironment(int transition, string daycycle, float daylen, float dayoffset, float altitude1,
             float altitude2, float altitude3)
         {
-            if (!World.Permissions.CanIssueEstateCommand(m_host.OwnerID, true)) return -3;
+            if (!MayChangeRegionEnvironment) return -3;
             var module = World.RequestModuleInterface<IEnvironmentModule>();
             if (module == null) return -5;
 
@@ -13317,6 +13326,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             {
                 asset = SettingsAsset(daycycle);
                 if (asset == null) return -4;
+                if (!MayChangeRegionEnvironment) return -3;   // Again: the rights may be gone by the time the asset is here
             }
             ViewerEnvironment env = module.GetRegionEnvironment().Clone();
             if (asset != null)
@@ -13365,7 +13375,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             ILandObject parcel = null;
             int check = parcelOrRegion > 0 ? EnvironmentParcel(out parcel)
-                : World.Permissions.CanIssueEstateCommand(m_host.OwnerID, true) ? 1 : -3;
+                : MayChangeRegionEnvironment ? 1 : -3;
             if (check != 1) return check;
             var module = World.RequestModuleInterface<IEnvironmentModule>();
             if (module == null) return -5;
