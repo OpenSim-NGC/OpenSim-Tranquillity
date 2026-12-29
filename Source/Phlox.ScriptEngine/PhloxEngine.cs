@@ -470,7 +470,6 @@ namespace Phlox.ScriptEngine
             m_Scene.EventManager.OnScriptNotAtTargetEvent    += OnScriptNotAtTargetEvent;
             m_Scene.EventManager.OnScriptAtRotTargetEvent    += OnScriptAtRotTargetEvent;
             m_Scene.EventManager.OnScriptNotAtRotTargetEvent += OnScriptNotAtRotTargetEvent;
-            m_Scene.EventManager.OnObjectBeingRemovedFromScene += OnObjectBeingRemovedFromScene;
             m_Scene.EventManager.OnGroupBeginInTransit += OnGroupBeginInTransit;
             m_Scene.EventManager.OnGroupEndInTransit += OnGroupEndInTransit;
             // The triggers for the No Scripts parcel check (the scene's parcel-crossing events and the land events)
@@ -747,7 +746,6 @@ namespace Phlox.ScriptEngine
             m_Scene.EventManager.OnScriptCollidingEnd      -= OnScriptCollidingEnd;
             m_Scene.EventManager.OnScriptColliding         -= OnScriptColliding;
             m_Scene.EventManager.OnScriptColliderStart     -= OnScriptColliderStart;
-            m_Scene.EventManager.OnObjectBeingRemovedFromScene -= OnObjectBeingRemovedFromScene;
             m_Scene.EventManager.OnGroupBeginInTransit -= OnGroupBeginInTransit;
             m_Scene.EventManager.OnGroupEndInTransit -= OnGroupEndInTransit;
             m_Scene.EventManager.OnGroupCrossedToNewParcel   -= OnGroupCrossedToNewParcel;
@@ -759,7 +757,6 @@ namespace Phlox.ScriptEngine
             m_Scene.EventManager.OnAvatarEnteringNewParcel   -= OnAvatarEnteringNewParcelForExperiences;
             m_Scene.EventManager.OnExperiencePermissionsRevoked -= OnExperiencePermissionsRevoked;
             m_Scene.EventManager.OnScriptPermissionsRemoved -= OnScriptPermissionsRemoved;
-            LSLSystemAPI.ClearRegionCharacters(scene.RegionInfo.RegionID);
             m_ExeScheduler?.StopExperienceStateReads();   // Before the final save: no read may end a grant after it
             bool stopped = m_MasterScheduler == null || m_MasterScheduler.Stop();
             AsyncCommands?.Shutdown();
@@ -978,22 +975,6 @@ namespace Phlox.ScriptEngine
                 }
             }
             StateManager?.StopExcept(running);
-        }
-
-        private void OnObjectBeingRemovedFromScene(SceneObjectGroup obj)
-        {
-            // When a prim leaves the scene, clean up any character it owned.
-            // BotManager has no per-prim hook, so orphaned bots must be removed here.
-            Scene scene = m_Scene;
-            if (scene == null) return;
-            IBotManager mgr = scene.RequestModuleInterface<IBotManager>();
-            UUID regionID = scene.RegionInfo.RegionID;
-            foreach (SceneObjectPart part in obj.Parts)
-            {
-                UUID botID = LSLSystemAPI.ClearCharacter(regionID, part.LocalId);
-                if (botID != UUID.Zero)
-                    mgr?.RemoveBot(botID, obj.OwnerID);
-            }
         }
 
         /// <summary>The item's Running flag, as the viewer's checkbox and llSetScriptState persist it.</summary>
