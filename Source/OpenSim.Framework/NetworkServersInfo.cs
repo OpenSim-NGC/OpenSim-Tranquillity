@@ -80,11 +80,12 @@ public class NetworkServersInfo
         // "Out of band management https"
         ssl_listener = config.Configs["Network"].GetBoolean("https_listener",false);
         ssl_external = config.Configs["Network"].GetBoolean("https_external",false);
+        // The certificate also lets the HTTP ports take HTTPS
+        cert_path = config.Configs["Network"].GetString("cert_path",String.Empty);
+        cert_pass = config.Configs["Network"].GetString("cert_pass",String.Empty);
+        cert_key_path = config.Configs["Network"].GetString("cert_key_path", String.Empty);
         if( ssl_listener)
         {
-            cert_path = config.Configs["Network"].GetString("cert_path",String.Empty);
-            cert_pass = config.Configs["Network"].GetString("cert_pass",String.Empty);
-            cert_key_path = config.Configs["Network"].GetString("cert_key_path", String.Empty);
             https_port = (uint)config.Configs["Network"].GetInt("https_port", 0);
         }
     }

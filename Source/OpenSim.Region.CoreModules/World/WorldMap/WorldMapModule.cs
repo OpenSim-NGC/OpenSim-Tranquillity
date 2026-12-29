@@ -804,7 +804,7 @@ public class WorldMapModule : INonSharedRegionModule, IWorldMapModule, IDisposab
 
         try
         {
-            using (HttpClient httpClient = new HttpClient())
+            using (HttpClient httpClient = HttpsFirst.NewClient())
             {
                 httpClient.DefaultRequestHeaders.Add("Accept", "application/xml+llsd");
                 using (HttpResponseMessage response = httpClient.GetAsync(httpserver).Result)

@@ -59,6 +59,9 @@ public sealed class GridHttpServerFactory : IGridHttpServerFactory
         IPAddress listenAddress = NetworkServersInfo.ParseBindAddress(networkConfig.GetString("bind_ip_address", string.Empty));
         MainServer.Instance.DefaultListenIPAddress = listenAddress;
 
+        // With a certificate, the HTTP ports take HTTPS as well: the one below, and those opened later
+        MainServer.Instance.CertificateForHttpPorts = networkConfig.GetString("cert_path", string.Empty).Length > 0 ? CertificateFiles(networkConfig) : null;
+
         BaseHttpServer httpServer;
 
         //
@@ -68,6 +71,7 @@ public sealed class GridHttpServerFactory : IGridHttpServerFactory
         if (!ssl_main)
         {
             httpServer = new BaseHttpServer(port);
+            httpServer.AcceptHttpsToo(MainServer.Instance.CertificateForHttpPorts);
         }
         else
         {

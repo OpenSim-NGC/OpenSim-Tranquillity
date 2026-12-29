@@ -116,6 +116,46 @@ public class HttpContextFactory : IHttpContextFactory
 
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
 
+    /// <summary>What a TLS connection starts with. HTTP starts with the letters of a method.</summary>
+    private const byte TlsHandshake = 0x16;
+
+    /// <summary>
+    /// Create a context for a client that may use HTTP or HTTPS: secure if it starts with a TLS handshake.
+    /// </summary>
+    /// <param name="socket">Client socket (accepted by the <see cref="OSHttpListener"/>).</param>
+    /// <param name="certificate">HTTPS certificate to use.</param>
+    /// <param name="protocol">Kind of HTTPS protocol. Usually TLS or SSL.</param>
+    /// <param name="stop">Ends the wait for clients that have not sent anything yet.</param>
+    /// <returns>A created <see cref="IHttpClientContext"/>, null if the client sent nothing or did not complete the handshake.</returns>
+    public async Task<IHttpClientContext> CreateContextForEither(Socket socket, SslStreamCertificateContext certificate,
+         SslProtocols protocol, CancellationToken stop)
+    {
+        try
+        {
+            byte[] first = new byte[1];
+            using CancellationTokenSource patience = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            patience.CancelAfter(HandshakeTimeout);
+            // Looked at, not taken: whoever reads the connection next starts with it
+            if (await socket.ReceiveAsync(first, SocketFlags.Peek, patience.Token).ConfigureAwait(false) > 0)
+            {
+                if (first[0] == TlsHandshake)
+                    return await CreateSecureContext(socket, certificate, protocol, stop).ConfigureAwait(false);
+
+                lock (m_shutdownLock)
+                {
+                    if (!m_shutDown)
+                        return CreateContext(socket);
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            m_logWriter.Write(this, LogPrio.Debug, "No request on a new connection: " + e.Message);
+        }
+        socket.Dispose();
+        return null;
+    }
+
     /// <summary>
     /// Creates a <see cref="IHttpClientContext"/> that handles a connected client.
     /// </summary>
@@ -173,6 +213,17 @@ public interface IHttpContextFactory
     /// <returns>A created <see cref="IHttpClientContext"/>, null if the client did not complete the handshake.</returns>
     Task<IHttpClientContext> CreateSecureContext(Socket socket, SslStreamCertificateContext certificate,
          SslProtocols protocol, CancellationToken stop, RemoteCertificateValidationCallback _clientCallback = null);
+
+    /// <summary>
+    /// Creates a <see cref="IHttpClientContext"/> for a client that may use HTTP or HTTPS.
+    /// </summary>
+    /// <param name="socket">Client socket (accepted by the <see cref="OSHttpListener"/>).</param>
+    /// <param name="certificate">HTTPS certificate to use.</param>
+    /// <param name="protocol">Kind of HTTPS protocol. Usually TLS or SSL.</param>
+    /// <param name="stop">Ends the wait for clients that have not sent anything yet.</param>
+    /// <returns>A created <see cref="IHttpClientContext"/>, null if the client sent nothing or did not complete the handshake.</returns>
+    Task<IHttpClientContext> CreateContextForEither(Socket socket, SslStreamCertificateContext certificate,
+         SslProtocols protocol, CancellationToken stop);
 
     /// <summary>
     /// A request have been received from one of the contexts.

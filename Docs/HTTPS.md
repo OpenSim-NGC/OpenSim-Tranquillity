@@ -4,16 +4,20 @@ The grid server and the region server can serve HTTPS themselves, with a certifi
 authority. Files as certbot writes them are used as they are, and a renewed certificate is picked up while the server
 runs.
 
+Older viewers, servers and grids keep working: a port with a certificate takes HTTP and HTTPS, and the servers use HTTP
+where the other side has no HTTPS.
+
 What HTTPS covers:
 
 - The login (user name, password hash and the session's secrets) and the grid info page.
-- The region's web traffic: capabilities, inventory, textures and meshes.
+- The traffic between the grid server, the region servers and other grids.
+- The region's web traffic with viewers: capabilities, inventory, textures and meshes.
 - URLs that scripts ask for with `llRequestSecureURL`. `llRequestURL` gives `http://` addresses in any case.
 
 It does not cover the UDP traffic between viewer and region (movement, objects, local chat). The viewer protocol has no
 encryption for that.
 
-Start with the login. It is the part with the password, and nothing else on the grid has to change for it.
+Start with the login. It is the part with the password, and only one setting and the login address change for it.
 
 ## 1. A certificate with certbot
 
@@ -56,6 +60,32 @@ certificate: without the rest a viewer cannot tell who signed it and refuses the
 In `GridServer.ini` or `GridServer.HG.ini`:
 
 ```ini
+[Network]
+    cert_path = "/etc/opensim/https"
+
+[GridInfoService]
+    login = https://grid.example.org:8002/
+```
+
+`PublicPort` (8002) and `PrivatePort` (8003) now take HTTPS as well as HTTP. Restart the grid server and check:
+
+```sh
+curl https://grid.example.org:8002/get_grid_info
+```
+
+This must show the grid info without `-k`. Then give out `https://grid.example.org:8002/` as the login address. Users who
+have the grid in their viewer already must remove it and add it again with the new address. Until they do, the old
+address goes on working, without encryption.
+
+Leave the other addresses in the settings at `http://`, above all `HomeURI` and `GatekeeperURI`. They are part of the
+names of your users on other grids, which would take them for strangers after a change. The servers use HTTPS at these
+addresses anyway, see below.
+
+### A port with HTTPS only
+
+To have a port that refuses HTTP, open one more and name it for the services that shall use it:
+
+```ini
 [ServiceList]
     LLLoginServiceHttps = "8443/OpenSim.Server.Handlers.dll:LLLoginServiceInConnector"
     GridInfoServerHttps = "8443/OpenSim.Server.Handlers.dll:GridInfoServerInConnector"
@@ -64,27 +94,26 @@ In `GridServer.ini` or `GridServer.HG.ini`:
     https_listener = True
     https_port = 8443
     cert_path = "/etc/opensim/https"
-
-[GridInfoService]
-    login = https://grid.example.org:8443/
 ```
 
-These lines are added to the ones that are there. The login on the public port goes on working, so nobody is locked out
-while users change over. When all have changed, remove `LLLoginServiceInConnector` from `[ServiceList]` to end logins
-without encryption. Leave `GridInfoServerInConnector`: region servers and other grids ask it.
+When all users log in there, remove `LLLoginServiceInConnector` from `[ServiceList]` to end logins without encryption.
+Leave `GridInfoServerInConnector`: region servers and other grids ask it.
 
-Open port 8443 in the firewall, restart the grid server and check:
+## 3. Regions
 
-```sh
-curl https://grid.example.org:8443/get_grid_info
-```
-
-This must show the grid info without `-k`. Then give out `https://grid.example.org:8443/` as the login address. Users who
-have the grid in their viewer already must remove it and add it again with the new address.
-
-## 3. Regions over HTTPS
+### Between servers
 
 In `RegionServer.ini`:
+
+```ini
+[Network]
+    cert_path = "/etc/opensim/https"
+```
+
+The port in `http_listener_port` now takes HTTPS as well as HTTP. The grid server, other regions and other grids use it.
+Viewers go on with HTTP, because the region's address stays `http://`.
+
+### Viewers too
 
 ```ini
 [Network]
@@ -97,6 +126,7 @@ In `RegionServer.ini`:
 - `ExternalHostName` of every region of this server must be the name in `http_listener_cn`, and the certificate must be
   for it. An address such as `203.0.113.5` or `SYSTEMIP` does not work with a certificate for a name.
 - Open port 9001 for TCP. The port in `http_listener_port` stays open as well: some services still use it.
+- That port then takes HTTPS as well as HTTP, with this certificate if `cert_path` is not set.
 - The grid server and the other region servers now call this region at an `https://` address. With their default
   settings (`NoVerifyCertChain` and `NoVerifyCertHostname` are true) they accept any certificate. Set both to false once
   every region has a certificate from a known authority.
@@ -110,13 +140,23 @@ For `llRequestSecureURL`, open one more port in the same section, with a number 
     cert_path = "/etc/opensim/https"
 ```
 
-Parts of the Hypergrid still take an address without `http://` or `https://` in front of it as `http://`. Write
-addresses out in full, and test visits from and to other grids before you change a Hypergrid grid's public addresses.
+## Between servers and with other grids
+
+A server that calls an `http://` address tries HTTPS on the same port first. If the other side does not have it, as with
+older versions, the server uses HTTP, and tries HTTPS again with the first new connection after an hour. Nothing has to be
+set for this, and the request is sent once only. `HttpsFirst = false` in `[Startup]` turns it off.
+
+- Any certificate will do at an `http://` address, also a self signed one: the other choice is no encryption.
+- This protects against someone who listens on the way, not against someone who can change the traffic and so make a
+  server fall back to HTTP. For a connection that must never do that, give an `https://` address in the settings.
+- Requests of scripts (`llHTTPRequest` and others) go to the address the script gives, as it gives it.
+- Requests that go through a proxy are sent to it as before, without a try.
+- An older server writes a line about a bad request to its log for each try.
 
 ## Renewals
 
 Both servers look at the files once a minute. When there is a new certificate, new connections get it and the log says
-`New certificate on port 8443`. Connections that are open stay open. If the new files cannot be used, the server keeps
+`New certificate on port 8002`. Connections that are open stay open. If the new files cannot be used, the server keeps
 the certificate it has and logs the reason: the key belongs to another certificate, the chain is not complete, the
 certificate has run out, it is self signed while the old one was not, or it is for another host. To make such a change
 on purpose, restart the server. A new certificate that leaves out some of the old names is used, with a warning.
@@ -142,5 +182,6 @@ signed certificate at the start, `SSL/ssl/Robust.p12` or `SSL/ssl/OpenSim.p12`; 
 | `the certificate is for ..., not for ...` | `http_listener_cn` is not one of the certificate's names. |
 | `main http cert CN doesn't match region External IP` | A region's `ExternalHostName` is not one of the certificate's names. |
 | `holds the server's certificate without the one of the authority` or `curl` works with `-k` only | The file holds the server's certificate alone. Use `fullchain.pem`, not `cert.pem`. |
-| `curl` says `wrong version number` | The port serves HTTP. Check `https_port` and the port in `[ServiceList]`. |
-| The viewer says it cannot connect | Port 8443 is closed in the firewall, or the login address still has the old port. |
+| `curl` says `wrong version number` | The port takes HTTP only: `cert_path` is not set, or the log says why the certificate cannot be used. |
+| `Port ... takes HTTP only, the certificate at ... cannot be used` | The reason follows in the same line. |
+| The viewer says it cannot connect | The port is closed in the firewall, or the login address has another port. |

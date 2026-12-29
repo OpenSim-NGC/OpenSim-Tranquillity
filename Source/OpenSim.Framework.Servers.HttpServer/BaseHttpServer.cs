@@ -114,7 +114,7 @@ public class BaseHttpServer : IHttpServer
     protected bool m_ssl;
     private X509Certificate2 m_cert;
     private volatile HttpsCertificate m_certificate;
-    private readonly HttpsCertificateFiles m_certificateFiles;
+    private HttpsCertificateFiles m_certificateFiles;
     private Timer m_certificateTimer;
     private string m_certificateProblem;
     private DateTime m_expiryWarned;
@@ -224,8 +224,34 @@ public class BaseHttpServer : IHttpServer
         set { m_certificateValidationCallback = value; }
     }
 
-    /// <summary>The certificate an HTTPS server proves itself with, null for an HTTP server.</summary>
+    /// <summary>The certificate the server proves itself with to clients that use HTTPS, null if it takes HTTP only.</summary>
     public HttpsCertificate Certificate => m_certificate;
+
+    /// <summary>
+    /// Lets an HTTP server take HTTPS on the same port as well. Its address stays http://. To be called before
+    /// <see cref="Start()"/>. A certificate that cannot be used is logged, and the server takes HTTP only.
+    /// </summary>
+    /// <param name="certificate">Null for none.</param>
+    public void AcceptHttpsToo(HttpsCertificateFiles certificate)
+    {
+        if (certificate is null || m_ssl)
+            return;
+
+        try
+        {
+            m_certificateFiles = certificate;
+            LoadCertificate();
+            _ = m_certificate.Context;
+        }
+        catch (Exception e)
+        {
+            m_log.LogError("[BASE HTTP SERVER]: Port {0} takes HTTP only, the certificate at {1} cannot be used: {2}",
+                m_port, certificate.Path, (e.InnerException ?? e).Message);
+            m_certificateFiles = null;
+            m_certificate = null;
+            m_cert = null;
+        }
+    }
 
     private void LoadCertificate()
     {
@@ -2012,7 +2038,9 @@ public class BaseHttpServer : IHttpServer
             //m_httpListener = new HttpListener();
             if (!m_ssl)
             {
-                m_httpListener = tinyHTTPListener.Create(m_listenIPAddress, (int)m_port);
+                m_httpListener = m_certificate is null
+                    ? tinyHTTPListener.Create(m_listenIPAddress, (int)m_port)
+                    : tinyHTTPListener.CreateForBoth(m_listenIPAddress, (int)m_port, () => m_certificate.Context);
                 m_httpListener.ExceptionThrown += httpServerException;
                 if (DebugLevel > 0)
                 {
@@ -2040,7 +2068,7 @@ public class BaseHttpServer : IHttpServer
             m_httpListener.RequestReceived += OnRequest;
             m_httpListener.Start(64);
 
-            if (m_ssl)
+            if (m_certificate is not null)
             {
                 m_log.LogInformation("[BASE HTTP SERVER]: Certificate on port {0}: {1}", m_port, m_certificate);
                 WarnOfExpiry();

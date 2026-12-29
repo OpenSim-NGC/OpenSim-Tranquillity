@@ -10,6 +10,7 @@ public class OSHttpListener : IDisposable
 {
     private readonly IPAddress m_address;
     private readonly Func<SslStreamCertificateContext> m_certificate;
+    private readonly bool m_httpToo;
     private readonly IHttpContextFactory m_contextFactory;
     private readonly int m_port;
     private readonly ManualResetEvent m_shutdownEvent = new(false);
@@ -47,10 +48,12 @@ public class OSHttpListener : IDisposable
     /// <param name="address">IP Address to accept connections on</param>
     /// <param name="port">TCP Port to listen on, default HTTPS port is 443</param>
     /// <param name="certificate">The certificate to use, asked for at every connection: it may be renewed</param>
-    protected OSHttpListener(IPAddress address, int port, Func<SslStreamCertificateContext> certificate)
+    /// <param name="httpToo">Whether clients may use HTTP as well</param>
+    protected OSHttpListener(IPAddress address, int port, Func<SslStreamCertificateContext> certificate, bool httpToo = false)
         : this(address, port)
     {
         m_certificate = certificate;
+        m_httpToo = httpToo;
     }
 
     /// <summary>
@@ -75,6 +78,12 @@ public class OSHttpListener : IDisposable
     public static OSHttpListener Create(IPAddress address, int port, Func<SslStreamCertificateContext> certificate)
     {
         return new OSHttpListener(address, port, certificate);
+    }
+
+    /// <summary>A listener that takes both HTTP and HTTPS: a client shows which with the first byte it sends.</summary>
+    public static OSHttpListener CreateForBoth(IPAddress address, int port, Func<SslStreamCertificateContext> certificate)
+    {
+        return new OSHttpListener(address, port, certificate, httpToo: true);
     }
 
     public static OSHttpListener Create(IPAddress address, int port, Func<SslStreamCertificateContext> certificate, SslProtocols protocols)
@@ -178,7 +187,9 @@ public class OSHttpListener : IDisposable
                 {
                     m_logWriter.Write(this, LogPrio.Debug, $"Accepted connection from: {socket.RemoteEndPoint}");
 
-                    if (m_certificate is not null)
+                    if (m_httpToo)
+                        _ = m_contextFactory.CreateContextForEither(socket, m_certificate(), m_sslProtocols, m_CancellationSource.Token);
+                    else if (m_certificate is not null)
                     {
                         // Not waited for: a client that is slow to answer must not keep the others from connecting
                         _ = m_contextFactory.CreateSecureContext(socket, m_certificate(), m_sslProtocols, m_CancellationSource.Token,

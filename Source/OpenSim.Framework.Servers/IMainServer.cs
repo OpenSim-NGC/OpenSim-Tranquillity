@@ -46,6 +46,9 @@ public interface IMainServer
     /// </summary>
     IPAddress DefaultListenIPAddress { get; set; }
 
+    /// <summary>The certificate with which the HTTP ports take HTTPS as well. Null: they take HTTP only.</summary>
+    HttpsCertificateFiles CertificateForHttpPorts { get; set; }
+
     void AddHttpServer(IHttpServer server);
     
     bool ContainsHttpServer(uint port);   

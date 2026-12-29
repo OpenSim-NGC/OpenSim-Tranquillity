@@ -114,6 +114,7 @@ public sealed class GridServerRuntime : IGridServerRuntime
             _noVerifyCertHostname = serverConfig.GetBoolean("NoVerifyCertHostname", _noVerifyCertHostname);
 
             WebUtil.SetupHTTPClients(_noVerifyCertChain, _noVerifyCertHostname, null, 0);
+            HttpsFirst.Enabled = serverConfig.GetBoolean("HttpsFirst", true);
 
             string registryLocation = serverConfig.GetString("RegistryLocation", ".");
 
