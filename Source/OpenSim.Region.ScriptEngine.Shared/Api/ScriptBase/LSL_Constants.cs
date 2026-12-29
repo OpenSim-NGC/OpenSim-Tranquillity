@@ -73,6 +73,90 @@ public partial class ScriptBaseClass
     public const int CONTROL_LBUTTON = 268435456;
     public const int CONTROL_ML_LBUTTON = 1073741824;
 
+    // llGetGameControlMode
+    public const int GAME_CONTROL_MODE_AVATAR = 0;
+    public const int GAME_CONTROL_MODE_MOUSELOOK = 1;
+    public const int GAME_CONTROL_MODE_FLYCAM = 2;
+    public const int GAME_CONTROL_MODE_CAPTIVE = 3;
+    public const int GAME_CONTROL_MODE_CURSOR = 4;
+
+    // Indexes into the axes list of game_control and llGetGameControlModeAxes
+    public const int GAME_CONTROL_AXIS_LEFTX = 0;
+    public const int GAME_CONTROL_AXIS_STRAFE = 0;
+    public const int GAME_CONTROL_AXIS_TRUCK = 0;
+    public const int GAME_CONTROL_AXIS_ADVANCE = 1;
+    public const int GAME_CONTROL_AXIS_DOLLY = 1;
+    public const int GAME_CONTROL_AXIS_LEFTY = 1;
+    public const int GAME_CONTROL_AXIS_PAN = 2;
+    public const int GAME_CONTROL_AXIS_RIGHTX = 2;
+    public const int GAME_CONTROL_AXIS_TURN = 2;
+    public const int GAME_CONTROL_AXIS_LOOK = 3;
+    public const int GAME_CONTROL_AXIS_RIGHTY = 3;
+    public const int GAME_CONTROL_AXIS_TILT = 3;
+    public const int GAME_CONTROL_AXIS_BOOM = 4;
+    public const int GAME_CONTROL_AXIS_LEFT_TRIGGER = 4;
+    public const int GAME_CONTROL_AXIS_RISE = 4;
+    public const int GAME_CONTROL_AXIS_TRIGGERLEFT = 4;
+    public const int GAME_CONTROL_AXIS_RIGHT_TRIGGER = 5;
+    public const int GAME_CONTROL_AXIS_ROLL = 5;
+    public const int GAME_CONTROL_AXIS_TRIGGERRIGHT = 5;
+    public const int GAME_CONTROL_AXIS_ZOOM = 6;
+
+    // Bits of the buttons of game_control and llGetGameControlModeButtons
+    public const int GAME_CONTROL_BUTTON_A = 0x1;
+    public const int GAME_CONTROL_BUTTON_JUMP = 0x1;
+    public const int GAME_CONTROL_BUTTON_SOUTH = 0x1;
+    public const int GAME_CONTROL_BUTTON_ZOOM_OUT = 0x1;
+    public const int GAME_CONTROL_BUTTON_B = 0x2;
+    public const int GAME_CONTROL_BUTTON_CROUCH = 0x2;
+    public const int GAME_CONTROL_BUTTON_EAST = 0x2;
+    public const int GAME_CONTROL_BUTTON_PAN_RIGHT = 0x2;
+    public const int GAME_CONTROL_BUTTON_PAN_LEFT = 0x4;
+    public const int GAME_CONTROL_BUTTON_SIT = 0x4;
+    public const int GAME_CONTROL_BUTTON_WEST = 0x4;
+    public const int GAME_CONTROL_BUTTON_X = 0x4;
+    public const int GAME_CONTROL_BUTTON_NORTH = 0x8;
+    public const int GAME_CONTROL_BUTTON_Y = 0x8;
+    public const int GAME_CONTROL_BUTTON_ZOOM_IN = 0x8;
+    public const int GAME_CONTROL_BUTTON_BACK = 0x10;
+    public const int GAME_CONTROL_BUTTON_SELECT = 0x10;
+    public const int GAME_CONTROL_BUTTON_TOGGLE_ALT_ZOOM = 0x10;
+    public const int GAME_CONTROL_BUTTON_TOGGLE_CURSOR = 0x10;
+    public const int GAME_CONTROL_BUTTON_GUIDE = 0x20;
+    public const int GAME_CONTROL_BUTTON_HOME = 0x20;
+    public const int GAME_CONTROL_BUTTON_TOGGLE_SPEAK = 0x20;
+    public const int GAME_CONTROL_BUTTON_START = 0x40;
+    public const int GAME_CONTROL_BUTTON_TOGGLE_FOLLOW = 0x40;
+    public const int GAME_CONTROL_BUTTON_TOGGLE_MOUSELOOK = 0x40;
+    public const int GAME_CONTROL_BUTTON_LEFTSTICK = 0x80;
+    public const int GAME_CONTROL_BUTTON_RESET = 0x80;
+    public const int GAME_CONTROL_BUTTON_RIGHTSTICK = 0x100;
+    public const int GAME_CONTROL_BUTTON_TOGGLE_FLYCAM = 0x100;
+    public const int GAME_CONTROL_BUTTON_CURSOR_BUTTON_LEFT = 0x200;
+    public const int GAME_CONTROL_BUTTON_LEFTSHOULDER = 0x200;
+    public const int GAME_CONTROL_BUTTON_ROLL_CCW = 0x200;
+    public const int GAME_CONTROL_BUTTON_CURSOR_BUTTON_RIGHT = 0x400;
+    public const int GAME_CONTROL_BUTTON_RIGHTSHOULDER = 0x400;
+    public const int GAME_CONTROL_BUTTON_ROLL_CW = 0x400;
+    public const int GAME_CONTROL_BUTTON_ADVANCE_FORWARD = 0x800;
+    public const int GAME_CONTROL_BUTTON_DOLLY_FORWARD = 0x800;
+    public const int GAME_CONTROL_BUTTON_DPAD_UP = 0x800;
+    public const int GAME_CONTROL_BUTTON_ADVANCE_BACK = 0x1000;
+    public const int GAME_CONTROL_BUTTON_DOLLY_BACK = 0x1000;
+    public const int GAME_CONTROL_BUTTON_DPAD_DOWN = 0x1000;
+    public const int GAME_CONTROL_BUTTON_DPAD_LEFT = 0x2000;
+    public const int GAME_CONTROL_BUTTON_STRAFE_LEFT = 0x2000;
+    public const int GAME_CONTROL_BUTTON_TRUCK_LEFT = 0x2000;
+    public const int GAME_CONTROL_BUTTON_DPAD_RIGHT = 0x4000;
+    public const int GAME_CONTROL_BUTTON_STRAFE_RIGHT = 0x4000;
+    public const int GAME_CONTROL_BUTTON_TRUCK_RIGHT = 0x4000;
+    public const int GAME_CONTROL_BUTTON_MISC1 = 0x8000;
+    public const int GAME_CONTROL_BUTTON_PADDLE1 = 0x10000;
+    public const int GAME_CONTROL_BUTTON_PADDLE2 = 0x20000;
+    public const int GAME_CONTROL_BUTTON_PADDLE3 = 0x40000;
+    public const int GAME_CONTROL_BUTTON_PADDLE4 = 0x80000;
+    public const int GAME_CONTROL_BUTTON_TOUCHPAD = 0x100000;
+
     //Permissions
     public const int PERMISSION_DEBIT = 0x02;
     public const int PERMISSION_TAKE_CONTROLS = 0x04;
@@ -89,6 +173,9 @@ public partial class ScriptBaseClass
     public const int PERMISSION_SILENT_ESTATE_MANAGEMENT = 0x4000;
     public const int PERMISSION_OVERRIDE_ANIMATIONS = 0x8000;
     public const int PERMISSION_RETURN_OBJECTS = 0x10000;
+
+    // Lets a script read the avatar's game controller (game_control)
+    public const int PERMISSION_GAME_CONTROL = 0x100000;
 
     public const int AGENT_FLYING = 0x1;
     //ApiDesc The agent has attachments

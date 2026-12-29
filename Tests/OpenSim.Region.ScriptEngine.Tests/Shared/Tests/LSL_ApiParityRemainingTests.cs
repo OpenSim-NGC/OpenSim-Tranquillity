@@ -16,6 +16,8 @@ using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.ScriptEngine.Interfaces;
 using OpenSim.Region.ScriptEngine.Shared;
 using OpenSim.Region.ScriptEngine.Shared.Api;
+using OpenSim.Region.ScriptEngine.Shared.ScriptBase;
+using OpenSim.Region.ScriptEngine.Yengine.Tests;
 using OpenSim.Tests.Common;
 
 using LSL_Integer = OpenSim.Region.ScriptEngine.Shared.LSL_Types.LSLInteger;
@@ -91,5 +93,106 @@ public class LSL_ApiParityRemainingTests
         Assert.Equal(0.0, dir.x, 6);
         Assert.Equal(0.7071068, dir.y, 6);
         Assert.Equal(0.7071068, dir.z, 6);
+    }
+
+    /// <summary>The names and values of LL's lsl_definitions</summary>
+    private static readonly Dictionary<string, int> s_constants = new()
+    {
+        { "PERMISSION_GAME_CONTROL", 0x100000 },
+        { "GAME_CONTROL_MODE_AVATAR", 0 },
+        { "GAME_CONTROL_MODE_MOUSELOOK", 1 },
+        { "GAME_CONTROL_MODE_FLYCAM", 2 },
+        { "GAME_CONTROL_MODE_CAPTIVE", 3 },
+        { "GAME_CONTROL_MODE_CURSOR", 4 },
+        { "GAME_CONTROL_AXIS_LEFTX", 0 },
+        { "GAME_CONTROL_AXIS_STRAFE", 0 },
+        { "GAME_CONTROL_AXIS_TRUCK", 0 },
+        { "GAME_CONTROL_AXIS_ADVANCE", 1 },
+        { "GAME_CONTROL_AXIS_DOLLY", 1 },
+        { "GAME_CONTROL_AXIS_LEFTY", 1 },
+        { "GAME_CONTROL_AXIS_PAN", 2 },
+        { "GAME_CONTROL_AXIS_RIGHTX", 2 },
+        { "GAME_CONTROL_AXIS_TURN", 2 },
+        { "GAME_CONTROL_AXIS_LOOK", 3 },
+        { "GAME_CONTROL_AXIS_RIGHTY", 3 },
+        { "GAME_CONTROL_AXIS_TILT", 3 },
+        { "GAME_CONTROL_AXIS_BOOM", 4 },
+        { "GAME_CONTROL_AXIS_LEFT_TRIGGER", 4 },
+        { "GAME_CONTROL_AXIS_RISE", 4 },
+        { "GAME_CONTROL_AXIS_TRIGGERLEFT", 4 },
+        { "GAME_CONTROL_AXIS_RIGHT_TRIGGER", 5 },
+        { "GAME_CONTROL_AXIS_ROLL", 5 },
+        { "GAME_CONTROL_AXIS_TRIGGERRIGHT", 5 },
+        { "GAME_CONTROL_AXIS_ZOOM", 6 },
+        { "GAME_CONTROL_BUTTON_A", 0x1 },
+        { "GAME_CONTROL_BUTTON_JUMP", 0x1 },
+        { "GAME_CONTROL_BUTTON_SOUTH", 0x1 },
+        { "GAME_CONTROL_BUTTON_ZOOM_OUT", 0x1 },
+        { "GAME_CONTROL_BUTTON_B", 0x2 },
+        { "GAME_CONTROL_BUTTON_CROUCH", 0x2 },
+        { "GAME_CONTROL_BUTTON_EAST", 0x2 },
+        { "GAME_CONTROL_BUTTON_PAN_RIGHT", 0x2 },
+        { "GAME_CONTROL_BUTTON_PAN_LEFT", 0x4 },
+        { "GAME_CONTROL_BUTTON_SIT", 0x4 },
+        { "GAME_CONTROL_BUTTON_WEST", 0x4 },
+        { "GAME_CONTROL_BUTTON_X", 0x4 },
+        { "GAME_CONTROL_BUTTON_NORTH", 0x8 },
+        { "GAME_CONTROL_BUTTON_Y", 0x8 },
+        { "GAME_CONTROL_BUTTON_ZOOM_IN", 0x8 },
+        { "GAME_CONTROL_BUTTON_BACK", 0x10 },
+        { "GAME_CONTROL_BUTTON_SELECT", 0x10 },
+        { "GAME_CONTROL_BUTTON_TOGGLE_ALT_ZOOM", 0x10 },
+        { "GAME_CONTROL_BUTTON_TOGGLE_CURSOR", 0x10 },
+        { "GAME_CONTROL_BUTTON_GUIDE", 0x20 },
+        { "GAME_CONTROL_BUTTON_HOME", 0x20 },
+        { "GAME_CONTROL_BUTTON_TOGGLE_SPEAK", 0x20 },
+        { "GAME_CONTROL_BUTTON_START", 0x40 },
+        { "GAME_CONTROL_BUTTON_TOGGLE_FOLLOW", 0x40 },
+        { "GAME_CONTROL_BUTTON_TOGGLE_MOUSELOOK", 0x40 },
+        { "GAME_CONTROL_BUTTON_LEFTSTICK", 0x80 },
+        { "GAME_CONTROL_BUTTON_RESET", 0x80 },
+        { "GAME_CONTROL_BUTTON_RIGHTSTICK", 0x100 },
+        { "GAME_CONTROL_BUTTON_TOGGLE_FLYCAM", 0x100 },
+        { "GAME_CONTROL_BUTTON_CURSOR_BUTTON_LEFT", 0x200 },
+        { "GAME_CONTROL_BUTTON_LEFTSHOULDER", 0x200 },
+        { "GAME_CONTROL_BUTTON_ROLL_CCW", 0x200 },
+        { "GAME_CONTROL_BUTTON_CURSOR_BUTTON_RIGHT", 0x400 },
+        { "GAME_CONTROL_BUTTON_RIGHTSHOULDER", 0x400 },
+        { "GAME_CONTROL_BUTTON_ROLL_CW", 0x400 },
+        { "GAME_CONTROL_BUTTON_ADVANCE_FORWARD", 0x800 },
+        { "GAME_CONTROL_BUTTON_DOLLY_FORWARD", 0x800 },
+        { "GAME_CONTROL_BUTTON_DPAD_UP", 0x800 },
+        { "GAME_CONTROL_BUTTON_ADVANCE_BACK", 0x1000 },
+        { "GAME_CONTROL_BUTTON_DOLLY_BACK", 0x1000 },
+        { "GAME_CONTROL_BUTTON_DPAD_DOWN", 0x1000 },
+        { "GAME_CONTROL_BUTTON_DPAD_LEFT", 0x2000 },
+        { "GAME_CONTROL_BUTTON_STRAFE_LEFT", 0x2000 },
+        { "GAME_CONTROL_BUTTON_TRUCK_LEFT", 0x2000 },
+        { "GAME_CONTROL_BUTTON_DPAD_RIGHT", 0x4000 },
+        { "GAME_CONTROL_BUTTON_STRAFE_RIGHT", 0x4000 },
+        { "GAME_CONTROL_BUTTON_TRUCK_RIGHT", 0x4000 },
+        { "GAME_CONTROL_BUTTON_MISC1", 0x8000 },
+        { "GAME_CONTROL_BUTTON_PADDLE1", 0x10000 },
+        { "GAME_CONTROL_BUTTON_PADDLE2", 0x20000 },
+        { "GAME_CONTROL_BUTTON_PADDLE3", 0x40000 },
+        { "GAME_CONTROL_BUTTON_PADDLE4", 0x80000 },
+        { "GAME_CONTROL_BUTTON_TOUCHPAD", 0x100000 },
+    };
+
+    [Fact]
+    public void Constants_HaveSecondLifesValues()
+    {
+        foreach ((string name, int value) in s_constants)
+        {
+            FieldInfo field = typeof(ScriptBaseClass).GetField(name);
+            Assert.True(field is not null, name + " is missing");
+            Assert.True(value.Equals(field.GetValue(null)), name + " is " + field.GetValue(null));
+        }
+    }
+
+    [Fact]
+    public void Constants_CanBeUsedInAScript()
+    {
+        Assert.Empty(YEngineCompiler.CompileUseOf(s_constants.Keys));
     }
 }
