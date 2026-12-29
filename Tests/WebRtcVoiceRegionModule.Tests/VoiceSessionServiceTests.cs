@@ -34,12 +34,7 @@ namespace osWebRtcVoice.Tests
             => new VoiceSessionService(GridId, limits, (clock ?? new FakeClock()).Get, inviteTtl: inviteTtl, seatLease: seatLease);
 
         internal static GridNonSpatialSessions NewRegion(IVoiceSessionService service)
-            => new GridNonSpatialSessions(service, new INonSpatialAdmission[]
-            {
-                new P2PAdmission(),
-                new AdhocAdmission(),
-                new GroupAdmission((agent, group) => true, (agent, group) => true),
-            });
+            => StoreScenarios.RegionOn(service);
 
         private static UUID[] Agents(int n) => Enumerable.Range(0, n).Select(_ => UUID.Random()).ToArray();
 
@@ -282,6 +277,7 @@ namespace osWebRtcVoice.Tests
         {
             public int Calls;
             private SessionReply Down() { Calls++; return null; }
+            public SessionReply Redial(UUID sessionId, UUID caller, UUID peer, UUID originRegion) => Down();
             public SessionReply Start(int type, UUID creator, UUID otherOrOwner, UUID tempSessionId, UUID originRegion, int requestedCap) => Down();
             public SessionReply StartAdhoc(UUID creator, UUID tempSessionId, UUID originRegion, IReadOnlyList<UUID> invitees, int requestedCap) => Down();
             public SessionReply CheckInviteCount(UUID sessionId, UUID inviter, IReadOnlyList<UUID> asked) => Down();

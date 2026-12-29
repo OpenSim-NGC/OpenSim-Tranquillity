@@ -759,10 +759,14 @@ namespace osWebRtcVoice.Tests
                 var assertedValue = Provision(w, Alice, MultiagentBody(CallId.ToString(), token)).Status;
                 TestAssert.WithMessage(() => Assert.Equal(Forbidden, assertedValue), "the old credentials are dead");
             }
-            {
-                var assertedValue = Chat(w, Alice, MethodBody("call", CallId)).Status;
-                TestAssert.WithMessage(() => Assert.Equal((int)HttpStatusCode.NotFound, assertedValue), "and so is the call");
-            }
+            w.Queue.Invitations.Clear();
+            (int status, OSDMap body) = Chat(w, Alice, MethodBody("call", CallId));
+            Assert.Equal((int)HttpStatusCode.OK, status);
+            string fresh = ((OSDMap)body["voice_credentials"])["channel_credentials"].AsString();
+            Assert.False(string.IsNullOrEmpty(fresh));
+            Assert.NotEqual(token, fresh);
+            Assert.Equal(Bob, Assert.Single(w.Queue.Invitations).To);
+            Assert.Equal(Forbidden, Provision(w, Alice, MultiagentBody(CallId.ToString(), token)).Status);
         }
 
         [Fact(Timeout = 60000)]

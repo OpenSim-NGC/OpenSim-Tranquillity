@@ -10,6 +10,40 @@ namespace OpenSim.Region.CoreModules.Tests.Scripting;
 public class ModernSkiaRenderingTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DynamicTexturesUseRawViewerCodestreams(bool blend)
+    {
+        var renderer = new VectorRenderModule();
+        renderer.Initialise(new IniConfigSource());
+        try
+        {
+            var front = renderer.ConvertData("PenColour Red; FillRectangle 64,64;", "width:64,height:64,bgcolor:Red").Data;
+            byte[] result = front;
+            if (blend)
+            {
+                var back = renderer.ConvertData("PenColour Blue; FillRectangle 64,64;", "width:64,height:64,bgcolor:Blue").Data;
+                var updater = new DynamicTextureModule.DynamicTextureUpdater();
+                var method = updater.GetType().GetMethod("BlendTextures",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                result = Assert.IsType<byte[]>(method!.Invoke(updater, new object[] { front, back, (byte)128 }));
+            }
+            Assert.Equal(0xff, result[0]);
+            Assert.Equal(0x4f, result[1]);
+            using var image = J2kImage.FromBytes(result, null, TestContext.Current.CancellationToken).As<SKBitmap>();
+            SKColor pixel = image.GetPixel(30, 30);
+            if (blend)
+            {
+                Assert.InRange((int)pixel.Red, 105, 150);
+                Assert.InRange((int)pixel.Blue, 105, 150);
+            }
+            else
+                Assert.True(pixel.Red > 220 && pixel.Blue < 30);
+        }
+        finally { renderer.Close(); }
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(128)]
     [InlineData(255)]
@@ -56,5 +90,36 @@ public class ModernSkiaRenderingTests
         {
             module.Close();
         }
+    }
+    [Fact]
+    public void TranslucentTexture_StoresStraightRgbInTheCodestream()
+    {
+        using var red = new SKBitmap(64, 64, SKColorType.Rgba8888, SKAlphaType.Premul);
+        red.Erase(SKColors.Red);
+        using var png = red.Encode(SKEncodedImageFormat.Png, 100);
+        var updater = new DynamicTextureModule.DynamicTextureUpdater();
+        var blend = updater.GetType().GetMethod("BlendTextures",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+        byte[] result = Assert.IsType<byte[]>(blend!.Invoke(updater, [png.ToArray(), null, (byte)128]));
+        var image = OpenSimNGC.J2k.Jpeg2000.DecodePlanes(result);
+
+        Assert.InRange((int)image.Components[0][0], 245, 255);
+        Assert.InRange((int)image.Components[3][0], 120, 136);
+    }
+
+    [Theory]
+    [InlineData(128)]
+    [InlineData(255)]
+    public void Overlay_CoversTheBackgroundDimensions(byte alpha)
+    {
+        using var small = new SKBitmap(4, 4);
+        using var large = new SKBitmap(8, 8);
+        small.Erase(SKColors.Red);
+        large.Erase(SKColors.Blue);
+
+        using var result = new DynamicTextureModule.DynamicTextureUpdater().MergeBitMaps(small, large, alpha);
+
+        Assert.InRange((int)result.GetPixel(7, 7).Red, alpha - 1, alpha + 1);
     }
 }

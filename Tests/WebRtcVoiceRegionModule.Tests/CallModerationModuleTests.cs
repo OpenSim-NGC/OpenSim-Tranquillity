@@ -35,30 +35,6 @@ namespace osWebRtcVoice.Tests
         private static readonly UUID Member = new UUID("22222222-2222-4222-8222-222222222222");
         private static readonly UUID Other = new UUID("33333333-3333-4333-8333-333333333333");
 
-        /// <summary>A groups service: who is in the group and what powers each holds.</summary>
-        public class FakeGroups : DispatchProxy
-        {
-            public static readonly Dictionary<UUID, ulong> Powers = new();
-
-            /// <summary>How many times each method was called since the last <see cref="Region.Create"/>.</summary>
-            public static readonly Dictionary<string, int> Calls = new();
-
-            protected override object Invoke(MethodInfo method, object[] args)
-            {
-                lock (Calls) Calls[method.Name] = Calls.GetValueOrDefault(method.Name) + 1;
-                switch (method.Name)
-                {
-                    case nameof(IGroupsModule.GetMembershipData) when args.Length == 2:
-                        return Powers.ContainsKey((UUID)args[1]) ? new GroupMembershipData { GroupID = (UUID)args[0] } : null;
-                    case nameof(IGroupsModule.GetFullGroupPowers):
-                        return Powers.TryGetValue((UUID)args[0], out ulong p) ? p : 0UL;
-                    default:
-                        Type rt = method.ReturnType;
-                        return rt == typeof(void) || !rt.IsValueType ? null : Activator.CreateInstance(rt);
-                }
-            }
-        }
-
         internal sealed class FakeVoice : IWebRtcVoiceService, INonSpatialParticipantMute, INonSpatialParticipantRemoval
         {
             /// Every call to DropCallParticipants: the agent and the room.
