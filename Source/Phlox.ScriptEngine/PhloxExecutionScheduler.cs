@@ -1130,7 +1130,12 @@ namespace Phlox.ScriptEngine
 
         private void EnsureServiceThread()
         {
-            if (Volatile.Read(ref m_ServiceThreadsIdle) > 0) return;
+            // A waiting thread takes one call, and counts as waiting until it has woken up for it: there must be a waiting
+            // thread for every call in the queue, or this one could be left behind a call that takes long. The queue is
+            // read first. A thread stops counting before it takes its call, so a call missing from this count has already
+            // taken its thread out of the other.
+            int queued = m_ServiceQueue.Count;
+            if (Volatile.Read(ref m_ServiceThreadsIdle) >= queued) return;
             while (true)
             {
                 int cur = Volatile.Read(ref m_ServiceThreadCount);
