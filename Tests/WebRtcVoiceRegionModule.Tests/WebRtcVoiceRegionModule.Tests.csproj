@@ -5,9 +5,10 @@
     Run with: dotnet test Tests/WebRtcVoiceRegionModule.Tests
 
     This is the only voice test project that pulls the real-Scene stack (OpenSim.Tests.Common and the core
-    modules), so SceneHelpers can build a live Scene. The tests in StockJanus/ are opt-in integration tests
-    against a real Janus gateway: they skip unless WEBRTC_JANUS_TEST_URL is set (see StockJanus/README.md in
-    Tests/WebRtcJanusService.Tests).
+    modules), so SceneHelpers can build a live Scene.
+
+    Unit tests only: nothing here needs a server, so every test runs in every run. A test that needs a running
+    Janus gateway, mixer or call session service goes in Tests/WebRtcVoice.IntegrationTests.
 
     Build discipline: EnableDefaultItems=false and one <Compile Include> per file, so a test file that is not
     listed does not compile silently.
@@ -94,9 +95,11 @@
     <Compile Include="CallModerationModuleTests.cs" />
     <Compile Include="CallTextMuteTests.cs" />
     <Compile Include="GridStoreResilienceTests.cs" />
-    <Compile Include="GridStoreProcessTests.cs" />
+    <Compile Include="StoreScenarios.cs" />
+    <Compile Include="InProcessStoreScenarios.cs" />
+    <Compile Include="LlsdPost.cs" />
+    <Compile Include="FakeGroups.cs" />
     <Compile Include="AdhocTextGridModeTests.cs" />
-    <!-- Opt-in integration tests against a real Janus gateway (skipped unless WEBRTC_JANUS_TEST_URL is set). -->
     <Compile Include="FeederWorldFromSceneTests.cs" />
     <Compile Include="AgentRoomTableTests.cs" />
     <Compile Include="VoiceModerationConsoleTests.cs" />
@@ -108,19 +111,6 @@
     <Compile Include="StockModerationTests.cs" />
     <Compile Include="CallMuteEnforcementTests.cs" />
     <Compile Include="StockPluginSwitchTests.cs" />
-    <Compile Include="StockJanus\StockRegion.cs" />
-    <Compile Include="StockJanus\DefaultsProbe.cs" />
-    <Compile Include="StockJanus\DefaultsParityTests.cs" />
-    <Compile Include="StockJanus\StockJanusRegionTests.cs" />
-    <Compile Include="StockJanus\StockJanusNonSpatialTests.cs" />
-    <Compile Include="StockJanus\StockJanusCallModerationTests.cs" />
-    <Compile Include="StockJanus\OptInTestsDeclarePluginTests.cs" />
-    <Compile Include="StockJanus\StockJanusCallRemovalTests.cs" />
-    <Compile Include="StockJanus\StockJanusJoinCapabilityTests.cs" />
-    <Compile Include="StockJanus/StockJanusConnectorTests.cs" />
-    <Compile Include="StockJanus\StockJanusMixerOnlyFeatureTests.cs" />
-    <Compile Include="StockJanus\StockJanusPositionFeedTests.cs" />
-    <Compile Include="..\WebRtcJanusService.Tests\StockJanus\StockJanusSupport.cs" Link="StockJanus\StockJanusSupport.cs" />
     <Compile Include="..\WebRtcJanusService.Tests\LogCapture.cs" Link="LogCapture.cs" />
     <Compile Include="..\WebRtcJanusService.Tests\VoiceTestLogging.cs" Link="VoiceTestLogging.cs" />
     <Compile Include="..\WebRtcJanusService.Tests\TestAssert.cs" Link="TestAssert.cs" />
@@ -137,7 +127,6 @@
     <Compile Include="ConnectorJoinCapEndpointTests.cs" />
     <Compile Include="ConnectorMintLogTests.cs" />
     <Compile Include="ConnectorEnsureRoomTests.cs" />
-    <None Include="..\WebRtcJanusService.Tests\StockJanus\aiortc_peer.py" Link="StockJanus\aiortc_peer.py" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

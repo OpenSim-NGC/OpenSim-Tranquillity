@@ -31,7 +31,8 @@ namespace osWebRtcVoice.Tests
         private static readonly UUID Officer = new UUID("a11ce000-0000-4000-8000-000000000001");
         private static readonly UUID Member = new UUID("b0b00000-0000-4000-8000-000000000002");
         private static readonly UUID Late = new UUID("c0de0000-0000-4000-8000-000000000003");
-        private static readonly UUID Group = new UUID("9a0a0000-0000-4000-8000-0000000000aa");
+        // Another for each test, as it gives the call its room: who is left there by a test that failed is in nobody's way
+        private readonly UUID Group = UUID.Random();
         private static readonly TimeSpan Settle = TimeSpan.FromSeconds(15);
         private const double OfficerHz = 440, MemberHz = 880, LateHz = 1320;
 
@@ -46,26 +47,26 @@ namespace osWebRtcVoice.Tests
                 voice.Set("CallModerationEnabled", "true");
                 voice.Set("CallModerationRevalidateSeconds", "0");
             });
-            CallModerationModuleTests.FakeGroups.Powers.Clear();
+            FakeGroups.Powers.Clear();
             ulong inCall = GroupVoicePolicy.PowerJoinSession | GroupVoicePolicy.PowerVoice;
-            CallModerationModuleTests.FakeGroups.Powers[Officer] = inCall | CallModerationPolicy.PowerModerateChat;
-            CallModerationModuleTests.FakeGroups.Powers[Member] = inCall;
-            CallModerationModuleTests.FakeGroups.Powers[Late] = inCall;
+            FakeGroups.Powers[Officer] = inCall | CallModerationPolicy.PowerModerateChat;
+            FakeGroups.Powers[Member] = inCall;
+            FakeGroups.Powers[Late] = inCall;
             region.Scene.RegisterModuleInterface<IGroupsModule>(
-                DispatchProxy.Create<IGroupsModule, CallModerationModuleTests.FakeGroups>());
+                DispatchProxy.Create<IGroupsModule, FakeGroups>());
             foreach (UUID a in new[] { Officer, Member, Late })
                 region.AddAvatar(a, StockRegion.InEstateChannelParcel);
             return region;
         }
 
-        private static OSDMap Chat(string method) => new OSDMap
+        private OSDMap Chat(string method) => new OSDMap
         {
             ["method"] = OSD.FromString(method),
             ["session-id"] = OSD.FromUUID(Group),
             ["alt_params"] = new OSDMap { ["preferred_voice_server_type"] = OSD.FromString("webrtc") },
         };
 
-        private static async Task<(Joined Peer, string Channel, string Token)> JoinCall(StockRegion region, UUID agent, double hz)
+        private async Task<(Joined Peer, string Channel, string Token)> JoinCall(StockRegion region, UUID agent, double hz)
         {
             CapAnswer call = await region.ChatSessionAsync(agent, Chat("call"));
             {

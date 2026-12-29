@@ -179,7 +179,7 @@ namespace osWebRtcVoice
                     return StartP2PVoice(reqmap, agentID, sessionID, calls, originRegion);
 
                 case MethodCall:
-                    return Call(reqmap, agentID, callerName, sessionID, calls);
+                    return Call(reqmap, agentID, callerName, sessionID, calls, originRegion);
 
                 // The callee's (or caller's) decline removes the invitation. The viewer sends this
                 // string for a P2P voice invite (llimview.cpp:3419-3425); a non-party's decline is ignored.
@@ -265,10 +265,10 @@ namespace osWebRtcVoice
             };
         }
 
-        private static ChatSessionOutcome Call(OSDMap reqmap, UUID agentID, string callerName, UUID sessionID, A2ACalls calls)
+        private static ChatSessionOutcome Call(OSDMap reqmap, UUID agentID, string callerName, UUID sessionID, A2ACalls calls, UUID originRegion)
         {
             string vst = reqmap.TryGetOSDMap("alt_params", out OSDMap alt) && alt.TryGetString("preferred_voice_server_type", out string v) ? v : "-";
-            A2ASession s = calls.IssueToken(sessionID, agentID, out bool unavailable);
+            A2ASession s = calls.IssueToken(sessionID, agentID, originRegion, out bool unavailable);
             if (s == null)
             {
                 // A store that could not be reached has not said the call is gone, so answer as "start p2p voice"
