@@ -430,6 +430,10 @@ namespace OpenSim.Region.OptionalModules.World.NPC
             return botID;
         }
 
+        public UUID CreateBot(Scene scene, string firstName, string lastName, Vector3 startPos,
+            UUID scriptItemID, UUID ownerID, out string reason)
+            => RespawnBot(scene, UUID.Zero, firstName, lastName, startPos, scriptItemID, ownerID, out reason);
+
         /// <summary>The osNpcCreate door. Same bot, same BotData; ownership and sensing per the OS_NPC_* flags.</summary>
         public UUID CreateBot(string firstName, string lastName, Vector3 startPos,
             string outfitName, UUID scriptItemID, UUID ownerID, bool owned, bool senseAsAgent, out string reason)

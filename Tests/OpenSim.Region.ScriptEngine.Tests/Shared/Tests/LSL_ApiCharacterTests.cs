@@ -11,8 +11,13 @@ using System.Reflection;
 using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Framework;
+using OpenSim.Region.CoreModules.Avatar.Attachments;
+using OpenSim.Region.CoreModules.Avatar.AvatarFactory;
+using OpenSim.Region.CoreModules.Framework.InventoryAccess;
+using OpenSim.Region.CoreModules.Framework.UserManagement;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Region.OptionalModules.World.NPC;
 using OpenSim.Region.ScriptEngine.Interfaces;
 using OpenSim.Region.ScriptEngine.Shared;
 using OpenSim.Region.ScriptEngine.Shared.Api;
@@ -28,8 +33,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests;
 
 /// <summary>
 /// Character functions degrade to no-ops without a bot manager, and
-/// llGetClosestNavPoint echoes the requested point when there is no
-/// navmesh, as Phlox reports it.
+/// llGetClosestNavPoint gives back the requested point: there is no navmesh,
+/// and a character walks straight to any point of the region.
 /// </summary>
 public class LSL_ApiCharacterTests
 {
@@ -150,9 +155,12 @@ public class LSL_ApiCharacterTests
     // Stands in for the bot module: one character, and where it was last sent
     public class BotManagerStub : DispatchProxy
     {
-        public static readonly UUID Bot = UUID.Random();
         public Vector3 Position;
-        public Vector3 SentTo;
+        public Vector3? SentTo;
+        public List<Vector3> Path;
+        public Dictionary<int, object> Options;
+        public readonly List<UUID> Bots = [];
+        public Action WhileCreating;
 
         protected override object Invoke(MethodInfo method, object[] args)
         {
@@ -160,11 +168,20 @@ public class LSL_ApiCharacterTests
             {
                 case nameof(IBotManager.CreateBot):
                     args[^1] = string.Empty;
-                    return Bot;
+                    Action other = WhileCreating;
+                    WhileCreating = null;
+                    other?.Invoke();
+                    Bots.Add(UUID.Random());
+                    return Bots[^1];
+                case nameof(IBotManager.RemoveBot):
+                    Bots.Remove((UUID)args[0]);
+                    return null;
                 case nameof(IBotManager.GetBotPosition):
                     return Position;
                 case nameof(IBotManager.SetBotNavigationPoints):
-                    SentTo = ((List<Vector3>)args[1]).Single();
+                    Path = (List<Vector3>)args[1];
+                    SentTo = Path[0];
+                    Options = (Dictionary<int, object>)args[3];
                     return null;
             }
             Type type = method.ReturnType;
@@ -173,7 +190,9 @@ public class LSL_ApiCharacterTests
     }
 
     // A character at the position, made by a prim at 128, 128 in a region of 512 x 512 m
-    private static LSL_Api MakeCharacter(Vector3 position, out BotManagerStub bots)
+    private static LSL_Api MakeCharacter(Vector3 position, out BotManagerStub bots) => MakeCharacter(position, out bots, out _);
+
+    private static LSL_Api MakeCharacter(Vector3 position, out BotManagerStub bots, out SceneObjectPart part)
     {
         Scene scene = new SceneHelpers().SetupScene("large", UUID.Random(), 1000, 1000, 512, 512, new IniConfigSource());
         IBotManager manager = DispatchProxy.Create<IBotManager, BotManagerStub>();
@@ -181,7 +200,7 @@ public class LSL_ApiCharacterTests
         bots.Position = position;
         scene.RegisterModuleInterface(manager);
 
-        SceneObjectPart part = SceneHelpers.AddSceneObject(scene).RootPart;
+        part = SceneHelpers.AddSceneObject(scene).RootPart;
         part.ParentGroup.AbsolutePosition = new Vector3(128, 128, 25);
         var api = new LSL_Api();
         api.Initialize(new StubEngine(scene), part, new TaskInventoryItem { ItemID = UUID.Random() });
@@ -190,19 +209,30 @@ public class LSL_ApiCharacterTests
     }
 
     [Fact]
-    public void llFleeFrom_RunsFromWhereTheCharacterIs_NotFromTheScriptedPrim()
+    public void llFleeFrom_RunsUntilItIsThatFarFromThePoint()
     {
         LSL_Api api = MakeCharacter(new Vector3(200, 100, 25), out BotManagerStub bots);
 
         api.llFleeFrom(new LSL_Vector(190, 100, 25), 20.0, new LSL_List());
 
-        Assert.Equal(new Vector3(220, 100, 25), bots.SentTo);
+        Assert.Equal(new Vector3(210, 100, 25), bots.SentTo);
+    }
+
+    [Fact]
+    public void llFleeFrom_FarEnoughAlready_Stays()
+    {
+        LSL_Api api = MakeCharacter(new Vector3(200, 100, 25), out BotManagerStub bots);
+
+        api.llFleeFrom(new LSL_Vector(170, 100, 25), 20.0, new LSL_List());
+
+        Assert.Null(bots.SentTo);
     }
 
     [Theory]
-    [InlineData(400, 390, 420)]     // past 256 m, where a larger region goes on
+    [InlineData(400, 390, 410)]     // past 256 m, where a larger region goes on
     [InlineData(505, 495, 510)]     // the region's own edge
     [InlineData(5, 15, 1)]
+    [InlineData(200, 200, 220)]     // no direction is away from it: any will do
     public void llFleeFrom_StaysInTheRegion_WhateverItsSize(float at, float from, float expected)
     {
         LSL_Api api = MakeCharacter(new Vector3(at, 100, 25), out BotManagerStub bots);
@@ -210,6 +240,81 @@ public class LSL_ApiCharacterTests
         api.llFleeFrom(new LSL_Vector(from, 100, 25), 20.0, new LSL_List());
 
         Assert.Equal(new Vector3(expected, 100, 25), bots.SentTo);
+    }
+
+    [Fact]
+    public void llPatrolPoints_GoesRound_AndNeedsTwoPoints()
+    {
+        LSL_Api api = MakeCharacter(new Vector3(200, 100, 25), out BotManagerStub bots);
+
+        api.llPatrolPoints(new LSL_List(new LSL_Vector(10, 10, 25)), new LSL_List());
+        Assert.Null(bots.Path);
+
+        api.llPatrolPoints(new LSL_List(new LSL_Vector(10, 10, 25), new LSL_Vector(20, 10, 25)), new LSL_List());
+        Assert.Equal([new Vector3(10, 10, 25), new Vector3(20, 10, 25)], bots.Path);
+        Assert.Equal(1, bots.Options[0]);
+    }
+
+    [Theory]
+    [InlineData(400, 1)]
+    [InlineData(-0.5, 0)]
+    [InlineData(512, 0)]
+    public void llGetClosestNavPoint_OutsideTheRegion_IsNone(double x, int points)
+    {
+        LSL_Api api = MakeCharacter(new Vector3(200, 100, 25), out _);
+
+        Assert.Equal(points, api.llGetClosestNavPoint(new LSL_Vector(x, 10, 25), new LSL_List()).Length);
+    }
+
+    [Fact]
+    public void ACharacter_GoesWithItsPrim()
+    {
+        LSL_Api api = MakeCharacter(new Vector3(200, 100, 25), out BotManagerStub bots, out SceneObjectPart part);
+        Assert.Single(bots.Bots);
+
+        part.ParentGroup.Scene.DeleteSceneObject(part.ParentGroup, false);
+
+        Assert.Empty(bots.Bots);
+    }
+
+    [Fact]
+    public void TwoScriptsMakingACharacterAtOnce_LeaveOne()
+    {
+        LSL_Api api = MakeCharacter(new Vector3(200, 100, 25), out BotManagerStub bots);
+
+        bots.WhileCreating = () => api.llCreateCharacter(new LSL_List());
+        api.llCreateCharacter(new LSL_List());
+        Assert.Single(bots.Bots);
+
+        api.llDeleteCharacter();
+        Assert.Empty(bots.Bots);
+    }
+
+    [Fact]
+    public void ACharacter_IsMadeInTheScriptsRegion_WhereverItsOwnerIs()
+    {
+        IConfigSource config = new IniConfigSource();
+        config.AddConfig("NPC").Set("Enabled", "true");
+        config.AddConfig("Modules").Set("InventoryAccessModule", "BasicInventoryAccessModule");
+        var helpers = new SceneHelpers();
+        Scene other = helpers.SetupScene("other", UUID.Random(), 1000, 1000, config);
+        Scene scene = helpers.SetupScene("home", UUID.Random(), 1001, 1000, config);
+        var bots = new BotManager();
+        SceneHelpers.SetupSceneModules([other, scene], config, new AvatarFactoryModule(), new UserManagementModule(),
+            new AttachmentsModule(), new NPCModule(), new BasicInventoryAccessModule(), bots);
+        try
+        {
+            SceneObjectPart part = SceneHelpers.AddSceneObject(scene, "maker", UUID.Random()).RootPart;
+            var api = new LSL_Api();
+            api.Initialize(new StubEngine(scene), part, new TaskInventoryItem { ItemID = UUID.Random() });
+
+            api.llCreateCharacter(new LSL_List());
+
+            Assert.NotNull(scene.GetScenePresence(Assert.Single(bots.GetAllBots())));
+            api.llDeleteCharacter();
+            Assert.Empty(bots.GetAllBots());
+        }
+        finally { bots.Close(); }
     }
 
     // The bot module posts path_update with a plain array for its list. That stopped the script with an

@@ -7866,6 +7866,7 @@ public void llDetachFromAvatar()
     // no-op, as in Phlox.
     private static readonly Dictionary<(UUID, uint), UUID> s_primCharacters = new();
     private static readonly object s_charLock = new();
+    private static readonly ConditionalWeakTable<Scene, object> s_charScenes = new();
 
     private (UUID, uint) CharacterKey => (World.RegionInfo.RegionID, m_host.LocalId);
 
@@ -7899,16 +7900,49 @@ public void llDetachFromAvatar()
             catch { }
         }
 
-        UUID botID = manager.CreateBot("Char", m_host.LocalId.ToString(), m_host.AbsolutePosition,
-            string.Empty, m_item.ItemID, m_host.OwnerID, out _);
+        UUID botID = manager.CreateBot(World, "Char", m_host.LocalId.ToString(), m_host.AbsolutePosition,
+            m_item.ItemID, m_host.OwnerID, out _);
         if (botID.IsZero())
             return;
 
         if (speed != 1.0f)
             manager.SetBotSpeed(botID, speed, m_host.OwnerID);
 
+        // Another script of the prim may have made one in the meantime
+        UUID replaced;
         lock (s_charLock)
+        {
+            s_primCharacters.Remove(CharacterKey, out replaced);
             s_primCharacters[CharacterKey] = botID;
+            if (!s_charScenes.TryGetValue(World, out _))
+            {
+                s_charScenes.Add(World, s_charLock);
+                Scene scene = World;
+                scene.EventManager.OnObjectBeingRemovedFromScene += group => RemoveCharactersOf(scene, group);
+            }
+        }
+        if (replaced.IsNotZero())
+            manager.RemoveBot(replaced, m_host.OwnerID);
+    }
+
+    // A character is the prim's: it goes when the prim is deleted, taken or leaves the region
+    private static void RemoveCharactersOf(Scene scene, SceneObjectGroup group)
+    {
+        List<UUID> bots = [];
+        lock (s_charLock)
+        {
+            foreach (SceneObjectPart part in group.Parts)
+            {
+                if (s_primCharacters.Remove((scene.RegionInfo.RegionID, part.LocalId), out UUID botID))
+                    bots.Add(botID);
+            }
+        }
+        if (bots.Count == 0)
+            return;
+
+        IBotManager manager = scene.RequestModuleInterface<IBotManager>();
+        foreach (UUID botID in bots)
+            manager?.RemoveBot(botID, manager.GetBotOwner(botID));
     }
 
     public void llDeleteCharacter()
@@ -7981,17 +8015,22 @@ public void llDetachFromAvatar()
         if (manager is null || sp is null)
             return;
 
-        CharacterRunAway(manager, botID, sp.AbsolutePosition, 30f);
+        float distance = Vector3.Distance(manager.GetBotPosition(botID, m_host.OwnerID), sp.AbsolutePosition);
+        CharacterRunAway(manager, botID, sp.AbsolutePosition, distance + 30f);
     }
 
-    // The character runs from where it is now, not from the scripted prim, and stops short of the region's own
+    // The character runs, from where it is now, until it is this far from a point. It stops short of the region's own
     // edges, which are not at 256 m in a larger region.
     private void CharacterRunAway(IBotManager manager, UUID botID, Vector3 from, float distance)
     {
-        Vector3 position = manager.GetBotPosition(botID, m_host.OwnerID);
-        Vector3 dir = position - from;
-        dir.Normalize();
-        Vector3 away = position + dir * distance;
+        Vector3 dir = manager.GetBotPosition(botID, m_host.OwnerID) - from;
+        float separation = dir.Length();
+        if (!(separation < distance) || !float.IsFinite(distance))
+            return;
+
+        // No direction is away from the point it stands on
+        dir = separation < 0.01f ? Vector3.UnitX : dir / separation;
+        Vector3 away = from + dir * distance;
         away.X = Math.Clamp(away.X, 1f, World.RegionInfo.RegionSizeX - 2f);
         away.Y = Math.Clamp(away.Y, 1f, World.RegionInfo.RegionSizeY - 2f);
         manager.SetBotNavigationPoints(botID, new List<Vector3> { away },
@@ -8043,10 +8082,14 @@ public void llDetachFromAvatar()
                 modes.Add(TravelMode.Walk);
             }
         }
-        if (positions.Count == 0)
+        if (positions.Count < 2)
+        {
+            Error("llPatrolPoints", "needs at least two points");
             return;
+        }
 
-        manager.SetBotNavigationPoints(botID, positions, modes, new Dictionary<int, object>(), m_host.OwnerID);
+        // A patrol goes round until the script stops it: BOT_MOVEMENT_TYPE, BOT_MOVEMENT_FLAG_FOLLOW_INDEFINITELY
+        manager.SetBotNavigationPoints(botID, positions, modes, new Dictionary<int, object> { [0] = 1 }, m_host.OwnerID);
     }
 
     public void llExecCharacterCmd(LSL_Integer command, LSL_List parameters)
@@ -8065,9 +8108,11 @@ public void llDetachFromAvatar()
 
     public LSL_List llGetClosestNavPoint(LSL_Vector point, LSL_List options)
     {
-        // No navmesh in this tree: the requested point is the closest
-        // navigable point, as Phlox reports it.
-        return new LSL_List(new LSL_Vector(point));
+        // There is no navmesh here: a character walks straight to any point of the region, so that point is its own
+        // closest one. Outside the region there is none.
+        bool inRegion = point.x >= 0 && point.x < World.RegionInfo.RegionSizeX
+            && point.y >= 0 && point.y < World.RegionInfo.RegionSizeY && double.IsFinite(point.z);
+        return inRegion ? new LSL_List(new LSL_Vector(point)) : new LSL_List();
     }
 
     public LSL_List llGetAttachedListFiltered(LSL_Key id, LSL_List options)
