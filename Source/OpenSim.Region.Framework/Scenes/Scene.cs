@@ -1833,6 +1833,8 @@ public partial class Scene : SceneBase
                 physicsMS = (float)(nowMS - lastMS);
                 lastMS = nowMS;
 
+                m_dying?.DeleteDue();
+
                 //CheckKFM(FrameTime);
                 // Check if any objects have reached their targets
                 CheckAtTargets();
@@ -3024,6 +3026,7 @@ public partial class Scene : SceneBase
 
             // We need to keep track of this state in case this group is still queued for further backup.
             so.IsDeleted = true;
+            m_dying?.Forget(so);
 
             return true;
         }
@@ -6947,6 +6950,15 @@ Environment.Exit(1);
 
     /// <summary>Says damage and deaths on COMBAT_CHANNEL.</summary>
     public CombatLog CombatLog => LazyInitializer.EnsureInitialized(ref m_combatLog, () => new CombatLog(this));
+
+    private DyingObjects m_dying;
+    private bool m_dyingReady;
+    private object m_dyingLock;
+    internal DyingObjects Dying
+        => LazyInitializer.EnsureInitialized(ref m_dying, ref m_dyingReady, ref m_dyingLock, () => new DyingObjects(this));
+
+    /// <summary>Some object here ignores collisions with its owner or its family (REZ_FLAG_NO_COLLIDE_*).</summary>
+    internal volatile bool HasIgnoredCollisions;
 
     /// <summary>The region's Combat 2.0 settings.</summary>
     public CombatSettings CombatSettings => LazyInitializer.EnsureInitialized(ref m_combatSettings, () => new CombatSettings(this));

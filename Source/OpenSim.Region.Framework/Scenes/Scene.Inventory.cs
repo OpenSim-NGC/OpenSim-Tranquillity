@@ -3470,8 +3470,24 @@ public partial class Scene
             }
 
             group.RezzerID = rezzerID;
+            if (!humanRez)
+                group.RezzerObjectID = sourcePart.ParentGroup.UUID;
             group.RezStringParameter = null;
-            prepare?.Invoke(group);   // before the object is in the scene and its scripts run
+
+            Quaternion? grot = rot;
+            if (i > 0)
+            {
+                grot = group.RootPart.GetWorldRotation();
+                if (fixrot)
+                    grot *= netRot;
+            }
+            if (prepare is not null)
+            {
+                // before the object is in the scene and its scripts run
+                if (grot.HasValue)
+                    group.UpdateGroupRotationR(grot.Value);
+                prepare(group);
+            }
 
             // llSetStatus: an object rezzed by a script is deleted when it goes off world, unless the script clears
             // STATUS_DIE_AT_EDGE. Not the stored flag: that also acts at a crossing into a neighbouring region.
@@ -3484,17 +3500,7 @@ public partial class Scene
                 group.RootPart.CreateSelected = true;
             }
 
-            if ( i == 0)
-                AddNewSceneObject(group, true, curpos, rot, vel);
-            else
-            {
-                Quaternion crot = objlist[i].RootPart.GetWorldRotation();
-                if (fixrot)
-                {
-                    crot *= netRot;
-                }
-                AddNewSceneObject(group, true, curpos, crot, vel);
-            }
+            AddNewSceneObject(group, true, curpos, grot, vel);
 
             // We can only call this after adding the scene object, since the scene object references the scene
             // to find out if scripts should be activated at all.

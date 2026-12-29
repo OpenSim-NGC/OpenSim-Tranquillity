@@ -401,6 +401,8 @@ namespace Phlox.ScriptEngine
         public const int STATUS_BLOCK_GRAB_OBJECT = 1024;
         public const int STATUS_CAST_SHADOWS = 512;
         public const int STATUS_DIE_AT_EDGE = 128;
+        public const int STATUS_DIE_AT_NO_ENTRY = 0x800;
+        public const int STATUS_DIE_ON_NO_REZZER = 0x1000;
         public const int STATUS_PHANTOM = 16;
         public const int STATUS_PHYSICS = 1;
         public const int STATUS_RETURN_AT_EDGE = 256;

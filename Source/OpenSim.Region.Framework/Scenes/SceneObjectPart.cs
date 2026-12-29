@@ -2905,7 +2905,7 @@ public partial class SceneObjectPart : EntityBase, IDisposable
             SceneObjectPart obj = parentScene.GetSceneObjectPart(localId);
             if (obj != null)
             {
-                if (!dest.CollisionFilteredOut(obj.UUID, obj.Name))
+                if (!ParentGroup.IgnoresCollisionWith(obj.ParentGroup) && !dest.CollisionFilteredOut(obj.UUID, obj.Name))
                     colliding.Add(CreateDetObject(obj));
             }
             else
@@ -2913,7 +2913,7 @@ public partial class SceneObjectPart : EntityBase, IDisposable
                 ScenePresence av = parentScene.GetScenePresence(localId);
                 if (av != null && (!av.IsChildAgent))
                 {
-                    if (!dest.CollisionFilteredOut(av.UUID, av.Name))
+                    if (!ParentGroup.IgnoresCollisionWith(av) && !dest.CollisionFilteredOut(av.UUID, av.Name))
                         colliding.Add(CreateDetObject(av));
                 }
             }
@@ -2978,8 +2978,15 @@ public partial class SceneObjectPart : EntityBase, IDisposable
 
         CollisionEventUpdate a = (CollisionEventUpdate)e;
         Dictionary<uint, ContactPoint> collissionswith = a.m_objCollisionList;
-        if (collissionswith.Count > 0 && ParentGroup.DealCollisionDamage(this, collissionswith))
-            return;
+        // Ignored contacts still make a sound; CreateColliderArgs leaves them out of the events
+        Dictionary<uint, ContactPoint> hits = ParentGroup.WithoutIgnored(collissionswith);
+        if (hits.Count > 0)
+        {
+            if (ParentGroup.DealCollisionDamage(this, hits))
+                return;
+            if (ParentGroup.DieOnCollide && !VolumeDetectActive)
+                ParentGroup.Scene.Dying.Add(ParentGroup);
+        }
         EventManager eventManager;
         scriptEvents combinedEvents = ScriptEvents | ParentGroup.RootPart.ScriptEvents;
 
@@ -5463,7 +5470,9 @@ public partial class SceneObjectPart : EntityBase, IDisposable
         bool dealsDamage = !VolumeDetectActive && (m_flags & PrimFlags.Phantom) == 0
             && ParentGroup?.RootPart is not null && ParentGroup.Damage != 0f && !ParentGroup.IsAttachment;
 
-        if (hassound || dealsDamage || CombinedEvents != 0)
+        bool dies = !VolumeDetectActive && ParentGroup is { DieOnCollide: true, IsAttachment: false };
+
+        if (hassound || dealsDamage || dies || CombinedEvents != 0)
         {
             // subscribe to physics updates.
             pa.OnCollisionUpdate += PhysicsCollision;

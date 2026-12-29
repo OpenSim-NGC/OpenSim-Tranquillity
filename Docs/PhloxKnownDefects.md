@@ -905,8 +905,11 @@ such list.
     SL's LSL does ([LlRezObjectWithParams](https://wiki.secondlife.com/wiki/LlRezObjectWithParams)).
     SLua's `ll.RezObjectWithParams` also returns `""` on failure, where SL's Lua returns
     `NULL_KEY`. YEngine returns `NULL_KEY` on failure.
-  - `REZ_FLAGS`, `REZ_ACCEL`, `REZ_OMEGA`, `REZ_SOUND`, `REZ_SOUND_COLLIDE` and `REZ_LOCK_AXES`
-    are read and ignored; `REZ_VEL`'s `inherit` is ignored.
+  - What `REZ_FLAG_DIE_ON_COLLIDE`, `REZ_FLAG_DIE_ON_NOENTRY`, `REZ_FLAG_DIE_ON_NO_REZZER`,
+    `REZ_FLAG_NO_COLLIDE_OWNER` and `REZ_FLAG_NO_COLLIDE_FAMILY` give an object is not saved and not
+    sent to the next region: after a region restart or a region crossing the object no longer has it.
+  - An object that dies on a collision is deleted about 100 ms later, so that the scripts of what it
+    hit can still ask about it.
   - `REZ_TORQUE`, which SL does not document, is an unknown rule: like any unknown rule, a rule
     short of values or a value of the wrong type, it shouts an error and rezzes nothing, as
     YEngine does.

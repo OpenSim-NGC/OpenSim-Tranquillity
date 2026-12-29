@@ -405,6 +405,10 @@ public partial class SceneObjectGroup : EntityBase, ISceneObject, IDisposable
         m_currentParcelLocalID = ldata.LocalID;
 
         scene.EventManager.TriggerGroupCrossedToNewParcel(this, oldParcel, parcel);
+
+        // Not where it was rezzed: it did not enter that parcel
+        if (oldParcel is not null)
+            DieIfNotAllowedIn(scene, pos);
     }
 
     private void TriggerOwnerOrGroupChanged(UUID oldOwner, UUID oldGroup)
@@ -3439,6 +3443,8 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
         dupe.m_damageThrottle = new DamageThrottle();
         dupe.m_bulletDamage = new Queue<(SceneObjectPart, DamageEntry)>();
         dupe.m_applyingBullets = false;
+
+        dupe.ForgetRezFlags();
 
         // new group as no sitting avatars
         dupe.m_sittingAvatars = new List<ScenePresence>();

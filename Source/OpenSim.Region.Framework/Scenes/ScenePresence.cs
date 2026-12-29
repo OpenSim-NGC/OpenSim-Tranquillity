@@ -5824,6 +5824,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         }
 
         RaiseCollisionScriptEvents(coldata);
+        coldata = WithoutIgnored(coldata);
 
         // Gods do not take damage and Invulnerable is set depending on parcel/region flags
         if (Invulnerable || IsViewerUIGod)
@@ -5893,6 +5894,21 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                 }
             }
         }
+    }
+
+    // The contacts without the objects that do no damage to their owner (REZ_FLAG_NO_COLLIDE_OWNER)
+    private Dictionary<uint, ContactPoint> WithoutIgnored(Dictionary<uint, ContactPoint> contacts)
+    {
+        if (contacts.Count == 0 || !m_scene.HasIgnoredCollisions)
+            return contacts;
+
+        Dictionary<uint, ContactPoint> kept = new(contacts.Count);
+        foreach ((uint id, ContactPoint contact) in contacts)
+        {
+            if (id == 0 || m_scene.GetSceneObjectPart(id)?.ParentGroup.IgnoresCollisionWith(this) != true)
+                kept[id] = contact;
+        }
+        return kept;
     }
 
     public void setHealthWithUpdate(float health)
@@ -7385,7 +7401,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             SceneObjectPart obj = m_scene.GetSceneObjectPart(localId);
             if (obj != null)
             {
-                if (!dest.CollisionFilteredOut(obj.UUID, obj.Name))
+                if (!obj.ParentGroup.IgnoresCollisionWith(this) && !dest.CollisionFilteredOut(obj.UUID, obj.Name))
                     colliding.Add(CreateDetObject(obj));
             }
             else

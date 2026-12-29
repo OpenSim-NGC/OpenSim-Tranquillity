@@ -58,6 +58,7 @@ using OpenMetaverse.StructuredData;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Region.Framework.Scenes.Scripting;
 using OpenSim.Region.Framework.Scenes.Animation;
 using OpenMetaverse.Packets;
 using OpenSim.Region.ScriptEngine.Shared;
@@ -2480,11 +2481,20 @@ namespace Phlox.ScriptEngine
                 else    m_host.RemFlag(PrimFlags.CastShadows);
             }
 
-            if ((status & STATUS_BLOCK_GRAB) != 0 || (status & STATUS_BLOCK_GRAB_OBJECT) != 0)
+            if ((status & STATUS_BLOCK_GRAB) != 0)
                 m_host.BlockGrab = on;
+
+            if ((status & STATUS_BLOCK_GRAB_OBJECT) != 0)
+                group.BlockGrabOverride = on;
 
             if ((status & STATUS_DIE_AT_EDGE) != 0)
                 m_host.SetDieAtEdge(on);
+
+            if ((status & STATUS_DIE_AT_NO_ENTRY) != 0)
+                group.DieAtNoEntry = on;
+
+            if ((status & STATUS_DIE_ON_NO_REZZER) != 0)
+                group.DieWithRezzer = on;
 
             // As YEngine (LSL_Api.cs:1577-1578); the core returns the object at a region edge (Scene.cs:2977,
             // SceneObjectGroup.cs:874), where Halcyon answered "Command not implemented" (:1557-1560).
@@ -2535,10 +2545,15 @@ namespace Phlox.ScriptEngine
                 case STATUS_CAST_SHADOWS:
                     return (flags & (uint)PrimFlags.CastShadows) != 0 ? 1 : 0;
                 case STATUS_BLOCK_GRAB:
-                case STATUS_BLOCK_GRAB_OBJECT:
                     return m_host.BlockGrab ? 1 : 0;
+                case STATUS_BLOCK_GRAB_OBJECT:
+                    return m_host.ParentGroup?.BlockGrabOverride == true ? 1 : 0;
                 case STATUS_DIE_AT_EDGE:
                     return m_host.GetDieAtEdge() ? 1 : 0;
+                case STATUS_DIE_AT_NO_ENTRY:
+                    return m_host.ParentGroup?.DieAtNoEntry == true ? 1 : 0;
+                case STATUS_DIE_ON_NO_REZZER:
+                    return m_host.ParentGroup?.DieWithRezzer == true ? 1 : 0;
                 case STATUS_SANDBOX:
                     return m_host.GetStatusSandbox() ? 1 : 0;
                 case STATUS_RETURN_AT_EDGE:
@@ -6430,24 +6445,16 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             OfferToOtherEngines("object_rez", () => ScriptItemsIn(new[] { host }), "object_rez", () => new object[] { rootKey });
         }
 
-        /// <summary>
-        /// The one rez path, now carrying REZ_PARAM_STRING. Upstream stores it on the rezzed
-        /// group (LSL_Api.cs:3894, sog.RezStringParameter) and llGetStartString reads it back
-        /// (LSL_Api.cs:4589-4593); until now Phlox parsed REZ_PARAM only and the string went nowhere.
-        /// </summary>
-        private string RezObjectInternal(string inventory, Vector3 pos, Vector3 vel, Quaternion rot, int param, bool atRoot, string startString,
-            float? damage = null, int? damageType = null)
+        /// <summary>The one rez path. <paramref name="options"/> is what llRezObjectWithParams gives the object.</summary>
+        private string RezObjectInternal(string inventory, Vector3 pos, Vector3 vel, Quaternion rot, int param, bool atRoot, ScriptRez options)
         {
-            List<SceneObjectGroup> rezzed = RezChecked(inventory, pos, vel, rot, param, atRoot, grp =>
-            {
-                if (startString != null) grp.RezStringParameter = startString;
-                if (damage.HasValue || damageType.HasValue) grp.SetCollisionDamage(damage ?? grp.Damage, damageType);
-            });
+            List<SceneObjectGroup> rezzed = RezChecked(inventory, pos, vel, rot, param, atRoot, options == null ? null : options.Prepare);
             if (rezzed == null) return UUID.Zero.ToString();
 
             string result = UUID.Zero.ToString();
             foreach (SceneObjectGroup grp in rezzed)
             {
+                options?.Start(grp);
                 result = grp.RootPart.UUID.ToString();
                 PostObjectRez(result);
             }
@@ -21111,127 +21118,14 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         private string RezWithParams(string inventory, LSLList paramList)
         {
-            // Extended rez function from SL Combat2 system.
-            // Parse the params list for REZ_POS, REZ_ROT, REZ_VEL, REZ_FLAGS, etc.
-            // For now, extract basic position/rotation/velocity and delegate to existing rez logic.
-
             if (string.IsNullOrEmpty(inventory)) return String.Empty;
 
-            // These were 1,2,3,8,4,7 - a private numbering that matched neither SL nor
-            // upstream, so a script written to the SL constants had every rule misread. Now the
-            // values in LSL_Constants.cs:1131-1154, the same ones DefaultConstants exposes.
-            string startString = null;
+            ScriptRez rez = ScriptRez.Read(m_host, paramList.Data, text => ShoutError("llRezObjectWithParams: " + text));
+            if (rez == null) return String.Empty;
 
-            Vector3 pos = m_host.AbsolutePosition;
-            Quaternion rot = m_host.GetWorldRotation();
-            Vector3 vel = Vector3.Zero;
-            int param = 0;
-            bool atRoot = false;
-            bool posRelative = false;
-            float? damage = null;
-            int? damageType = null;
-
-            // SL's rules, each a REZ_* code and its values (https://wiki.secondlife.com/wiki/LlRezObjectWithParams).
-            // Every rule is read by its value count, so a rule Phlox does not act on never shifts the rules after it.
-            // An unknown rule, a rule short of values or a value of the wrong type is an error and rezzes nothing,
-            // as YEngine does.
-            object[] data = paramList.Data;
-            int i = 0;
-            while (i < data.Length)
-            {
-                if (data[i] is not int rule)
-                {
-                    ShoutError($"llRezObjectWithParams: parameter {i} must be a REZ_* constant");
-                    return String.Empty;
-                }
-                int count = RezRuleValueCount(rule);
-                if (count < 0)
-                {
-                    ShoutError($"llRezObjectWithParams: Unknown parameter {rule} at {i}");
-                    return String.Empty;
-                }
-                if (i + count >= data.Length)
-                {
-                    ShoutError($"llRezObjectWithParams: parameter {rule} at {i} needs {count} value(s)");
-                    return String.Empty;
-                }
-                int v = i + 1;
-                i += 1 + count;
-
-                switch (rule)
-                {
-                    case REZ_POS:
-                        // [ REZ_POS, vector position, integer relative, integer at_root ]
-                        if (data[v] is not Vector3 p || data[v + 1] is not int rel || data[v + 2] is not int root)
-                            return RezRuleTypeError(rule, v);
-                        pos = p;
-                        posRelative = rel != 0;
-                        atRoot = root != 0;
-                        break;
-                    case REZ_ROT:
-                        // [ REZ_ROT, rotation rot, integer relative ]
-                        if (data[v] is not Quaternion r || data[v + 1] is not int rotRelative)
-                            return RezRuleTypeError(rule, v);
-                        rot = rotRelative != 0 ? m_host.GetWorldRotation() * r : r;
-                        break;
-                    case REZ_VEL:
-                        // [ REZ_VEL, vector velocity, integer local, integer inherit ]; inherit is not acted on
-                        if (data[v] is not Vector3 velocity || data[v + 1] is not int local || data[v + 2] is not int)
-                            return RezRuleTypeError(rule, v);
-                        vel = local != 0 ? velocity * m_host.GetWorldRotation() : velocity;
-                        break;
-                    case REZ_PARAM_STRING:
-                        // upstream LSL_Api.cs:3796-3803
-                        startString = data[v]?.ToString() ?? string.Empty;
-                        break;
-                    case REZ_PARAM:
-                        if (data[v] is not int startParam)
-                            return RezRuleTypeError(rule, v);
-                        param = startParam;
-                        break;
-                    case REZ_DAMAGE:
-                        if (!PrimFloat(data[v], out float rezDamage))
-                            return RezRuleTypeError(rule, v);
-                        damage = rezDamage;
-                        break;
-                    case REZ_DAMAGE_TYPE:
-                        if (data[v] is not int rezDamageType)
-                            return RezRuleTypeError(rule, v);
-                        damageType = rezDamageType;
-                        break;
-                    default:
-                        // REZ_FLAGS, REZ_ACCEL, REZ_OMEGA, REZ_SOUND, REZ_SOUND_COLLIDE and REZ_LOCK_AXES: read and
-                        // not acted on (Docs/PhloxKnownDefects.md)
-                        break;
-                }
-            }
-
-            // Resolve relative position
-            if (posRelative)
-                pos = m_host.AbsolutePosition + pos * m_host.GetWorldRotation();
-
-            // Delegate to existing rez infrastructure; its NULL_KEY failure is SL's "" here.
-            string key = RezObjectInternal(inventory, pos, vel, rot, param, atRoot, startString, damage, damageType);
+            // Its NULL_KEY failure is SL's "" here.
+            string key = RezObjectInternal(inventory, rez.Position, rez.Velocity, rez.Rotation, rez.StartParameter, rez.AtRoot, rez);
             return key == UUID.Zero.ToString() ? String.Empty : key;
-        }
-
-        /// <summary>
-        /// The values each llRezObjectWithParams rule takes after its code (SL wiki LlRezObjectWithParams), or -1 for
-        /// a rule SL does not document (REZ_TORQUE has no published argument list).
-        /// </summary>
-        private static int RezRuleValueCount(int rule) => rule switch
-        {
-            REZ_PARAM or REZ_FLAGS or REZ_DAMAGE or REZ_LOCK_AXES or REZ_DAMAGE_TYPE or REZ_PARAM_STRING => 1,
-            REZ_ROT or REZ_ACCEL or REZ_SOUND_COLLIDE => 2,
-            REZ_POS or REZ_VEL or REZ_SOUND => 3,
-            REZ_OMEGA => 4,
-            _ => -1,
-        };
-
-        private string RezRuleTypeError(int rule, int at)
-        {
-            ShoutError($"llRezObjectWithParams: a value of parameter {rule} at {at} has the wrong type");
-            return String.Empty;
         }
 
         public string llGetMaterialOverride(int face, LSLList paramList)
