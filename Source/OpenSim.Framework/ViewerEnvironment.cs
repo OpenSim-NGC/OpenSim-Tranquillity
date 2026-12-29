@@ -622,6 +622,9 @@ public class ViewerEnvironment
         int ntracks = track.Count;
         if (i == 0 || i == ntracks)
         {
+            // Before the first frame it is still going on from the last one of the day before
+            if (i == 0)
+                dayfrac += 1f;
             --ntracks;
             firstFrac = track[ntracks].time;
             first = track[ntracks].frameName;
@@ -663,6 +666,44 @@ public class ViewerEnvironment
         dayfrac /= secondFrac;
         skyfrac = Utils.Clamp(dayfrac, 0, 1f);
         return true;
+    }
+
+    /// <summary>The sky at an altitude and a time of day (0 to 1), between the two frames of the day cycle around it.</summary>
+    public SkyData GetSky(float altitude, float dayfrac)
+    {
+        // A track without frames shows the ground's sky
+        List<DayCycle.TrackEntry> track = FindTrack(altitude);
+        if (track is null || track.Count == 0)
+            track = Cycle.skyTrack0;
+        if (track is null || track.Count == 0 || !FindSkies(track, dayfrac, out float amount, out SkyData sky, out SkyData next))
+            return new SkyData();
+
+        return next is null ? sky : sky.Blend(next, amount);
+    }
+
+    /// <summary>The water at a time of day (0 to 1), between the two frames of the day cycle around it.</summary>
+    public WaterData GetWater(float dayfrac)
+    {
+        List<DayCycle.TrackEntry> track = Cycle.waterTrack;
+        if (track is null || track.Count == 0)
+            return new WaterData();
+
+        // The last frame that has started, or the last of the day before while the first is still to come
+        int i = track.FindLastIndex(e => e.time <= dayfrac);
+        DayCycle.TrackEntry from = track[i < 0 ? track.Count - 1 : i];
+        DayCycle.TrackEntry to = track[(i + 1) % track.Count];
+        if (!Cycle.waterframes.TryGetValue(from.frameName, out WaterData water) || water is null)
+            return new WaterData();
+        if (track.Count == 1 || !Cycle.waterframes.TryGetValue(to.frameName, out WaterData next) || next is null)
+            return water;
+
+        float length = to.time - from.time;
+        float past = dayfrac - from.time;
+        if (length <= 0f)
+            length += 1f;
+        if (past < 0f)
+            past += 1f;
+        return water.Blend(next, Utils.Clamp(past / length, 0f, 1f));
     }
 
     public bool getPositions(float altitude, float dayfrac, out Vector3 sundir, out Vector3 moondir,

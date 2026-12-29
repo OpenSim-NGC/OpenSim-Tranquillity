@@ -1127,8 +1127,6 @@ public partial class ScriptBaseClass
     public const int ENV_OK = 1;
     public const int ENV_NO_PERMISSIONS = -9;
 
-    public const int ENV_DAY_LENGTH = 200;
-    public const int ENV_DAY_OFFSET = 201;
     public const int SKY_TRACKS = 15;
 
     public const int SKY_CLOUDS = 2;
@@ -1154,6 +1152,34 @@ public partial class ScriptBaseClass
     public const int SKY_BLUE = 22;
     public const int SKY_HAZE = 23;
     public const int SKY_REFLECTION_PROBE_AMBIANCE = 24;
+
+    // llGetEnvironment
+    public const int SKY_TEXTURE_DEFAULTS = 1;
+    public const int SKY_LIGHT = 8;
+    public const int WATER_TEXTURE_DEFAULTS = 103;
+    public const int ENVIRONMENT_DAYINFO = 200;
+
+    // llSetGroundTexture
+    public const int TERRAIN_DETAIL_1 = 0;
+    public const int TERRAIN_DETAIL_2 = 1;
+    public const int TERRAIN_DETAIL_3 = 2;
+    public const int TERRAIN_DETAIL_4 = 3;
+    public const int TERRAIN_HEIGHT_RANGE_SW = 4;
+    public const int TERRAIN_HEIGHT_RANGE_SE = 5;
+    public const int TERRAIN_HEIGHT_RANGE_NW = 6;
+    public const int TERRAIN_HEIGHT_RANGE_NE = 7;
+    public const int TERRAIN_PBR_SCALE_1 = 8;
+    public const int TERRAIN_PBR_SCALE_2 = 9;
+    public const int TERRAIN_PBR_SCALE_3 = 10;
+    public const int TERRAIN_PBR_SCALE_4 = 11;
+    public const int TERRAIN_PBR_ROTATION_1 = 12;
+    public const int TERRAIN_PBR_ROTATION_2 = 13;
+    public const int TERRAIN_PBR_ROTATION_3 = 14;
+    public const int TERRAIN_PBR_ROTATION_4 = 15;
+    public const int TERRAIN_PBR_OFFSET_1 = 16;
+    public const int TERRAIN_PBR_OFFSET_2 = 17;
+    public const int TERRAIN_PBR_OFFSET_3 = 18;
+    public const int TERRAIN_PBR_OFFSET_4 = 19;
 
     public const int NPCLOOKAT_NONE = 0;
     public const int NPCLOOKAT_IDLE = 1;

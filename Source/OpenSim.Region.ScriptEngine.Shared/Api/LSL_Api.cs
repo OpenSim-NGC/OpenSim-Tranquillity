@@ -20432,47 +20432,53 @@ public void llDetachFromAvatar()
     public LSL_List llGetEnvironment(LSL_Vector pos, LSL_List paramList)
     {
         LSL_List result = new();
-        if (m_envModule is null)
+        ViewerEnvironment region = m_envModule?.GetRegionEnvironment();
+        if (region is null)
             return result;
 
-        Vector3 query = new((float)pos.x, (float)pos.y, (float)pos.z);
+        ViewerEnvironment env = region;
+        if (pos.x != -1 || pos.y != -1)
+        {
+            ILandObject parcel = World.LandChannel.GetLandObject((float)pos.x, (float)pos.y);
+            if (parcel?.LandData is null)
+            {
+                Error("llGetEnvironment", "the position is outside the region");
+                return result;
+            }
+            env = parcel.LandData.Environment ?? region;
+        }
+
+        double now = Util.UnixTimeSinceEpochSecs();
+        List<object> values = [];
         for (int i = 0; i < paramList.Length; i++)
         {
-            int param;
-            try { param = paramList.GetIntegerItem(i); }
-            catch { continue; }
-
-            switch (param)
+            if (paramList.Data[i] is not (LSL_Integer or int))
             {
-                case ScriptBaseClass.ENV_DAY_LENGTH:
-                    result.Add(new LSL_Integer(m_envModule.GetDayLength(query)));
-                    break;
-                case ScriptBaseClass.ENV_DAY_OFFSET:
-                    result.Add(new LSL_Integer(m_envModule.GetDayOffset(query)));
-                    break;
-                case ScriptBaseClass.SKY_SUN:
-                    result.Add(new LSL_Rotation(m_envModule.GetSunRot(query)));
-                    result.Add(new LSL_Float(1.0));
-                    result.Add(new LSL_Vector(m_envModule.GetSunDir(query)));
-                    break;
-                case ScriptBaseClass.SKY_MOON:
-                    result.Add(new LSL_Rotation(m_envModule.GetMoonRot(query)));
-                    result.Add(new LSL_Float(0.5));
-                    result.Add(new LSL_Float(1.0));
-                    result.Add(new LSL_Integer(1));
-                    result.Add(new LSL_Vector(m_envModule.GetMoonDir(query)));
-                    break;
-                case ScriptBaseClass.SKY_TRACKS:
-                    foreach (float altitude in m_envModule.GetRegionEnvironment()?.Altitudes ?? Array.Empty<float>())
-                        result.Add(new LSL_Float(altitude));
-                    break;
-                default:
-                    Error("llGetEnvironment", "unknown parameter " + param);
-                    break;
+                Error("llGetEnvironment", "parameter " + i + " must be an integer");
+                continue;
             }
+            int rule = paramList.GetIntegerItem(i);
+            if (!ScriptEnvironment.TryRead(region, env, (float)pos.z, now, rule, values))
+                Error("llGetEnvironment", "unknown or unsupported parameter " + rule);
+        }
+
+        foreach (object value in values)
+        {
+            result.Add(value switch
+            {
+                int n => new LSL_Integer(n),
+                float x => new LSL_Float(x),
+                Vector3 v => new LSL_Vector(v),
+                Quaternion q => new LSL_Rotation(q),
+                _ => value
+            });
         }
         return result;
     }
+
+    // The only two things llSetEnvironment can change so far, each followed by an integer
+    private const int SetDayLength = 200;
+    private const int SetDayOffset = 201;
 
     public LSL_Integer llSetEnvironment(LSL_Vector pos, LSL_List paramList)
     {
@@ -20493,7 +20499,7 @@ public void llDetachFromAvatar()
 
             switch (param)
             {
-                case ScriptBaseClass.ENV_DAY_LENGTH:
+                case SetDayLength:
                     try
                     {
                         int dayLength = paramList.GetIntegerItem(i + 1);
@@ -20505,7 +20511,7 @@ public void llDetachFromAvatar()
                     }
                     catch { }
                     break;
-                case ScriptBaseClass.ENV_DAY_OFFSET:
+                case SetDayOffset:
                     try
                     {
                         env.DayOffset = paramList.GetIntegerItem(i + 1);
@@ -20567,33 +20573,34 @@ public void llDetachFromAvatar()
         return ScriptBaseClass.ENV_OK;
     }
 
-    public void llSetGroundTexture(LSL_String texture, LSL_Integer corner)
+    public LSL_Integer llSetGroundTexture(LSL_List changes)
     {
         if (!World.RegionInfo.EstateSettings.IsEstateManagerOrOwner(m_host.OwnerID)
             && !World.Permissions.IsGod(m_host.OwnerID))
         {
             Error("llSetGroundTexture", "requires estate manager permissions");
-            return;
+            return 0;
         }
 
-        UUID textureId;
-        if (!UUID.TryParse(texture, out textureId))
+        object[] values = new object[changes.Length];
+        for (int i = 0; i < values.Length; i++)
         {
-            textureId = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, texture, AssetType.Texture);
-            if (textureId.IsZero())
-                return;
+            values[i] = changes.Data[i] switch
+            {
+                LSL_Integer n => n.value,
+                LSL_Float x => (float)x.value,
+                double x => (float)x,
+                LSL_String s => s.m_string,
+                LSL_Vector v => (Vector3)v,
+                object other => other,
+                _ => null
+            };
         }
 
-        OpenSim.Framework.RegionSettings settings = World.RegionInfo.RegionSettings;
-        switch (Math.Clamp(corner, 0, 3))
-        {
-            case 0: settings.TerrainTexture1 = textureId; break;
-            case 1: settings.TerrainTexture2 = textureId; break;
-            case 2: settings.TerrainTexture3 = textureId; break;
-            case 3: settings.TerrainTexture4 = textureId; break;
-        }
-        settings.Save();
-        World.EventManager.TriggerEstateToolsSunUpdate(World.RegionInfo.RegionHandle);
+        string notice = ScriptGroundTexture.Apply(m_host, values);
+        if (notice is not null)
+            Error("llSetGroundTexture", notice);
+        return 0;
     }
 
     public LSL_Integer llSetAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_List param_list)

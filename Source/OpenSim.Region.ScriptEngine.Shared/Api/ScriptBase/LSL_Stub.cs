@@ -2946,9 +2946,9 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void llSetGroundTexture(LSL_String texture, LSL_Integer corner)
+    public LSL_Integer llSetGroundTexture(LSL_List changes)
     {
-        m_LSL_Functions.llSetGroundTexture(texture, corner);
+        return m_LSL_Functions.llSetGroundTexture(changes);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -76,7 +76,7 @@ public class LSL_ApiEnvironmentTests
     {
         LSL_Api api = MakeApi();
 
-        LSL_List result = api.llGetEnvironment(new LSL_Vector(-1, -1, 0), new LSL_List(new LSL_Integer(ScriptBaseClass.ENV_DAY_LENGTH)));
+        LSL_List result = api.llGetEnvironment(new LSL_Vector(-1, -1, 0), new LSL_List(new LSL_Integer(ScriptBaseClass.ENVIRONMENT_DAYINFO)));
 
         Assert.Equal(0, result.Length);
     }
@@ -87,7 +87,7 @@ public class LSL_ApiEnvironmentTests
         LSL_Api api = MakeApi();
 
         int result = api.llSetEnvironment(new LSL_Vector(-1, -1, 0),
-            new LSL_List(new LSL_Integer(ScriptBaseClass.ENV_DAY_LENGTH), new LSL_Integer(14400)));
+            new LSL_List(new LSL_Integer(200), new LSL_Integer(14400)));
 
         Assert.Equal(ScriptBaseClass.ENV_NO_ENVIRONMENT, result);
     }
