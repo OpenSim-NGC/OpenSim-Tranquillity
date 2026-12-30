@@ -19200,6 +19200,9 @@ public void llDetachFromAvatar()
     /// <summary>Shows the avatar the dialog, or says why not.</summary>
     private int AskForExperience(UUID experience, IClientAPI client)
     {
+        if (client == null)   // the avatar left meanwhile
+            return ScriptBaseClass.XP_ERROR_NOT_PERMITTED;
+
         // The avatar has to answer a dialog for the script's old Experience before the script can ask for the new one.
         if (!ExperienceDialogs.TryOpen(client, m_host.UUID, m_item.ItemID, experience, ExperiencePermissionMask, m_experienceRequests))
             return ScriptBaseClass.XP_ERROR_REQUEST_PERM_TIMEOUT;

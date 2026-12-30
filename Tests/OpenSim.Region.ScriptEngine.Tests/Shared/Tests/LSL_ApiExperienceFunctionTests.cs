@@ -332,6 +332,11 @@ public class LSL_ApiExperienceFunctionTests
         r.AssertDenied(4);
         r.Client.Close();   // whatever it still tells
         r.AssertDenied(4);
+
+        r = new Rig();
+        r.Scene.GetScenePresence(r.Client.AgentId).ControllingClient = null;   // given up as the avatar leaves
+        r.Ask();
+        r.AssertDenied(4);
     }
 
     [Theory]

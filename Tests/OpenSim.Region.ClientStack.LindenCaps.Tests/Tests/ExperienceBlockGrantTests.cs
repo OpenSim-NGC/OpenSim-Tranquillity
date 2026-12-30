@@ -414,24 +414,30 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Empty(m_revoked);
         }
 
-        [Fact]
-        public void ForgettingWhatWasAllowedEndsTheGrantsAndLeavesTheRest()
+        /// <param name="mask">An Experience's grant in one of the engines, whole or after the controls or the camera went.</param>
+        /// <param name="ordinaryMask">From llRequestPermissions: PERMISSION_DEBIT, or some of what an Experience gives.</param>
+        [Theory]
+        [InlineData(SLExperienceMask, 0x2)]
+        [InlineData(SLExperienceMask & ~0x4, 0x4)]
+        [InlineData(YEngineExperienceMask, 0x14)]
+        [InlineData(YEngineExperienceMask & ~0x804, 0x414)]
+        public void ForgettingWhatWasAllowedEndsTheGrantsAndLeavesTheRest(int mask, int ordinaryMask)
         {
             var saved = new List<ExperiencePermission>();
             m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
             m_service.Update = (_, permission) => { saved.Add(permission); return true; };
             m_service.Fetch = _ => new Dictionary<UUID, bool> { [m_blocked] = true };
-            var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
-            var (_, other) = AddScript(m_other, m_avatar.UUID, SLExperienceMask);
-            var (_, ordinary) = AddScript(m_blocked, m_avatar.UUID, 0x2);   // PERMISSION_DEBIT, from llRequestPermissions
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, mask);
+            var (_, other) = AddScript(m_other, m_avatar.UUID, mask);
+            var (_, ordinary) = AddScript(m_blocked, m_avatar.UUID, ordinaryMask);
 
             Assert.True(m_module.ForgetUnlessBlocked(m_scene.RegionInfo.RegionID, m_avatar.UUID, m_blocked));
 
             Assert.Equal(new[] { ExperiencePermission.None }, saved);
             Assert.Equal(ExperiencePermission.None, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
             AssertGrant(item, UUID.Zero, 0);
-            AssertGrant(other, m_avatar.UUID, SLExperienceMask);
-            AssertGrant(ordinary, m_avatar.UUID, 0x2);
+            AssertGrant(other, m_avatar.UUID, mask);
+            AssertGrant(ordinary, m_avatar.UUID, ordinaryMask);
         }
 
         [Theory]

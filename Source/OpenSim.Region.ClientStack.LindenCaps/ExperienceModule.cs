@@ -657,20 +657,9 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             }
 
             UncachePermission(avatar_id, experience_id);
-            // A grant with more than an Experience gives is from llRequestPermissions, and stays
             foreach (Scene region in RegisteredScenes())
-                EndExperienceGrants(region, avatar_id, true,
-                    item => item.PermsMask != 0 && (item.PermsMask & ~408628) == 0 && item.ExperienceID == experience_id);
+                EndExperienceGrants(region, avatar_id, true, item => GivenByExperience(item) && item.ExperienceID == experience_id);
             return true;
-        }
-    }
-
-    private void UncachePermission(UUID avatar_id, UUID experience_id)
-    {
-        lock (m_permissionsLock)
-        {
-            if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
-                perms.Remove(experience_id);
         }
     }
 
@@ -724,6 +713,13 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             perms[experience_id] = allow;
         }
     }
+
+    /// <summary>
+    /// What YEngine (408628) or Phlox (0x1C34) gets from an Experience, also after the script released the controls or the
+    /// avatar stood up, which takes the camera away. Anything else is from llRequestPermissions.
+    /// </summary>
+    private static bool GivenByExperience(TaskInventoryItem item)
+        => (item.PermsMask | 4 /*ScriptBaseClass.PERMISSION_TAKE_CONTROLS*/ | 0x800 /*PERMISSION_CONTROL_CAMERA*/) is 408628 or 0x1C34;
 
     private void UncachePermission(UUID avatar_id, UUID experience_id)
     {
