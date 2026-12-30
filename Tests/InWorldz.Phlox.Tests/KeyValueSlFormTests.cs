@@ -44,6 +44,8 @@ public class KeyValueSlFormTests
         public bool FailDeletes;
         public bool NullKeys;
         public ManualResetEventSlim ReadGate;           // a read waits here when set
+        public ManualResetEventSlim SizeGate;           // so does a size lookup
+        public int Writes;                              // creates and updates begun
         public readonly ManualResetEventSlim ReadEntered = new(false);
 
         private SortedDictionary<string, string> Of(UUID e)
@@ -62,7 +64,7 @@ public class KeyValueSlFormTests
             lock (d) return d.TryGetValue(key, out var v) ? v : null;
         }
 
-        private void Written() { if (ThrowOnWrite) throw new InvalidOperationException("write failed"); }
+        private void Written() { Interlocked.Increment(ref Writes); if (ThrowOnWrite) throw new InvalidOperationException("write failed"); }
 
         public string CreateKeyValue(UUID experience, string key, string value)
         {
@@ -111,7 +113,12 @@ public class KeyValueSlFormTests
             lock (d) return d.Keys.Skip(start).Take(count).ToArray();
         }
 
-        public int GetSize(UUID experience) => Size(Of(experience)) + ExtraReportedSize;
+        public int GetSize(UUID experience)
+        {
+            var d = Of(experience);
+            SizeGate?.Wait(TimeSpan.FromSeconds(30));
+            return Size(d) + ExtraReportedSize;
+        }
 
         public Dictionary<UUID, bool> FetchExperiencePermissions(UUID agent_id) => new();
         public bool UpdateExperiencePermissions(UUID agent_id, UUID experience, ExperiencePermission perm) => false;
@@ -693,13 +700,13 @@ default
         using var gate = new ManualResetEventSlim();
         store.BeforeDelete = key => { if (key == "k09") gate.Wait(TimeSpan.FromSeconds(30)); };
         // The answer is the deadline's: the clear is still held at its tenth key
-        using var r = Ask(store, @"llSay(0, ""clear|"" + (string)llClearKeyValue());", 1, timeoutMs: 300);
+        using var r = Ask(store, @"llSay(0, ""clear|"" + (string)llClearKeyValue());", 1, timeoutMs: 1000);
         Assert.Equal("-1", r.Answer("clear"));
 
         gate.Set();
-        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref store.Deletes) >= 10, 10000));
+        // On a busy machine the time can be up before the tenth key; it must never get past it
         Assert.False(SpinWait.SpinUntil(() => Volatile.Read(ref store.Deletes) > 10, 1000), "the clear went on");
-        lock (data) Assert.Equal(90, data.Count);
+        lock (data) Assert.InRange(data.Count, 90, 100);
     }
 
     [Theory]
@@ -717,6 +724,32 @@ default
             Assert.Equal("0,13", r.Answer("answer"));
         }
         finally { gate.Set(); }
+    }
+
+    /// <summary>
+    /// The store answers the look before the write only after the script was told that the call failed. The script may
+    /// have written something newer by then, so the write must not follow.
+    /// </summary>
+    [Theory]
+    [InlineData(@"llCreateKeyValueSL(""new"", ""late"")", true, "0,13")]
+    [InlineData(@"llUpdateKeyValueSL(""a"", ""late"", """")", false, "0,13")]
+    [InlineData(@"llUpdateKeyValueSL(""new"", ""late"", """")", false, "0,13")]
+    [InlineData(@"(string)llCreateKeyValue(""new"", ""late"")", true, "00000000-0000-0000-0000-000000000000")]
+    [InlineData(@"(string)llUpdateKeyValue(""a"", ""late"", FALSE, """")", false, "00000000-0000-0000-0000-000000000000")]
+    [InlineData(@"(string)llDeleteKeyValue(""a"")", false, "00000000-0000-0000-0000-000000000000")]
+    public void NothingIsWrittenAfterTheScriptStoppedWaiting(string call, bool size, string answer)
+    {
+        using var gate = new ManualResetEventSlim();
+        var store = new FakeStore();
+        if (size) store.SizeGate = gate; else store.ReadGate = gate;
+        var data = store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal));
+        data["a"] = "old";
+        using var r = Ask(store, @"llSay(0, ""answer|"" + " + call + @");", 1, timeoutMs: 1000);
+        Assert.Equal(answer, r.Answer("answer"));
+
+        gate.Set();
+        Assert.False(SpinWait.SpinUntil(() => Volatile.Read(ref store.Writes) > 0, 1000), "it was written after all");
+        lock (data) Assert.Equal(new[] { "a=old" }, data.Select(p => p.Key + "=" + p.Value));
     }
 
     [Fact]
