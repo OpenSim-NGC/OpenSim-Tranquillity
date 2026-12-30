@@ -91,28 +91,39 @@ public class RiderAttachmentScriptTests : HeldCrossingFixture
     /// Experience can't run here. The arrival goes on with the others.
     /// </summary>
     [Theory]
-    [InlineData("start")]
-    [InlineData("resume")]
-    public void An_attachment_that_comes_off_during_the_arrival_does_not_end_it(string during)
+    [InlineData("start", 0)]
+    [InlineData("start", 1)]
+    [InlineData("resume", 0)]
+    [InlineData("resume", 1)]
+    public void An_attachment_that_comes_off_during_the_arrival_does_not_end_it(string during, int which)
     {
         TestHelpers.InMethod();
         Setup();
         ScenePresence rider = AddStandingRider(0x13, StandingOffset);
         Cross(rider);
         Elapse(RideOnLimits.ArriveHoldMs + 1);   // so the scripts start with the avatar, not with the object
-        TaskInventoryItem first = WearInDestination(rider.UUID, 0x61);
-        TaskInventoryItem last = WearInDestination(rider.UUID, 0x62);
+        TaskInventoryItem[] scripts = { WearInDestination(rider.UUID, 0x61), WearInDestination(rider.UUID, 0x62), WearInDestination(rider.UUID, 0x63) };
         ScenePresence arriving = m_sceneB.GetScenePresence(rider.UUID);
-        SceneObjectGroup comesOff = arriving.GetAttachments()[0];
-        if (during == "start")
-            m_sceneB.EventManager.OnRezScript += (_, item, _, _, _, _, _) => { if (item == first.ItemID) arriving.RemoveAttachment(comesOff); };
+        SceneObjectGroup comesOff = arriving.GetAttachments()[which];
+        void Script(UUID item)
+        {
+            if (item != scripts[0].ItemID || comesOff.IsDeleted)
+                return;
+            arriving.RemoveAttachment(comesOff);
+            m_sceneB.DeleteSceneObject(comesOff, false, false);
+            comesOff.Dispose();
+        }
+        if (during == "resume")
+            m_engineB.OnResume = Script;
         else
-            m_engineB.OnResume = item => { if (item == first.ItemID) arriving.RemoveAttachment(comesOff); };
+            m_sceneB.EventManager.OnRezScript += (_, item, _, _, _, _, _) => Script(item);
 
         Arrive(rider.UUID);
 
         Assert.False(arriving.IsChildAgent);
-        Assert.Single(arriving.GetAttachments());
-        Assert.Contains(last.ItemID, m_engineB.Resumed);
+        Assert.Equal(2, arriving.GetAttachments().Count);
+        Assert.Contains(scripts[2].ItemID, m_engineB.Resumed);
+        if (which == 1)
+            Assert.DoesNotContain(scripts[1].ItemID, m_engineB.Resumed);
     }
 }
