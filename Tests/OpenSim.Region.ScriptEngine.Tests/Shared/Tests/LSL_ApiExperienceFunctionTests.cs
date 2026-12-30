@@ -116,6 +116,7 @@ public class LSL_ApiExperienceFunctionTests
         public UUID[] GetEstateAllowedExperiences() => Array.Empty<UUID>();
         public UUID[] GetEstateKeyExperiences() => Array.Empty<UUID>();
         public UUID[] GetEstateBlockedExperiences() => Array.Empty<UUID>();
+        public void CheckAttachments(ScenePresence avatar) { }
         public bool IsExperienceEnabled(UUID experience_id) => true;
         public string GetKeyValue(UUID experience, string key) => null;
         public string CreateKeyValue(UUID experience, string key, string value) => "success";

@@ -189,7 +189,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             ReadPermissions(service, agentId);
             // When it entered the parcel, only what the land allows was known
             if (!avatar.IsChildAgent)
-                TakeOffAttachments(avatar, ExperiencesAllowedAround(avatar), UUID.Zero);
+                CheckAttachments(avatar);
         }, null, "ExperienceModule.OnMakeRootAgent");
     }
 
@@ -1212,6 +1212,8 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             TakeOffAttachments(avatar, allowedHere, blockedExperience);
         }
     }
+
+    public void CheckAttachments(ScenePresence avatar) => TakeOffAttachments(avatar, ExperiencesAllowedAround(avatar), UUID.Zero);
 
     /// <summary>
     /// What Experiences put on the avatar comes off, unless they may run here. Without <paramref name="allowedHere"/> only

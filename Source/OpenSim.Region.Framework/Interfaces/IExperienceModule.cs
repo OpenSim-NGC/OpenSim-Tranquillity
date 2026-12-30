@@ -49,6 +49,11 @@ public interface IExperienceModule
     /// </summary>
     bool IsExperienceAllowedAt(Scene scene, UUID avatar_id, UUID experience_id, Vector3 position);
 
+    /// <summary>
+    /// What Experiences put on the avatar comes off where they can't run. For attachments that arrive after the avatar.
+    /// </summary>
+    void CheckAttachments(ScenePresence avatar);
+
     bool IsExperienceEnabled(UUID experience_id);
 
     string GetKeyValue(UUID experience, string key);

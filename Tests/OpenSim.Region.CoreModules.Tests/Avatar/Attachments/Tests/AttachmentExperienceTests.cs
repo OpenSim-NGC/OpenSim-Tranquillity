@@ -26,9 +26,12 @@
  */
 
 
+using System.Reflection;
 using Nini.Config;
 using OpenMetaverse;
+using OpenSim.Region.CoreModules.Framework.EntityTransfer;
 using OpenSim.Region.CoreModules.Framework.InventoryAccess;
+using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.Framework.Scenes.Serialization;
 using OpenSim.Tests.Common;
@@ -66,6 +69,48 @@ public class AttachmentExperienceTests : OpenSimTestCase
         SceneObjectGroup attached = Assert.Single(wearer.GetAttachments());
         Assert.Equal(experience, attached.AttachedExperienceID);
         Assert.Equal(item, attached.FromItemID);
+    }
+
+    /// <summary>
+    /// The attachments of a visitor from another grid can come after the avatar. Those that come first are looked at when
+    /// it arrives.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WhatArrivesAfterTheAvatarIsLookedAtOnceItIsAttached(bool avatarIsHere)
+    {
+        Scene scene = new SceneHelpers().SetupScene();
+        IConfigSource config = new IniConfigSource();
+        config.AddConfig("Modules").Set("InventoryAccessModule", "BasicInventoryAccessModule");
+        config.Configs["Modules"].Set("EntityTransferModule", "BasicEntityTransferModule");
+        var transfer = new EntityTransferModule();
+        SceneHelpers.SetupSceneModules(scene, config, new AttachmentsModule(), new BasicInventoryAccessModule(), transfer);
+        var experiences = DispatchProxy.Create<IExperienceModule, Checked>();
+        scene.RegisterModuleInterface(experiences);
+        ScenePresence wearer = SceneHelpers.AddScenePresence(scene, UUID.Random());
+        wearer.IsChildAgent = !avatarIsHere;
+        SceneObjectGroup worn = SceneHelpers.CreateSceneObject(1, wearer.UUID, "worn", 0x10);
+        worn.RootPart.Shape.State = 1;
+        worn.FromItemID = UUID.Random();
+        worn.AttachedExperienceID = UUID.Random();
+
+        Assert.True(transfer.HandleIncomingAttachments(wearer, new List<SceneObjectGroup> { worn }));
+
+        Assert.Same(worn, Assert.Single(wearer.GetAttachments()));
+        Assert.Equal(avatarIsHere ? new[] { worn.AttachedExperienceID } : Array.Empty<UUID>(), ((Checked)(object)experiences).Worn);
+    }
+
+    public class Checked : DispatchProxy
+    {
+        public readonly List<UUID> Worn = new();
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if (method!.Name == nameof(IExperienceModule.CheckAttachments))
+                Worn.AddRange(((ScenePresence)args![0]!).GetAttachments().Select(a => a.AttachedExperienceID));
+            return method.ReturnType.IsValueType && method.ReturnType != typeof(void) ? Activator.CreateInstance(method.ReturnType) : null;
+        }
     }
 
     [Theory]

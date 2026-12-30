@@ -1027,6 +1027,23 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Equal(comesOff, detached > 0);
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void WhatArrivesAfterTheAvatarComesOffWhereItCannotRun(bool allowed)
+        {
+            m_service.Fetch = _ => new() { [m_blocked] = true };
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+            if (allowed)
+                m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            int detached = 0;
+            Wear(m_blocked, _ => detached++);
+
+            m_module.CheckAttachments(m_avatar);
+
+            Assert.Equal(allowed ? 0 : 1, detached);
+        }
+
         private void Connect(UUID avatar) =>
             m_scene.EventManager.TriggerOnNewClient(StubProxy.Create<IClientAPI>((method, _) =>
                 method.Name == "get_AgentId" ? (true, (object)avatar) : (false, null)));

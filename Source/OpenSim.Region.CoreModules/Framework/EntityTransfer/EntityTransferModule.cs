@@ -3217,6 +3217,10 @@ public class EntityTransferModule : INonSharedRegionModule, IEntityTransferModul
             }
         }
 
+        // The attachments of a visitor from another grid can take long, and miss the check at its arrival
+        if (!sp.IsChildAgent)
+            m_scene.ExperienceModule?.CheckAttachments(sp);
+
         sp.GotAttachmentsData = true;
         return true;
     }
