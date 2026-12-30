@@ -67,7 +67,7 @@ public sealed class ExperienceDialogs
     {
         public UUID Prim;
         public readonly List<Dialog> Dialogs = new();
-        /// <summary>Answers that were a no while different dialogs were open. Those answered still count in Dialogs.</summary>
+        /// <summary>Answers that could be to more than one of the dialogs. Those answered still count in Dialogs.</summary>
         public int Unplaced;
 
         public void Add(UUID experience, int permissions, IExperienceDialogOwner owner)
@@ -80,15 +80,22 @@ public sealed class ExperienceDialogs
         }
 
         /// <summary>
-        /// The dialog that a yes belongs to. It is the Experience's only when it can be no other. (A yes names the
-        /// permissions asked for, without those that an older viewer doesn't know.)
+        /// The dialogs that an answer can be to: any for a no. A yes names the permissions asked for, without those that an
+        /// older viewer doesn't know. It is the Experience's only when it can be no other.
         /// </summary>
-        public Dialog AnsweredWith(int answer)
-            => Dialogs.Find(d => d.Experience.IsZero() && d.Permissions == answer)
-                ?? Dialogs.Find(d => d.Experience.IsZero() && (answer & ~d.Permissions) == 0)
-                ?? Dialogs.Find(d => d.Permissions == answer)
-                ?? Dialogs.Find(d => d.Experience.IsZero())
-                ?? Dialogs[0];
+        public List<Dialog> AnsweredWith(int answer)
+        {
+            if (answer == 0)
+                return new List<Dialog>(Dialogs);
+            Dialog exact = Dialogs.Find(d => d.Experience.IsZero() && d.Permissions == answer);
+            if (exact != null)
+                return new List<Dialog> { exact };
+            List<Dialog> fitting = Dialogs.FindAll(d => (answer & ~d.Permissions) == 0);
+            if (fitting.Count == 0)
+                fitting = new List<Dialog>(Dialogs);
+            List<Dialog> ordinary = fitting.FindAll(d => d.Experience.IsZero());
+            return ordinary.Count > 0 ? ordinary : fitting;
+        }
     }
 
     private static readonly ConditionalWeakTable<IClientAPI, ExperienceDialogs> s_clients = new();
@@ -157,20 +164,12 @@ public sealed class ExperienceDialogs
             if (!m_scripts.TryGetValue(script, out Script asked) || asked.Prim != prim)
                 return;
 
-            List<Dialog> open = asked.Dialogs;
-            if (answer == 0 && open.Count > 1)
-            {
-                // It can be any one's: all are told, and which dialog is gone shows with the answers to the others.
-                asked.Unplaced++;
-                open.ForEach(Tell);
-            }
-            else
-            {
-                Dialog answered = asked.AnsweredWith(answer);
-                Tell(answered);
-                if (--answered.Open == 0)
-                    open.Remove(answered);
-            }
+            List<Dialog> open = asked.Dialogs, answered = asked.AnsweredWith(answer);
+            answered.ForEach(Tell);
+            if (answered.Count > 1)
+                asked.Unplaced++;   // which dialog is gone shows with the answers to the others
+            else if (--answered[0].Open == 0)
+                open.Remove(answered[0]);
 
             if (open.Sum(d => d.Open) <= asked.Unplaced)
                 m_scripts.Remove(script);
