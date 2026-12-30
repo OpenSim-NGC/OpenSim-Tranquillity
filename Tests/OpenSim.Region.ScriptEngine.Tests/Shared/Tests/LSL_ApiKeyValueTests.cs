@@ -60,6 +60,24 @@ public class LSL_ApiKeyValueTests : OpenSimTestCase
         AssertAnswer(answer, call, storeFails: false);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ACallIsAnsweredOnce(bool storeFails)
+    {
+        // The dataserver's worker runs on this thread, and is done when the call returns
+        Util.FireAndForgetMethod = FireAndForgetMethod.RegressionTest;
+        try
+        {
+            AssertAnswer(storeFails ? "0," + ScriptBaseClass.XP_ERROR_STORAGE_EXCEPTION : "1,stored",
+                api => api.llReadKeyValue("k"), storeFails);
+        }
+        finally
+        {
+            Util.FireAndForgetMethod = Util.DefaultFireAndForgetMethod;
+        }
+    }
+
     [Fact]
     public void TheSizeOfAnExperienceThatIsNotFoundIsAStorageError()
     {
@@ -106,7 +124,7 @@ public class LSL_ApiKeyValueTests : OpenSimTestCase
         // Posted by the dataserver's worker
         Assert.True(events.TryTake(out EventParams answer, 10_000), "no dataserver event");
         Assert.Equal(1, storeCalls);
-        Assert.False(events.TryTake(out _, 50), "more than one event");
+        Assert.Empty(events);
         Assert.Equal("dataserver", answer.EventName);
         Assert.Equal(query, answer.Params[0].ToString());
         Assert.Equal(expected, answer.Params[1].ToString());

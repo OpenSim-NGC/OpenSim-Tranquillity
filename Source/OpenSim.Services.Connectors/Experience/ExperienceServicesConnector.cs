@@ -526,7 +526,7 @@ public class ExperienceServicesConnector : BaseServiceConnector, IExperienceServ
     // ServerResponse child elements -> flat name/value map, whitespace preserved.
     private static Dictionary<string, object> ParseKvsXml(string reply)
     {
-        Dictionary<string, object> data = new();
+        Dictionary<string, object> data = new(StringComparer.OrdinalIgnoreCase);
         using XmlReader xr = XmlReader.Create(new StringReader(reply), new XmlReaderSettings
         {
             DtdProcessing = DtdProcessing.Prohibit,
@@ -541,15 +541,19 @@ public class ExperienceServicesConnector : BaseServiceConnector, IExperienceServ
         {
             if (xr.IsStartElement())
             {
+                string name = XmlConvert.DecodeName(xr.Name);
+                string value = string.Empty;
                 if (xr.IsEmptyElement)
-                {
-                    data[XmlConvert.DecodeName(xr.Name)] = string.Empty;
                     xr.Read();
-                }
                 else
-                    data[XmlConvert.DecodeName(xr.Name)] = xr.ReadElementContentAsString();
+                    value = xr.ReadElementContentAsString();
+
+                // Each field is sent once: a second result must not hide a failure
+                if (!data.TryAdd(name, value))
+                    throw new InvalidOperationException("Experience service returned an invalid response");
             }
-            else if (xr.NodeType == XmlNodeType.Text && !string.IsNullOrWhiteSpace(xr.Value))
+            else if (xr.NodeType is XmlNodeType.Text or XmlNodeType.CDATA
+                     && !string.IsNullOrWhiteSpace(xr.Value))
             {
                 // Bare text in the envelope is not a KVS field; do not let it
                 // masquerade as an empty response.

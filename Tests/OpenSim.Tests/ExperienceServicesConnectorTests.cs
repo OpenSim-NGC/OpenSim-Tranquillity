@@ -198,6 +198,33 @@ public class ExperienceServicesConnectorTests
         Assert.Throws<InvalidOperationException>(() => connector3.GetKeys(Experience, 0, 10));
     }
 
+    [Theory]
+    [InlineData("<ServerResponse><![CDATA[unavailable]]></ServerResponse>")]
+    [InlineData("<ServerResponse><result>Failure</result><result>success</result></ServerResponse>")]
+    [InlineData("<ServerResponse><Result>Failure</Result><result>success</result></ServerResponse>")]
+    [InlineData("<ServerResponse><key_0>alpha</key_0><key_0>beta</key_0></ServerResponse>")]
+    public async Task GetKeysRejectsAReplyThatIsNotOneSetOfFields(string reply)
+    {
+        await using var server = new TestServer(_ => (200, reply));
+
+        Assert.Throws<InvalidOperationException>(() => Connector(server).GetKeys(Experience, 0, 10));
+    }
+
+    [Theory]
+    [InlineData(200, "<ServerResponse><Result>Failure</Result></ServerResponse>")]
+    [InlineData(200, "<ServerResponse />")]
+    [InlineData(200, "")]
+    [InlineData(500, "")]
+    public async Task MutationsThatGetNoStatusThrow(int statusCode, string reply)
+    {
+        await using var server = new TestServer(_ => (statusCode, reply));
+        var connector = Connector(server);
+
+        Assert.Throws<InvalidOperationException>(() => connector.CreateKeyValue(Experience, "a", "1"));
+        Assert.Throws<InvalidOperationException>(() => connector.UpdateKeyValue(Experience, "a", "2", false, string.Empty));
+        Assert.Throws<InvalidOperationException>(() => connector.DeleteKey(Experience, "a"));
+    }
+
     [Fact]
     public async Task MalformedAndTransportFailuresAreInvalidOperationExceptions()
     {
