@@ -112,4 +112,42 @@ public class ArchiveParcelLoadTests : OpenSimTestCase
         Assert.Empty(left);
         Assert.All(parcels, p => Assert.Contains(LandObjectsOnFrame(target), lo => ReferenceEquals(lo, p)));
     }
+
+    /// <summary>
+    /// Older regions stored the Experiences that a parcel allows or blocks as entries of the access list. They are no
+    /// users, so the check for unknown ones must not drop them.
+    /// </summary>
+    [Fact]
+    public void DearchiveRegion_WithExperiencesInTheAccessList_KeepsThem()
+    {
+        var saveArchiver = new ArchiverModule();
+        var sourceLand = new LandManagementModule();
+        Scene source = new SceneHelpers().SetupScene();
+        SceneHelpers.SetupSceneModules(source, sourceLand, saveArchiver, new SerialiserModule(), new TerrainModule());
+        ILandObject parcel = new LandObject(source.RegionInfo.EstateSettings.EstateOwner, false, source);
+        parcel.SetLandBitmap(parcel.GetSquareLandBitmap(0, 0, (int)Constants.RegionSize, (int)Constants.RegionSize));
+        UUID allowed = UUID.Random(), blocked = UUID.Random(), stranger = UUID.Random();
+        foreach ((UUID id, uint flag) in new[] { (allowed, LandData.ExperienceAllowedFlag), (blocked, LandData.ExperienceBlockedFlag), (stranger, (uint)AccessList.Ban) })
+            parcel.LandData.ParcelAccessList.Add(new LandAccessEntry { AgentID = id, Flags = (AccessList)flag });
+        sourceLand.AddLandObject(parcel);
+        var saved = new ManualResetEvent(false);
+        source.EventManager.OnOarFileSaved += (guid, message) => saved.Set();
+        var oar = new MemoryStream();
+        saveArchiver.ArchiveRegion(oar, Guid.NewGuid());
+        Assert.True(saved.WaitOne(60000), "the OAR was not saved");
+
+        var loadArchiver = new ArchiverModule();
+        var targetLand = new LandManagementModule();
+        Scene target = new SceneHelpers().SetupScene();
+        SceneHelpers.SetupSceneModules(target, targetLand, loadArchiver, new SerialiserModule(), new TerrainModule());
+        var loaded = new ManualResetEvent(false);
+        target.EventManager.OnOarFileLoaded += (guid, scenes, message) => loaded.Set();
+        loadArchiver.DearchiveRegion(new MemoryStream(oar.ToArray()));
+        Assert.True(loaded.WaitOne(60000), "the OAR was not loaded");
+
+        LandData land = Assert.Single(targetLand.AllParcels()).LandData;
+        Assert.Equal(new[] { allowed }, land.ExperiencesWith(LandData.ExperienceAllowedFlag));
+        Assert.Equal(new[] { blocked }, land.ExperiencesWith(LandData.ExperienceBlockedFlag));
+        Assert.DoesNotContain(land.ParcelAccessList, entry => entry.AgentID == stranger);
+    }
 }

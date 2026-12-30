@@ -992,6 +992,105 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Same(mine, Assert.Single(detached));
         }
 
+        /// <summary>The avatar is on the parcel at x 10, the script on the one at x 200.</summary>
+        private (LandData avatars, LandData scripts) TwoParcels()
+        {
+            LandData west = new LandData { LocalID = 1 }, east = new LandData { LocalID = 2 };
+            ILandObject Parcel(LandData land)
+                => StubProxy.Create<ILandObject>((method, _) => method.Name == "get_LandData" ? (true, (object)land) : (false, null));
+            ILandObject inWest = Parcel(west), inEast = Parcel(east);
+            m_scene.LandChannel = StubProxy.Create<ILandChannel>((method, args) =>
+                method.Name == nameof(ILandChannel.GetLandObject) && args[0] is Vector3 position
+                    ? (true, position.X < 128 ? inWest : inEast) : (false, null));
+            m_avatar.AbsolutePosition = new Vector3(10, 10, 30);
+            return (west, east);
+        }
+
+        /// <summary>The lists of the estate, or of one parcel, are edited while the avatar stands still.</summary>
+        [Theory]
+        [InlineData("estate withdraws", true)]
+        [InlineData("estate blocks", true)]
+        [InlineData("avatar's parcel blocks", true)]
+        [InlineData("script's parcel blocks", true)]
+        [InlineData("another Experience", false)]
+        public void AnEditOfTheLandsListsCountsAtOnce(string what, bool ends)
+        {
+            var (avatars, scripts) = TwoParcels();
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            var (part, item) = AddScript(m_blocked, m_avatar.UUID, YEngineExperienceMask);
+            part.ParentGroup.AbsolutePosition = new Vector3(200, 10, 30);
+            m_avatar.RegisterControlEventsToScript(1, 1, 0, part.LocalId, item.ItemID);
+            m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
+            AssertGrant(item, m_avatar.UUID, YEngineExperienceMask);
+
+            switch (what)
+            {
+                case "estate withdraws": m_scene.RegionInfo.EstateSettings.AllowedExperiences = Array.Empty<UUID>(); break;
+                case "estate blocks": m_scene.RegionInfo.EstateSettings.BlockedExperiences = new[] { m_blocked }; break;
+                case "avatar's parcel blocks": avatars.BlockedExperiences = new[] { m_blocked }; break;
+                case "script's parcel blocks": scripts.BlockedExperiences = new[] { m_blocked }; break;
+                default: scripts.BlockedExperiences = new[] { m_other }; break;
+            }
+            m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
+
+            AssertGrant(item, ends ? UUID.Zero : m_avatar.UUID, ends ? 0 : YEngineExperienceMask);
+            Assert.Equal(!ends, m_avatar.HasScriptControls(item.ItemID));
+            if (ends)
+                Assert.Equal(new object[] { m_avatar.UUID.ToString(), XP_ERROR_NOT_PERMITTED_LAND }, Assert.Single(m_engineA.Posts).args);
+            else
+                Assert.Empty(m_engineA.Posts);
+        }
+
+        /// <summary>An estate's edit reaches each of its regions as a reading of the settings.</summary>
+        [Fact]
+        public void TheEstateReadAgainCountsAtOnce()
+        {
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, YEngineExperienceMask);
+            m_scene.RegisterModuleInterface(StubProxy.Create<IEstateDataService>((method, _) =>
+                method.Name == nameof(IEstateDataService.LoadEstateSettings) ? (true, new EstateSettings { BlockedExperiences = new[] { m_blocked } }) : (false, null)));
+
+            m_scene.ReloadEstateData();
+
+            AssertGrant(item, UUID.Zero, 0);
+        }
+
+        /// <summary>Only what YEngine got from an Experience, whole or after the controls or the camera went.</summary>
+        [Theory]
+        [InlineData(YEngineExperienceMask, true)]
+        [InlineData(YEngineExperienceMask & ~0x4, true)]
+        [InlineData(YEngineExperienceMask & ~0x800, true)]
+        [InlineData(YEngineExperienceMask & ~0x804, true)]
+        [InlineData(0x14, false)]
+        [InlineData(SLExperienceMask, false)]
+        public void AnEditOfTheLandsListsEndsOnlyAnExperiencesGrant(int mask, bool ends)
+        {
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, mask);
+            UUID away = UUID.Random();
+            var (_, ofOneWhoLeft) = AddScript(m_blocked, away, mask);
+
+            m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
+
+            AssertGrant(item, ends ? UUID.Zero : m_avatar.UUID, ends ? 0 : mask);
+            AssertGrant(ofOneWhoLeft, ends ? UUID.Zero : away, ends ? 0 : mask);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AnEditOfTheLandsListsTakesOffWhatTheExperiencePutOn(bool blocks)
+        {
+            var (avatars, scripts) = TwoParcels();
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            var detached = new List<UUID>();
+            Wear(m_blocked, detached.Add);
+
+            (blocks ? avatars : scripts).BlockedExperiences = new[] { m_blocked };
+            m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
+
+            Assert.Equal(blocks ? new[] { m_blocked } : Array.Empty<UUID>(), detached);
+        }
+
         /// <summary>The group's power is read from the avatar's presence, which is in one region of the simulator.</summary>
         [Fact]
         public void AGroupsExperienceAdminIsLookedUpInTheGivenRegion()

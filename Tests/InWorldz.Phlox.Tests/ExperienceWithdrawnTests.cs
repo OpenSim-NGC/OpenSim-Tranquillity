@@ -56,6 +56,10 @@ public class ExperienceWithdrawnTests
     internal class ChangingEstate : DispatchProxy
     {
         public UUID Experience, Visitor;
+        /// <summary>A second Experience that is known here.</summary>
+        public UUID Other;
+        /// <summary>The Experience can't run where the avatar is, as the module says when something is attached.</summary>
+        public volatile bool NotAllowedHere;
         public bool VisitorBlocked;
         /// <summary>Run each time the estate's blocked list is read.</summary>
         public Action BlockedRead;
@@ -86,7 +90,11 @@ public class ExperienceWithdrawnTests
                 if (m.Name == nameof(IExperienceModule.GetEstateKeyExperiences)) return Trusted.ToArray();
                 if (m.Name == nameof(IExperienceModule.GetEstateBlockedExperiences)) return Blocked.ToArray();
                 if (m.Name == nameof(IExperienceModule.GetExperienceInfo))   // known to the service, and enabled
-                    return (UUID)a[0] == Experience ? new ExperienceInfo { public_id = Experience, name = "Example Experience" } : null;
+                    return (UUID)a[0] == Experience || !Other.IsZero() && (UUID)a[0] == Other
+                        ? new ExperienceInfo { public_id = (UUID)a[0], name = "Example Experience" } : null;
+                // Everyone administers both
+                if (m.Name is nameof(IExperienceModule.IsExperienceAdmin) or nameof(IExperienceModule.IsExperienceEnabled)) return true;
+                if (m.Name == nameof(IExperienceModule.IsExperienceAllowedAt)) return !NotAllowedHere;
                 // A grant persists: the acceptance path reports denial 13 when the
                 // store returns false, and the default false would deny every grant.
                 if (m.Name == nameof(IExperienceModule.SetExperiencePermissions))
@@ -154,6 +162,24 @@ public class ExperienceWithdrawnTests
         Assert.Equal("perms=0 key=" + UUID.Zero, r.Report());
         Assert.Single(r.H.Said, s => s.StartsWith("xpdenied=", StringComparison.Ordinal));
         Assert.Equal(0, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
+    }
+
+    /// <summary>The estate's or a parcel's lists were edited: the avatar doesn't have to move for that.</summary>
+    [Fact]
+    public void TheGrantEndsAtOnceWhenTheLandsListsAreEdited()
+    {
+        using var r = new Rig();
+        r.Command("xp " + r.Visitor, "xp=" + r.Visitor);
+
+        r.H.Scene.EventManager.TriggerExperienceLandChanged(r.H.Scene);   // still allowed
+        r.H.PumpUntilIdle(TimeSpan.FromSeconds(2));
+        Assert.Equal("perms=" + ExperiencePerms + " key=" + r.Visitor, r.Report());
+
+        lock (r.Estate.Allowed) r.Estate.Blocked.Add(r.Experience);
+        r.H.Scene.EventManager.TriggerExperienceLandChanged(r.H.Scene);
+
+        Assert.True(r.H.PumpUntil(() => r.H.Said.Contains(Denied(r.Visitor))), SavedStateRig.SaidText(r.H));
+        Assert.Equal("perms=0 key=" + UUID.Zero, r.Report());
     }
 
     [Fact]

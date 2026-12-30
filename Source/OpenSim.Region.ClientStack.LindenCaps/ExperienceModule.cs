@@ -1203,9 +1203,12 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         return ExperiencesAllowedAt(scene, parcel);
     }
 
-    /// <summary>YEngine's grant from an Experience, also after the script released the controls. Phlox looks after its own.</summary>
+    /// <summary>
+    /// YEngine's grant from an Experience, also after the script released the controls or the avatar stood up, which takes
+    /// the camera away. Phlox looks after its own.
+    /// </summary>
     private static bool GivenByExperience(TaskInventoryItem item)
-        => (item.PermsMask | 4 /*ScriptBaseClass.PERMISSION_TAKE_CONTROLS*/) == 408628;
+        => (item.PermsMask | 4 /*ScriptBaseClass.PERMISSION_TAKE_CONTROLS*/ | 0x800 /*PERMISSION_CONTROL_CAMERA*/) == 408628;
 
     private Scene[] RegisteredScenes()
     {

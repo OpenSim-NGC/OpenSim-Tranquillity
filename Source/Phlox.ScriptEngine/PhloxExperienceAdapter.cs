@@ -333,35 +333,48 @@ namespace Phlox.ScriptEngine
 
         // ────────────────────────── Admin functions (llClearExperience, llSetExperienceKey) ──────────────────────────
 
-        /// <summary>Whether <paramref name="agentId"/> administers <paramref name="experienceId"/>; false without a module.</summary>
+        /// <summary>
+        /// Whether <paramref name="agentId"/> administers <paramref name="experienceId"/>; false without a module. A group's
+        /// power is read from the agent's presence, so in this region.
+        /// </summary>
         public bool IsExperienceAdmin(UUID agentId, UUID experienceId)
-            => m_module?.IsExperienceAdmin(agentId, experienceId) ?? false;
+            => m_module is IRegionExperienceModule regional
+                ? regional.IsExperienceAdmin(m_scene.RegionInfo.RegionID, agentId, experienceId)
+                : m_module?.IsExperienceAdmin(agentId, experienceId) ?? false;
 
         /// <summary>Whether <paramref name="experienceId"/> may run; false without a module.</summary>
         public bool IsExperienceEnabled(UUID experienceId)
             => m_module?.IsExperienceEnabled(experienceId) ?? false;
 
-        /// <summary>Revokes every grant of <paramref name="experienceId"/> held by <paramref name="avatarId"/>.</summary>
-        public bool ForgetExperiencePermissions(UUID avatarId, UUID experienceId)
-            => m_module?.ForgetExperiencePermissions(avatarId, experienceId) ?? false;
+        /// <summary>
+        /// The yes of <paramref name="avatarId"/> to <paramref name="experienceId"/> is forgotten, and the grants it gave
+        /// through it end. Its block is its own, and stays.
+        /// </summary>
+        public void ClearExperiencePermission(UUID avatarId, UUID experienceId)
+        {
+            if (m_module is IExperienceConsentModule consent)
+                consent.ForgetUnlessBlocked(m_scene.RegionInfo.RegionID, avatarId, experienceId);
+            else if (FetchExperiencePermissions(avatarId).TryGetValue(experienceId, out bool allowed) && allowed)
+                m_module.ForgetExperiencePermissions(avatarId, experienceId);
+        }
 
-        /// <summary>Every permission row for <paramref name="agentId"/>: experience to allowed or blocked.
-        /// Empty without a module. (GetAgentExperiences returns the experiences the avatar owns instead.)</summary>
+        /// <summary>Every permission row for <paramref name="agentId"/>: experience to allowed or blocked. Empty without a
+        /// module, or when they can't be read. (GetAgentExperiences returns the experiences the avatar owns instead.)</summary>
         public Dictionary<UUID, bool> FetchExperiencePermissions(UUID agentId)
-            => m_module?.FetchExperiencePermissions(agentId) ?? new Dictionary<UUID, bool>();
+        {
+            try
+            {
+                return m_module?.FetchExperiencePermissions(agentId) ?? new Dictionary<UUID, bool>();
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[PhloxExperience]: Could not read the experience permissions of {Agent}: {Error}", agentId, e.Message);
+                return new Dictionary<UUID, bool>();
+            }
+        }
 
         /// <summary>Records for <paramref name="experienceIds"/>; null without a module.</summary>
         public ExperienceInfo[] GetExperienceInfos(UUID[] experienceIds)
             => m_module?.GetExperienceInfos(experienceIds);
-
-        /// <summary>Binds the script's task item to <paramref name="experienceId"/> (llSetExperienceKey).</summary>
-        public bool SetScriptExperience(UUID scriptItemId, UUID experienceId)
-        {
-            TaskInventoryItem item = m_host?.Inventory?.GetInventoryItem(scriptItemId);
-            if (item == null)
-                return false;
-            item.ExperienceID = experienceId;
-            return true;
-        }
     }
 }

@@ -142,6 +142,25 @@ public class LandManagementModuleTests : OpenSimTestCase
         Assert.True(f.Stores > 0, "the parcel was not stored after the experience list update");
     }
 
+    /// <summary>What scripts got from an Experience ends at once, so the new list has to be there when that is looked at.</summary>
+    [Fact]
+    public void TestAnEditOfTheExperienceListsIsAnnounced()
+    {
+        TestHelpers.InMethod();
+        ParcelFixture f = new ParcelFixture();
+        UUID allowed = TestHelpers.ParseTail(0x11), blocked = TestHelpers.ParseTail(0x12);
+        var seen = new List<(Scene Scene, int Allowed, int Blocked)>();
+        f.Scene.EventManager.OnExperienceLandChanged
+            += scene => seen.Add((scene, f.Current.AllowedExperiences.Length, f.Current.BlockedExperiences.Length));
+
+        f.SendAccessList(AccessList.Ban, UUID.Random(), TestHelpers.ParseTail(0x13));
+        Assert.Empty(seen);
+        f.SendExperienceList(LandObject.AllowedExperienceFlag, UUID.Random(), allowed);
+        f.SendExperienceList(LandObject.BlockedExperienceFlag, UUID.Random(), blocked);
+
+        Assert.Equal(new[] { (f.Scene, 1, 0), (f.Scene, 1, 1) }, seen);
+    }
+
     [Fact]
     public void TestClearingAParcelExperienceListEmptiesIt()
     {

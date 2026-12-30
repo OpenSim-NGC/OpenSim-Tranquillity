@@ -4258,6 +4258,11 @@ public class LSL_Api : ILSL_Api, IScriptApi
         if (!World.TryGetScenePresence(m_item.PermsGranter, out ScenePresence target))
             return;
 
+        // Before anything changes hands: an Experience's grant attaches only where the Experience can run
+        UUID experience = is_experience ? m_item.ExperienceID : UUID.Zero;
+        if (is_experience && !World.ExperienceModule.IsExperienceAllowedAt(World, target.UUID, experience, target.AbsolutePosition))
+            return;
+
         if (target.UUID.NotEqual(grp.OwnerID))
         {
             uint effectivePerms = grp.EffectiveOwnerPerms;
@@ -4296,7 +4301,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
             SendExperienceEvent(ExperienceEvent.Attach);
         }
 
-        attachmentsModule.AttachObject(target, grp, (uint)attachmentPoint, false, false, true, is_experience ? m_item.ExperienceID : UUID.Zero);
+        attachmentsModule.AttachObject(target, grp, (uint)attachmentPoint, false, false, true, experience);
     }
 
 public void llDetachFromAvatar()

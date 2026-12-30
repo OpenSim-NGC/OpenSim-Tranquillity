@@ -207,10 +207,6 @@ public class PendingPermissionRequestTests
         Assert.False(Waiting(r.Api));
     }
 
-    /// <summary>The API no longer listens to the client's answers.</summary>
-    private static bool Unhooked(Rig r)
-        => (SavedStateRig.Field(r.Client, nameof(r.Client.OnScriptAnswer)) as Delegate)?.GetInvocationList().Any(d => d.Target == r.Api) != true;
-
     /// <summary>The dialog is answered with yes; the script must hear this denial and get nothing.</summary>
     private static void YesIsDenied(Rig r, int error)
     {
@@ -220,7 +216,142 @@ public class PendingPermissionRequestTests
         Assert.Equal(0, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
         lock (r.Estate.Writes) Assert.Empty(r.Estate.Writes);
         Assert.False(Waiting(r.Api));
-        Assert.True(Unhooked(r));
+    }
+
+    /// <summary>The script's prim is another Experience's from now on, which the estate allows too.</summary>
+    private static UUID PutIntoAnother(Rig r)
+    {
+        UUID other = UUID.Random();
+        lock (r.Estate.Allowed) { r.Estate.Other = other; r.Estate.Allowed.Add(other); }
+        Assert.Equal(1, r.Api.llSetExperienceKey(other.ToString()));
+        Assert.Equal(other, r.H.Prim.Inventory.GetInventoryItem(r.Item).ExperienceID);
+        return other;
+    }
+
+    [Fact]
+    public void AYesToTheOldExperienceIsNotOneToTheNew()
+    {
+        using var r = new Rig(consent: true);
+        r.Ask(true);
+        PutIntoAnother(r);
+        Assert.False(Waiting(r.Api));
+
+        // The old dialog is still open, and its answer would look the same as one to a new dialog
+        int asked = r.Client.ScriptQuestions.Count;
+        r.Command("xp " + r.Client.AgentId, "asked");
+        Assert.True(r.H.PumpUntil(() => r.H.Said.Contains("xpdenied=" + r.Client.AgentId + " 18")), SavedStateRig.SaidText(r.H));
+        Assert.Equal(asked, r.Client.ScriptQuestions.Count);
+        AnswerLate(r, true);
+
+        r.Ask(true);
+        r.Answer(true);
+        Assert.True(r.H.PumpUntil(() => r.H.Said.Contains("xp=" + r.Client.AgentId)), SavedStateRig.SaidText(r.H));
+        Assert.Equal(ExperiencePerms, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
+    }
+
+    [Fact]
+    public void AnotherExperienceEndsTheGrantOfTheOldOneAndIsSaved()
+    {
+        using var r = new Rig(consent: true);
+        r.Ask(true);
+        r.Answer(true);
+        Assert.True(r.H.PumpUntil(() => r.H.Said.Contains("xp=" + r.Client.AgentId)), SavedStateRig.SaidText(r.H));
+        TaskInventoryItem item = r.H.Prim.Inventory.GetInventoryItem(r.Item);
+        r.H.Prim.ParentGroup.HasGroupChanged = false;
+
+        Assert.Equal(1, r.Api.llSetExperienceKey(r.Exp.ToString()));   // the one it is in
+        Assert.Equal(ExperiencePerms, item.PermsMask);
+        Assert.False(r.H.Prim.ParentGroup.HasGroupChanged);
+
+        PutIntoAnother(r);
+        Assert.Equal(0, item.PermsMask);
+        Assert.Equal(UUID.Zero, r.Api.HeldExperienceGrant());
+        Assert.True(r.H.Prim.ParentGroup.HasGroupChanged);
+    }
+
+    [Fact]
+    public void AnotherExperienceLeavesAnOrdinaryGrant()
+    {
+        using var r = new Rig(consent: true);
+        r.Ask(false);
+        r.Answer(false);
+        Assert.True(r.H.PumpUntil(() => r.H.Said.Contains("rtp=" + TriggerAnimation)), SavedStateRig.SaidText(r.H));
+        PutIntoAnother(r);
+        Assert.Equal(TriggerAnimation, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
+    }
+
+    /// <summary>The script goes to another Experience while the yes to the old one is saved.</summary>
+    [Fact]
+    public void AnExperienceSetDuringTheSaveGetsNoGrant()
+    {
+        using var r = new Rig(consent: true);
+        r.Ask(true);
+        r.H.ClearSaid(r.Item);
+        r.Estate.Saved = () => PutIntoAnother(r);
+        r.Answer(true);
+        lock (r.Estate.Writes) Assert.NotEmpty(r.Estate.Writes);
+        r.H.PumpUntilIdle(TimeSpan.FromSeconds(2));
+        Assert.False(ExperienceAnswered(r.H.Said), SavedStateRig.SaidText(r.H));
+        Assert.Equal(0, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
+    }
+
+    /// <summary>Both kinds of dialog are open: each answer goes to its own.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BothKindsOfDialogGetTheirOwnAnswer(bool experienceFirst)
+    {
+        using var r = new Rig(consent: true);
+        r.Ask(true);
+        r.Ask(false);
+        r.H.ClearSaid(r.Item);   // the commands
+        foreach (bool experience in new[] { experienceFirst, !experienceFirst })
+        {
+            r.Answer(experience);
+            string expect = experience ? "xp=" + r.Client.AgentId : "rtp=" + TriggerAnimation;
+            Assert.True(r.H.PumpUntil(() => r.H.Said.Contains(expect)), SavedStateRig.SaidText(r.H));
+            Assert.Equal(experience ? ExperiencePerms : TriggerAnimation, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
+        }
+        Assert.True(2 == r.H.Said.Count(s => Answered(new[] { s })), SavedStateRig.SaidText(r.H));
+        Assert.False(Waiting(r.Api));
+    }
+
+    /// <summary>
+    /// An attachment put on by an Experience's grant names that Experience, and comes on only where it can run: before the
+    /// object changes hands. With an ordinary grant the Experience that the script is in has no say.
+    /// </summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public void AttachingAsksWhereTheGrantIsFrom(bool experience, bool allowedHere)
+    {
+        const int attach = 0x20;   // PERMISSION_ATTACH
+        using var r = new Rig(consent: true);
+        r.H.Scene.RegisterModuleInterface(RecordingAttachments.Create(out RecordingAttachments attachments));
+        UUID owner = r.H.Prim.OwnerID, wearer = r.Client.AgentId;
+        if (experience)
+        {
+            r.Ask(true);
+            r.Answer(true);
+            Assert.True(r.H.PumpUntil(() => r.H.Said.Contains("xp=" + wearer)), SavedStateRig.SaidText(r.H));
+        }
+        else
+        {
+            r.Command("ask " + wearer + " " + attach, "asked");
+            Assert.True(r.H.PumpUntil(() => r.Client.ScriptQuestions.Count == 1), "no question was sent");
+            r.Client.FireScriptAnswer(r.H.Prim.UUID, r.Item, attach);
+        }
+        r.Estate.NotAllowedHere = !allowedHere;
+
+        r.Api.llAttachToAvatarTemp(1);
+
+        bool worn = !experience || allowedHere;
+        Assert.Equal(worn ? wearer : owner, r.H.Prim.OwnerID);
+        object[] args;
+        lock (attachments.Calls) args = attachments.Invocations.LastOrDefault(i => i.Name == "AttachObject").Args;
+        Assert.Equal(worn, args != null);
+        if (worn) Assert.Equal(experience ? r.Exp : UUID.Zero, (UUID)args[6]);
     }
 
     /// <summary>The block comes after the check of the old dialog's answer, and before the answer is saved.</summary>
@@ -362,7 +493,6 @@ public class PendingPermissionRequestTests
     {
         using var r = new Rig();
         r.Ask(true);
-        Assert.False(Unhooked(r));
         r.Estate.VisitorBlocked = true;
         r.Estate.Visitor = r.Client.AgentId;
         YesIsDenied(r, 4);
@@ -417,7 +547,6 @@ public class PendingPermissionRequestTests
         Assert.Equal(ExperiencePerms, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
         lock (r.Estate.Writes) Assert.Single(r.Estate.Writes);
         Assert.False(Waiting(r.Api));
-        Assert.True(Unhooked(r));
     }
 
     [Fact]

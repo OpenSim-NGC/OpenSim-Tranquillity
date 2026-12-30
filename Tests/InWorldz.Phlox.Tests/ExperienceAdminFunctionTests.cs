@@ -99,6 +99,7 @@ public class ExperienceAdminFunctionTests
         UUID itemID = AddScriptItem(h.Prim);
         LSLSystemAPI api = Api(h, itemID, out UUID owner);
         UUID agent = UUID.Random(), experience = UUID.Random();
+        fake.Permissions[agent] = new Dictionary<UUID, bool> { [experience] = true };
         h.Scene.RegisterModuleInterface<IExperienceModule>(fake.Create());
 
         api.llClearExperience(agent.ToString(), experience.ToString());
@@ -125,6 +126,61 @@ public class ExperienceAdminFunctionTests
         api.llClearExperiencePermissions(agent.ToString());
 
         Assert.Equal(new[] { (agent, mine) }, fake.Forgotten);
+    }
+
+    public interface IConsentModule : IExperienceConsentModule, IRegionExperienceModule { }
+
+    /// <summary>The avatar's block is its own: with a module that can look and forget in one step, that decides.</summary>
+    [Fact]
+    public void ClearingAnExperienceLeavesTheAvatarsOwnBlock()
+    {
+        using var h = new SchedulerHarness();
+        var fake = new FakeModule();
+        LSLSystemAPI api = Api(h, AddScriptItem(h.Prim), out UUID owner);
+        UUID agent = UUID.Random(), blocked = UUID.Random(), allowed = UUID.Random(), foreign = UUID.Random();
+        fake.Permissions[agent] = new Dictionary<UUID, bool> { [blocked] = false, [allowed] = true, [foreign] = true };
+        fake.Admins.Add((owner, blocked));
+        fake.Admins.Add((owner, allowed));
+        h.Scene.RegisterModuleInterface<IExperienceModule>(fake.Create());
+
+        api.llClearExperience(agent.ToString(), blocked.ToString());
+        Assert.Empty(fake.Forgotten);
+        api.llClearExperiencePermissions(agent.ToString());
+        Assert.Equal(new[] { (agent, allowed) }, fake.Forgotten);
+
+        var cleared = new List<(UUID, UUID, UUID)>();
+        UUID region = h.Scene.RegionInfo.RegionID;
+        h.Scene.UnregisterModuleInterface(h.Scene.RequestModuleInterface<IExperienceModule>());
+        h.Scene.RegisterModuleInterface<IExperienceModule>(Fake<IConsentModule>.Create((m, a) =>
+        {
+            switch (m.Name)
+            {
+                case "IsExperienceAdmin": return a.Length == 3 && (UUID)a[0] == region && fake.Admins.Contains(((UUID)a[1], (UUID)a[2]));
+                case "FetchExperiencePermissions": return fake.Permissions[(UUID)a[0]];
+                case "ForgetUnlessBlocked": cleared.Add(((UUID)a[0], (UUID)a[1], (UUID)a[2])); return true;
+                default: return null;
+            }
+        }));
+        api.llClearExperiencePermissions(agent.ToString());
+        Assert.Equal(new[] { (region, agent, blocked), (region, agent, allowed) }, cleared);
+        Assert.Single(fake.Forgotten);
+    }
+
+    [Fact]
+    public void PermissionsThatCannotBeReadAreNone()
+    {
+        using var h = new SchedulerHarness();
+        LSLSystemAPI api = Api(h, AddScriptItem(h.Prim), out UUID owner);
+        h.Scene.RegisterModuleInterface<IExperienceModule>(Fake<IExperienceModule>.Create((m, _) => m.Name switch
+        {
+            "FetchExperiencePermissions" => throw new InvalidOperationException("no answer"),
+            "ForgetExperiencePermissions" => throw new InvalidOperationException("nothing is known to be allowed"),
+            "IsExperienceAdmin" => true,
+            _ => null
+        }));
+        Assert.Equal(0, api.llGetExperienceList(owner.ToString()).Length);
+        api.llClearExperiencePermissions(owner.ToString());
+        api.llClearExperience(owner.ToString(), UUID.Random().ToString());
     }
 
     [Fact]

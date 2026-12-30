@@ -78,7 +78,7 @@ using ScenePrimType = OpenSim.Region.Framework.Scenes.PrimType;
 
 namespace Phlox.ScriptEngine
 {
-    public class LSLSystemAPI : ISystemAPI, ILSLSystemAPI, InWorldz.Phlox.Glue.ISyscallDeferralAdvisor
+    public class LSLSystemAPI : ISystemAPI, ILSLSystemAPI, InWorldz.Phlox.Glue.ISyscallDeferralAdvisor, IExperienceDialogOwner
     {
         // ── Inline or deferred ──────────────────────────────────────────────
         //
@@ -3372,7 +3372,6 @@ namespace Phlox.ScriptEngine
         private void ClearWaitingForScriptAnswer(IClientAPI client)
         {
             if (m_waitingForScriptAnswer == null || client != m_waitingForScriptAnswer) return;
-            client.OnScriptAnswer -= handleScriptAnswer;
             client.OnConnectionClosed -= handleConnectionClosed;
             m_waitingForScriptAnswer = null;
         }
@@ -3382,11 +3381,8 @@ namespace Phlox.ScriptEngine
             lock (m_permRequestLock) ClearWaitingForScriptAnswer(client);
         }
 
-        private void handleScriptAnswer(IClientAPI client, UUID taskID, UUID itemID, int answer)
+        void IExperienceDialogOwner.OrdinaryDialogAnswered(IClientAPI client, int answer)
         {
-            if (taskID != m_host.UUID) return;
-            // Every script in the prim listens on the same client; an answer is for one item.
-            if (itemID != m_itemID) return;
             lock (m_permRequestLock)
             {
                 // The question this answer belongs to must still be waiting: a reset, an owner change or an unload ends it.
@@ -3476,12 +3472,12 @@ namespace Phlox.ScriptEngine
                 if (m_waitingForScriptAnswer != presence.ControllingClient)
                 {
                     ClearWaitingForScriptAnswer(m_waitingForScriptAnswer);
-                    presence.ControllingClient.OnScriptAnswer += handleScriptAnswer;
                     presence.ControllingClient.OnConnectionClosed += handleConnectionClosed;
                     m_waitingForScriptAnswer = presence.ControllingClient;
                 }
                 m_requestedPerms = perm;
             }
+            ExperienceDialogs.NoteOrdinary(presence.ControllingClient, m_host.UUID, invItemID, perm, this);
             presence.ControllingClient.SendScriptQuestion(
                 m_host.UUID, m_host.ParentGroup.RootPart.Name, ownerName, invItemID, perm,
                 GetScriptExperienceId());
@@ -4025,7 +4021,7 @@ namespace Phlox.ScriptEngine
             if (sp == null || sp.IsChildAgent) return;
             // SL: "Attach points can be occupied by multiple attachments": append, never knock off what is already worn
             // there (Halcyon :3819-3823, YEngine :4115).
-            attachMod.AttachObject(sp, m_host.ParentGroup, (uint)attach_point, false, true, true, GetScriptExperienceId());
+            attachMod.AttachObject(sp, m_host.ParentGroup, (uint)attach_point, false, true, true, HeldExperienceGrant());
         }
 
         /// <summary>
@@ -4055,13 +4051,20 @@ namespace Phlox.ScriptEngine
             ScenePresence sp = World.GetScenePresence(item.PermsGranter);
             if (sp == null || sp.IsChildAgent) return;
 
+            // Before anything changes hands: an Experience's grant attaches only where the Experience can run. Any other
+            // grant is not the Experience's, whatever Experience the script is in.
+            UUID experience = HeldExperienceGrant();
+            if (!experience.IsZero() && World.ExperienceModule is IExperienceModule experiences
+                && !experiences.IsExperienceAllowedAt(World, sp.UUID, experience, sp.AbsolutePosition))
+                return;
+
             if (sp.UUID != grp.OwnerID && !GiveToTempWearer(grp, sp, item))
             {
                 ScriptShoutError("llAttachToAvatarTemp: No permission to transfer");
                 return;
             }
             // Not added to inventory: AttachmentsModule deletes an attachment with no FromItemID on detach.
-            attachMod.AttachObject(sp, grp, (uint)attachPoint, false, false, true, GetScriptExperienceId());
+            attachMod.AttachObject(sp, grp, (uint)attachPoint, false, false, true, experience);
         }
 
         /// <summary>
@@ -13093,7 +13096,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             ScenePresence sp = World?.GetScenePresence(m_host.OwnerID);
             if (attachMod == null || sp == null || sp.IsChildAgent) return;
             if (m_host.ParentGroup.IsAttachment) return;   // as llAttachToAvatar: already attached fails silently
-            attachMod.AttachObject(sp, m_host.ParentGroup, (uint)attachmentPoint, false, true, true, GetScriptExperienceId());   // appends
+            attachMod.AttachObject(sp, m_host.ParentGroup, (uint)attachmentPoint, false, true, true, UUID.Zero);   // appends
         }
 
         /// <summary>OSSL_Api.cs:4213-4252 ForceAttachToAvatarFromInventory: the object moves from the prim's inventory to the avatar's and is rezzed as an attachment.</summary>
@@ -21759,7 +21762,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         // ── Consent state. One pending request per
         //    script instance (LSLSystemAPI is per-script), keyed by ItemID; the ScriptAnswerYes packet
-        //    carries no ExperienceID, so the answer is correlated by TaskID + ItemID via OnScriptAnswer. ──
+        //    carries no ExperienceID, so ExperienceDialogs remembers which one each open dialog is for. ──
         private const int PERMISSION_EXPERIENCE = 0x2000;       // JoinAnExperience bit
         private const int EXPERIENCE_PERM_TIMEOUT_MS = 300000;  // 300s (SL: "at least 5 minutes")
         private sealed class PendingExperiencePerm
@@ -21771,7 +21774,6 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
         private readonly Dictionary<UUID, PendingExperiencePerm> m_pendingExpPerms = new Dictionary<UUID, PendingExperiencePerm>();
         private readonly object m_pendingExpLock = new object();
-        private IClientAPI m_expHookedClient = null;
 
         /// <summary>
         /// SL's list for llRequestExperiencePermissions: "equivalent to PERMISSION_TAKE_CONTROLS,
@@ -21833,6 +21835,13 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (ownerAcct != null) ownerName = ownerAcct.FirstName + " " + ownerAcct.LastName;
             if (string.IsNullOrEmpty(ownerName)) ownerName = "(unknown)";
 
+            // The avatar has to answer a dialog for the script's old Experience before the script can ask for the new one.
+            if (!ExperienceDialogs.TryOpen(sp.ControllingClient, m_host.UUID, m_itemID, experienceId, PERMISSION_EXPERIENCE, this))
+            {
+                m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                    "experience_permissions_denied", new object[] { agent, XP_ERROR_REQUEST_PERM_TIMEOUT }, new DetectParams[0]));
+                return;
+            }
             RegisterPendingExperiencePerm(sp.ControllingClient, experienceId, agentId);
             sp.ControllingClient.SendScriptQuestion(
                 m_host.UUID, m_host.ParentGroup.RootPart.Name, ownerName, m_itemID,
@@ -21983,9 +21992,13 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     if (!IsOurs()) return;   // the script was removed meanwhile
                     denial = GrantDenial(experienceId, agentId);
                     if (denial != XP_ERROR_NONE) return;
-                    lock (m_experienceGrantLock) SetExperienceGrant(experienceId, agentId);
-                    m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                        "experience_permissions", new object[] { agent }, new DetectParams[0]));
+                    lock (m_experienceGrantLock)
+                    {
+                        if (GetScriptExperienceId() != experienceId) return;   // llSetExperienceKey came first, and ended the request
+                        SetExperienceGrant(experienceId, agentId);
+                        m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                            "experience_permissions", new object[] { agent }, new DetectParams[0]));
+                    }
                 });
             }
             catch (Exception ex)
@@ -22034,8 +22047,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 agentId, expInfo?.Name ?? experienceId.ToString());
         }
 
-        // Record the pending request (keyed by m_itemID) and start its 300s timeout. Hooks the client's
-        // answer/disconnect events (re-hooking if the target client changed).
+        // Record the pending request (keyed by m_itemID) and start its 300s timeout.
         private void RegisterPendingExperiencePerm(IClientAPI client, UUID experienceId, UUID agentId)
         {
             lock (m_pendingExpLock)
@@ -22045,82 +22057,43 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     prior.Timer?.Dispose();
                     m_pendingExpPerms.Remove(m_itemID);
                 }
-                if (m_expHookedClient != client)
-                {
-                    if (m_expHookedClient != null)
-                    {
-                        m_expHookedClient.OnScriptAnswer -= HandleExperienceScriptAnswer;
-                        m_expHookedClient.OnConnectionClosed -= HandleExperienceConnectionClosed;
-                    }
-                    client.OnScriptAnswer += HandleExperienceScriptAnswer;
-                    client.OnConnectionClosed += HandleExperienceConnectionClosed;
-                    m_expHookedClient = client;
-                }
                 var pending = new PendingExperiencePerm { AgentId = agentId, ExperienceId = experienceId, Client = client };
                 pending.Timer = new System.Threading.Timer(
-                    _ => ResolveExperiencePerm(pending, null, granted: false, errorCode: XP_ERROR_REQUEST_PERM_TIMEOUT),
+                    _ => ResolveExperiencePerm(pending, null, UUID.Zero, granted: false, errorCode: XP_ERROR_REQUEST_PERM_TIMEOUT),
                     null, EXPERIENCE_PERM_TIMEOUT_MS, System.Threading.Timeout.Infinite);
                 m_pendingExpPerms[m_itemID] = pending;
             }
         }
 
-        // ScriptAnswerYes arrived (via OnScriptAnswer). Correlate by TaskID (this object) + ItemID;
-        // a non-zero PERMISSION_EXPERIENCE bit means accepted, zero means denied.
-        private void HandleExperienceScriptAnswer(IClientAPI client, UUID taskID, UUID itemID, int answer)
-        {
-            if (taskID != m_host.UUID || itemID != m_itemID) return;
-            bool granted = (answer & PERMISSION_EXPERIENCE) != 0;
-            ResolveExperiencePerm(null, client, granted, granted ? XP_ERROR_NONE : XP_ERROR_NOT_PERMITTED);
-        }
-
-        // Agent disconnected mid-dialog: the request it was asked is denied.
-        private void HandleExperienceConnectionClosed(IClientAPI client)
-            => ResolveExperiencePerm(null, client, granted: false, errorCode: XP_ERROR_NOT_PERMITTED);
+        // The dialog was answered, or the agent disconnected before that: then the request is denied as well.
+        void IExperienceDialogOwner.ExperienceDialogAnswered(IClientAPI client, UUID experience, bool accepted)
+            => ResolveExperiencePerm(null, client, experience, accepted, accepted ? XP_ERROR_NONE : XP_ERROR_NOT_PERMITTED);
 
         /// <summary>
         /// The request still waiting ends with no answer (<see cref="CancelPermissionRequests"/>): its timeout is stopped,
-        /// the client unhooked, nothing posted.
+        /// nothing posted.
         /// </summary>
         private void CancelPendingExperiencePerm()
         {
-            IClientAPI clientToUnhook;
             lock (m_pendingExpLock)
             {
-                if (m_pendingExpPerms.TryGetValue(m_itemID, out PendingExperiencePerm pending))
-                {
+                if (m_pendingExpPerms.Remove(m_itemID, out PendingExperiencePerm pending))
                     pending.Timer?.Dispose();
-                    m_pendingExpPerms.Remove(m_itemID);
-                }
-                clientToUnhook = m_expHookedClient;
-                m_expHookedClient = null;
-            }
-            if (clientToUnhook != null)
-            {
-                clientToUnhook.OnScriptAnswer -= HandleExperienceScriptAnswer;
-                clientToUnhook.OnConnectionClosed -= HandleExperienceConnectionClosed;
             }
         }
 
         /// <summary>
         /// The request still waiting ends with no answer when it asks <paramref name="agentId"/> for
-        /// <paramref name="experience"/>: its timeout is stopped, the client unhooked, nothing posted.
+        /// <paramref name="experience"/>: its timeout is stopped, nothing posted.
         /// </summary>
         private void CancelPendingExperiencePermFor(UUID agentId, UUID experience)
         {
-            IClientAPI clientToUnhook = null;
             lock (m_pendingExpLock)
             {
                 if (!m_pendingExpPerms.TryGetValue(m_itemID, out PendingExperiencePerm pending)
                     || pending.AgentId != agentId || pending.ExperienceId != experience) return;
                 pending.Timer?.Dispose();
                 m_pendingExpPerms.Remove(m_itemID);
-                clientToUnhook = m_expHookedClient;
-                m_expHookedClient = null;
-            }
-            if (clientToUnhook != null)
-            {
-                clientToUnhook.OnScriptAnswer -= HandleExperienceScriptAnswer;
-                clientToUnhook.OnConnectionClosed -= HandleExperienceConnectionClosed;
             }
         }
 
@@ -22129,35 +22102,17 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         // reset, owner change or unload ended, or a newer one, is not resolved by it. The entry is removed and the grant
         // or denial applied under the lock (first resolver wins, no double-post), so a cancel that has returned leaves
         // nothing still to be applied.
-        private void ResolveExperiencePerm(PendingExperiencePerm expected, IClientAPI client, bool granted, int errorCode)
+        private void ResolveExperiencePerm(PendingExperiencePerm expected, IClientAPI client, UUID experience, bool granted, int errorCode)
         {
-            IClientAPI clientToUnhook = null;
             lock (m_pendingExpLock)
             {
                 if (!m_pendingExpPerms.TryGetValue(m_itemID, out PendingExperiencePerm pending))
                     return; // already resolved by another path, or ended
                 if (expected != null && pending != expected) return;
-                if (client != null && pending.Client != client) return;
+                if (client != null && (pending.Client != client || pending.ExperienceId != experience)) return;
                 m_pendingExpPerms.Remove(m_itemID);
                 pending.Timer?.Dispose();
-                if (m_pendingExpPerms.Count == 0 && m_expHookedClient != null)
-                {
-                    clientToUnhook = m_expHookedClient;
-                    m_expHookedClient = null;
-                }
-
-                try
-                {
-                    AnswerExperienceRequest(pending, granted, errorCode);
-                }
-                finally
-                {
-                    if (clientToUnhook != null)
-                    {
-                        clientToUnhook.OnScriptAnswer -= HandleExperienceScriptAnswer;
-                        clientToUnhook.OnConnectionClosed -= HandleExperienceConnectionClosed;
-                    }
-                }
+                AnswerExperienceRequest(pending, granted, errorCode);
             }
         }
 
@@ -22302,8 +22257,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         // ── Experience admin functions (987–990) ──
 
         /// <summary>
-        /// Revokes every grant of <paramref name="experienceid"/> held by <paramref name="agentid"/>. Only an
-        /// experience admin may do this; as in YEngine (LSL_Api llClearExperience), a non-admin, a bad key, or
+        /// <paramref name="agentid"/>'s yes to <paramref name="experienceid"/> is forgotten, and the grants it gave through
+        /// it end. Its block stays. Only an experience admin may do this; as in YEngine (LSL_Api llClearExperience), a non-admin, a bad key, or
         /// no experience module is a silent no-op.
         /// </summary>
         public void llClearExperience(string agentid, string experienceid)
@@ -22321,11 +22276,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (!expService.IsExperienceAdmin(m_host.ParentGroup.RootPart.OwnerID, experienceID))
                 return;
 
-            expService.ForgetExperiencePermissions(agentID, experienceID);
+            expService.ClearExperiencePermission(agentID, experienceID);
         }
 
         /// <summary>
-        /// Revokes, for <paramref name="agentid"/>, only the experiences the script's owner administers.
+        /// Clears, for <paramref name="agentid"/>, only the experiences the script's owner administers.
         /// Enumerates the avatar's permission rows, not the experiences it owns. A bad key or no
         /// experience module is a silent no-op, as in YEngine.
         /// </summary>
@@ -22343,7 +22298,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             foreach (UUID experienceID in expService.FetchExperiencePermissions(agentID).Keys)
             {
                 if (expService.IsExperienceAdmin(owner, experienceID))
-                    expService.ForgetExperiencePermissions(agentID, experienceID);
+                    expService.ClearExperiencePermission(agentID, experienceID);
             }
         }
 
@@ -22402,7 +22357,34 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 || !expService.IsExperienceEnabled(experienceID))
                 return 0;
 
-            return expService.SetScriptExperience(m_itemID, experienceID) ? 1 : 0;
+            return SetOwnExperience(experienceID) ? 1 : 0;
+        }
+
+        /// <summary>
+        /// Puts the script into another Experience. What an avatar allowed was the old one, so the grant from it ends, and a
+        /// request still waiting for its answer too. False when the script is gone.
+        /// </summary>
+        private bool SetOwnExperience(UUID experienceID)
+        {
+            if (GetScriptExperienceId() == experienceID)
+                return true;
+
+            CancelPendingExperiencePerm();
+            lock (m_experienceGrantLock)
+            {
+                using (InventoryLock.Write(m_host.TaskInventory))
+                {
+                    if (!IsOurs() || !m_host.TaskInventory.TryGetValue(m_itemID, out TaskInventoryItem item))
+                        return false;
+                    item.ExperienceID = experienceID;
+                }
+                if (HeldExperienceGrant() != UUID.Zero)
+                    EndExperienceGrant();
+            }
+
+            m_host.Inventory.ForceInventoryPersistence();
+            m_host.ParentGroup.HasGroupChanged = true;
+            return true;
         }
 
         // ══════════════════════════════════════════════════════════════════════
