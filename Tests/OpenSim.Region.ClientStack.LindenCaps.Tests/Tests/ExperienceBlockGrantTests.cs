@@ -588,6 +588,19 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             AssertGrant(item, blocked ? UUID.Zero : m_avatar.UUID, blocked ? 0 : SLExperienceMask);
         }
 
+        /// <summary>A blocked avatar's visits make scripts ask again and again: the region's objects are not searched each time.</summary>
+        [Fact]
+        public void ABlockThatIsKnownDoesNotSearchTheObjectsAgain()
+        {
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false);
+            m_service.Fetch = _ => new() { [m_blocked] = false };
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);   // a search would find it
+
+            Assert.Equal(ExperiencePermission.Blocked, m_module.ReadPermission(m_scene.RegionInfo.RegionID, m_avatar.UUID, m_blocked));
+
+            AssertGrant(item, m_avatar.UUID, SLExperienceMask);
+        }
+
         [Theory]
         [InlineData("not read")]
         [InlineData("read fails")]
@@ -1113,6 +1126,18 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
 
             Assert.Equal(blocks ? new[] { m_blocked } : Array.Empty<UUID>(), detached);
+        }
+
+        /// <summary>The service's database can't be asked for a list of none.</summary>
+        [Fact]
+        public void ExperiencesThatAreAllKnownAreNotAskedFor()
+        {
+            m_service.Infos = new[] { new ExperienceInfo { public_id = m_other, name = "Example" } };
+            Assert.Equal("Example", Assert.Single(m_module.GetExperienceInfos(new[] { m_other }, false)).name);
+            m_service.Infos = null;   // asking the service fails now
+
+            Assert.Equal("Example", Assert.Single(m_module.GetExperienceInfos(new[] { m_other }, false)).name);
+            Assert.Empty(m_module.GetExperienceInfos(Array.Empty<UUID>(), false));
         }
 
         /// <summary>The group's power is read from the avatar's presence, which is in one region of the simulator.</summary>

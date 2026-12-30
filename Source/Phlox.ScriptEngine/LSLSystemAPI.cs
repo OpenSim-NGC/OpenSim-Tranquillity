@@ -21857,12 +21857,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             }
             RegisterPendingExperiencePerm(client, experienceId, agentId);
             // The avatar has to answer a dialog for the script's old Experience before the script can ask for the new one.
-            // (A connection that is closing already denies the request here.)
             if (!ExperienceDialogs.TryOpen(client, m_host.UUID, m_itemID, experienceId, PERMISSION_EXPERIENCE, this))
             {
                 ResolveExperiencePerm(null, client, experienceId, granted: false, errorCode: XP_ERROR_REQUEST_PERM_TIMEOUT);
                 return;
             }
+            if (!client.IsActive) return;   // its connection is closing, which has denied the request
             client.SendScriptQuestion(
                 m_host.UUID, m_host.ParentGroup.RootPart.Name, ownerName, m_itemID,
                 PERMISSION_EXPERIENCE, experienceId);

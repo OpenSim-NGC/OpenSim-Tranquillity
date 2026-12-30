@@ -733,10 +733,13 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             UncachePermission(avatar_id, experience_id);
             return ExperiencePermission.None;
         }
+        bool known = GetExperiencePermission(avatar_id, experience_id) == ExperiencePermission.Blocked;
         CachePermission(avatar_id, experience_id, allowed);
         if (allowed)
             return ExperiencePermission.Allowed;
-        EndExperienceGrants(avatar_id, x => x == experience_id);
+        // Those of a block known before ended with it. A script can ask often, and this looks at every object.
+        if (!known)
+            EndExperienceGrants(avatar_id, x => x == experience_id);
         return ExperiencePermission.Blocked;
     }
 
@@ -864,6 +867,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             }
         }
         else missing.AddRange(experience_ids);
+
+        // MySQL refuses a query for no ids at all
+        if (missing.Count == 0)
+            return infos.ToArray();
 
         ExperienceInfo[] retrieved = service.GetExperienceInfos(missing.ToArray());
 
