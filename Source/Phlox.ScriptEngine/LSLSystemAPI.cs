@@ -1153,10 +1153,7 @@ namespace Phlox.ScriptEngine
             {
                 if (m_uncheckedGrant != new UncheckedGrant(experience, granter)) return;   // a newer grant
                 m_uncheckedGrant = null;
-                if (!blocked || GetInventorySelf() is not TaskInventoryItem item || item.PermsGranter != granter) return;
-                EndExperienceGrant();
-                m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                    "experience_permissions_denied", new object[] { granter.ToString(), XP_ERROR_NOT_PERMITTED }, new DetectParams[0]));
+                if (blocked) EndExperienceGrant(experience, granter, XP_ERROR_NOT_PERMITTED);
             }
         }
 
@@ -1192,11 +1189,7 @@ namespace Phlox.ScriptEngine
         {
             if (HeldExperienceGrant() != experience || m_thisScript?.ScriptState is not RuntimeState st
                 || !UUID.TryParse(st.ExperienceGranter, out UUID granter)) return;
-            TaskInventoryItem item = GetInventorySelf();
-            if (item == null || item.PermsGranter != granter) return;
-            EndExperienceGrant();
-            m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                "experience_permissions_denied", new object[] { granter.ToString(), code }, new DetectParams[0]));
+            EndExperienceGrant(experience, granter, code);
         }
 
         /// <summary>
@@ -1228,9 +1221,7 @@ namespace Phlox.ScriptEngine
             if (GetExperienceAdapter() is not PhloxExperienceAdapter expService) return;
             if (DecideExperienceRequest(expService, experience, agentId, out int denial) != ExperienceAnswer.Denied
                 || denial != XP_ERROR_NOT_PERMITTED_LAND) return;
-            EndExperienceGrant();
-            m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                "experience_permissions_denied", new object[] { agentId.ToString(), XP_ERROR_NOT_PERMITTED_LAND }, new DetectParams[0]));
+            EndExperienceGrant(experience, agentId, XP_ERROR_NOT_PERMITTED_LAND);
         }
 
         /// <summary>
@@ -1272,6 +1263,22 @@ namespace Phlox.ScriptEngine
             EndPermissions(ALL_PERMISSIONS, releaseControls: true, forgetControls: true);
             ForgetExperienceGrant();
             GrantChanged();
+        }
+
+        /// <summary>
+        /// The grant <paramref name="experience"/> gave <paramref name="granter"/> ends, and the script is told why. Nothing
+        /// happens when the script holds another grant by now: an avatar can answer while the reason is looked up.
+        /// </summary>
+        private void EndExperienceGrant(UUID experience, UUID granter, int code)
+        {
+            lock (m_experienceGrantLock)
+            {
+                if (HeldExperienceGrant() != experience || !HoldsExperienceGrantFrom(granter)
+                    || GetInventorySelf()?.PermsGranter != granter) return;
+                EndExperienceGrant();
+                m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                    "experience_permissions_denied", new object[] { granter.ToString(), code }, new DetectParams[0]));
+            }
         }
 
         private void ForgetExperienceGrant()
@@ -3336,12 +3343,15 @@ namespace Phlox.ScriptEngine
             int implicitPerms = GetImplicitPermissions(item, agentID);
             if (implicitPerms == 0) return false;
             if ((perm & (~implicitPerms)) != 0) return false;
-            // The inventory lock first, then the guard's: the region's order when it removes a script.
-            bool granted;
-            using (InventoryLock.Write(m_host.TaskInventory))
-                granted = WhileOurs(() => WriteGrant(item, agentID, perm));
-            if (!granted) return true;   // Nothing granted and nothing asked: the instance was let go
-            lock (m_experienceGrantLock) PermsChange(item, item.PermsGranter, item.PermsMask, ordinary: true);
+            lock (m_experienceGrantLock)
+            {
+                // The inventory lock first, then the guard's: the region's order when it removes a script.
+                bool granted;
+                using (InventoryLock.Write(m_host.TaskInventory))
+                    granted = WhileOurs(() => WriteGrant(item, agentID, perm));
+                if (!granted) return true;   // Nothing granted and nothing asked: the instance was let go
+                PermsChange(item, agentID, perm, ordinary: true);
+            }
             m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                 "run_time_permissions", new object[] { (int)item.PermsMask },
                 new DetectParams[0]));

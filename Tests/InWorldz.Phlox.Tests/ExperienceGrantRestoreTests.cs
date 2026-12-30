@@ -740,6 +740,34 @@ public class ExperienceGrantRestoreTests
         Assert.DoesNotContain(h2.Said, s => s.StartsWith("xpdenied=", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// The seated avatar's yes to the Experience is taken at the moment the script asks it for one ordinary permission. The
+    /// later grant counts whole: the Experience's permissions never become ordinary ones.
+    /// </summary>
+    [Fact]
+    public void AnExperiencesGrantDoesNotBecomeAnOrdinaryOne()
+    {
+        UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random();
+        GrantAndSave(owner, visitor, experience, asset, item);
+        using var h2 = RestartWithEstate(owner, asset, item, experience, _ => { }, visitor);
+        ScenePresence sp = SceneHelpers.AddScenePresence(h2.Scene, visitor);
+        sp.AbsolutePosition = h2.Prim.AbsolutePosition + new Vector3(1, 1, 0);   // within sit range
+        sp.HandleAgentRequestSit(sp.ControllingClient, sp.UUID, h2.Prim.UUID, Vector3.Zero);
+        Assert.True(h2.Prim.ParentGroup.HasSittingAvatar(visitor), "not seated");
+        LSLSystemAPI api = Api(h2, item);
+        var ask = new Thread(() => api.llRequestPermissions(visitor.ToString(), 16)) { IsBackground = true };
+        lock (SavedStateRig.Field(api, "m_experienceGrantLock"))
+        {
+            ask.Start();
+            SpinWait.SpinUntil(() => (ask.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0, 10000);
+            typeof(LSLSystemAPI).GetMethod("SetExperienceGrant", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(api, new object[] { experience, visitor });
+        }
+        Assert.True(ask.Join(10000));
+
+        Assert.Equal(16, h2.Prim.Inventory.GetInventoryItem(item).PermsMask);
+        Assert.False(api.HoldsExperienceGrantFrom(visitor));
+    }
+
     private static void Ask(SchedulerHarness h, UUID visitor, TestClient client)
     {
         int asked = client.ScriptQuestions.Count;
