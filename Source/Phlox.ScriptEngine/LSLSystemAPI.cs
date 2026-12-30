@@ -19302,12 +19302,18 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         private void PostDataserverEvent(UUID queryID, string data)
         {
+            // A script that stopped waiting for the call has no query id, so it could not tell what the reply is for
+            if (SyscallContext.Current is SyscallContext call) call.AfterAnswer(answered => PostDataserverEvent(queryID, data, answered));
+            else PostDataserverEvent(queryID, data, true);
+        }
+
+        private void PostDataserverEvent(UUID queryID, string data, bool hasQueryId)
+        {
             // The asking script gets only a reply it is still owed - one asked for before a reset, state change or
             // unload is not posted to it (Halcyon Dataserver.RemoveEvents).
             // Every other script in the prim gets it all the same (SL: the reply goes to every script in the prim that made
             // the request; the wiki says nothing of a reset, state change or removal in between).
-            // A call the script stopped waiting for gave it no query id, so it can't tell what such a reply is for.
-            bool owed = m_PendingDataserver.TryRemove(queryID, out _) && SyscallContext.Current?.IsAbandoned != true;
+            bool owed = m_PendingDataserver.TryRemove(queryID, out _) && hasQueryId;
             m_ScriptEngine?.PostDataserverToPrim(m_host, owed ? UUID.Zero : m_itemID, m_itemID, queryID.ToString(), data);
         }
 

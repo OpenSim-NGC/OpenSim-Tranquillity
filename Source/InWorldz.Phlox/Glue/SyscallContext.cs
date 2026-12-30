@@ -6,6 +6,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using OpenMetaverse;
 
@@ -59,6 +60,25 @@ namespace InWorldz.Phlox.Glue
         /// in many steps must stop: what it does from here on would hit what the script does next.
         /// </summary>
         public bool IsAbandoned => Call != null && Call.IsFinished;
+
+        private List<Action<bool>> m_afterAnswer;
+
+        /// <summary>
+        /// Runs <paramref name="action"/> once it is settled what answers the script: true for this call, false for the
+        /// deadline, which gave the script its failure value. At once for a call that has no deadline. The call's own thread.
+        /// </summary>
+        public void AfterAnswer(Action<bool> action)
+        {
+            if (Call == null) action(true);
+            else (m_afterAnswer ??= new List<Action<bool>>()).Add(action);
+        }
+
+        /// <summary>Whoever runs the call says what answered the script, after the answer was sent.</summary>
+        public void Answered(bool byThisCall)
+        {
+            if (m_afterAnswer == null) return;
+            foreach (Action<bool> action in m_afterAnswer) action(byThisCall);
+        }
 
         public SyscallContext(UUID itemId, int seq)
         {
