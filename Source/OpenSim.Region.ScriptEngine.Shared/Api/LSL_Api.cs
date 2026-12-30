@@ -19553,19 +19553,32 @@ public void llDetachFromAvatar()
             && CheckExperienceAccessAtPos(m_host.AbsolutePosition, m_item.ExperienceID);
     }
 
+    // A store that fails is an answer to the script too, not a script error
+    private static LSL_String AnsweredNow(string function, Func<LSL_String> keyValueAction)
+    {
+        try
+        {
+            return keyValueAction();
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning("[LSL_Api]: {Function} failed: {Error}", function, e.Message);
+            return new LSL_String($"0,{ScriptBaseClass.XP_ERROR_STORAGE_EXCEPTION}");
+        }
+    }
+
     public LSL_String llCreateKeyValueSL(LSL_String key, LSL_String value)
     {
         if (!KeyValueSLAllowed())
             return new LSL_String($"0,{ScriptBaseClass.XP_ERROR_NO_EXPERIENCE}");
 
-        string create = World.ExperienceModule.CreateKeyValue(m_item.ExperienceID, key, value);
-        return create switch
+        return AnsweredNow(nameof(llCreateKeyValueSL), () => World.ExperienceModule.CreateKeyValue(m_item.ExperienceID, key, value) switch
         {
             "success" => new LSL_String("1," + (string)value),
             "exists" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_STORAGE_EXCEPTION}"),
             "full" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_QUOTA_EXCEEDED}"),
             _ => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_UNKNOWN_ERROR}"),
-        };
+        });
     }
 
     public LSL_String llReadKeyValueSL(LSL_String key)
@@ -19573,10 +19586,9 @@ public void llDetachFromAvatar()
         if (!KeyValueSLAllowed())
             return new LSL_String($"0,{ScriptBaseClass.XP_ERROR_NO_EXPERIENCE}");
 
-        string get = World.ExperienceModule.GetKeyValue(m_item.ExperienceID, key);
-        return get is null
-            ? new LSL_String($"0,{ScriptBaseClass.XP_ERROR_KEY_NOT_FOUND}")
-            : new LSL_String("1," + get);
+        return AnsweredNow(nameof(llReadKeyValueSL), () => World.ExperienceModule.GetKeyValue(m_item.ExperienceID, key) is string get
+            ? new LSL_String("1," + get)
+            : new LSL_String($"0,{ScriptBaseClass.XP_ERROR_KEY_NOT_FOUND}"));
     }
 
     public LSL_String llUpdateKeyValueSL(LSL_String key, LSL_String value, LSL_String check)
@@ -19586,15 +19598,14 @@ public void llDetachFromAvatar()
 
         // A check that is not empty is the value the key must still have
         string original = check;
-        string update = World.ExperienceModule.UpdateKeyValue(m_item.ExperienceID, key, value, !string.IsNullOrEmpty(original), original ?? string.Empty);
-        return update switch
+        return AnsweredNow(nameof(llUpdateKeyValueSL), () => World.ExperienceModule.UpdateKeyValue(m_item.ExperienceID, key, value, !string.IsNullOrEmpty(original), original ?? string.Empty) switch
         {
             "success" => new LSL_String("1," + (string)value),
             "mismatch" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_RETRY_UPDATE}"),
             "missing" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_KEY_NOT_FOUND}"),
             "full" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_QUOTA_EXCEEDED}"),
             _ => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_UNKNOWN_ERROR}"),
-        };
+        });
     }
 
     public LSL_Integer llClearKeyValue()

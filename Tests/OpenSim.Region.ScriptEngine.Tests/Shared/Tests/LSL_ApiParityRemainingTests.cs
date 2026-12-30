@@ -202,11 +202,18 @@ public class LSL_ApiParityRemainingTests
         public readonly SortedDictionary<string, string> Values = [];
         public bool Refuses;
         public bool CannotList;
+        public bool CannotBeReached;
 
         protected override object Invoke(MethodInfo method, object[] args)
         {
+            if (CannotBeReached)
+                throw new InvalidOperationException("Experience service request failed");
             switch (method.Name)
             {
+                case nameof(IExperienceModule.CreateKeyValue):
+                    return Values.TryAdd((string)args[1], (string)args[2]) ? "success" : "exists";
+                case nameof(IExperienceModule.GetKeyValue):
+                    return Values.GetValueOrDefault((string)args[1]);
                 case nameof(IExperienceModule.UpdateKeyValue):
                     if (!Values.TryGetValue((string)args[1], out string old))
                         return "missing";
@@ -251,6 +258,29 @@ public class LSL_ApiParityRemainingTests
 
         Assert.Equal(answer, (string)api.llUpdateKeyValueSL("k", "new", check));
         Assert.Equal(stored, store.Values["k"]);
+    }
+
+    [Fact]
+    public void KeyValueSL_AnswersWhatTheStoreDid()
+    {
+        LSL_Api api = MakeApi(out _, out _);
+
+        Assert.Equal("0,14", (string)api.llReadKeyValueSL("k"));     // XP_ERROR_KEY_NOT_FOUND
+        Assert.Equal("1,v", (string)api.llCreateKeyValueSL("k", "v"));
+        Assert.Equal("0,13", (string)api.llCreateKeyValueSL("k", "v"));     // XP_ERROR_STORAGE_EXCEPTION
+        Assert.Equal("1,v", (string)api.llReadKeyValueSL("k"));
+    }
+
+    [Fact]
+    public void KeyValueSL_AStoreThatCannotBeReached_IsAStorageErrorAndNoScriptError()
+    {
+        LSL_Api api = MakeApi(out StoreStub store, out _);
+        store.CannotBeReached = true;
+
+        Assert.Equal("0,13", (string)api.llCreateKeyValueSL("k", "v"));
+        Assert.Equal("0,13", (string)api.llReadKeyValueSL("k"));
+        Assert.Equal("0,13", (string)api.llUpdateKeyValueSL("k", "v", ""));
+        Assert.Equal(-1, api.llClearKeyValue().value);
     }
 
     [Fact]
