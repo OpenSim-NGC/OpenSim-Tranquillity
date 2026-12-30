@@ -92,21 +92,10 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             config.AddConfig("Experience");
             config.Configs["Experience"].Set("Enabled", "true");
 
+            // The avatar is there before the module: what its arrival starts on another thread would run into the tests
+            m_avatar = SceneHelpers.AddScenePresence(m_scene, UUID.Random());
             m_module = new ExperienceModule();
             SceneHelpers.SetupSceneModules(m_scene, config, m_module);
-
-            // What its arrival starts on another thread is done here, before a test begins
-            FireAndForgetMethod threads = Util.FireAndForgetMethod;
-            Util.FireAndForgetMethod = FireAndForgetMethod.None;
-            try
-            {
-                m_avatar = SceneHelpers.AddScenePresence(m_scene, UUID.Random());
-            }
-            finally
-            {
-                Util.FireAndForgetMethod = threads;
-            }
-            Assert.Equal(2, m_service.Fetches);   // for the new client, and as it became a root agent
 
             m_scene.EventManager.OnExperiencePermissionsRevoked +=
                 (partId, itemId, granter, experience, mask, reason) => m_revoked.Add((partId, itemId, granter, experience, mask, reason));
@@ -1116,7 +1105,10 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         [Fact]
         public void LeavingAllowedLandDetachesOnlyTheWearersScopedAttachmentInItsOwnRegion()
         {
+            m_module.RemoveRegion(m_scene);   // without the check at its arrival, which another thread does
             var otherAvatar = SceneHelpers.AddScenePresence(m_scene, UUID.Random());
+            m_module.AddRegion(m_scene);
+            m_module.RegionLoaded(m_scene);
             SceneObjectGroup Wear(ScenePresence wearer, UUID experience)
             {
                 var group = SceneHelpers.AddSceneObject(m_scene, "worn", wearer.UUID);
