@@ -21772,7 +21772,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             UUID agentId;
             if (!UUID.TryParse(agent, out agentId)) return;
             ClearGrantClaim();   // The answer to this request replaces any grant a restore saved or left waiting
+            RequestExperiencePermissions(agent, agentId, again: false);
+        }
 
+        /// <param name="again">The avatar's yes that was known here is not stored any more: asked once more without it.</param>
+        private void RequestExperiencePermissions(string agent, UUID agentId, bool again)
+        {
             var expService = GetExperienceAdapter();
             UUID experienceId = GetScriptExperienceId();
             int denial = expService == null || experienceId.IsZero() ? XP_ERROR_NONE : ExperienceStateDenial(expService, experienceId);
@@ -21791,7 +21796,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // Already granted -> the grant, notified at once, no dialog.
             if (answer == ExperienceAnswer.Granted)
             {
-                TakeExperienceGrant(expService, experienceId, agentId, agent, save: false);
+                TakeExperienceGrant(expService, experienceId, agentId, agent, save: false,
+                    notStored: again ? null : () => RequestExperiencePermissions(agent, agentId, again: true));
                 return;
             }
 
@@ -21821,6 +21827,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 return;
             }
             RegisterPendingExperiencePerm(sp.ControllingClient, experienceId, agentId);
+            if (!sp.ControllingClient.IsActive)   // its connection was already closing, perhaps too soon to tell the request
+            {
+                HandleExperienceConnectionClosed(sp.ControllingClient);
+                return;
+            }
             sp.ControllingClient.SendScriptQuestion(
                 m_host.UUID, m_host.ParentGroup.RootPart.Name, ownerName, m_itemID,
                 PERMISSION_EXPERIENCE, experienceId);
@@ -21949,7 +21960,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// its answer could not be read or saved. True when the script has the grant.
         /// </summary>
         /// <param name="save">The avatar's yes, or a trusted Experience's, is saved first.</param>
-        private bool TakeExperienceGrant(PhloxExperienceAdapter expService, UUID experienceId, UUID agentId, string agent, bool save)
+        /// <param name="notStored">Called instead of telling the script when there is no answer of the avatar, or it could not be read.</param>
+        private bool TakeExperienceGrant(PhloxExperienceAdapter expService, UUID experienceId, UUID agentId, string agent, bool save,
+            Action notStored = null)
         {
             ExperiencePermission result;
             int denial = XP_ERROR_NONE;
@@ -21975,6 +21988,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 // The estate can have withdrawn the Experience just before the grant was set, and then found none to end
                 m_ScriptEngine.RequestExperienceLandCheck(agentId);
                 return true;
+            }
+            if (result == ExperiencePermission.None && notStored != null)
+            {
+                notStored();
+                return false;
             }
             m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                 "experience_permissions_denied",

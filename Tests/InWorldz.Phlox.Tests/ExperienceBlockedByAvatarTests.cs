@@ -333,6 +333,38 @@ public class ExperienceBlockedByAvatarTests
         Assert.Equal(Perms("s1", 0, UUID.Zero), r.Report("s1"));
     }
 
+    /// <summary>
+    /// The avatar was away and is back, and the region has not read its permissions yet. The yes it knows was forgotten on
+    /// another simulator: the avatar is asked again, or a trusted Experience gives its grant without that.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AYesForgottenElsewhereIsAskedForAgain(bool trusted)
+    {
+        using var r = new Rig();
+        if (trusted) r.H.Scene.RegionInfo.EstateSettings.KeyExperiences = new[] { r.X };
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref r.Service.Fetches) >= 4, 10000));   // both avatars arrived
+        r.SpA.IsChildAgent = true;
+        r.H.Scene.EventManager.TriggerOnMakeChildAgent(r.SpA);
+        Assert.True(r.Service.Stored.TryRemove((r.A, r.X), out _));
+        r.SpA.IsChildAgent = false;
+        Assert.Equal(ExperiencePermission.Allowed, r.Module.GetExperiencePermission(r.A, r.X));
+
+        if (trusted)
+        {
+            r.Grant("s1", r.A);
+            Assert.True(r.Service.Stored[(r.A, r.X)]);
+        }
+        else
+        {
+            var client = (TestClient)r.SpA.ControllingClient;
+            r.H.Scene.SimChat("s1 xp " + r.A, ChatTypeEnum.Region, 7, r.H.Prim.AbsolutePosition, "tester", UUID.Random(), false);
+            Assert.True(r.H.PumpUntil(() => client.ScriptQuestions.Count == 1 || r.Denials("s1") != 0), "neither asked nor denied");
+        }
+        Assert.Equal(0, r.Denials("s1"));
+    }
+
     [Fact]
     public void TheSignalForAnAvatarWithNoGrantOrDuringARegionStopDoesNothing()
     {

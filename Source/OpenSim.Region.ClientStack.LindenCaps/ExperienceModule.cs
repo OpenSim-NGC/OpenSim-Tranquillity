@@ -704,7 +704,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         if (stored == null)
             return null;
         if (!stored.TryGetValue(experience_id, out bool allowed))
+        {
+            UncachePermission(avatar_id, experience_id);
             return ExperiencePermission.None;
+        }
         CachePermission(avatar_id, experience_id, allowed);
         if (allowed)
             return ExperiencePermission.Allowed;
@@ -719,6 +722,15 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             if (!m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
                 m_ExperiencePermissions[avatar_id] = perms = new Dictionary<UUID, bool>();
             perms[experience_id] = allow;
+        }
+    }
+
+    private void UncachePermission(UUID avatar_id, UUID experience_id)
+    {
+        lock (m_permissionsLock)
+        {
+            if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                perms.Remove(experience_id);
         }
     }
 
