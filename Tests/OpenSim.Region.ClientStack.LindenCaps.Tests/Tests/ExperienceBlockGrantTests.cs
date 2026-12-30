@@ -877,6 +877,18 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Same(mine, Assert.Single(detached));
         }
 
+        /// <summary>The service's database can't be asked for a list of none.</summary>
+        [Fact]
+        public void ExperiencesThatAreAllKnownAreNotAskedFor()
+        {
+            m_service.Infos = new[] { new ExperienceInfo { public_id = m_other, name = "Example" } };
+            Assert.Equal("Example", Assert.Single(m_module.GetExperienceInfos(new[] { m_other }, false)).name);
+            m_service.Infos = null;   // asking the service fails now
+
+            Assert.Equal("Example", Assert.Single(m_module.GetExperienceInfos(new[] { m_other }, false)).name);
+            Assert.Empty(m_module.GetExperienceInfos(Array.Empty<UUID>(), false));
+        }
+
         /// <summary>The group's power is read from the avatar's presence, which is in one region of the simulator.</summary>
         [Fact]
         public void AGroupsExperienceAdminIsLookedUpInTheGivenRegion()

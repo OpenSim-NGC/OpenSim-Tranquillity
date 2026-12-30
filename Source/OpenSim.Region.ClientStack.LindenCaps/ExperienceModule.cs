@@ -824,6 +824,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         }
         else missing.AddRange(experience_ids);
 
+        // MySQL refuses a query for no ids at all
+        if (missing.Count == 0)
+            return infos.ToArray();
+
         ExperienceInfo[] retrieved = service.GetExperienceInfos(missing.ToArray());
 
         foreach(var info in retrieved)
