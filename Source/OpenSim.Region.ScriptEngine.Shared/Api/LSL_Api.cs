@@ -118,8 +118,11 @@ public class LSL_Api : ILSL_Api, IScriptApi
     protected double m_timer = Util.GetTimeStamp();
     
     protected bool m_waitingForScriptAnswer = false;
-    /// <summary>Gets the answers to what the script asked avatars for since its last reset.</summary>
-    private volatile PermissionRequests m_requests;
+    /// <summary>
+    /// Get the answers to what the script asked avatars for since its last reset: with llRequestPermissions, and for the
+    /// Experience it is in since it was put into that.
+    /// </summary>
+    private volatile PermissionRequests m_requests, m_experienceRequests;
     /// <summary>Held while the script gets what an avatar allowed, while its Experience changes, and while it is reset.</summary>
     private readonly object m_experienceLock = new();
     protected bool m_automaticLinkPermission = false;
@@ -487,6 +490,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
         m_host = host;
         m_item = item;
         m_requests = new PermissionRequests(this);
+        m_experienceRequests = new PermissionRequests(this);
         m_debuggerSafe = m_ScriptEngine.Config.GetBoolean("DebuggerSafe", false);
 
         LoadConfig();
@@ -4894,7 +4898,21 @@ public void llDetachFromAvatar()
         }
     }
 
-    /// <summary>What the script asked avatars for, from one reset to the next.</summary>
+    /// <summary>
+    /// <see cref="SetOwnPermissions"/> for a grant that takes the place of any other. The controls that came with the
+    /// other are given back, unless the same avatar gives them again. Under <see cref="m_experienceLock"/>.
+    /// </summary>
+    private bool ReplaceGrant(UUID granter, int mask)
+    {
+        UUID before = m_item.PermsGranter;
+        if (!SetOwnPermissions(granter, mask))
+            return false;
+        if (before.IsNotZero() && (before != granter || (mask & ScriptBaseClass.PERMISSION_TAKE_CONTROLS) == 0))
+            World.GetScenePresence(before)?.UnRegisterControlEventsToScript(m_host.LocalId, m_item.ItemID);
+        return true;
+    }
+
+    /// <summary>What the script asked avatars for, until it is reset (or put into another Experience).</summary>
     private sealed class PermissionRequests : IExperienceDialogOwner
     {
         private readonly LSL_Api m_api;
@@ -4917,6 +4935,7 @@ public void llDetachFromAvatar()
         lock (m_experienceLock)
         {
             m_requests = new PermissionRequests(this);
+            m_experienceRequests = new PermissionRequests(this);
             m_waitingForScriptAnswer = false;
         }
     }
@@ -4926,25 +4945,20 @@ public void llDetachFromAvatar()
     /// request is lost, as SL says of a derez, a reset or a crossing.
     /// </summary>
     private bool StillAsked(PermissionRequests requests)
-        => ReferenceEquals(m_requests, requests) && ReferenceEquals(m_ScriptEngine.GetApi(m_item.ItemID, "LSL"), this);
+        => (ReferenceEquals(m_requests, requests) || ReferenceEquals(m_experienceRequests, requests))
+            && ReferenceEquals(m_ScriptEngine.GetApi(m_item.ItemID, "LSL"), this);
 
     private void OrdinaryDialogAnswered(PermissionRequests requests, IClientAPI client, int answer)
     {
-        if (!StillAsked(requests))
-            return;
-
-        // A no takes nothing from what another avatar or the Experience gave while the dialog was open
-        bool taken = answer != 0 || m_item.PermsGranter == client.AgentId && !HasExperienceGrant(m_item);
-        if (taken && (answer & ScriptBaseClass.PERMISSION_TAKE_CONTROLS) == 0)
-            llReleaseControls();
-
         lock (m_experienceLock)
         {
             if (!StillAsked(requests))
                 return;
             m_waitingForScriptAnswer = false;
 
-            if (taken && !SetOwnPermissions(client.AgentId, answer))
+            // A no takes nothing from what another avatar or the Experience gave while the dialog was open
+            if ((answer != 0 || m_item.PermsGranter == client.AgentId && !HasExperienceGrant(m_item))
+                && !ReplaceGrant(client.AgentId, answer))
                 return;   // the script was removed meanwhile
 
             m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
@@ -19099,7 +19113,7 @@ public void llDetachFromAvatar()
             switch (World.ExperienceModule.GetExperiencePermission(agentID, experience))
             {
                 case ExperiencePermission.Allowed:
-                    denial = TakeExperienceGrant(m_requests, experience, agentID, false);
+                    denial = TakeExperienceGrant(m_experienceRequests, experience, agentID, false);
                     break;
                 case ExperiencePermission.Blocked:
                     denial = ScriptBaseClass.XP_ERROR_NOT_PERMITTED;
@@ -19160,7 +19174,7 @@ public void llDetachFromAvatar()
     private int AskForExperience(UUID experience, IClientAPI client)
     {
         // The avatar has to answer a dialog for the script's old Experience before the script can ask for the new one.
-        if (!ExperienceDialogs.TryOpen(client, m_host.UUID, m_item.ItemID, experience, ExperiencePermissionMask, m_requests))
+        if (!ExperienceDialogs.TryOpen(client, m_host.UUID, m_item.ItemID, experience, ExperiencePermissionMask, m_experienceRequests))
             return ScriptBaseClass.XP_ERROR_REQUEST_PERM_TIMEOUT;
 
         string ownerName = resolveName(m_host.ParentGroup.RootPart.OwnerID);
@@ -19208,13 +19222,11 @@ public void llDetachFromAvatar()
         }
 
         // What this avatar granted before ends. A grant of another avatar stays.
-        if (m_item.PermsGranter == client.AgentId)
-            llReleaseControls();
         lock (m_experienceLock)
         {
             if (!StillAsked(requests))
                 return;
-            if (m_item.PermsGranter == client.AgentId && !SetOwnPermissions(UUID.Zero, 0))
+            if (m_item.PermsGranter == client.AgentId && !ReplaceGrant(UUID.Zero, 0))
                 return;   // the script was removed meanwhile
 
             DenyExperience(client.AgentId, denial);
@@ -19229,9 +19241,6 @@ public void llDetachFromAvatar()
     /// <param name="save">The avatar has just said yes: that is saved first. False: it must have allowed it before.</param>
     private int TakeExperienceGrant(PermissionRequests requests, UUID experience, UUID agentID, bool save)
     {
-        if (m_item.PermsGranter != agentID)
-            llReleaseControls();
-
         int refused = ScriptBaseClass.XP_ERROR_NONE;
         void Grant()
         {
@@ -19242,7 +19251,7 @@ public void llDetachFromAvatar()
 
                 SendExperienceEvent(ExperienceEvent.Permissions);
 
-                if (!SetOwnPermissions(agentID, ExperiencePermissionMask))
+                if (!ReplaceGrant(agentID, ExperiencePermissionMask))
                     return;   // the script was removed meanwhile
 
                 // The avatar can have left during the save, or the land withdrawn the Experience. Looked at with the grant
@@ -19254,7 +19263,7 @@ public void llDetachFromAvatar()
                     refused = ScriptBaseClass.XP_ERROR_NOT_PERMITTED_LAND;
                 if (refused != ScriptBaseClass.XP_ERROR_NONE)
                 {
-                    SetOwnPermissions(UUID.Zero, 0);
+                    ReplaceGrant(UUID.Zero, 0);
                     return;
                 }
 
@@ -19478,11 +19487,9 @@ public void llDetachFromAvatar()
         if (m_item.ExperienceID == experienceID)
             return true;
 
-        if (HasExperienceGrant(m_item))
-            llReleaseControls();
-
         lock (m_experienceLock)
         {
+            UUID granter = UUID.Zero;
             TaskInventoryDictionary inventory = m_host.TaskInventory;
             inventory.LockItemsForWrite(true);
             try
@@ -19494,6 +19501,7 @@ public void llDetachFromAvatar()
                     item.ExperienceID = experienceID;
                     if (HasExperienceGrant(item))
                     {
+                        granter = item.PermsGranter;
                         item.PermsGranter = UUID.Zero;
                         item.PermsMask = 0;
                     }
@@ -19503,6 +19511,8 @@ public void llDetachFromAvatar()
             {
                 inventory.LockItemsForWrite(false);
             }
+            m_experienceRequests = new PermissionRequests(this);
+            World.GetScenePresence(granter)?.UnRegisterControlEventsToScript(m_host.LocalId, m_item.ItemID);
         }
 
         m_host.Inventory.ForceInventoryPersistence();

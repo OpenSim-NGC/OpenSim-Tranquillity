@@ -85,8 +85,8 @@ public sealed class ExperienceDialogs
         /// </summary>
         public Dialog AnsweredWith(int answer)
             => Dialogs.Find(d => d.Experience.IsZero() && d.Permissions == answer)
-                ?? Dialogs.Find(d => d.Permissions == answer)
                 ?? Dialogs.Find(d => d.Experience.IsZero() && (answer & ~d.Permissions) == 0)
+                ?? Dialogs.Find(d => d.Permissions == answer)
                 ?? Dialogs.Find(d => d.Experience.IsZero())
                 ?? Dialogs[0];
     }

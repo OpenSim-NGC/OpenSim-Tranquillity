@@ -655,7 +655,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             }
 
             UncachePermission(avatar_id, experience_id);
-            EndExperienceGrants(avatar_id, x => x == experience_id);
+            // A grant with more than an Experience gives is from llRequestPermissions, and stays
+            foreach (Scene region in RegisteredScenes())
+                EndExperienceGrants(region, avatar_id, true,
+                    item => item.PermsMask != 0 && (item.PermsMask & ~408628) == 0 && item.ExperienceID == experience_id);
             return true;
         }
     }

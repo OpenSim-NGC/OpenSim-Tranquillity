@@ -629,6 +629,93 @@ public class LSL_ApiExperienceFunctionTests
         Assert.True(r.Module.Permissions[r.Client.AgentId][r.Experience]);
     }
 
+    /// <summary>An older viewer leaves out the permissions it doesn't know, and then names just what an Experience gives.</summary>
+    [Fact]
+    public void AYesWithAPermissionLeftOutIsNotOneToTheExperience()
+    {
+        var r = new Rig();
+        r.Ask();
+        r.Api.llRequestPermissions(r.Client.AgentId.ToString(), Mask | 0x40000000);
+        r.Answer(true);
+        Assert.Equal("run_time_permissions " + Mask, r.Engine.Events.Last());
+        Assert.False(r.Module.Permissions.ContainsKey(r.Client.AgentId));
+    }
+
+    /// <summary>The script holds one avatar's controls when the answer of another, or a no of its own, ends that grant.</summary>
+    [Theory]
+    [InlineData("another's yes")]
+    [InlineData("another's yes to the experience")]
+    [InlineData("its own no")]
+    public void TheControlsGoWithTheGrantTheyCameWith(string answer)
+    {
+        var r = new Rig();
+        TestClient second = r.AddAvatar();
+        const int controls = 0x4;   // PERMISSION_TAKE_CONTROLS
+        r.Api.llRequestPermissions(r.Client.AgentId.ToString(), controls);
+        r.Api.llRequestPermissions(second.AgentId.ToString(), controls);
+        r.Client.FireScriptAnswer(r.Part.UUID, r.Item.ItemID, controls);
+        r.Api.llTakeControls(1, 1, 0);
+        ScenePresence first = r.Scene.GetScenePresence(r.Client.AgentId);
+        Assert.True(first.HasScriptControls(r.Item.ItemID));
+
+        switch (answer)
+        {
+            case "another's yes": second.FireScriptAnswer(r.Part.UUID, r.Item.ItemID, controls); break;
+            case "its own no":
+                r.Api.llRequestPermissions(r.Client.AgentId.ToString(), controls);
+                r.Client.FireScriptAnswer(r.Part.UUID, r.Item.ItemID, 0);
+                break;
+            default: r.Ask(second); r.Answer(true, second); break;
+        }
+
+        Assert.False(first.HasScriptControls(r.Item.ItemID));
+    }
+
+    /// <summary>The no is being taken when the other avatar's yes to the Experience comes in between.</summary>
+    [Fact]
+    public void ANoTakesNothingFromAGrantOfTheSameMoment()
+    {
+        var r = new Rig();
+        TestClient second = r.AddAvatar();
+        r.Api.llRequestPermissions(r.Client.AgentId.ToString(), 0x2);
+        r.Ask(second);
+        Assert.Equal(r.Client.AgentId, r.Item.PermsGranter);
+        object grants = typeof(LSL_Api).GetField("m_experienceLock", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(r.Api)!;
+        var no = new Thread(() => r.Answer(false));
+        lock (grants)
+        {
+            no.Start();
+            Assert.True(SpinWait.SpinUntil(() => (no.ThreadState & ThreadState.WaitSleepJoin) != 0, 10000));
+            r.Answer(true, second);
+            r.AssertGranted(second);
+        }
+        Assert.True(no.Join(10000));
+
+        Assert.Equal("run_time_permissions 0", r.Engine.Events.Last());
+        Assert.Equal(second.AgentId, r.Item.PermsGranter);
+        Assert.Equal(Mask, r.Item.PermsMask);
+    }
+
+    /// <summary>The request ended when the script was put into another Experience, also when it is back in the first one.</summary>
+    [Fact]
+    public void AnAnswerFromBeforeAnotherExperienceIsIgnored()
+    {
+        var r = new Rig();
+        r.Ask();
+        r.Api.llRequestPermissions(r.Client.AgentId.ToString(), 0x2);
+        r.Api.llSetExperienceKey(new LSL_String(r.Other.ToString()));
+        r.Api.llSetExperienceKey(new LSL_String(r.Experience.ToString()));
+        r.Answer(true);
+        Assert.Empty(r.Engine.Events);
+        Assert.False(r.Module.Permissions.ContainsKey(r.Client.AgentId));
+
+        r.Client.FireScriptAnswer(r.Part.UUID, r.Item.ItemID, 0x2);   // that request goes on
+        Assert.Equal("run_time_permissions 2", r.Engine.Events.Last());
+        r.Ask();
+        r.Answer(true);
+        r.AssertGranted();
+    }
+
     /// <summary>
     /// The script was saved again while its dialog was open: the item keeps its id, a new instance runs. The old request
     /// is lost, and its dialog still can't be taken for one of another Experience.

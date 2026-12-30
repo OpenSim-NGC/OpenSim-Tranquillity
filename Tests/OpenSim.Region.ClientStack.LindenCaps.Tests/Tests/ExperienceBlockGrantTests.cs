@@ -423,6 +423,7 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             m_service.Fetch = _ => new Dictionary<UUID, bool> { [m_blocked] = true };
             var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
             var (_, other) = AddScript(m_other, m_avatar.UUID, SLExperienceMask);
+            var (_, ordinary) = AddScript(m_blocked, m_avatar.UUID, 0x2);   // PERMISSION_DEBIT, from llRequestPermissions
 
             Assert.True(m_module.ForgetUnlessBlocked(m_scene.RegionInfo.RegionID, m_avatar.UUID, m_blocked));
 
@@ -430,6 +431,7 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Equal(ExperiencePermission.None, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
             AssertGrant(item, UUID.Zero, 0);
             AssertGrant(other, m_avatar.UUID, SLExperienceMask);
+            AssertGrant(ordinary, m_avatar.UUID, 0x2);
         }
 
         [Theory]
