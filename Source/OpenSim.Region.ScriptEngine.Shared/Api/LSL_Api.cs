@@ -19116,21 +19116,36 @@ public void llDetachFromAvatar()
         int denial = ExperienceDenial(experience, presence);
         if (denial == ScriptBaseClass.XP_ERROR_NONE)
         {
-            switch (World.ExperienceModule.GetExperiencePermission(agentID, experience))
+            ExperiencePermission? answer = ReadAnswer(experience, agentID);
+            if (answer == ExperiencePermission.Allowed)
             {
-                case ExperiencePermission.Allowed:
-                    denial = TakeExperienceGrant(m_experienceRequests, experience, agentID, false);
-                    break;
-                case ExperiencePermission.Blocked:
-                    denial = ScriptBaseClass.XP_ERROR_NOT_PERMITTED;
-                    break;
-                default:
-                    denial = AskForExperience(experience, presence.ControllingClient);
-                    break;
+                denial = TakeExperienceGrant(m_experienceRequests, experience, agentID, false);
+                // The yes known here can be from an earlier visit, and forgotten on another simulator since
+                if (denial == ScriptBaseClass.XP_ERROR_STORAGE_EXCEPTION)
+                    answer = ReadAnswer(experience, agentID);
             }
+            denial = answer switch
+            {
+                ExperiencePermission.Allowed => denial,
+                ExperiencePermission.Blocked => ScriptBaseClass.XP_ERROR_NOT_PERMITTED,
+                ExperiencePermission.None => AskForExperience(experience, presence.ControllingClient),
+                _ => ScriptBaseClass.XP_ERROR_STORAGE_EXCEPTION,
+            };
         }
         if (denial != ScriptBaseClass.XP_ERROR_NONE)
             DenyExperience(agentID, denial);
+    }
+
+    /// <summary>
+    /// What the avatar answered, or null when it could not be read. A block known here is read again: it can be from an
+    /// earlier visit, and the avatar has allowed the Experience on another simulator since. (Before a grant the module
+    /// itself makes sure of an old yes.)
+    /// </summary>
+    private ExperiencePermission? ReadAnswer(UUID experience, UUID agentID)
+    {
+        ExperiencePermission known = World.ExperienceModule.GetExperiencePermission(agentID, experience);
+        return known != ExperiencePermission.Allowed && World.ExperienceModule is IExperienceConsentModule consent
+            ? consent.ReadPermission(World.RegionInfo.RegionID, agentID, experience) : known;
     }
 
     private void DenyExperience(UUID agentID, int error)

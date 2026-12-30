@@ -122,8 +122,11 @@ public sealed class ExperienceDialogs
             if (asker.Dialogs.Exists(d => d.Experience.IsNotZero() && d.Experience != experience))
                 return false;
             asker.Add(experience, permissions, owner);
-            return true;
         }
+        // A connection that was closing already can have told its listeners before this was one
+        if (!client.IsActive)
+            dialogs.Closed(client);
+        return true;
     }
 
     /// <summary>To be called before a dialog of llRequestPermissions is shown, whose answer looks much the same.</summary>

@@ -157,7 +157,11 @@ public class LSL_ApiExperienceFunctionTests
             return true;
         }
 
-        public ExperiencePermission? ReadPermission(UUID regionId, UUID avatar_id, UUID experience_id) => GetExperiencePermission(avatar_id, experience_id);
+        /// <summary>What the service has stored, when that is not what the region knows.</summary>
+        public Func<ExperiencePermission?> Stored;
+
+        public ExperiencePermission? ReadPermission(UUID regionId, UUID avatar_id, UUID experience_id)
+            => Stored != null ? Stored() : GetExperiencePermission(avatar_id, experience_id);
     }
 
     /// <summary>A script in an Experience that the estate allows, and an avatar it can ask.</summary>
@@ -281,6 +285,52 @@ public class LSL_ApiExperienceFunctionTests
         var rows = r.Module.Permissions[r.Client.AgentId] = new Dictionary<UUID, bool> { [r.Experience] = true };
         ((FakeConsentModule)r.Module).BeforeGrant = () => rows[r.Experience] = false;
         r.Ask();
+        r.AssertDenied(4);
+    }
+
+    /// <summary>What the region knows is from an earlier visit; the avatar changed it on another simulator.</summary>
+    [Theory]
+    [InlineData(false, ExperiencePermission.None, 0)]
+    [InlineData(false, ExperiencePermission.Blocked, 4)]
+    [InlineData(false, null, 13)]
+    [InlineData(true, ExperiencePermission.None, 0)]
+    [InlineData(true, ExperiencePermission.Blocked, 4)]
+    [InlineData(true, null, 13)]
+    public void AnAnswerFromAnEarlierVisitIsReadAgain(bool known, ExperiencePermission? stored, int error)
+    {
+        var r = new Rig();
+        var module = (FakeConsentModule)r.Module;
+        r.Module.Permissions[r.Client.AgentId] = new Dictionary<UUID, bool> { [r.Experience] = known };
+        module.BeforeGrant = () => r.Module.Permissions.Clear();   // the module finds that it is not stored
+        module.Stored = () =>
+        {
+            if (stored == ExperiencePermission.None)
+                r.Module.Permissions.Clear();   // it is known here from then on
+            return stored;
+        };
+        r.Ask();
+
+        if (error != 0)
+        {
+            r.AssertDenied(error);
+            return;
+        }
+        Assert.Single(r.Client.ScriptQuestions);
+        Assert.Empty(r.Engine.Events);
+        module.BeforeGrant = null;
+        r.Answer(true);
+        r.AssertGranted();
+    }
+
+    /// <summary>A closing client has told its listeners already, while its avatar is still in the region.</summary>
+    [Fact]
+    public void AnAvatarWhoseConnectionIsClosingIsDeniedAtOnce()
+    {
+        var r = new Rig();
+        r.Client.IsActive = false;
+        r.Ask();
+        r.AssertDenied(4);
+        r.Client.Close();   // whatever it still tells
         r.AssertDenied(4);
     }
 
