@@ -19443,11 +19443,14 @@ public void llDetachFromAvatar()
             {
                 if (!inventory.TryGetValue(m_item.ItemID, out TaskInventoryItem item))
                     return false;
-                item.ExperienceID = experienceID;
-                if (HasExperienceGrant(item))
+                lock (item)
                 {
-                    item.PermsGranter = UUID.Zero;
-                    item.PermsMask = 0;
+                    item.ExperienceID = experienceID;
+                    if (HasExperienceGrant(item))
+                    {
+                        item.PermsGranter = UUID.Zero;
+                        item.PermsMask = 0;
+                    }
                 }
             }
             finally
