@@ -1215,8 +1215,18 @@ namespace Phlox.ScriptEngine
             if (item == null || World == null) return;
             if (item.PermsGranter != UUID.Zero) return;   // The core cleared the grant that ended, so this is a newer one
             CancelPendingExperiencePermFor(agentId, experience);
-            EndExperienceGrant();
+            lock (m_experienceGrantLock)
+            {
+                // Another avatar's yes can have come while this waited
+                if (item.PermsGranter == UUID.Zero) EndExperienceGrant();
+            }
         }
+
+        /// <summary>
+        /// Held while the script gets a grant from an Experience, and while what is left of an ended one goes: a newer grant
+        /// is seen whole or not at all. Never held during a service call.
+        /// </summary>
+        private readonly object m_experienceGrantLock = new();
 
         /// <summary>
         /// A grant that may no longer stand ends with the controls it took, and the state forgets it, so a save (a region
@@ -21856,7 +21866,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 result = expService.GrantUnlessBlocked(experienceId, agentId, save, () =>
                 {
                     if (!IsOurs()) return;   // the script was removed meanwhile
-                    SetExperienceGrant(experienceId, agentId);
+                    lock (m_experienceGrantLock) SetExperienceGrant(experienceId, agentId);
                     m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                         "experience_permissions", new object[] { agent }, new DetectParams[0]));
                 });
