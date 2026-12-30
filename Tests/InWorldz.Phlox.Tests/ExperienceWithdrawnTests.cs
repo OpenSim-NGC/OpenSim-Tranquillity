@@ -58,8 +58,8 @@ public class ExperienceWithdrawnTests
         public UUID Experience, Visitor;
         /// <summary>A second Experience that is known here.</summary>
         public UUID Other;
-        /// <summary>The Experience can't run where the avatar is, as the module says when something is attached.</summary>
-        public volatile bool NotAllowedHere;
+        /// <summary>Where the Experience can't run, as the module says when something is attached; null: nowhere.</summary>
+        public Func<Vector3, bool> NotAllowedAt;
         public bool VisitorBlocked;
         /// <summary>Run each time the estate's blocked list is read.</summary>
         public Action BlockedRead;
@@ -97,7 +97,7 @@ public class ExperienceWithdrawnTests
                         ? new ExperienceInfo { public_id = (UUID)a[0], name = "Example Experience" } : null;
                 // Everyone administers both
                 if (m.Name is nameof(IExperienceModule.IsExperienceAdmin) or nameof(IExperienceModule.IsExperienceEnabled)) return true;
-                if (m.Name == nameof(IExperienceModule.IsExperienceAllowedAt)) return !NotAllowedHere;
+                if (m.Name == nameof(IExperienceModule.IsExperienceAllowedAt)) return !(NotAllowedAt?.Invoke((Vector3)a[3]) ?? false);
                 // A grant persists: the acceptance path reports denial 13 when the
                 // store returns false, and the default false would deny every grant.
                 if (m.Name == nameof(IExperienceModule.SetExperiencePermissions))

@@ -95,9 +95,18 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             m_module = new ExperienceModule();
             SceneHelpers.SetupSceneModules(m_scene, config, m_module);
 
-            m_avatar = SceneHelpers.AddScenePresence(m_scene, UUID.Random());
-            // Once for the new client, and once on another thread as it became a root agent
-            Assert.True(SpinWait.SpinUntil(() => m_service.Fetches == 2, 10000));
+            // What its arrival starts on another thread is done here, before a test begins
+            FireAndForgetMethod threads = Util.FireAndForgetMethod;
+            Util.FireAndForgetMethod = FireAndForgetMethod.None;
+            try
+            {
+                m_avatar = SceneHelpers.AddScenePresence(m_scene, UUID.Random());
+            }
+            finally
+            {
+                Util.FireAndForgetMethod = threads;
+            }
+            Assert.Equal(2, m_service.Fetches);   // for the new client, and as it became a root agent
 
             m_scene.EventManager.OnExperiencePermissionsRevoked +=
                 (partId, itemId, granter, experience, mask, reason) => m_revoked.Add((partId, itemId, granter, experience, mask, reason));
@@ -973,6 +982,49 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
                     detached(((SceneObjectGroup)args[1]).AttachedExperienceID);
                 return (true, null);
             });
+        }
+
+        /// <summary>
+        /// The avatar allowed the Experience on another simulator, and comes back with what that put on it. What is known here
+        /// is from before, so it stays on until the service says otherwise.
+        /// </summary>
+        [Theory]
+        [InlineData(true, true, false)]
+        [InlineData(false, true, true)]
+        [InlineData(null, true, true)]
+        [InlineData("fails", true, false)]
+        [InlineData(true, false, true)]
+        public void WhatAnArrivingAvatarWearsWaitsForItsAnswers(object stored, bool land, bool comesOff)
+        {
+            if (land)
+                m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            m_scene.EventManager.TriggerOnMakeChildAgent(m_avatar);
+            int detached = 0, checks = 0;
+            void Detached(UUID experience) { if (experience == m_blocked) detached++; else checks++; }
+            Wear(m_blocked, Detached);
+            Wear(m_other, Detached);   // no land allows it, so it comes off in each check; the stub leaves it on the avatar
+            using var asked = new ManualResetEventSlim();
+            using var answer = new ManualResetEventSlim();
+            m_service.Fetch = _ =>
+            {
+                asked.Set();
+                Assert.True(answer.Wait(10000));
+                return stored switch
+                {
+                    bool allowed => new() { [m_blocked] = allowed },
+                    null => new(),
+                    _ => throw new InvalidOperationException("service down")
+                };
+            };
+
+            m_scene.EventManager.TriggerOnMakeRootAgent(m_avatar);
+            Assert.True(asked.Wait(10000));
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(m_avatar, 1, m_scene.RegionInfo.RegionID);
+            Assert.Equal((land ? 0 : 1, 1), (detached, checks));
+
+            answer.Set();
+            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref checks) == 2, 10000), "no check after the answer");
+            Assert.Equal(comesOff, detached > 0);
         }
 
         private void Connect(UUID avatar) =>

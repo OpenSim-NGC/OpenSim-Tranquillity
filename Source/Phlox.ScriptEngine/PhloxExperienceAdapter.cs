@@ -392,9 +392,5 @@ namespace Phlox.ScriptEngine
                 return new Dictionary<UUID, bool>();
             }
         }
-
-        /// <summary>Records for <paramref name="experienceIds"/>; null without a module.</summary>
-        public ExperienceInfo[] GetExperienceInfos(UUID[] experienceIds)
-            => m_module?.GetExperienceInfos(experienceIds);
     }
 }

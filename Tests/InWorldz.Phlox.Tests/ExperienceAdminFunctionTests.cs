@@ -23,7 +23,7 @@ namespace InWorldz.Phlox.Tests;
 /// <summary>
 /// llClearExperience, llClearExperiencePermissions, llGetExperienceList and llSetExperienceKey, ported from
 /// YEngine's Shared implementations: admin-gated clears over IExperienceModule, the experience list as
-/// [key, name] pairs, and experience-key assignment for admins of enabled experiences. All refuse cleanly
+/// keys, and experience-key assignment for admins of enabled experiences. All refuse cleanly
 /// without an experience module.
 /// </summary>
 public class ExperienceAdminFunctionTests
@@ -39,7 +39,6 @@ public class ExperienceAdminFunctionTests
         public readonly HashSet<(UUID, UUID)> Admins = new();
         public readonly List<(UUID, UUID)> Forgotten = new();
         public readonly Dictionary<UUID, Dictionary<UUID, bool>> Permissions = new();
-        public readonly Dictionary<UUID, ExperienceInfo> Infos = new();
         public readonly HashSet<UUID> Enabled = new();
 
         public IExperienceModule Create()
@@ -49,7 +48,6 @@ public class ExperienceAdminFunctionTests
                 "IsExperienceAdmin" => Admins.Contains(((UUID)a[0], (UUID)a[1])),
                 "ForgetExperiencePermissions" => Forget((UUID)a[0], (UUID)a[1]),
                 "FetchExperiencePermissions" => Permissions.TryGetValue((UUID)a[0], out Dictionary<UUID, bool> rows) ? rows : new Dictionary<UUID, bool>(),
-                "GetExperienceInfos" => Array.ConvertAll((UUID[])a[0], id => Infos.TryGetValue(id, out ExperienceInfo info) ? info : null),
                 "IsExperienceEnabled" => Enabled.Contains((UUID)a[0]),
                 _ => null
             });
@@ -183,52 +181,26 @@ public class ExperienceAdminFunctionTests
         api.llClearExperience(owner.ToString(), UUID.Random().ToString());
     }
 
-    [Fact]
-    public void LlGetExperienceList_ReturnsKeyNamePairsAndSkipsUnknown()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LlGetExperienceList_HasTheAllowedKeys_OfAnotherAvatarThoseTheOwnerAdministers(bool ofTheOwner)
     {
         using var h = new SchedulerHarness();
         var fake = new FakeModule();
         UUID itemID = AddScriptItem(h.Prim);
         LSLSystemAPI api = Api(h, itemID, out UUID owner);
-        UUID agent = UUID.Random(), x = UUID.Random(), y = UUID.Random(), blocked = UUID.Random();
-        // A third party sees only experiences its owner administers: x only.
-        fake.Admins.Add((owner, x));
-        // x and y are allowed, blocked is blocked, and one allowed row has no record: only
-        // allowed rows with a record appear, in permission-row order.
-        fake.Permissions[agent] = new Dictionary<UUID, bool>
-        {
-            [x] = true, [y] = true, [blocked] = false, [UUID.Random()] = true
-        };
-        fake.Infos[x] = new ExperienceInfo { public_id = x, name = "First" };
-        fake.Infos[y] = new ExperienceInfo { public_id = y, name = "Second" };
-        fake.Infos[blocked] = new ExperienceInfo { public_id = blocked, name = "Blocked" };
+        UUID agent = ofTheOwner ? owner : UUID.Random(), mine = UUID.Random(), theirs = UUID.Random(), blocked = UUID.Random();
+        fake.Admins.Add((owner, mine));
+        fake.Admins.Add((owner, blocked));
+        fake.Permissions[agent] = new Dictionary<UUID, bool> { [mine] = true, [theirs] = true, [blocked] = false };
         h.Scene.RegisterModuleInterface<IExperienceModule>(fake.Create());
 
         LSLList list = api.llGetExperienceList(agent.ToString());
 
-        Assert.Equal(2, list.Length);
-        Assert.Equal(x.ToString(), list.GetLSLStringItem(0));
-        Assert.Equal("First", list.GetLSLStringItem(1));
-    }
-
-    [Fact]
-    public void LlGetExperienceList_SelfQueryReturnsAllAllowedExperiences()
-    {
-        using var h = new SchedulerHarness();
-        var fake = new FakeModule();
-        UUID itemID = AddScriptItem(h.Prim);
-        LSLSystemAPI api = Api(h, itemID, out UUID owner);
-        UUID x = UUID.Random(), y = UUID.Random();
-        fake.Permissions[owner] = new Dictionary<UUID, bool> { [x] = true, [y] = true };
-        fake.Infos[x] = new ExperienceInfo { public_id = x, name = "First" };
-        fake.Infos[y] = new ExperienceInfo { public_id = y, name = "Second" };
-        h.Scene.RegisterModuleInterface<IExperienceModule>(fake.Create());
-
-        LSLList list = api.llGetExperienceList(owner.ToString());
-
-        Assert.Equal(4, list.Length);
-        Assert.Equal(x.ToString(), list.GetLSLStringItem(0));
-        Assert.Equal(y.ToString(), list.GetLSLStringItem(2));
+        Assert.Equal(ofTheOwner ? 2 : 1, list.Length);
+        Assert.Equal(mine.ToString(), list.GetLSLStringItem(0));
+        if (ofTheOwner) Assert.Equal(theirs.ToString(), list.GetLSLStringItem(1));
     }
 
     [Fact]

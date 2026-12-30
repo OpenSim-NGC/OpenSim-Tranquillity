@@ -1018,6 +1018,43 @@ public class LSL_ApiExperienceFunctionTests
         Assert.Empty(r.Module.Forgotten);
     }
 
+    /// <summary>What an Experience puts on comes off where it can't run: the attachment has to say which one it was.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnAttachmentIsTheExperiencesWhenTheGrantIs(bool experience)
+    {
+        var r = new Rig();
+        r.Part.OwnerID = r.Client.AgentId;
+        if (experience)
+        {
+            r.Ask();
+            r.Answer(true);
+            r.AssertGranted();
+        }
+        else
+            (r.Item.PermsGranter, r.Item.PermsMask) = (r.Client.AgentId, 0x20 /* PERMISSION_ATTACH */);
+        var module = DispatchProxy.Create<IAttachmentsModule, Attached>();
+        r.Scene.AttachmentsModule = module;
+
+        r.Api.llAttachToAvatar(1);
+
+        Assert.Equal(experience ? r.Experience : UUID.Zero, Assert.Single(((Attached)(object)module).Experiences));
+    }
+
+    public class Attached : DispatchProxy
+    {
+        public readonly List<UUID> Experiences = new();
+
+        protected override object Invoke(MethodInfo method, object[] args)
+        {
+            if (method.Name != nameof(IAttachmentsModule.AttachObject))
+                throw new NotSupportedException(method.Name);
+            Experiences.Add((UUID)args[6]);
+            return true;
+        }
+    }
+
     private static LSL_Api MakeApi()
     {
         Scene scene = new SceneHelpers().SetupScene();

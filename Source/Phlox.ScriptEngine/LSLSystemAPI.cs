@@ -4028,7 +4028,20 @@ namespace Phlox.ScriptEngine
             if (sp == null || sp.IsChildAgent) return;
             // SL: "Attach points can be occupied by multiple attachments": append, never knock off what is already worn
             // there (Halcyon :3819-3823, YEngine :4115).
-            attachMod.AttachObject(sp, m_host.ParentGroup, (uint)attach_point, false, true, true, HeldExperienceGrant());
+            if (MayAttach(sp, out UUID experience))
+                attachMod.AttachObject(sp, m_host.ParentGroup, (uint)attach_point, false, true, true, experience);
+        }
+
+        /// <summary>
+        /// An Experience's grant attaches only while the Experience can run where the avatar and the script are. Any other
+        /// grant is not the Experience's, whatever Experience the script is in: then <paramref name="experience"/> is zero.
+        /// </summary>
+        private bool MayAttach(ScenePresence sp, out UUID experience)
+        {
+            experience = HeldExperienceGrant();
+            return experience.IsZero() || World.ExperienceModule is not IExperienceModule experiences
+                || (experiences.IsExperienceAllowedAt(World, sp.UUID, experience, sp.AbsolutePosition)
+                    && experiences.IsExperienceAllowedAt(World, sp.UUID, experience, m_host.AbsolutePosition));
         }
 
         /// <summary>
@@ -4058,12 +4071,8 @@ namespace Phlox.ScriptEngine
             ScenePresence sp = World.GetScenePresence(item.PermsGranter);
             if (sp == null || sp.IsChildAgent) return;
 
-            // Before anything changes hands: an Experience's grant attaches only where the Experience can run. Any other
-            // grant is not the Experience's, whatever Experience the script is in.
-            UUID experience = HeldExperienceGrant();
-            if (!experience.IsZero() && World.ExperienceModule is IExperienceModule experiences
-                && !experiences.IsExperienceAllowedAt(World, sp.UUID, experience, sp.AbsolutePosition))
-                return;
+            // Before anything changes hands
+            if (!MayAttach(sp, out UUID experience)) return;
 
             if (sp.UUID != grp.OwnerID && !GiveToTempWearer(grp, sp, item))
             {
@@ -22318,8 +22327,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
 
         /// <summary>
-        /// The experiences <paramref name="agentid"/> has allowed, as [key, name] pairs. Enumerates the
-        /// avatar's permission rows (allowed only, not blocked), not the experiences it owns. A bad key,
+        /// The keys of the experiences <paramref name="agentid"/> has allowed, as in Linden Lab's lsl_definitions.yaml.
+        /// Enumerates the avatar's permission rows (allowed only, not blocked), not the experiences it owns. A bad key,
         /// no experience module, or an agent with none returns an empty list, as in YEngine.
         /// </summary>
         public LSLList llGetExperienceList(string agentid)
@@ -22332,25 +22341,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (expService == null)
                 return new LSLList();
 
-            // Another avatar's allowed experiences are private consent data: the avatar
-            // itself may list all of them, but a third party sees only the experiences
-            // the script's owner administers.
-            List<UUID> allowed = expService.FetchExperiencePermissions(agentID)
-                .Where(pair => pair.Value).Select(pair => pair.Key).ToList();
-            if (agentID != m_host.OwnerID)
-                allowed = allowed.Where(id => expService.IsExperienceAdmin(m_host.OwnerID, id)).ToList();
-            if (allowed.Count == 0)
-                return new LSLList();
-
-            var members = new List<object>();
-            foreach (ExperienceInfo info in expService.GetExperienceInfos(allowed.ToArray()) ?? Array.Empty<ExperienceInfo>())
-            {
-                if (info == null)
-                    continue;
-                members.Add(info.public_id.ToString());
-                members.Add(info.name ?? string.Empty);
-            }
-            return new LSLList(members);
+            // What another avatar allowed is private: a script of its own sees all of it, any other only the Experiences
+            // that the script's owner administers.
+            return new LSLList(expService.FetchExperiencePermissions(agentID)
+                .Where(pair => pair.Value && (agentID == m_host.OwnerID || expService.IsExperienceAdmin(m_host.OwnerID, pair.Key)))
+                .Select(pair => (object)pair.Key.ToString()).ToList());
         }
 
         /// <summary>

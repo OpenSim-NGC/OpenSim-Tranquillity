@@ -321,10 +321,14 @@ public class PendingPermissionRequestTests
     /// object changes hands. With an ordinary grant the Experience that the script is in has no say.
     /// </summary>
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    public void AttachingAsksWhereTheGrantIsFrom(bool experience, bool allowedHere)
+    [InlineData(true, "", true)]
+    [InlineData(true, "avatar", true)]
+    [InlineData(true, "script", true)]
+    [InlineData(true, "", false)]
+    [InlineData(true, "avatar", false)]
+    [InlineData(true, "script", false)]
+    [InlineData(false, "avatar script", true)]
+    public void AttachingAsksWhereTheGrantIsFrom(bool experience, string refused, bool temp)
     {
         const int attach = 0x20;   // PERMISSION_ATTACH
         using var r = new Rig(consent: true);
@@ -342,11 +346,14 @@ public class PendingPermissionRequestTests
             Assert.True(r.H.PumpUntil(() => r.Client.ScriptQuestions.Count == 1), "no question was sent");
             r.Client.FireScriptAnswer(r.H.Prim.UUID, r.Item, attach);
         }
-        r.Estate.NotAllowedHere = !allowedHere;
+        r.H.Prim.ParentGroup.AbsolutePosition = new Vector3(200, 200, 25);
+        r.Estate.NotAllowedAt = position => refused.Contains(position == r.H.Prim.AbsolutePosition ? "script" : "avatar");
+        if (!temp) r.H.Prim.OwnerID = owner = wearer;   // llAttachToAvatar is only for the owner
 
-        r.Api.llAttachToAvatarTemp(1);
+        if (temp) r.Api.llAttachToAvatarTemp(1);
+        else r.Api.llAttachToAvatar(1);
 
-        bool worn = !experience || allowedHere;
+        bool worn = !experience || refused == "";
         Assert.Equal(worn ? wearer : owner, r.H.Prim.OwnerID);
         object[] args;
         lock (attachments.Calls) args = attachments.Invocations.LastOrDefault(i => i.Name == "AttachObject").Args;

@@ -44,6 +44,8 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     /// again when they come.
     /// </summary>
     private readonly HashSet<UUID> m_away = new();
+    // Avatars that came, and whose permissions were not read since: what is known can be from an earlier visit
+    private readonly HashSet<UUID> m_unread = new();
 
     // Held from the store's read or write until m_ExperiencePermissions has its result, so what an avatar just
     // blocked is not overwritten by a slower read that began before. One per avatar, as the store can be slow.
@@ -180,7 +182,15 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         if (avatar.IsNPC || ServiceFor(avatar.Scene) is not IExperienceService service)
             return;
         UUID agentId = avatar.UUID;
-        Util.FireAndForget(_ => ReadPermissions(service, agentId), null, "ExperienceModule.OnMakeRootAgent");
+        lock (m_permissionsLock)
+            m_unread.Add(agentId);
+        Util.FireAndForget(_ =>
+        {
+            ReadPermissions(service, agentId);
+            // When it entered the parcel, only what the land allows was known
+            if (!avatar.IsChildAgent)
+                TakeOffAttachments(avatar, ExperiencesAllowedAround(avatar), UUID.Zero);
+        }, null, "ExperienceModule.OnMakeRootAgent");
     }
 
     // Noted when it leaves, as scripts see the avatar before the event that says it is back
@@ -307,6 +317,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                 m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> known);
                 newBlocks = permissions?.Where(x => !x.Value && !(known != null && known.TryGetValue(x.Key, out bool allowed) && !allowed))
                     .Select(x => x.Key).ToHashSet();
+                if (permissions == null)
+                    m_unread.Add(avatar_id);
+                else if (!m_away.Contains(avatar_id))
+                    m_unread.Remove(avatar_id);
                 if (permissions != null)
                     m_ExperiencePermissions[avatar_id] = permissions;
                 else if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> old))
@@ -1183,30 +1197,54 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         var scene = avatar.Scene;
 
         HashSet<UUID> allowedHere = null;
-        // What the avatar allows is looked up for each grant as it is found: it can allow an Experience again meanwhile,
-        // and a script be given a new grant.
-        bool Allowed(UUID experience)
-            => allowedHere.Contains(experience) && GetExperiencePermission(avatar.UUID, experience) == ExperiencePermission.Allowed;
         try
         {
             allowedHere = ExperiencesAllowedAround(avatar);
 
             // Todo: fix the enum and make a constant for the perm mask
             if (allowedHere != null)
-                EndExperienceGrants(scene, avatar.UUID, via_agent, item => GivenInYEngine(item) && !Allowed(item.ExperienceID));
+                EndExperienceGrants(scene, avatar.UUID, via_agent, item => GivenInYEngine(item)
+                    && !AllowedHere(avatar.UUID, item.ExperienceID, allowedHere, blockedExperience));
         }
         finally
         {
             // Last, as a temporary attachment and its scripts are gone then.
-            // A shared module receives parcel events from every scene in the process.
-            // The presence owns the ordered snapshot, including temporary attachments.
-            foreach (var attachment in avatar.GetAttachments())
-            {
-                UUID experience = attachment.AttachedExperienceID;
-                if (experience != UUID.Zero && (allowedHere == null ? experience == blockedExperience : !Allowed(experience)))
-                    scene.AttachmentsModule?.DetachSingleAttachmentToInv(avatar, attachment);
-            }
+            TakeOffAttachments(avatar, allowedHere, blockedExperience);
         }
+    }
+
+    /// <summary>
+    /// What Experiences put on the avatar comes off, unless they may run here. Without <paramref name="allowedHere"/> only
+    /// what the blocked one put on.
+    /// </summary>
+    private void TakeOffAttachments(ScenePresence avatar, HashSet<UUID> allowedHere, UUID blockedExperience)
+    {
+        // A shared module receives parcel events from every scene in the process.
+        // The presence owns the ordered snapshot, including temporary attachments.
+        foreach (var attachment in avatar.GetAttachments())
+        {
+            UUID experience = attachment.AttachedExperienceID;
+            if (experience != UUID.Zero && (allowedHere == null ? experience == blockedExperience
+                    : !AllowedHere(avatar.UUID, experience, allowedHere, blockedExperience)))
+                avatar.Scene.AttachmentsModule?.DetachSingleAttachmentToInv(avatar, attachment);
+        }
+    }
+
+    /// <summary>
+    /// The land allows the Experience, and the avatar does. This is looked up each time: the avatar can allow it again
+    /// meanwhile, and a script be given a new grant. Of an avatar that just came, only the land counts until its permissions
+    /// are read: it can have allowed the Experience elsewhere, and a temporary attachment that comes off is gone.
+    /// </summary>
+    private bool AllowedHere(UUID avatar_id, UUID experience, HashSet<UUID> allowedHere, UUID blockedExperience)
+    {
+        if (!allowedHere.Contains(experience))
+            return false;
+        lock (m_permissionsLock)
+        {
+            if (experience != blockedExperience && m_unread.Contains(avatar_id))
+                return true;
+        }
+        return GetExperiencePermission(avatar_id, experience) == ExperiencePermission.Allowed;
     }
 
     /// <summary>

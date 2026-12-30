@@ -1404,6 +1404,11 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
                 return;
         }
 
+        // Asked now, as the parcels that go lose their data
+        bool experienceLists = selectedLandObjects.Append(masterLandObject).Any(p =>
+            p.LandData.ExperiencesWith(LandData.ExperienceAllowedFlag).Count != 0
+            || p.LandData.ExperiencesWith(LandData.ExperienceBlockedFlag).Count != 0);
+
         lock (m_landList)
         {
             foreach (ILandObject slaveLandObject in selectedLandObjects)
@@ -1422,6 +1427,10 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
         m_scene.EventManager.TriggerParcelPrimCountTainted();
         masterLandObject.SendLandUpdateToAvatarsOverMe();
         m_scene.ForEachClient(SendParcelOverlay);
+
+        // Who stands on a parcel that is part of the other now is under that one's lists, without entering it
+        if (experienceLists)
+            m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
     }
     #endregion
 

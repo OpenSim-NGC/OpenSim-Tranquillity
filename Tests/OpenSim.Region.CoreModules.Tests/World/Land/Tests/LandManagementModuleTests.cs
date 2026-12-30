@@ -161,6 +161,26 @@ public class LandManagementModuleTests : OpenSimTestCase
         Assert.Equal(new[] { (f.Scene, 1, 0), (f.Scene, 1, 1) }, seen);
     }
 
+    /// <summary>Who stands on the parcel that goes is under the other one's lists then, and enters no parcel.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TestAJoinOfParcelsWithExperienceListsIsAnnounced(bool lists)
+    {
+        TestHelpers.InMethod();
+        ParcelFixture f = new ParcelFixture();
+        f.Module.Subdivide(0, 0, 16, 16, f.OwnerId);
+        f.Module.Subdivide(16, 0, 32, 16, f.OwnerId);
+        if (lists)
+            f.Module.GetLandObject(20, 4).LandData.BlockedExperiences = new[] { TestHelpers.ParseTail(0x11) };
+        var parcelsThen = new List<int>();
+        f.Scene.EventManager.OnExperienceLandChanged += _ => parcelsThen.Add(f.Module.AllParcels().Count);
+
+        f.Module.Join(0, 0, 32, 16, f.OwnerId);
+
+        Assert.Equal(lists ? new[] { 2 } : Array.Empty<int>(), parcelsThen);
+    }
+
     [Fact]
     public void TestClearingAParcelExperienceListEmptiesIt()
     {

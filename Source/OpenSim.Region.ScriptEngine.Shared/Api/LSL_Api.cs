@@ -4196,14 +4196,12 @@ public class LSL_Api : ILSL_Api, IScriptApi
         ScenePresence presence = World.GetScenePresence(m_host.OwnerID);
 
         if (experience)
-        { // todo: im pretty sure the experience id should be getting saved here
             SendExperienceEvent(ExperienceEvent.Attach);
-        }
 
         IAttachmentsModule attachmentsModule = m_ScriptEngine.World.AttachmentsModule;
 
         if (attachmentsModule != null)
-            return attachmentsModule.AttachObject(presence, grp, (uint)attachmentPoint, false, true, true, UUID.Zero);
+            return attachmentsModule.AttachObject(presence, grp, (uint)attachmentPoint, false, true, true, experience ? m_item.ExperienceID : UUID.Zero);
         else
             return false;
     }
