@@ -15175,6 +15175,72 @@ public void llDetachFromAvatar()
         return (int)World.LandChannel.GetLandObject((float)pos.x, (float)pos.y).LandData.Flags;
     }
 
+    public LSL_Integer llSetParcelForSale(LSL_Integer forSale, LSL_List options)
+    {
+        ILandObject land = World.LandChannel?.GetLandObject((float)m_host.AbsolutePosition.X, (float)m_host.AbsolutePosition.Y);
+        if (land is null)
+            return ScriptBaseClass.PARCEL_SALE_ERROR_NO_PARCEL;
+
+        // Read once: the object can be sold with the parcel while this runs, and the grant is this owner's
+        UUID owner = m_host.OwnerID;
+        if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_PRIVILEGED_LAND_ACCESS) == 0
+            || m_item.PermsGranter.NotEqual(owner)
+            || land.LandData.IsGroupOwned
+            || land.LandData.OwnerID.NotEqual(owner))
+            return ScriptBaseClass.PARCEL_SALE_ERROR_NO_PERMISSIONS;
+
+        // FALSE clears the options, whatever is given
+        if (forSale == 0)
+            return ScriptedParcelSale.Set(World, land, owner, false, 0, UUID.Zero, false);
+
+        int price = 0;
+        UUID buyer = UUID.Zero;
+        bool withObjects = false;
+        if (options is not null)
+        {
+            if (options.Length % 2 != 0)
+                return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS;
+
+            for (int i = 0; i < options.Length; i += 2)
+            {
+                // Only integers: a price of 0.9 is not a price of 0
+                if (!TryGetSaleInteger(options.Data[i], out int key))
+                    return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS;
+
+                switch (key)
+                {
+                    case ScriptBaseClass.PARCEL_SALE_PRICE:
+                        if (!TryGetSaleInteger(options.Data[i + 1], out price))
+                            return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS;
+                        break;
+                    case ScriptBaseClass.PARCEL_SALE_AGENT:
+                        if (!UUID.TryParse(options.Data[i + 1]?.ToString(), out buyer))
+                            return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS;
+                        break;
+                    case ScriptBaseClass.PARCEL_SALE_OBJECTS:
+                        if (!TryGetSaleInteger(options.Data[i + 1], out int objects))
+                            return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS;
+                        withObjects = objects != 0;
+                        break;
+                    default:
+                        return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS;
+                }
+            }
+        }
+
+        return ScriptedParcelSale.Set(World, land, owner, true, price, buyer, withObjects);
+    }
+
+    private static bool TryGetSaleInteger(object item, out int value)
+    {
+        switch (item)
+        {
+            case LSL_Integer i: value = i.value; return true;
+            case int i: value = i; return true;
+            default: value = 0; return false;
+        }
+    }
+
     public LSL_Integer llGetRegionFlags()
     {
         IEstateModule estate = World.RequestModuleInterface<IEstateModule>();
