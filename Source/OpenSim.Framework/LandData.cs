@@ -604,6 +604,34 @@ public class LandData
     }
 
     /// <summary>
+    /// The access list as a region store keeps it: with an entry for each Experience the parcel allows or blocks.
+    /// </summary>
+    public List<LandAccessEntry> StoredAccessList()
+    {
+        List<LandAccessEntry> entries = ParcelAccessList.ToArray().Where(e => !IsExperience(e)).ToList();
+        foreach (uint flag in new[] { ExperienceAllowedFlag, ExperienceBlockedFlag })
+        {
+            foreach (UUID experience in ExperiencesWith(flag).Distinct().Where(id => id.IsNotZero()))
+                entries.Add(new LandAccessEntry { AgentID = experience, Flags = (AccessList)flag });
+        }
+        return entries;
+    }
+
+    /// <summary>Puts an entry from a region store (<see cref="StoredAccessList"/>) where it belongs.</summary>
+    public void AddStoredAccess(LandAccessEntry entry)
+    {
+        if (!IsExperience(entry))
+            ParcelAccessList.Add(entry);
+        else if ((uint)entry.Flags == ExperienceAllowedFlag)
+            AllowedExperiences = AllowedExperiences.Append(entry.AgentID).Distinct().ToArray();
+        else
+            BlockedExperiences = BlockedExperiences.Append(entry.AgentID).Distinct().ToArray();
+    }
+
+    private static bool IsExperience(LandAccessEntry entry)
+        => (uint)entry.Flags is ExperienceAllowedFlag or ExperienceBlockedFlag;
+
+    /// <summary>
     /// List of access data for the parcel.  User data, some bitflags, and a time
     /// </summary>
     public List<LandAccessEntry> ParcelAccessList

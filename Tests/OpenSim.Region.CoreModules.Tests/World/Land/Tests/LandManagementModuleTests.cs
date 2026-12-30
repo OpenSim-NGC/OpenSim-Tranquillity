@@ -181,6 +181,30 @@ public class LandManagementModuleTests : OpenSimTestCase
         Assert.Equal(lists ? new[] { 2 } : Array.Empty<int>(), parcelsThen);
     }
 
+    /// <summary>A god who marks a parcel as the grid's own empties its other lists too.</summary>
+    [Fact]
+    public void TestAParcelThatBecomesTheGridsLosesTheFormerOwnersExperienceLists()
+    {
+        TestHelpers.InMethod();
+        ParcelFixture f = new ParcelFixture();
+        UUID gridOwner = TestHelpers.ParseTail(0x2);
+        UserAccountHelpers.CreateUserWithInventory(f.Scene, gridOwner);
+        typeof(LandManagementModule).GetField("DefaultGodParcelOwner",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(f.Module, gridOwner);
+        ScenePresence god = SceneHelpers.AddScenePresence(f.Scene, TestHelpers.ParseTail(0x3));
+        god.IsGod = true;
+        f.SendExperienceList(LandObject.AllowedExperienceFlag, UUID.Random(), TestHelpers.ParseTail(0x11));
+        f.SendExperienceList(LandObject.BlockedExperienceFlag, UUID.Random(), TestHelpers.ParseTail(0x12));
+        var seen = new List<int>();
+        f.Scene.EventManager.OnExperienceLandChanged
+            += _ => seen.Add(f.Current.AllowedExperiences.Length + f.Current.BlockedExperiences.Length);
+
+        f.Module.ClientOnParcelGodMark(god.ControllingClient, god.UUID, f.Current.LocalID);
+
+        Assert.Equal(gridOwner, f.Current.OwnerID);
+        Assert.Equal(new[] { 0 }, seen);
+    }
+
     [Fact]
     public void TestClearingAParcelExperienceListEmptiesIt()
     {

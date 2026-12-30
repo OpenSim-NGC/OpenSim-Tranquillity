@@ -11,6 +11,7 @@ using System.Reflection;
 using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Framework;
+using OpenSim.Region.CoreModules.World.Land;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.ScriptEngine.Interfaces;
@@ -1052,6 +1053,60 @@ public class LSL_ApiExperienceFunctionTests
                 throw new NotSupportedException(method.Name);
             Experiences.Add((UUID)args[6]);
             return true;
+        }
+    }
+
+    /// <summary>The avatar is on the parcel at x 10, the script on the one at x 200.</summary>
+    [Theory]
+    [InlineData("", true, 1, 1)]
+    [InlineData("avatar", true, 0, -7 /* ENV_NO_EXPERIENCE_LAND */)]
+    [InlineData("script", true, 0, -7)]
+    [InlineData("", false, 0, -2 /* ENV_NO_EXPERIENCE_PERMISSION */)]
+    public void TheExperienceNeedsTheLandOfTheAvatarAndOfTheScript(string blocks, bool allowed, int inExperience, int environment)
+    {
+        var r = new Rig();
+        var sent = DispatchProxy.Create<IEventQueue, SentEnvironments>();
+        r.Scene.RegisterModuleInterface(sent);
+        r.Api.Initialize(r.Engine, r.Part, r.Item);
+        UUID avatar = r.Client.AgentId;
+        r.Module.Permissions[avatar] = new Dictionary<UUID, bool> { [r.Experience] = allowed };
+        r.Part.ParentGroup.AbsolutePosition = new Vector3(200, 10, 30);
+        r.Scene.GetScenePresence(avatar).AbsolutePosition = new Vector3(10, 10, 30);
+        var land = DispatchProxy.Create<ILandChannel, TwoParcels>();
+        foreach (string who in new[] { "avatar", "script" })
+        {
+            var parcel = new LandObject(UUID.Zero, false, r.Scene);
+            if (blocks == who)
+                parcel.LandData.BlockedExperiences = new[] { r.Experience };
+            ((TwoParcels)(object)land).Parcels.Add(parcel);
+        }
+        r.Scene.LandChannel = land;
+        var agent = new LSL_String(avatar.ToString());
+
+        Assert.Equal(inExperience, r.Api.llAgentInExperience(avatar.ToString()).value);
+        Assert.Equal(environment, r.Api.llReplaceAgentEnvironment(agent, 0f, new LSL_String("")).value);
+        Assert.Equal(environment, r.Api.llSetAgentEnvironment(agent, 0f, new LSL_List()).value);
+        Assert.Equal(environment == 1 ? 2 : 0, ((SentEnvironments)(object)sent).Count);
+    }
+
+    public class TwoParcels : DispatchProxy
+    {
+        public readonly List<ILandObject> Parcels = new();
+
+        protected override object Invoke(MethodInfo method, object[] args)
+            => method.Name == nameof(ILandChannel.GetLandObject) && args[0] is Vector3 position
+                ? Parcels[position.X < 128 ? 0 : 1] : throw new NotSupportedException(method.Name);
+    }
+
+    public class SentEnvironments : DispatchProxy
+    {
+        public int Count;
+
+        protected override object Invoke(MethodInfo method, object[] args)
+        {
+            if (method.Name == nameof(IEventQueue.SendEnvironmentUpdate))
+                Count++;
+            return method.ReturnType.IsValueType && method.ReturnType != typeof(void) ? Activator.CreateInstance(method.ReturnType) : null;
         }
     }
 

@@ -414,6 +414,11 @@ public class LSL_Api : ILSL_Api, IScriptApi
             || land?.ExperiencesWith(LandData.ExperienceAllowedFlag).Contains(experience) == true;
     }
 
+    /// <summary>The land allows the script's Experience where the avatar is and where the script is.</summary>
+    private bool ExperienceRunsHereFor(ScenePresence avatar)
+        => CheckExperienceAccessAtPos(avatar.AbsolutePosition, m_item.ExperienceID)
+            && CheckExperienceAccessAtPos(m_host.AbsolutePosition, m_item.ExperienceID);
+
     private void SendExperienceEvent(ExperienceEvent action)
     {
         ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
@@ -19340,7 +19345,7 @@ public void llDetachFromAvatar()
 
         if (presence != null)
         {
-            bool is_allowed = CheckExperienceAccessAtPos(presence.AbsolutePosition, m_item.ExperienceID);
+            bool is_allowed = ExperienceRunsHereFor(presence);
 
             if (is_allowed)
             {
@@ -20688,6 +20693,9 @@ public void llDetachFromAvatar()
         if (presence == null || presence.IsChildAgent || presence.Animator == null)
             return new LSL_Integer(ScriptBaseClass.ENV_INVALID_AGENT);
 
+        if (!ExperienceRunsHereFor(presence))
+            return new LSL_Integer(ScriptBaseClass.ENV_NO_EXPERIENCE_LAND);
+
         if (World.ExperienceModule.GetExperiencePermission(avatar, m_item.ExperienceID) != ExperiencePermission.Allowed)
         {
             return new LSL_Integer(ScriptBaseClass.ENV_NO_EXPERIENCE_PERMISSION);
@@ -20714,6 +20722,9 @@ public void llDetachFromAvatar()
         ScenePresence presence = World.GetScenePresence(avatar);
         if (presence == null || presence.IsChildAgent || presence.Animator == null)
             return new LSL_Integer(ScriptBaseClass.ENV_INVALID_AGENT);
+
+        if (!ExperienceRunsHereFor(presence))
+            return new LSL_Integer(ScriptBaseClass.ENV_NO_EXPERIENCE_LAND);
 
         if (World.ExperienceModule.GetExperiencePermission(avatar, m_item.ExperienceID) != ExperiencePermission.Allowed)
         {

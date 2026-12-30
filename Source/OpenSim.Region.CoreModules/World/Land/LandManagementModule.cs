@@ -2499,6 +2499,8 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
         land.LandData.ObscureMusic = false;
         land.LandData.OtherCleanTime = 0;
         land.LandData.ParcelAccessList = new List<LandAccessEntry>();
+        land.LandData.AllowedExperiences = Array.Empty<UUID>();
+        land.LandData.BlockedExperiences = Array.Empty<UUID>();
         land.LandData.PassHours = 0;
         land.LandData.PassPrice = 0;
         land.LandData.SalePrice = 0;
@@ -2523,6 +2525,7 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
 
         land.LandData.Name = DefaultGodParcelName;
         UpdateLandObject(land.LandData.LocalID, land.LandData);
+        m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
         //m_scene.EventManager.TriggerParcelPrimCountUpdate();
 
         m_scene.ForEachClient(SendParcelOverlay);

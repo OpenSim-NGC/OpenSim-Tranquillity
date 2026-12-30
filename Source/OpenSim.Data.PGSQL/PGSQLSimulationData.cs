@@ -794,31 +794,13 @@ public class PGSQLSimulationData : ISimulationDataStore
             {
                 cmd.Parameters.Add(_Database.CreateParameter("LandUUID", LandData.GlobalID));
                 conn.Open();
-                List<UUID> allowedExperiences = new();
-                List<UUID> blockedExperiences = new();
                 using (NpgsqlDataReader readerAccessList = cmd.ExecuteReader())
                 {
                     while (readerAccessList.Read())
                     {
-                        LandAccessEntry entry = BuildLandAccessData(readerAccessList);
-                        if ((uint)entry.Flags == 8u)
-                        {
-                            if (!allowedExperiences.Contains(entry.AgentID))
-                                allowedExperiences.Add(entry.AgentID);
-                        }
-                        else if ((uint)entry.Flags == 0x10u)
-                        {
-                            if (!blockedExperiences.Contains(entry.AgentID))
-                                blockedExperiences.Add(entry.AgentID);
-                        }
-                        else
-                        {
-                            LandData.ParcelAccessList.Add(entry);
-                        }
+                        LandData.AddStoredAccess(BuildLandAccessData(readerAccessList));
                     }
                 }
-                LandData.AllowedExperiences = allowedExperiences.ToArray();
-                LandData.BlockedExperiences = blockedExperiences.ToArray();
             }
         }
 
@@ -876,31 +858,10 @@ public class PGSQLSimulationData : ISimulationDataStore
 
         using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
         {
-            foreach (LandAccessEntry parcelAccessEntry in parcel.LandData.ParcelAccessList)
+            foreach (LandAccessEntry parcelAccessEntry in parcel.LandData.StoredAccessList())
             {
-                // Parcel experience lists live on LandData; legacy flag-8 / flag-16 entries are
-                // migrated into the lists below, never stored twice.
-                if ((uint)parcelAccessEntry.Flags == 8u || (uint)parcelAccessEntry.Flags == 0x10u)
-                    continue;
                 cmd.Parameters.AddRange(CreateLandAccessParameters(parcelAccessEntry, parcel.LandData.GlobalID));
 
-                cmd.ExecuteNonQuery();
-                cmd.Parameters.Clear();
-            }
-
-            // Parcel experience lists persist as landaccesslist rows (Flags 8 = allowed,
-            // 16 = blocked); LoadLandObjects splits them back out.
-            foreach (UUID experience in ExperienceListEntries(parcel.LandData.AllowedExperiences, parcel.LandData.ParcelAccessList, 8u))
-            {
-                cmd.Parameters.AddRange(CreateLandAccessParameters(
-                    new LandAccessEntry { AgentID = experience, Flags = (AccessList)8u }, parcel.LandData.GlobalID));
-                cmd.ExecuteNonQuery();
-                cmd.Parameters.Clear();
-            }
-            foreach (UUID experience in ExperienceListEntries(parcel.LandData.BlockedExperiences, parcel.LandData.ParcelAccessList, 0x10u))
-            {
-                cmd.Parameters.AddRange(CreateLandAccessParameters(
-                    new LandAccessEntry { AgentID = experience, Flags = (AccessList)0x10u }, parcel.LandData.GlobalID));
                 cmd.ExecuteNonQuery();
                 cmd.Parameters.Clear();
             }
@@ -1317,35 +1278,6 @@ public class PGSQLSimulationData : ISimulationDataStore
         entry.Flags = (AccessList)Convert.ToInt32(row["Flags"]);
         entry.Expires = Convert.ToInt32(row["Expires"]);
         return entry;
-    }
-
-    // Parcel experience lists persist as landaccesslist rows, split back out on load by flag.
-    private static IEnumerable<UUID> ExperienceListEntries(UUID[] ids)
-    {
-        HashSet<UUID> seen = new();
-        foreach (UUID id in ids ?? Array.Empty<UUID>())
-        {
-            if (id.IsNotZero() && seen.Add(id))
-                yield return id;
-        }
-    }
-
-    // Store-side merge: legacy flag-8 / flag-16 ParcelAccessList entries are skipped from
-    // the access-list write, so they must be folded into the experience rows here or a
-    // legacy allowance vanishes on the next save.
-    private static IEnumerable<UUID> ExperienceListEntries(UUID[] ids, IEnumerable<LandAccessEntry> accessList, uint legacyFlag)
-    {
-        HashSet<UUID> seen = new();
-        foreach (UUID id in ids ?? Array.Empty<UUID>())
-        {
-            if (id.IsNotZero() && seen.Add(id))
-                yield return id;
-        }
-        foreach (LandAccessEntry entry in accessList ?? Array.Empty<LandAccessEntry>())
-        {
-            if ((uint)entry.Flags == legacyFlag && entry.AgentID.IsNotZero() && seen.Add(entry.AgentID))
-                yield return entry.AgentID;
-        }
     }
 
     /// <summary>
