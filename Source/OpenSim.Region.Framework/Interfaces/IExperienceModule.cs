@@ -68,6 +68,9 @@ public interface IRegionExperienceModule : IExperienceModule
 
     /// <summary>All three estate lists for one region, read as one snapshot.</summary>
     (UUID[] Allowed, UUID[] Trusted, UUID[] Blocked) GetEstateExperiences(UUID regionId);
+
+    /// <summary>As without a region, but a group's power is looked up where the avatar is: in this region.</summary>
+    bool IsExperienceAdmin(UUID regionId, UUID agent_id, UUID experience_id);
 }
 
 /// <summary>Gives a script what an avatar allows an Experience, in one step.</summary>

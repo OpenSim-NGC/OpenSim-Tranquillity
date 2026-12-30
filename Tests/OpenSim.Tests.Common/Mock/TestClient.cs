@@ -839,8 +839,12 @@ public class TestClient : IClientAPI, IClientCore
     {
     }
 
+    /// <summary>Runs when the viewer is told that a script takes or releases controls.</summary>
+    public Action OnSendTakeControls;
+
     public void SendTakeControls(int controls, bool passToAgent, bool TakeControls)
     {
+        OnSendTakeControls?.Invoke();
     }
 
     public virtual void SendTaskInventory(UUID taskID, short serial, byte[] fileName)

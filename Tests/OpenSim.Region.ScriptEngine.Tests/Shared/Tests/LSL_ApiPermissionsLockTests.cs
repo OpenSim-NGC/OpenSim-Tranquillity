@@ -101,6 +101,34 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             Assert.Equal(1, PostedPermissionEvents());
         }
 
+        /// <summary>
+        /// The core ends the grant and gives the controls back (an avatar blocks an experience) after llTakeControls looked
+        /// at the grant: the script must not hold controls that it could not release.
+        /// </summary>
+        [Fact]
+        public void ControlsAreNotKeptWhenTheGrantEndsMeanwhile()
+        {
+            WearByOwner();
+            m_api.llRequestPermissions(m_owner.UUID.ToString(), TakeControls);
+            var client = (TestClient)m_owner.ControllingClient;
+            client.OnSendTakeControls = () =>
+            {
+                client.OnSendTakeControls = null;
+                m_item.PermsGranter = UUID.Zero;
+                m_item.PermsMask = 0;
+                m_owner.UnRegisterControlEventsToScript(m_group.RootPart.LocalId, m_item.ItemID);
+            };
+
+            m_api.llTakeControls(1, 1, 0);
+
+            Assert.Null(client.OnSendTakeControls);
+            Assert.False(m_owner.HasScriptControls(m_item.ItemID));
+
+            m_api.llRequestPermissions(m_owner.UUID.ToString(), TakeControls);
+            m_api.llTakeControls(1, 1, 0);
+            Assert.True(m_owner.HasScriptControls(m_item.ItemID));
+        }
+
         [Fact]
         public void ImplicitGrantForARemovedScriptLeavesTheLockReleased()
         {

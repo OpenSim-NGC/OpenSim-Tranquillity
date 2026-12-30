@@ -62,7 +62,9 @@ public class LSL_ApiExperienceFunctionTests
         public void SetState(UUID itemID, string newState) { }
         public void ApiResetScript(UUID itemID) { }
         public void ResetScript(UUID itemID) { }
-        public IScriptApi GetApi(UUID itemID, string name) => null;
+        /// <summary>The instance that runs the script now.</summary>
+        public LSL_Api Running;
+        public IScriptApi GetApi(UUID itemID, string name) => Running;
         public void SleepScript(UUID itemID, int delay) { }
     }
 
@@ -106,7 +108,7 @@ public class LSL_ApiExperienceFunctionTests
         public ExperienceInfo[] FindExperiencesByName(string query) => Array.Empty<ExperienceInfo>();
         public UUID[] GetGroupExperiences(UUID group_id) => Array.Empty<UUID>();
         public ExperienceInfo UpdateExperienceInfo(ExperienceInfo info) => info;
-        public bool IsExperienceAdmin(UUID agent_id, UUID experience_id) => Admins.Contains((agent_id, experience_id));
+        public virtual bool IsExperienceAdmin(UUID agent_id, UUID experience_id) => Admins.Contains((agent_id, experience_id));
         public bool IsExperienceContributor(UUID agent_id, UUID experience_id) => false;
         public bool IsExperienceAllowedAt(Scene scene, UUID avatar_id, UUID experience_id, Vector3 position) => true;
         public UUID[] GetEstateAllowedExperiences() => Array.Empty<UUID>();
@@ -123,8 +125,17 @@ public class LSL_ApiExperienceFunctionTests
     }
 
     /// <summary>Checks, saves and grants in one step, as ExperienceModule does.</summary>
-    private sealed class FakeConsentModule : FakeExperienceModule, IExperienceConsentModule
+    private sealed class FakeConsentModule : FakeExperienceModule, IExperienceConsentModule, IRegionExperienceModule
     {
+        /// <summary>The script's owner is in this region, and not in the one that a call without a region looks at.</summary>
+        public UUID Region;
+        public override bool IsExperienceAdmin(UUID agent_id, UUID experience_id) => false;
+        public bool IsExperienceAdmin(UUID regionId, UUID agent_id, UUID experience_id) => regionId == Region && Admins.Contains((agent_id, experience_id));
+        public UUID[] GetEstateAllowedExperiences(UUID regionId) => Array.Empty<UUID>();
+        public UUID[] GetEstateKeyExperiences(UUID regionId) => Array.Empty<UUID>();
+        public UUID[] GetEstateBlockedExperiences(UUID regionId) => Array.Empty<UUID>();
+        public (UUID[] Allowed, UUID[] Trusted, UUID[] Blocked) GetEstateExperiences(UUID regionId) => (Array.Empty<UUID>(), Array.Empty<UUID>(), Array.Empty<UUID>());
+
         public readonly List<(UUID, UUID, UUID)> Cleared = new();
         /// <summary>Runs just before the step.</summary>
         public Action BeforeGrant;
@@ -162,7 +173,7 @@ public class LSL_ApiExperienceFunctionTests
         public Rig(bool consent = true)
         {
             Part = SceneHelpers.AddSceneObject(Scene).RootPart;
-            Module = consent ? new FakeConsentModule() : new FakeExperienceModule();
+            Module = consent ? new FakeConsentModule { Region = Scene.RegionInfo.RegionID } : new FakeExperienceModule();
             Scene.RegisterModuleInterface<IExperienceModule>(Module);
             foreach (UUID id in new[] { Experience, Other })
             {
@@ -175,6 +186,7 @@ public class LSL_ApiExperienceFunctionTests
             Part.Inventory.AddInventoryItem(item, false);
             Item = Part.Inventory.GetInventoryItem(item.ItemID);
             Api.Initialize(Engine, Part, Item);
+            Engine.Running = Api;
             Client = AddAvatar();
         }
 
@@ -183,10 +195,6 @@ public class LSL_ApiExperienceFunctionTests
         public void Ask(TestClient client = null) => Api.llRequestExperiencePermissions((client ?? Client).AgentId.ToString(), "");
 
         public void Answer(bool yes, TestClient client = null) => (client ?? Client).FireScriptAnswer(Part.UUID, Item.ItemID, yes ? Mask : 0);
-
-        public bool Listens => new[] { nameof(Client.OnScriptAnswer), nameof(Client.OnConnectionClosed) }.Any(name =>
-            ((Delegate)typeof(TestClient).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(Client))?
-                .GetInvocationList().Any(d => d.Target == Api) == true);
 
         public void AssertGranted(TestClient client = null)
         {
@@ -213,12 +221,10 @@ public class LSL_ApiExperienceFunctionTests
     {
         var r = new Rig(consent);
         r.Ask();
-        Assert.True(r.Listens);
         r.Answer(true);
 
         r.AssertGranted();
         Assert.True(r.Module.Permissions[r.Client.AgentId][r.Experience]);
-        Assert.False(r.Listens);
         r.Answer(true);   // a second click
         Assert.Single(r.Engine.Events);
     }
@@ -254,7 +260,9 @@ public class LSL_ApiExperienceFunctionTests
 
             r.AssertDenied(error);
             Assert.False(r.Module.Permissions.TryGetValue(r.Client.AgentId, out Dictionary<UUID, bool> rows) && rows[r.Experience]);
-            Assert.False(r.Listens);
+            r.Engine.Events.Clear();
+            r.Answer(true);   // the dialog is gone
+            Assert.Empty(r.Engine.Events);
         }
     }
 
@@ -324,6 +332,131 @@ public class LSL_ApiExperienceFunctionTests
         r.Answer(true);
         r.AssertGranted();
         Assert.Equal(new[] { r.Other }, r.Module.Permissions[r.Client.AgentId].Keys);
+    }
+
+    /// <summary>The script asked twice, so the viewer shows two dialogs for the old Experience.</summary>
+    [Fact]
+    public void EveryDialogForTheOldExperienceIsAnsweredBeforeTheNewOneIsAsked()
+    {
+        var r = new Rig();
+        r.Ask();
+        r.Ask();
+        r.Answer(true);
+        r.AssertGranted();
+        r.Api.llSetExperienceKey(new LSL_String(r.Other.ToString()));
+        r.Engine.Events.Clear();
+
+        r.Ask();
+        r.AssertDenied(18);
+        r.Answer(true);   // the second old dialog
+        Assert.False(r.Module.Permissions[r.Client.AgentId].ContainsKey(r.Other));
+        Assert.Equal(0, r.Item.PermsMask);
+
+        r.Ask();
+        r.Answer(true);
+        r.AssertGranted();
+        Assert.True(r.Module.Permissions[r.Client.AgentId][r.Other]);
+    }
+
+    /// <summary>A no does not say which dialog it answers, so the Experience's may still be on the screen.</summary>
+    [Fact]
+    public void ANoToAnOrdinaryDialogDoesNotEndTheExperiences()
+    {
+        var r = new Rig();
+        r.Ask();
+        r.Api.llRequestPermissions(r.Client.AgentId.ToString(), 0x2);   // PERMISSION_DEBIT
+        r.Answer(false);
+        r.Api.llSetExperienceKey(new LSL_String(r.Other.ToString()));
+        int asked = r.Client.ScriptQuestions.Count;
+        r.Ask();
+        Assert.Equal(asked, r.Client.ScriptQuestions.Count);
+
+        r.Answer(true);   // the old Experience's
+        Assert.False(r.Module.Permissions.ContainsKey(r.Client.AgentId));
+        r.Ask();
+        Assert.Equal(asked + 1, r.Client.ScriptQuestions.Count);
+    }
+
+    /// <summary>The ordinary dialog names exactly what an Experience gives.</summary>
+    [Fact]
+    public void AYesToAnOrdinaryDialogIsNeverOneToTheExperience()
+    {
+        var r = new Rig();
+        r.Ask();
+        r.Api.llRequestPermissions(r.Client.AgentId.ToString(), Mask);
+        r.Answer(true);
+        Assert.False(r.Module.Permissions.ContainsKey(r.Client.AgentId));
+        r.Answer(true);
+        Assert.True(r.Module.Permissions[r.Client.AgentId][r.Experience]);
+    }
+
+    /// <summary>
+    /// The script was saved again while its dialog was open: the item keeps its id, a new instance runs. The old request
+    /// is lost, and its dialog still can't be taken for one of another Experience.
+    /// </summary>
+    [Fact]
+    public void ADialogOutlivesTheInstanceThatAsked()
+    {
+        var r = new Rig();
+        r.Ask();
+        var next = new LSL_Api();
+        next.Initialize(r.Engine, r.Part, r.Item);
+        r.Engine.Running = next;
+        next.llSetExperienceKey(new LSL_String(r.Other.ToString()));
+        next.llRequestExperiencePermissions(r.Client.AgentId.ToString(), "");
+        r.AssertDenied(18);
+        r.Engine.Events.Clear();
+
+        r.Answer(true);
+        Assert.Empty(r.Engine.Events);
+        Assert.False(r.Module.Permissions.ContainsKey(r.Client.AgentId));
+
+        next.llRequestExperiencePermissions(r.Client.AgentId.ToString(), "");
+        r.Answer(true);
+        r.AssertGranted();
+        Assert.Single(r.Engine.Events);
+        Assert.Equal(new[] { r.Other }, r.Module.Permissions[r.Client.AgentId].Keys);
+    }
+
+    /// <summary>The script was saved again and has not asked yet: the answer to the old request is not one to the new instance.</summary>
+    [Fact]
+    public void AnAnswerToAnInstanceThatIsGoneIsIgnored()
+    {
+        var r = new Rig();
+        r.Ask();
+        var next = new LSL_Api();
+        next.Initialize(r.Engine, r.Part, r.Item);
+        r.Engine.Running = next;
+
+        r.Answer(true);
+        Assert.Empty(r.Engine.Events);
+        Assert.Equal(0, r.Item.PermsMask);
+        Assert.False(r.Module.Permissions.ContainsKey(r.Client.AgentId));
+    }
+
+    [Fact]
+    public void ANoEndsOnlyTheGrantOfTheAvatarThatSaidIt()
+    {
+        var r = new Rig();
+        TestClient second = r.AddAvatar();
+        r.Ask();
+        r.Ask();
+        r.Ask(second);
+        r.Answer(true, second);
+        r.Answer(false);
+        Assert.Equal("experience_permissions_denied " + r.Client.AgentId + " 4", r.Engine.Events.Last());
+        Assert.Equal(second.AgentId, r.Item.PermsGranter);
+        Assert.Equal(Mask, r.Item.PermsMask);
+
+        r.Answer(true);
+        r.AssertGranted();
+        r.Ask(second);
+        r.Module.Permissions.Remove(r.Client.AgentId);
+        r.Ask();
+        r.Engine.Events.Clear();
+        r.Item.PermsGranter = r.Client.AgentId;
+        r.Answer(false);
+        r.AssertDenied(4);
     }
 
     [Fact]

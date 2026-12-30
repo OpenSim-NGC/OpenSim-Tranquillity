@@ -57,6 +57,8 @@ public class ExperienceWithdrawnTests
     {
         public UUID Experience, Visitor;
         public bool VisitorBlocked;
+        /// <summary>Run each time the estate's blocked list is read.</summary>
+        public Action BlockedRead;
         public readonly List<UUID> Allowed = new(), Trusted = new(), Blocked = new();
 
         public static ChangingEstate Create(UUID experience, UUID visitor, out IExperienceModule module)
@@ -71,6 +73,7 @@ public class ExperienceWithdrawnTests
 
         protected override object Invoke(MethodInfo m, object[] a)
         {
+            if (m.Name == nameof(IExperienceModule.GetEstateBlockedExperiences)) BlockedRead?.Invoke();
             lock (Allowed)
             {
                 if (m.Name == nameof(IExperienceModule.GetExperiencePermission))
@@ -161,6 +164,32 @@ public class ExperienceWithdrawnTests
 
         Assert.True(r.H.PumpUntil(() => r.H.Said.Contains(Denied(r.Visitor))), SavedStateRig.SaidText(r.H));
         Assert.Equal("perms=0 key=" + UUID.Zero, r.Report());
+    }
+
+    /// <summary>The avatar says yes to an ordinary request while the script's land is looked at: that grant is not the Experience's.</summary>
+    [Fact]
+    public void AnOrdinaryYesDuringTheLandCheckIsKept()
+    {
+        using var r = new Rig();
+        r.Command("xp " + r.Visitor, "xp=" + r.Visitor);
+        var client = (TestClient)r.Sp.ControllingClient;
+        int asked = client.ScriptQuestions.Count;
+        r.H.Scene.SimChat("ask " + r.Visitor + " 16", ChatTypeEnum.Region, 7, r.H.Prim.AbsolutePosition, "tester", UUID.Random(), false);
+        Assert.True(r.H.PumpUntil(() => client.ScriptQuestions.Count > asked), "the script never asked");
+
+        lock (r.Estate.Allowed) r.Estate.Blocked.Add(r.Experience);
+        bool answered = false;
+        r.Estate.BlockedRead = () =>
+        {
+            if (answered) return;
+            answered = true;
+            client.FireScriptAnswer(r.H.Prim.UUID, r.Item, 16);
+        };
+        r.EnterParcel();
+
+        Assert.True(r.H.PumpUntil(() => r.H.Said.Contains("rtp=16")), SavedStateRig.SaidText(r.H));
+        Assert.Equal("perms=16 key=" + r.Visitor, r.Report());
+        Assert.DoesNotContain(r.H.Said, s => s.StartsWith("xpdenied=", StringComparison.Ordinal));
     }
 
     [Fact]
