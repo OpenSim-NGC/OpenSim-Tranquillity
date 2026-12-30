@@ -105,9 +105,11 @@ public class RiderAttachmentScriptTests : HeldCrossingFixture
         TaskInventoryItem[] scripts = { WearInDestination(rider.UUID, 0x61), WearInDestination(rider.UUID, 0x62), WearInDestination(rider.UUID, 0x63) };
         ScenePresence arriving = m_sceneB.GetScenePresence(rider.UUID);
         SceneObjectGroup comesOff = arriving.GetAttachments()[which];
+        // The first has another script, which comes when it is gone
+        TaskInventoryHelpers.AddScript(m_sceneB.AssetService, arriving.GetAttachments()[0].RootPart, "second script", "default { state_entry() { } }");
         void Script(UUID item)
         {
-            if (item != scripts[0].ItemID || comesOff.IsDeleted)
+            if (comesOff.IsDeleted)
                 return;
             arriving.RemoveAttachment(comesOff);
             m_sceneB.DeleteSceneObject(comesOff, false, false);
