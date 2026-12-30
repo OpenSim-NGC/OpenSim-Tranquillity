@@ -67,7 +67,7 @@ public class XferModule : INonSharedRegionModule, IXfer
 
     public void Initialise(IConfigSource config)
     {
-        lastTimeTick = (int)Util.GetTimeStampMS() + 30000;
+        lastTimeTick = Environment.TickCount + 30000;
         lastFilesExpire = lastTimeTick + 180000;
     }
 
@@ -115,7 +115,7 @@ public class XferModule : INonSharedRegionModule, IXfer
         {
             if(!inTimeTick)
             {
-                int now = (int)Util.GetTimeStampMS();
+                int now = Environment.TickCount;
                 if(now - lastTimeTick > 750)
                 {
                     if(Transfers.Count == 0 && NewFiles.Count == 0)
@@ -156,7 +156,7 @@ public class XferModule : INonSharedRegionModule, IXfer
     {
         lock (NewFiles)
         {
-            int now = (int)Util.GetTimeStampMS();
+            int now = Environment.TickCount;
             if (NewFiles.ContainsKey(fileName))
             {
                 NewFiles[fileName].refsCount++;
@@ -187,7 +187,7 @@ public class XferModule : INonSharedRegionModule, IXfer
                 List<string> expires = new List<string>();
                 foreach(string fname in NewFiles.Keys)
                 {
-                    if(NewFiles[fname].refsCount == 0 && now - NewFiles[fname].timeStampMS > 120000)
+                    if(now - NewFiles[fname].timeStampMS > 120000)
                         expires.Add(fname);
                 }
                 foreach(string fname in expires)
@@ -400,7 +400,7 @@ public class XferModule : INonSharedRegionModule, IXfer
                 end = LastPacket;
             while (start <= end)
                 SendPacket(start++);
-            lastACKTimeMS = (int)Util.GetTimeStampMS() + 1000; // reset timeout with some slack for queues delays
+            lastACKTimeMS = Environment.TickCount + 1000; // reset timeout with some slack for queues delays
         }
 
         private void SendPacket(int pkt)
@@ -439,15 +439,17 @@ public class XferModule : INonSharedRegionModule, IXfer
                     return true;
 
                 packet &= 0x7fffffff;
-                if (lastAckPacket < packet)
-                    lastAckPacket = (int)packet;
-                else if (lastAckPacket == LastPacket)
+                if ((int)packet <= lastAckPacket || (int)packet > lastSentPacket)
+                    return false;
+
+                lastAckPacket = (int)packet;
+                if (lastAckPacket == LastPacket)
                 {
                     done();
                     return true;
                 }
 
-                lastACKTimeMS = (int)Util.GetTimeStampMS();
+                lastACKTimeMS = Environment.TickCount;
                 retries = 0;
                 SendPacket(lastSentPacket + 1);
                 return false;
