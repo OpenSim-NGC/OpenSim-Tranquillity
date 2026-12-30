@@ -283,6 +283,21 @@ public class LSL_ApiExperienceFunctionTests
         r.AssertDenied(4);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NothingIsGivenWhenTheEstateWithdrawsTheExperienceDuringTheSave(bool saved)
+    {
+        var r = new Rig();
+        if (saved)
+            r.Module.Permissions[r.Client.AgentId] = new Dictionary<UUID, bool> { [r.Experience] = true };
+        ((FakeConsentModule)r.Module).BeforeGrant = () => r.Scene.RegionInfo.EstateSettings.AllowedExperiences = Array.Empty<UUID>();
+        r.Ask();
+        if (!saved)
+            r.Answer(true);
+        r.AssertDenied(17);
+    }
+
     [Fact]
     public void EveryAvatarAskedCanAnswer()
     {

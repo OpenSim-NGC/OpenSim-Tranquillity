@@ -19117,12 +19117,12 @@ public void llDetachFromAvatar()
         if ((info.properties & (int)ExperienceFlags.Suspended) != 0)
             return ScriptBaseClass.XP_ERROR_EXPERIENCE_SUSPENDED;
 
-        if (!CheckExperienceAccessAtPos(presence.AbsolutePosition, experience)
-            || !CheckExperienceAccessAtPos(m_host.AbsolutePosition, experience))
-            return ScriptBaseClass.XP_ERROR_NOT_PERMITTED_LAND;
-
-        return ScriptBaseClass.XP_ERROR_NONE;
+        return LandRefuses(experience, presence) ? ScriptBaseClass.XP_ERROR_NOT_PERMITTED_LAND : ScriptBaseClass.XP_ERROR_NONE;
     }
+
+    private bool LandRefuses(UUID experience, ScenePresence presence)
+        => !CheckExperienceAccessAtPos(presence.AbsolutePosition, experience)
+            || !CheckExperienceAccessAtPos(m_host.AbsolutePosition, experience);
 
     /// <summary>Shows the avatar the dialog, or says why not.</summary>
     private int AskForExperience(UUID experience, IClientAPI client)
@@ -19197,6 +19197,7 @@ public void llDetachFromAvatar()
         if (m_item.PermsGranter != agentID)
             llReleaseControls();
 
+        bool landRefuses = false;
         void Grant()
         {
             lock (m_experienceLock)
@@ -19208,6 +19209,15 @@ public void llDetachFromAvatar()
 
                 if (!SetOwnPermissions(agentID, ExperiencePermissionMask))
                     return;   // the script was removed meanwhile
+
+                // The land can have withdrawn the Experience during the save. Looked at with the grant set, as what ends
+                // grants then has nothing to find before.
+                if (World.GetScenePresence(agentID) is ScenePresence presence && LandRefuses(experience, presence))
+                {
+                    landRefuses = true;
+                    SetOwnPermissions(UUID.Zero, 0);
+                    return;
+                }
 
                 m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                         "experience_permissions", new Object[] {
@@ -19229,6 +19239,8 @@ public void llDetachFromAvatar()
                 Grant();
         }
 
+        if (landRefuses)
+            return ScriptBaseClass.XP_ERROR_NOT_PERMITTED_LAND;
         return result switch
         {
             ExperiencePermission.Allowed => ScriptBaseClass.XP_ERROR_NONE,
