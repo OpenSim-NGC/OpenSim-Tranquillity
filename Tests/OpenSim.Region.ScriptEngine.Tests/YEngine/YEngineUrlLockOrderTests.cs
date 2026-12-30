@@ -26,8 +26,13 @@ namespace OpenSim.Region.ScriptEngine.Yengine.Tests;
 /// The test forces that meeting with a real Yengine (not started) and the real URL module: the http_request is on its
 /// way to YEngine when the removal has YEngine's lock and is about to call the module.
 /// </summary>
-public class YEngineUrlLockOrderTests
+public sealed class YEngineUrlLockOrderTests : IDisposable
 {
+    // YEngine makes folders for the scripts' saved states under this one.
+    private readonly DirectoryInfo m_states = Directory.CreateTempSubdirectory("YEngineUrlLockOrderTests");
+
+    public void Dispose() => m_states.Delete(true);
+
     private static readonly TimeSpan Step = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan Cap = TimeSpan.FromSeconds(10);
 
@@ -67,7 +72,7 @@ public class YEngineUrlLockOrderTests
         Yengine yengine = new();
         yengine.Initialise(config);
         Field("m_Scene").SetValue(yengine, scene);
-        Field("m_ScriptBasePath").SetValue(yengine, Path.GetTempPath());
+        Field("m_ScriptBasePath").SetValue(yengine, m_states.FullName);
 
         // The script to remove, as far as YEngine's list of scripts goes.
         UUID removedItem = UUID.Random();
