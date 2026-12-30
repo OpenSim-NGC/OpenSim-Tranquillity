@@ -279,6 +279,19 @@ public class PendingPermissionRequestTests
         Assert.True(api.HoldsExperienceGrantFrom(r.Client.AgentId));
     }
 
+    [Fact]
+    public void AGrantEndsWhenTheEstateWithdrewTheExperienceDuringTheSave()
+    {
+        using var r = new Rig(consent: true);
+        r.Ask(true);
+        r.Estate.Saved = () => { lock (r.Estate.Allowed) r.Estate.Allowed.Clear(); };
+        r.Answer(true);
+
+        string denied = "xpdenied=" + r.Client.AgentId + " 17";
+        Assert.True(r.H.PumpUntil(() => r.H.Said.Contains(denied)), SavedStateRig.SaidText(r.H));
+        Assert.Equal(0, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
+    }
+
     [Theory]
     [InlineData((int)ExperienceFlags.Disabled, 8)]
     [InlineData((int)ExperienceFlags.Suspended, 9)]

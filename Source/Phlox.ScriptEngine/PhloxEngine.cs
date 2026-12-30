@@ -109,6 +109,7 @@ namespace Phlox.ScriptEngine
         void IScriptHostServices.SendToWorldComm(Action<IWorldComm> send) => SendToWorldComm(send);
         float IScriptHostServices.GetEventQueueFreeSpacePercentage(UUID itemID) => GetEventQueueFreeSpacePercentage(itemID);
         void IScriptHostServices.ExperienceGrantRestored() => ExperienceGrantRestored();
+        void IScriptHostServices.RequestExperienceLandCheck(UUID agentId) => m_ExeScheduler?.RequestExperienceLandCheck(agentId);
         void IScriptHostServices.ExperienceCannotRun(UUID experience, int code) => ExperienceCannotRun(experience, code);
 
         private IScriptStateTracker m_StateTracker;

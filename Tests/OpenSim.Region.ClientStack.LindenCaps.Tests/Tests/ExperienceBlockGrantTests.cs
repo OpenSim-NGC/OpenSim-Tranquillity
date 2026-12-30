@@ -349,6 +349,28 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             AssertGrant(item, m_avatar.UUID, SLExperienceMask);
         }
 
+        /// <summary>The block finds the avatar's grant while an engine replaces it with another avatar's.</summary>
+        [Fact]
+        public void ABlockLeavesAGrantThatAnotherAvatarGivesAtThatMoment()
+        {
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
+            UUID another = UUID.Random();
+            var block = new Thread(() => m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false)) { IsBackground = true };
+            lock (item)
+            {
+                block.Start();
+                Assert.True(SpinWait.SpinUntil(() => (block.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0, 10000));
+                Thread.Sleep(50);
+                item.PermsGranter = another;
+                item.PermsMask = SLExperienceMask;
+            }
+            Assert.True(block.Join(10000));
+
+            AssertGrant(item, another, SLExperienceMask);
+            Assert.Empty(m_engineA.Posts);
+            Assert.Empty(m_revoked);
+        }
+
         [Fact]
         public void AllowingAnExperienceEndsNoGrant()
         {
