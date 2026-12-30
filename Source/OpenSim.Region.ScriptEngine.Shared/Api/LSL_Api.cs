@@ -4141,6 +4141,13 @@ public class LSL_Api : ILSL_Api, IScriptApi
                     }
 
                     presence.RegisterControlEventsToScript(controls, accept, pass_on, m_host.LocalId, m_item.ItemID);
+
+                    // The grant can have ended meanwhile (ExperienceModule ends it first, then takes the controls back)
+                    bool ended;
+                    lock (m_item)
+                        ended = m_item.PermsGranter != presence.UUID || (m_item.PermsMask & ScriptBaseClass.PERMISSION_TAKE_CONTROLS) == 0;
+                    if (ended)
+                        presence.UnRegisterControlEventsToScript(m_host.LocalId, m_item.ItemID);
                 }
             }
         }
