@@ -39,6 +39,8 @@ public class KeyValueSlFormTests
         public bool Throw;
         public bool ThrowOnWrite;                       // reads and size lookups still work
         public Action<string> BeforeDelete;             // gets the key; another script's delete goes here
+        public Predicate<string> Undeletable;           // a delete answers "missing", but the key stays listed
+        public int Deletes;
         public bool FailDeletes;
         public bool NullKeys;
         public ManualResetEventSlim ReadGate;           // a read waits here when set
@@ -95,6 +97,8 @@ public class KeyValueSlFormTests
             if (FailDeletes) return "failed";
             Written();
             BeforeDelete?.Invoke(key);
+            Interlocked.Increment(ref Deletes);
+            if (Undeletable?.Invoke(key) == true) return "missing";
             lock (d) return d.Remove(key) ? "success" : "missing";
         }
 
@@ -658,6 +662,22 @@ default
 
         Assert.Equal("0", r.Answer("clear"));
         Assert.Empty(data);
+    }
+
+    [Fact]
+    public void ClearKeyValueGivesUpOnAKeyThatStaysListed()
+    {
+        var store = new FakeStore();
+        var data = store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal));
+        for (int i = 0; i < 1500; i++) data[$"k{i:D4}"] = "v";
+        // k0002 is deleted by another script on the first page; k1200, on the second, can't be deleted
+        store.BeforeDelete = key => { if (key == "k0002") lock (data) data.Remove(key); };
+        store.Undeletable = key => key == "k1200";
+        using var r = Ask(store, @"llSay(0, ""clear|"" + (string)llClearKeyValue());", 1);
+
+        Assert.Equal("-1", r.Answer("clear"));
+        Assert.Equal(new[] { "k1200" }, data.Keys);
+        Assert.Equal(1500, store.Deletes);
     }
 
     [Fact]

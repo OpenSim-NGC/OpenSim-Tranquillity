@@ -120,15 +120,19 @@ public sealed class ExperienceKeyValueStoreTests : IDisposable
         Assert.True(store.CreateKeyValueIfAbsent(UUID.Random(), "k", "another experience"));
     }
 
-    [MySQLServerFact]
-    public async Task OnlyOneOfManyCreatorsAtOnceSucceeds()
+    private ExperienceService Service()
     {
         var config = new IniConfigSource();
         IConfig section = config.AddConfig("ExperienceService");
         section.Set("StorageProvider", typeof(MySqlExperienceData).Assembly.Location + ":MySqlExperienceData");
         section.Set("ConnectionString", NewDatabase());
-        var service = new ExperienceService(config);
+        return new ExperienceService(config);
+    }
 
+    [MySQLServerFact]
+    public async Task OnlyOneOfManyCreatorsAtOnceSucceeds()
+    {
+        ExperienceService service = Service();
         const int creators = 8;
         for (int round = 0; round < 25; round++)
         {
@@ -144,5 +148,27 @@ public sealed class ExperienceKeyValueStoreTests : IDisposable
             Assert.All(answers.Where((_, i) => i != winner), a => Assert.Equal("exists", a));
             Assert.Equal("v" + winner, service.GetKeyValue(Experience, key));
         }
+    }
+
+    [MySQLServerFact]
+    public async Task OfManyDeletersAtOnceOneSucceedsAndTheRestFindTheKeyMissing()
+    {
+        ExperienceService service = Service();
+        const int deleters = 8;
+        for (int round = 0; round < 25; round++)
+        {
+            string key = "k" + round;
+            Assert.Equal("success", service.CreateKeyValue(Experience, key, "v"));
+            using var start = new Barrier(deleters);
+            string[] answers = await Task.WhenAll(Enumerable.Range(0, deleters).Select(_ => Task.Factory.StartNew(() =>
+            {
+                Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(30)));
+                return service.DeleteKey(Experience, key);
+            }, TaskCreationOptions.LongRunning)));
+
+            Assert.Single(answers, "success");
+            Assert.Equal(deleters - 1, answers.Count(a => a == "missing"));
+        }
+        Assert.Equal(0, service.GetKeyCount(Experience));
     }
 }

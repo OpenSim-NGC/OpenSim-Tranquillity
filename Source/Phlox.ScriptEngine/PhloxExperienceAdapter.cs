@@ -102,7 +102,7 @@ namespace Phlox.ScriptEngine
         public string UpdateKeyValueStatus(UUID experienceId, string key, string value, bool check, string original)
             => m_service?.UpdateKeyValue(experienceId, key, value, check, original ?? string.Empty);
 
-        /// <summary>NGC DeleteKey: "success" / "missing" / "failed".</summary>
+        /// <summary>NGC DeleteKey: "success" / "missing"; anything else is a failure.</summary>
         public string DeleteKeyValueStatus(UUID experienceId, string key)
             => m_service?.DeleteKey(experienceId, key);
 

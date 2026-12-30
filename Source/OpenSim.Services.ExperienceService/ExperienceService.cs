@@ -651,12 +651,8 @@ public class ExperienceService : ExperienceServiceBase, IExperienceService
 
     public string DeleteKey(UUID experience, string key)
     {
-        string get = m_Database.GetKeyValue(experience, key);
-        if (get != null)
-        {
-            return m_Database.DeleteKey(experience, key) ? "success" : "failed";
-        }
-        return "missing";
+        // No row deleted means there is none, also when another script deleted it a moment ago; a failure throws.
+        return m_Database.DeleteKey(experience, key) ? "success" : "missing";
     }
 
     public int GetKeyCount(UUID experience)
