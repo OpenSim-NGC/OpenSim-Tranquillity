@@ -1118,6 +1118,8 @@ namespace Phlox.ScriptEngine
                 // The Experience may have been disabled or suspended since the grant was given: the region reads its state
                 // shortly, off the scheduler thread, and the grant ends then if it cannot run (ExperienceCannotRun).
                 m_ScriptEngine?.ExperienceGrantRestored();
+                // The estate can have withdrawn it while the grant was saved, and then found none to end
+                m_ScriptEngine?.RequestExperienceLandCheck(granter);
             }
             NoteGrant(m_thisScript.ScriptState, granter, mask, m_host.OwnerID, experience);
             GrantChanged();
@@ -3208,21 +3210,32 @@ namespace Phlox.ScriptEngine
 
         private void PermsChange(TaskInventoryItem item, UUID granter, int mask)
         {
-            int silentEstateManagement = (mask & PERMISSION_SILENT_ESTATE_MANAGEMENT) != 0 ? 1 : 0;
-            if (m_thisScript?.ScriptState?.MiscAttributes != null)
-                m_thisScript.ScriptState.MiscAttributes[(int)InWorldz.Phlox.VM.RuntimeState.MiscAttr.SilentEstateManagement]
-                    = new object[] { silentEstateManagement };
+            NoteSilentEstateManagement(mask);
             if (item != null)
             {
                 // A grant that came from an Experience stays one while bits of it end (a reset of the controls, a stand);
                 // any other grant, from another granter or with a bit it did not hold, is not that Experience's.
                 bool notThatExperiences = mask == 0 || granter != item.PermsGranter || (mask & ~item.PermsMask) != 0;
                 if (!WhileOurs(() => WriteGrant(item, granter, mask))) return;
-                if (notThatExperiences) ForgetExperienceGrant();
-                m_host.Inventory.ForceInventoryPersistence();
-                m_host.ParentGroup.HasGroupChanged = true;
-                GrantChanged();
+                GrantWritten(fromExperience: !notThatExperiences);
             }
+        }
+
+        private void NoteSilentEstateManagement(int mask)
+        {
+            int silentEstateManagement = (mask & PERMISSION_SILENT_ESTATE_MANAGEMENT) != 0 ? 1 : 0;
+            if (m_thisScript?.ScriptState?.MiscAttributes != null)
+                m_thisScript.ScriptState.MiscAttributes[(int)InWorldz.Phlox.VM.RuntimeState.MiscAttr.SilentEstateManagement]
+                    = new object[] { silentEstateManagement };
+        }
+
+        /// <param name="fromExperience">The item still holds a grant of the Experience that gave the last one, if one did.</param>
+        private void GrantWritten(bool fromExperience)
+        {
+            if (!fromExperience) ForgetExperienceGrant();
+            m_host.Inventory.ForceInventoryPersistence();
+            m_host.ParentGroup.HasGroupChanged = true;
+            GrantChanged();
         }
 
         /// <summary>Under the item's lock, so the core (ExperienceModule) does not take this grant for the one it ends.</summary>
@@ -3505,10 +3518,22 @@ namespace Phlox.ScriptEngine
             }
 
             if (item == null || revoke == 0) return;
-            int mask = revoke == ALL_PERMISSIONS ? 0 : item.PermsMask & ~revoke;
-            UUID granter = mask == 0 ? UUID.Zero : item.PermsGranter;
-            bool changed = mask != item.PermsMask || granter != item.PermsGranter;
-            PermsChange(changed ? item : null, granter, mask);
+            int mask = 0;
+            bool changed = false;
+            // What is left is worked out under the item's lock: the core can end the grant at any moment (the avatar blocks
+            // its Experience), and nothing of it may be written back then.
+            bool ours = WhileOurs(() =>
+            {
+                lock (item)
+                {
+                    mask = revoke == ALL_PERMISSIONS ? 0 : item.PermsMask & ~revoke;
+                    UUID granter = mask == 0 ? UUID.Zero : item.PermsGranter;
+                    changed = mask != item.PermsMask || granter != item.PermsGranter;
+                    WriteGrant(item, granter, mask);
+                }
+            });
+            NoteSilentEstateManagement(mask);
+            if (ours && changed) GrantWritten(fromExperience: mask != 0);
         }
 
         /// <summary>

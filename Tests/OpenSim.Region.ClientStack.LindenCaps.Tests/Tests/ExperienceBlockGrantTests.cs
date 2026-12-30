@@ -118,6 +118,21 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             }
         }
 
+        /// <summary>The script holds the avatar's movement keys. Without the grant it could not let go of them itself.</summary>
+        [Fact]
+        public void ABlockGivesTheControlsBackToTheAvatar()
+        {
+            var (part, item) = AddScript(m_blocked, m_avatar.UUID, YEngineExperienceMask);
+            var (otherPart, other) = AddScript(m_other, m_avatar.UUID, SLExperienceMask);
+            m_avatar.RegisterControlEventsToScript(1, 1, 0, part.LocalId, item.ItemID);
+            m_avatar.RegisterControlEventsToScript(1, 1, 0, otherPart.LocalId, other.ItemID);
+
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false);
+
+            Assert.False(m_avatar.HasScriptControls(item.ItemID));
+            Assert.True(m_avatar.HasScriptControls(other.ItemID));
+        }
+
         [Fact]
         public void TheSignalIsRaisedOncePerScriptWithTheGrantItLost()
         {

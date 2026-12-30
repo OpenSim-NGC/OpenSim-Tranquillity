@@ -259,6 +259,24 @@ public class ExperienceGrantRestoreTests
         NoPermissionEvents(h);
     }
 
+    /// <summary>The estate trusts the Experience, and stops doing so while the grant that comes with the object is saved.</summary>
+    [Fact]
+    public void CarriedExperienceGrantEndsWhenTheEstateWithdrewTheExperienceDuringTheSave()
+    {
+        using var h = new SchedulerHarness();
+        UUID owner = h.Prim.OwnerID, visitor = UUID.Random(), experience = UUID.Random();
+        var estate = PendingPermissionRequestTests.RecordingEstate.Create(experience, out IExperienceModule module, consent: true);
+        lock (estate.Allowed) { estate.Allowed.Clear(); estate.Trusted.Add(experience); }
+        estate.Saved = () => { lock (estate.Allowed) estate.Trusted.Clear(); };
+        h.Scene.RegisterModuleInterface(module);
+        SceneHelpers.AddScenePresence(h.Scene, visitor);
+        var item = RezWithCarried(h, owner, experience, st => Forge(st, visitor, ExperiencePerms, owner, experience), out var copy);
+
+        lock (estate.Writes) Assert.NotEmpty(estate.Writes);
+        Assert.True(h.PumpUntil(() => h.Said.Contains("xpdenied=17")), SavedStateRig.SaidText(h));
+        Assert.Equal(0, MaskOf(copy, item));
+    }
+
     [Fact]
     public void CarriedExperienceGrantWaitsForItsGranterAndTheirArrivalAnywhereDecidesIt()
     {
