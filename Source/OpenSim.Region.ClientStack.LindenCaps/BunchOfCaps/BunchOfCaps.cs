@@ -2333,7 +2333,7 @@ public partial class BunchOfCaps
 
         // Full content request
         NameValueCollection query = httpRequest.QueryString;
-        string[] ids = query.GetValues("ids");
+        string[] ids = query.GetValues("ids") ?? Array.Empty<string>();
 
         osUTF8 lsl;
         if(ids.Length == 0)
@@ -2344,6 +2344,13 @@ public partial class BunchOfCaps
         }
         else
         {
+            HashSet<UUID> unresolved = new();
+            foreach (string requested in ids)
+            {
+                if (UUID.TryParse(requested, out UUID id) && !id.IsZero())
+                    unresolved.Add(id);
+            }
+
             List<UserData> names = m_UserManager.GetKnownUsers(ids, m_scopeID);
             lsl = LLSDxmlEncode2.Start(names.Count * 256 + 256);
 
@@ -2356,10 +2363,10 @@ public partial class BunchOfCaps
 
                 foreach (UserData ud in names)
                 {
-                    // dont tell about unknown users, we can't send them back on Bad either
-                    if (string.IsNullOrEmpty(ud.FirstName) || ud.FirstName.Equals("Unkown"))
+                    if (ud.IsUnknownUser || string.IsNullOrEmpty(ud.FirstName))
                         continue;
 
+                    unresolved.Remove(ud.Id);
                     LLSDxmlEncode2.AddMap(lsl);
                     LLSDxmlEncode2.AddElem("username", ud.LowerUsername, lsl);
                     LLSDxmlEncode2.AddElem("display_name", ud.ViewerDisplayName, lsl);
@@ -2371,6 +2378,15 @@ public partial class BunchOfCaps
                     LLSDxmlEncode2.AddElem("is_display_name_default", ud.IsNameDefault, lsl);
                     LLSDxmlEncode2.AddEndMap(lsl);
                 }
+                LLSDxmlEncode2.AddEndArray(lsl);
+            }
+
+            // Firestorm uses bad_ids to start legacy name lookup and finish pending object offers.
+            if (unresolved.Count != 0)
+            {
+                LLSDxmlEncode2.AddArray("bad_ids", lsl);
+                foreach (UUID id in unresolved)
+                    LLSDxmlEncode2.AddElem(id, lsl);
                 LLSDxmlEncode2.AddEndArray(lsl);
             }
         }
