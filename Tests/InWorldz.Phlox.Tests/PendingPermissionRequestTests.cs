@@ -279,6 +279,31 @@ public class PendingPermissionRequestTests
         Assert.True(api.HoldsExperienceGrantFrom(r.Client.AgentId));
     }
 
+    /// <summary>The script lets go of the controls at the moment the core ends its grant: nothing of the grant comes back.</summary>
+    [Fact]
+    public void LettingGoOfTheControlsDoesNotBringBackAGrantTheCoreEnded()
+    {
+        using var r = new Rig(consent: true);
+        r.Ask(true);
+        r.Answer(true);
+        LSLSystemAPI api = r.Api;
+        TaskInventoryItem item = r.H.Prim.Inventory.GetInventoryItem(r.Item);
+        Assert.Equal(ExperiencePerms, item.PermsMask);
+        var release = new Thread(api.llReleaseControls) { IsBackground = true };
+        lock (item)
+        {
+            release.Start();
+            Assert.True(SpinWait.SpinUntil(() => (release.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0, 10000));
+            Thread.Sleep(50);
+            item.PermsGranter = UUID.Zero;
+            item.PermsMask = 0;
+        }
+        Assert.True(release.Join(10000));
+
+        Assert.Equal(0, item.PermsMask);
+        Assert.Equal(UUID.Zero, item.PermsGranter);
+    }
+
     [Fact]
     public void AGrantEndsWhenTheEstateWithdrewTheExperienceDuringTheSave()
     {

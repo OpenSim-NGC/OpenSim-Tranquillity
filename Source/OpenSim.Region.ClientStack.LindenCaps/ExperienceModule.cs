@@ -1056,6 +1056,9 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                         item.PermsGranter = UUID.Zero;
                         item.PermsMask = 0;
                     }
+                    // Without the grant the script cannot let go of the controls any more, and would keep the avatar's movement keys
+                    if ((revokedMask & 4 /*ScriptBaseClass.PERMISSION_TAKE_CONTROLS*/) != 0)
+                        scene.GetScenePresence(avatar_id)?.UnRegisterControlEventsToScript(part.LocalId, item.ItemID);
                     TellGrantEnded(scene, engines, part, item, avatar_id, revokedMask, via_agent);
                 }
             });
