@@ -1092,7 +1092,8 @@ namespace Phlox.ScriptEngine
         /// Experience, what llRequestExperiencePermissions would grant with no dialog; otherwise what llRequestPermissions
         /// would.
         /// </summary>
-        private void GrantSilently(TaskInventoryItem item, UUID granter, int mask, UUID experience)
+        /// <param name="again">The avatar's yes that was known here is not stored any more: decided once more without it.</param>
+        private void GrantSilently(TaskInventoryItem item, UUID granter, int mask, UUID experience, bool again = false)
         {
             if (!experience.IsZero())
             {
@@ -1116,6 +1117,8 @@ namespace Phlox.ScriptEngine
                     // The estate can have withdrawn it just before the grant was set, and then found none to end
                     else if (result == ExperiencePermission.Allowed)
                         m_ScriptEngine?.RequestExperienceLandCheck(granter);
+                    else if (result == ExperiencePermission.None && answer == ExperienceAnswer.Granted && !again)
+                        GrantSilently(item, granter, mask, experience, again: true);
                 }
                 return;
             }
@@ -21793,7 +21796,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             UUID agentId;
             if (!UUID.TryParse(agent, out agentId)) return;
             ClearGrantClaim();   // The answer to this request replaces any grant a restore saved or left waiting
+            RequestExperiencePermissions(agent, agentId, again: false);
+        }
 
+        /// <param name="again">The avatar's yes that was known here is not stored any more: asked once more without it.</param>
+        private void RequestExperiencePermissions(string agent, UUID agentId, bool again)
+        {
             var expService = GetExperienceAdapter();
             UUID experienceId = GetScriptExperienceId();
             int denial = expService == null || experienceId.IsZero() ? XP_ERROR_NONE : ExperienceStateDenial(expService, experienceId);
@@ -21812,7 +21820,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // Already granted -> the grant, notified at once, no dialog.
             if (answer == ExperienceAnswer.Granted)
             {
-                TakeExperienceGrant(expService, experienceId, agentId, agent, save: false);
+                TakeExperienceGrant(expService, experienceId, agentId, agent, save: false,
+                    notStored: again ? null : () => RequestExperiencePermissions(agent, agentId, again: true));
                 return;
             }
 
@@ -21828,22 +21837,29 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // The Experience block on the ScriptQuestion (attached only when experienceId != Zero, guarded
             // in LLClientView) makes the viewer show the experience consent dialog. Resolves to
             // experience_permissions on Yes / _denied 4 on No/disconnect / _denied 18 on timeout.
-            ScenePresence sp = World.GetScenePresence(agentId);
             string ownerName = m_host.ParentGroup.RootPart.OwnerID.ToString();
             var ownerAcct = World?.UserAccountService?.GetUserAccount(
                 World.RegionInfo.ScopeID, m_host.ParentGroup.RootPart.OwnerID);
             if (ownerAcct != null) ownerName = ownerAcct.FirstName + " " + ownerAcct.LastName;
             if (string.IsNullOrEmpty(ownerName)) ownerName = "(unknown)";
 
-            // The avatar has to answer a dialog for the script's old Experience before the script can ask for the new one.
-            if (!ExperienceDialogs.TryOpen(sp.ControllingClient, m_host.UUID, m_itemID, experienceId, PERMISSION_EXPERIENCE, this))
+            ScenePresence sp = World.GetScenePresence(agentId);
+            IClientAPI client = sp?.ControllingClient;   // null once the presence has gone
+            if (client == null || sp.IsChildAgent)   // it left during the lookups
             {
                 m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                    "experience_permissions_denied", new object[] { agent, XP_ERROR_REQUEST_PERM_TIMEOUT }, new DetectParams[0]));
+                    "experience_permissions_denied", new object[] { agent, XP_ERROR_NOT_PERMITTED }, new DetectParams[0]));
                 return;
             }
-            RegisterPendingExperiencePerm(sp.ControllingClient, experienceId, agentId);
-            sp.ControllingClient.SendScriptQuestion(
+            RegisterPendingExperiencePerm(client, experienceId, agentId);
+            // The avatar has to answer a dialog for the script's old Experience before the script can ask for the new one.
+            // (A connection that is closing already denies the request here.)
+            if (!ExperienceDialogs.TryOpen(client, m_host.UUID, m_itemID, experienceId, PERMISSION_EXPERIENCE, this))
+            {
+                ResolveExperiencePerm(null, client, experienceId, granted: false, errorCode: XP_ERROR_REQUEST_PERM_TIMEOUT);
+                return;
+            }
+            client.SendScriptQuestion(
                 m_host.UUID, m_host.ParentGroup.RootPart.Name, ownerName, m_itemID,
                 PERMISSION_EXPERIENCE, experienceId);
         }
@@ -21939,15 +21955,15 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // Gate order (as the port source): the agent's PERSONAL block wins over everything below and is
             // checked BEFORE the already-granted short-circuit, so a resident who blocked this experience
             // is never re-granted (SL code 4).
-            bool? blocked = expService.ReadBlock(experienceId, agentId);
-            if (blocked != false)
+            ExperiencePermission? given = expService.ReadAnswer(experienceId, agentId);
+            if (given is null or ExperiencePermission.Blocked)
             {
-                denial = blocked == true ? XP_ERROR_NOT_PERMITTED : XP_ERROR_STORAGE_EXCEPTION;
+                denial = given == null ? XP_ERROR_STORAGE_EXCEPTION : XP_ERROR_NOT_PERMITTED;
                 return ExperienceAnswer.Denied;
             }
 
             // Already granted -> no dialog.
-            if (expService.IsAgentGranted(experienceId, agentId))
+            if (given == ExperiencePermission.Allowed)
                 return ExperienceAnswer.Granted;
 
             // A region-TRUSTED experience grants silently. Checked AFTER agent-block, so a personally-blocked
@@ -21981,7 +21997,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// its answer could not be read or saved. True when the script has the grant.
         /// </summary>
         /// <param name="save">The avatar's yes, or a trusted Experience's, is saved first.</param>
-        private bool TakeExperienceGrant(PhloxExperienceAdapter expService, UUID experienceId, UUID agentId, string agent, bool save)
+        /// <param name="notStored">Called instead of telling the script when there is no answer of the avatar, or it could not be read.</param>
+        private bool TakeExperienceGrant(PhloxExperienceAdapter expService, UUID experienceId, UUID agentId, string agent, bool save,
+            Action notStored = null)
         {
             ExperiencePermission result;
             int denial = XP_ERROR_NONE;
@@ -22011,6 +22029,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 // The estate can have withdrawn the Experience just before the grant was set, and then found none to end
                 m_ScriptEngine.RequestExperienceLandCheck(agentId);
                 return true;
+            }
+            if (result == ExperiencePermission.None && notStored != null)
+            {
+                notStored();
+                return false;
             }
             m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                 "experience_permissions_denied",

@@ -415,24 +415,30 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Empty(m_revoked);
         }
 
-        [Fact]
-        public void ForgettingWhatWasAllowedEndsTheGrantsAndLeavesTheRest()
+        /// <param name="mask">An Experience's grant in one of the engines, whole or after the controls or the camera went.</param>
+        /// <param name="ordinaryMask">From llRequestPermissions: PERMISSION_DEBIT, or some of what an Experience gives.</param>
+        [Theory]
+        [InlineData(SLExperienceMask, 0x2)]
+        [InlineData(SLExperienceMask & ~0x4, 0x4)]
+        [InlineData(YEngineExperienceMask, 0x14)]
+        [InlineData(YEngineExperienceMask & ~0x804, 0x414)]
+        public void ForgettingWhatWasAllowedEndsTheGrantsAndLeavesTheRest(int mask, int ordinaryMask)
         {
             var saved = new List<ExperiencePermission>();
             m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
             m_service.Update = (_, permission) => { saved.Add(permission); return true; };
             m_service.Fetch = _ => new Dictionary<UUID, bool> { [m_blocked] = true };
-            var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
-            var (_, other) = AddScript(m_other, m_avatar.UUID, SLExperienceMask);
-            var (_, ordinary) = AddScript(m_blocked, m_avatar.UUID, 0x2);   // PERMISSION_DEBIT, from llRequestPermissions
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, mask);
+            var (_, other) = AddScript(m_other, m_avatar.UUID, mask);
+            var (_, ordinary) = AddScript(m_blocked, m_avatar.UUID, ordinaryMask);
 
             Assert.True(m_module.ForgetUnlessBlocked(m_scene.RegionInfo.RegionID, m_avatar.UUID, m_blocked));
 
             Assert.Equal(new[] { ExperiencePermission.None }, saved);
             Assert.Equal(ExperiencePermission.None, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
             AssertGrant(item, UUID.Zero, 0);
-            AssertGrant(other, m_avatar.UUID, SLExperienceMask);
-            AssertGrant(ordinary, m_avatar.UUID, 0x2);
+            AssertGrant(other, m_avatar.UUID, mask);
+            AssertGrant(ordinary, m_avatar.UUID, ordinaryMask);
         }
 
         [Theory]
@@ -564,7 +570,7 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
                 => targetMethod.Name == "get_InputStream" ? new MemoryStream(m_body) : throw new NotSupportedException(targetMethod.Name);
         }
 
-        /// <summary>What a script asks the service itself: a block found there ends the grants, no answer changes nothing.</summary>
+        /// <summary>What a script asks the service itself: it is known here from then on, and a block found there ends the grants.</summary>
         [Theory]
         [InlineData(false, ExperiencePermission.Blocked)]
         [InlineData(true, ExperiencePermission.Allowed)]
@@ -578,7 +584,7 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Equal(expected, m_module.ReadPermission(m_scene.RegionInfo.RegionID, m_avatar.UUID, m_blocked));
 
             bool blocked = stored == false;
-            Assert.Equal(blocked ? ExperiencePermission.Blocked : ExperiencePermission.Allowed, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
+            Assert.Equal(expected, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
             AssertGrant(item, blocked ? UUID.Zero : m_avatar.UUID, blocked ? 0 : SLExperienceMask);
         }
 
@@ -599,6 +605,24 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Null(m_module.ReadPermission(why == "another region" ? UUID.Random() : m_scene.RegionInfo.RegionID, m_avatar.UUID, m_blocked));
 
             AssertGrant(item, m_avatar.UUID, SLExperienceMask);
+        }
+
+        /// <summary>
+        /// A block known here was forgotten on another simulator (and the reading on the avatar's return failed). Once that
+        /// is read, the avatar's next yes counts.
+        /// </summary>
+        [Fact]
+        public void ABlockForgottenElsewhereDoesNotRefuseTheNextYes()
+        {
+            Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
+            m_service.Fetch = _ => new();
+
+            Assert.Equal(ExperiencePermission.None, m_module.ReadPermission(m_scene.RegionInfo.RegionID, m_avatar.UUID, m_blocked));
+
+            bool granted = false;
+            Assert.Equal(ExperiencePermission.Allowed,
+                m_module.GrantUnlessBlocked(m_scene.RegionInfo.RegionID, m_avatar.UUID, m_blocked, true, () => granted = true));
+            Assert.True(granted);
         }
 
         /// <summary>

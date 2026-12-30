@@ -153,7 +153,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             return allowed.Contains(experience);
         }
 
-        EndExperienceGrants(scene, false, (part, item) => GivenByExperience(item)
+        EndExperienceGrants(scene, false, (part, item) => GivenInYEngine(item)
             && !(RunsAt(part.AbsolutePosition, item.ExperienceID)
                 && (!scene.TryGetScenePresence(item.PermsGranter, out ScenePresence avatar) || avatar.IsChildAgent
                     || RunsAt(avatar.AbsolutePosition, item.ExperienceID))));
@@ -693,20 +693,9 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             }
 
             UncachePermission(avatar_id, experience_id);
-            // A grant with more than an Experience gives is from llRequestPermissions, and stays
             foreach (Scene region in RegisteredScenes())
-                EndExperienceGrants(region, avatar_id, true,
-                    item => item.PermsMask != 0 && (item.PermsMask & ~408628) == 0 && item.ExperienceID == experience_id);
+                EndExperienceGrants(region, avatar_id, true, item => GivenByExperience(item) && item.ExperienceID == experience_id);
             return true;
-        }
-    }
-
-    private void UncachePermission(UUID avatar_id, UUID experience_id)
-    {
-        lock (m_permissionsLock)
-        {
-            if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
-                perms.Remove(experience_id);
         }
     }
 
@@ -740,7 +729,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         if (stored == null)
             return null;
         if (!stored.TryGetValue(experience_id, out bool allowed))
+        {
+            UncachePermission(avatar_id, experience_id);
             return ExperiencePermission.None;
+        }
         CachePermission(avatar_id, experience_id, allowed);
         if (allowed)
             return ExperiencePermission.Allowed;
@@ -755,6 +747,27 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             if (!m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
                 m_ExperiencePermissions[avatar_id] = perms = new Dictionary<UUID, bool>();
             perms[experience_id] = allow;
+        }
+    }
+
+    /// <summary>
+    /// What YEngine (408628) or Phlox (0x1C34) gets from an Experience, also after the script released the controls or the
+    /// avatar stood up, which takes the camera away. Anything else is from llRequestPermissions.
+    /// </summary>
+    private static bool GivenByExperience(TaskInventoryItem item) => GivenInYEngine(item) || WholeGrant(item) == 0x1C34;
+
+    /// <summary>The same for YEngine only: where an Experience can run, Phlox looks after its own grants.</summary>
+    private static bool GivenInYEngine(TaskInventoryItem item) => WholeGrant(item) == 408628;
+
+    private static int WholeGrant(TaskInventoryItem item)
+        => item.PermsMask | 4 /*ScriptBaseClass.PERMISSION_TAKE_CONTROLS*/ | 0x800 /*PERMISSION_CONTROL_CAMERA*/;
+
+    private void UncachePermission(UUID avatar_id, UUID experience_id)
+    {
+        lock (m_permissionsLock)
+        {
+            if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                perms.Remove(experience_id);
         }
     }
 
@@ -1173,7 +1186,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
             // Todo: fix the enum and make a constant for the perm mask
             if (allowedHere != null)
-                EndExperienceGrants(scene, avatar.UUID, via_agent, item => GivenByExperience(item) && !Allowed(item.ExperienceID));
+                EndExperienceGrants(scene, avatar.UUID, via_agent, item => GivenInYEngine(item) && !Allowed(item.ExperienceID));
         }
         finally
         {
@@ -1202,13 +1215,6 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
         return ExperiencesAllowedAt(scene, parcel);
     }
-
-    /// <summary>
-    /// YEngine's grant from an Experience, also after the script released the controls or the avatar stood up, which takes
-    /// the camera away. Phlox looks after its own.
-    /// </summary>
-    private static bool GivenByExperience(TaskInventoryItem item)
-        => (item.PermsMask | 4 /*ScriptBaseClass.PERMISSION_TAKE_CONTROLS*/ | 0x800 /*PERMISSION_CONTROL_CAMERA*/) == 408628;
 
     private Scene[] RegisteredScenes()
     {

@@ -158,7 +158,11 @@ public class LSL_ApiExperienceFunctionTests
             return true;
         }
 
-        public ExperiencePermission? ReadPermission(UUID regionId, UUID avatar_id, UUID experience_id) => GetExperiencePermission(avatar_id, experience_id);
+        /// <summary>What the service has stored, when that is not what the region knows.</summary>
+        public Func<ExperiencePermission?> Stored;
+
+        public ExperiencePermission? ReadPermission(UUID regionId, UUID avatar_id, UUID experience_id)
+            => Stored != null ? Stored() : GetExperiencePermission(avatar_id, experience_id);
     }
 
     /// <summary>A script in an Experience that the estate allows, and an avatar it can ask.</summary>
@@ -281,6 +285,57 @@ public class LSL_ApiExperienceFunctionTests
         r = new Rig();
         var rows = r.Module.Permissions[r.Client.AgentId] = new Dictionary<UUID, bool> { [r.Experience] = true };
         ((FakeConsentModule)r.Module).BeforeGrant = () => rows[r.Experience] = false;
+        r.Ask();
+        r.AssertDenied(4);
+    }
+
+    /// <summary>What the region knows is from an earlier visit; the avatar changed it on another simulator.</summary>
+    [Theory]
+    [InlineData(false, ExperiencePermission.None, 0)]
+    [InlineData(false, ExperiencePermission.Blocked, 4)]
+    [InlineData(false, null, 13)]
+    [InlineData(true, ExperiencePermission.None, 0)]
+    [InlineData(true, ExperiencePermission.Blocked, 4)]
+    [InlineData(true, null, 13)]
+    public void AnAnswerFromAnEarlierVisitIsReadAgain(bool known, ExperiencePermission? stored, int error)
+    {
+        var r = new Rig();
+        var module = (FakeConsentModule)r.Module;
+        r.Module.Permissions[r.Client.AgentId] = new Dictionary<UUID, bool> { [r.Experience] = known };
+        module.BeforeGrant = () => r.Module.Permissions.Clear();   // the module finds that it is not stored
+        module.Stored = () =>
+        {
+            if (stored == ExperiencePermission.None)
+                r.Module.Permissions.Clear();   // it is known here from then on
+            return stored;
+        };
+        r.Ask();
+
+        if (error != 0)
+        {
+            r.AssertDenied(error);
+            return;
+        }
+        Assert.Single(r.Client.ScriptQuestions);
+        Assert.Empty(r.Engine.Events);
+        module.BeforeGrant = null;
+        r.Answer(true);
+        r.AssertGranted();
+    }
+
+    /// <summary>A closing client has told its listeners already, while its avatar is still in the region.</summary>
+    [Fact]
+    public void AnAvatarWhoseConnectionIsClosingIsDeniedAtOnce()
+    {
+        var r = new Rig();
+        r.Client.IsActive = false;
+        r.Ask();
+        r.AssertDenied(4);
+        r.Client.Close();   // whatever it still tells
+        r.AssertDenied(4);
+
+        r = new Rig();
+        r.Scene.GetScenePresence(r.Client.AgentId).ControllingClient = null;   // given up as the avatar leaves
         r.Ask();
         r.AssertDenied(4);
     }
@@ -642,6 +697,56 @@ public class LSL_ApiExperienceFunctionTests
         Assert.False(r.Module.Permissions.ContainsKey(r.Client.AgentId));
     }
 
+    /// <summary>The answer fits two ordinary dialogs, and must not use up the one whose answer looks like the Experience's.</summary>
+    [Fact]
+    public void AYesThatFitsTwoOrdinaryDialogsDoesNotMakeTheNextOneTheExperiences()
+    {
+        var r = new Rig();
+        r.Ask();
+        r.Api.llRequestPermissions(r.Client.AgentId.ToString(), Mask);
+        r.Api.llRequestPermissions(r.Client.AgentId.ToString(), 0x4 | 0x40000000);
+        r.Client.FireScriptAnswer(r.Part.UUID, r.Item.ItemID, 0x4);
+        Assert.Equal(new[] { "run_time_permissions 4" }, r.Engine.Events);
+        r.Answer(true);
+        Assert.Equal("run_time_permissions " + Mask, r.Engine.Events.Last());
+        Assert.False(r.Module.Permissions.ContainsKey(r.Client.AgentId));
+
+        r.Answer(true);
+        r.AssertGranted();
+        r.Api.llSetExperienceKey(new LSL_String(r.Other.ToString()));
+        r.Ask();
+        r.Answer(true);   // none of the old dialogs is waited for any longer
+        r.AssertGranted();
+        Assert.True(r.Module.Permissions[r.Client.AgentId][r.Other]);
+    }
+
+    /// <summary>What the avatar said yes to can't be given any more: what the script has from another avatar stays.</summary>
+    [Theory]
+    [InlineData("withdrawn")]
+    [InlineData("next region")]
+    public void AGrantThatFailsLeavesAnotherAvatars(string what)
+    {
+        var r = new Rig();
+        TestClient second = r.AddAvatar();
+        const int controls = 0x4;   // PERMISSION_TAKE_CONTROLS
+        r.Ask();
+        r.Api.llRequestPermissions(second.AgentId.ToString(), controls);
+        second.FireScriptAnswer(r.Part.UUID, r.Item.ItemID, controls);
+        r.Api.llTakeControls(1, 1, 0);
+        ((FakeConsentModule)r.Module).BeforeGrant = () =>
+        {
+            if (what == "withdrawn") r.Scene.RegionInfo.EstateSettings.AllowedExperiences = Array.Empty<UUID>();
+            else r.Scene.GetScenePresence(r.Client.AgentId).IsChildAgent = true;
+        };
+
+        r.Answer(true);
+
+        Assert.StartsWith("experience_permissions_denied " + r.Client.AgentId, r.Engine.Events.Last(), StringComparison.Ordinal);
+        Assert.Equal(second.AgentId, r.Item.PermsGranter);
+        Assert.Equal(controls, r.Item.PermsMask);
+        Assert.True(r.Scene.GetScenePresence(second.AgentId).HasScriptControls(r.Item.ItemID));
+    }
+
     /// <summary>The script holds one avatar's controls when the answer of another, or a no of its own, ends that grant.</summary>
     [Theory]
     [InlineData("another's yes")]
@@ -695,6 +800,24 @@ public class LSL_ApiExperienceFunctionTests
         Assert.Equal("run_time_permissions 0", r.Engine.Events.Last());
         Assert.Equal(second.AgentId, r.Item.PermsGranter);
         Assert.Equal(Mask, r.Item.PermsMask);
+    }
+
+    /// <summary>A grant that needs no answer does not come between the look at the old one and its end.</summary>
+    [Fact]
+    public void AGrantWithNoDialogWaitsForAnAnswerThatIsBeingTaken()
+    {
+        var r = new Rig();
+        object grants = typeof(LSL_Api).GetField("m_experienceLock", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(r.Api)!;
+        r.Scene.StoreExtraSetting("auto_grant_all_perms", "true");
+        var ask = new Thread(() => r.Api.llRequestPermissions(r.Client.AgentId.ToString(), 0x2));
+        lock (grants)
+        {
+            ask.Start();
+            Assert.False(ask.Join(500));
+            Assert.Equal(UUID.Zero, r.Item.PermsGranter);
+        }
+        Assert.True(ask.Join(10000));
+        Assert.Equal(r.Client.AgentId, r.Item.PermsGranter);
     }
 
     /// <summary>The request ended when the script was put into another Experience, also when it is back in the first one.</summary>
@@ -799,9 +922,10 @@ public class LSL_ApiExperienceFunctionTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void LlSetExperienceKeyEndsTheOldExperiencesGrantAndIsSaved(bool released)
+    [InlineData(0)]
+    [InlineData(0x4)]            // PERMISSION_TAKE_CONTROLS: llReleaseControls
+    [InlineData(0x4 | 0x800)]    // and PERMISSION_CONTROL_CAMERA: the avatar stood up
+    public void LlSetExperienceKeyEndsTheOldExperiencesGrantAndIsSaved(int released)
     {
         var r = new Rig();
         r.Ask();
@@ -816,7 +940,9 @@ public class LSL_ApiExperienceFunctionTests
         r.AssertGranted();
         Assert.False(r.Part.ParentGroup.HasGroupChanged);
 
-        if (released) r.Api.llReleaseControls();
+        r.Part.ParentGroup.RemoveScriptsPermissions(presence, released);
+        r.Item.PermsMask &= ~released;   // that looks at running scripts only, and there is none here
+        if (released != 0) presence.UnRegisterControlEventsToScript(r.Part.LocalId, r.Item.ItemID);
         Assert.Equal(1, r.Api.llSetExperienceKey(new LSL_String(r.Other.ToString())).value);
         Assert.Equal(r.Other, r.Item.ExperienceID);
         Assert.Equal(UUID.Zero, r.Item.PermsGranter);

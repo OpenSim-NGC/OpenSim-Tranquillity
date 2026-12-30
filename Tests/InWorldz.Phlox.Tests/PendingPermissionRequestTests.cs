@@ -435,6 +435,40 @@ public class PendingPermissionRequestTests
         Assert.Equal(UUID.Zero, item.PermsGranter);
     }
 
+    /// <summary>The estate's trusted list is the last thing looked at before the dialog.</summary>
+    [Fact]
+    public void AnAvatarThatLeftDuringTheLookupsIsNotAsked()
+    {
+        using var r = new Rig();
+        UUID agent = r.Client.AgentId;
+        r.Estate.TrustedRead = () => r.H.Scene.CloseAgent(agent, false);
+        r.Command("xp " + agent, "asked");
+
+        Assert.True(r.H.PumpUntil(() => r.H.Said.Contains("xpdenied=" + agent + " 4")), SavedStateRig.SaidText(r.H));
+        Assert.Empty(r.Client.ScriptQuestions);
+        Assert.False(Waiting(r.Api));
+    }
+
+    /// <summary>
+    /// A closing client has told its listeners already, while its avatar is still in the region. Or the avatar has given up
+    /// its client.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnAvatarWhoseConnectionIsClosingIsNotAsked(bool gone)
+    {
+        using var r = new Rig();
+        r.Client.IsActive = false;
+        ScenePresence sp = r.H.Scene.GetScenePresence(r.Client.AgentId);
+        if (gone) r.Estate.TrustedRead = () => sp.ControllingClient = null;
+        r.Command("xp " + r.Client.AgentId, "asked");
+
+        Assert.True(r.H.PumpUntil(() => r.H.Said.Contains("xpdenied=" + r.Client.AgentId + " 4")), SavedStateRig.SaidText(r.H));
+        Assert.Empty(r.Client.ScriptQuestions);
+        Assert.False(Waiting(r.Api));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

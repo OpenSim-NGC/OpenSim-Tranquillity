@@ -183,7 +183,27 @@ namespace Phlox.ScriptEngine
         }
 
         /// <summary>
-        /// The same from the service, not from the module's cache: that is as old as the avatar's last visit to this
+        /// What the avatar answered, or null when it could not be read. A block known here is read again: it can be from an
+        /// earlier visit, and the avatar has allowed the Experience on another simulator since. (Before a grant the module
+        /// itself makes sure of an old yes.)
+        /// </summary>
+        public ExperiencePermission? ReadAnswer(UUID experienceId, UUID agentId)
+        {
+            ExperiencePermission known = m_module?.GetExperiencePermission(agentId, experienceId) ?? ExperiencePermission.None;
+            if (known == ExperiencePermission.Allowed || m_service == null)
+                return known;
+            if (!TryReadPermission(experienceId, agentId, out bool? allowed))
+                return null;
+            return allowed switch
+            {
+                true => ExperiencePermission.Allowed,
+                false => ExperiencePermission.Blocked,
+                null => ExperiencePermission.None,
+            };
+        }
+
+        /// <summary>
+        /// <see cref="ReadBlock"/> from the service, not from the module's cache: that is as old as the avatar's last visit to this
         /// simulator, and the avatar may have blocked the Experience on another one since.
         /// </summary>
         public bool? ReadStoredBlock(UUID experienceId, UUID agentId)

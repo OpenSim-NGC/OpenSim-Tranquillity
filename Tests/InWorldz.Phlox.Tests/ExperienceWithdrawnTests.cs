@@ -65,6 +65,8 @@ public class ExperienceWithdrawnTests
         public Action BlockedRead;
         /// <summary>Run each time the estate's allowed list is read.</summary>
         public Action AllowedRead;
+        /// <summary>Run each time the estate's trusted list is read.</summary>
+        public Action TrustedRead;
         public readonly List<UUID> Allowed = new(), Trusted = new(), Blocked = new();
 
         public static ChangingEstate Create(UUID experience, UUID visitor, out IExperienceModule module)
@@ -81,6 +83,7 @@ public class ExperienceWithdrawnTests
         {
             if (m.Name == nameof(IExperienceModule.GetEstateBlockedExperiences)) BlockedRead?.Invoke();
             if (m.Name == nameof(IExperienceModule.GetEstateAllowedExperiences)) AllowedRead?.Invoke();
+            if (m.Name == nameof(IExperienceModule.GetEstateKeyExperiences)) TrustedRead?.Invoke();
             lock (Allowed)
             {
                 if (m.Name == nameof(IExperienceModule.GetExperiencePermission))
