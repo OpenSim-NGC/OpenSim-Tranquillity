@@ -427,23 +427,47 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         }
 
         /// <summary>
-        /// The avatar was a child agent here, since it left or from the start. A script sees it walk in, and asks before
-        /// the region has said that it arrived.
+        /// The avatar was a child agent here, from the start or since it left again right after it came. A script sees it
+        /// walk in, and asks before the region has said that it arrived.
         /// </summary>
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
-        public void WhatWasAllowedOnAnEarlierVisitIsNotTakenOnArrival(bool left)
+        public void WhatWasAllowedOnAnEarlierVisitIsNotTakenOnArrival(bool wasHere)
         {
             m_service.Fetch = _ => new() { [m_blocked] = true };
-            if (left)
+            ScenePresence avatar;
+            if (wasHere)
             {
-                m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
-                m_scene.EventManager.TriggerOnMakeChildAgent(m_avatar);
+                avatar = m_avatar;
+                object store = typeof(ExperienceModule).GetMethod("PermissionsStoreLock", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(m_module, new object[] { avatar.UUID });
+                int before = m_service.Fetches;
+                lock (store)   // the reading for its arrival waits, and comes after it has left
+                {
+                    m_scene.EventManager.TriggerOnMakeRootAgent(avatar);
+                    avatar.IsChildAgent = true;
+                    m_scene.EventManager.TriggerOnMakeChildAgent(avatar);
+                }
+                Assert.True(SpinWait.SpinUntil(() => m_service.Fetches == before + 1, 10000));
+                lock (store) { }   // the reading is done
             }
             else
-                m_scene.EventManager.TriggerOnNewClient(m_avatar.ControllingClient);
-            Assert.Equal(ExperiencePermission.Allowed, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
+                avatar = SceneHelpers.AddChildScenePresence(m_scene, UUID.Random());
+            Assert.Equal(ExperiencePermission.Allowed, m_module.GetExperiencePermission(avatar.UUID, m_blocked));
+            m_service.Fetch = _ => new() { [m_blocked] = false };
+
+            avatar.IsChildAgent = false;
+            Assert.Equal(ExperiencePermission.Blocked,
+                m_module.GrantUnlessBlocked(m_scene.RegionInfo.RegionID, avatar.UUID, m_blocked, false, () => Assert.Fail("granted")));
+        }
+
+        /// <summary>The avatar leaves at any other moment: the event says so.</summary>
+        [Fact]
+        public void WhatIsKnownIsOldFromWhenTheAvatarLeaves()
+        {
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+            m_scene.EventManager.TriggerOnMakeChildAgent(m_avatar);
             m_service.Fetch = _ => new() { [m_blocked] = false };
 
             Assert.Equal(ExperiencePermission.Blocked, Grant(m_blocked, false, () => Assert.Fail("granted")));
