@@ -587,6 +587,19 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             AssertGrant(item, blocked ? UUID.Zero : m_avatar.UUID, blocked ? 0 : SLExperienceMask);
         }
 
+        /// <summary>A blocked avatar's visits make scripts ask again and again: the region's objects are not searched each time.</summary>
+        [Fact]
+        public void ABlockThatIsKnownDoesNotSearchTheObjectsAgain()
+        {
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false);
+            m_service.Fetch = _ => new() { [m_blocked] = false };
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);   // a search would find it
+
+            Assert.Equal(ExperiencePermission.Blocked, m_module.ReadPermission(m_scene.RegionInfo.RegionID, m_avatar.UUID, m_blocked));
+
+            AssertGrant(item, m_avatar.UUID, SLExperienceMask);
+        }
+
         [Theory]
         [InlineData("not read")]
         [InlineData("read fails")]
