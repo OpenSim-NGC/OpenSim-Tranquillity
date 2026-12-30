@@ -417,6 +417,22 @@ public class LSL_ApiExperienceFunctionTests
         Assert.Equal(new[] { r.Other }, r.Module.Permissions[r.Client.AgentId].Keys);
     }
 
+    /// <summary>The script was saved again and has not asked yet: the answer to the old request is not one to the new instance.</summary>
+    [Fact]
+    public void AnAnswerToAnInstanceThatIsGoneIsIgnored()
+    {
+        var r = new Rig();
+        r.Ask();
+        var next = new LSL_Api();
+        next.Initialize(r.Engine, r.Part, r.Item);
+        r.Engine.Running = next;
+
+        r.Answer(true);
+        Assert.Empty(r.Engine.Events);
+        Assert.Equal(0, r.Item.PermsMask);
+        Assert.False(r.Module.Permissions.ContainsKey(r.Client.AgentId));
+    }
+
     [Fact]
     public void ANoEndsOnlyTheGrantOfTheAvatarThatSaidIt()
     {
