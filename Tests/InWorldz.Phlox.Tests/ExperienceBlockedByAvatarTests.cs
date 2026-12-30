@@ -71,9 +71,12 @@ public class ExperienceBlockedByAvatarTests
         public readonly ConcurrentDictionary<(UUID Avatar, UUID Experience), bool> Stored = new();
         /// <summary>The permissions cannot be read.</summary>
         public volatile bool Fails;
+        /// <summary>How often they were read.</summary>
+        public int Fetches;
 
         protected override object Invoke(MethodInfo m, object[] a)
         {
+            if (m.Name == nameof(IExperienceService.FetchExperiencePermissions)) Interlocked.Increment(ref Fetches);
             if (m.Name == nameof(IExperienceService.FetchExperiencePermissions))
                 return Fails ? throw new InvalidOperationException("service down")
                              : Stored.Where(x => x.Key.Avatar == (UUID)a[0]).ToDictionary(x => x.Key.Experience, x => x.Value);

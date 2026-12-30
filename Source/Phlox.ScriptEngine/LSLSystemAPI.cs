@@ -21807,13 +21807,19 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // The Experience block on the ScriptQuestion (attached only when experienceId != Zero, guarded
             // in LLClientView) makes the viewer show the experience consent dialog. Resolves to
             // experience_permissions on Yes / _denied 4 on No/disconnect / _denied 18 on timeout.
-            ScenePresence sp = World.GetScenePresence(agentId);
             string ownerName = m_host.ParentGroup.RootPart.OwnerID.ToString();
             var ownerAcct = World?.UserAccountService?.GetUserAccount(
                 World.RegionInfo.ScopeID, m_host.ParentGroup.RootPart.OwnerID);
             if (ownerAcct != null) ownerName = ownerAcct.FirstName + " " + ownerAcct.LastName;
             if (string.IsNullOrEmpty(ownerName)) ownerName = "(unknown)";
 
+            ScenePresence sp = World.GetScenePresence(agentId);
+            if (sp == null || sp.IsChildAgent)   // it left during the lookups
+            {
+                m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                    "experience_permissions_denied", new object[] { agent, XP_ERROR_NOT_PERMITTED }, new DetectParams[0]));
+                return;
+            }
             RegisterPendingExperiencePerm(sp.ControllingClient, experienceId, agentId);
             sp.ControllingClient.SendScriptQuestion(
                 m_host.UUID, m_host.ParentGroup.RootPart.Name, ownerName, m_itemID,
@@ -21901,15 +21907,15 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // Gate order (as the port source): the agent's PERSONAL block wins over everything below and is
             // checked BEFORE the already-granted short-circuit, so a resident who blocked this experience
             // is never re-granted (SL code 4).
-            bool? blocked = expService.ReadBlock(experienceId, agentId);
-            if (blocked != false)
+            ExperiencePermission? given = expService.ReadAnswer(experienceId, agentId);
+            if (given is null or ExperiencePermission.Blocked)
             {
-                denial = blocked == true ? XP_ERROR_NOT_PERMITTED : XP_ERROR_STORAGE_EXCEPTION;
+                denial = given == null ? XP_ERROR_STORAGE_EXCEPTION : XP_ERROR_NOT_PERMITTED;
                 return ExperienceAnswer.Denied;
             }
 
             // Already granted -> no dialog.
-            if (expService.IsAgentGranted(experienceId, agentId))
+            if (given == ExperiencePermission.Allowed)
                 return ExperienceAnswer.Granted;
 
             // A region-TRUSTED experience grants silently. Checked AFTER agent-block, so a personally-blocked

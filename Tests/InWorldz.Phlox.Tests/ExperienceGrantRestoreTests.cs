@@ -13,6 +13,7 @@ using System.Linq;
 using InWorldz.Phlox.Serialization;
 using InWorldz.Phlox.Types;
 using InWorldz.Phlox.VM;
+using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
@@ -301,6 +302,43 @@ public class ExperienceGrantRestoreTests
         h.Scene.EventManager.TriggerOnMakeRootAgent(sp);
         Assert.True(h.PumpUntil(() => MaskOf(copy, item) == ExperiencePerms), "the claim was not decided on arrival");
         NoPermissionEvents(h);
+    }
+
+    /// <summary>
+    /// The granter blocked the Experience on its last visit, and allowed it elsewhere since. The claim is decided before the
+    /// region has read that.
+    /// </summary>
+    [Fact]
+    public void ABlockFromAnEarlierVisitDoesNotEndTheClaim()
+    {
+        using var h = new SchedulerHarness();
+        UUID owner = h.Prim.OwnerID, visitor = UUID.Random(), experience = UUID.Random();
+        var module = new OpenSim.Region.ClientStack.LindenCaps.ExperienceModule();
+        IExperienceService service = ExperienceBlockedByAvatarTests.StubExperienceService.Create();
+        var stub = (ExperienceBlockedByAvatarTests.StubExperienceService)(object)service;
+        h.Scene.RegisterModuleInterface(service);
+        h.Scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { experience };
+        var config = new IniConfigSource();
+        config.AddConfig("Experience").Set("Enabled", "true");
+        SceneHelpers.SetupSceneModules(h.Scene, config, module);
+        ScenePresence sp = SceneHelpers.AddScenePresence(h.Scene, visitor);
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref stub.Fetches) == 2, 10000));   // as a new client, and as it arrived
+        Assert.True(module.SetExperiencePermissions(visitor, experience, false));
+        sp.IsChildAgent = true;
+        h.Scene.EventManager.TriggerOnMakeChildAgent(sp);
+        stub.Stored[(visitor, experience)] = true;
+        var item = RezWithCarried(h, owner, experience, st => Forge(st, visitor, ExperiencePerms, owner, experience), out var copy);
+        Assert.True(Api(h, item).HasGrantClaim);
+
+        object store = typeof(OpenSim.Region.ClientStack.LindenCaps.ExperienceModule)
+            .GetMethod("PermissionsStoreLock", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(module, new object[] { visitor });
+        lock (store)   // the reading for its arrival waits
+        {
+            sp.IsChildAgent = false;
+            h.Scene.EventManager.TriggerOnMakeRootAgent(sp);
+            Assert.True(h.PumpUntil(() => !Api(h, item).HasGrantClaim), "the claim was not decided on arrival");
+        }
+        Assert.Equal(ExperiencePerms, MaskOf(copy, item));
     }
 
     [Fact]
