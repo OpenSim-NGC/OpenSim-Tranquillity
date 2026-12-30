@@ -4247,7 +4247,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
             return;
 
         // before the object changes owner
-        if (attachmentsModule.RefuseAnimated(target, grp))
+        if (attachmentsModule.RefuseAttachment(target, grp))
             return;
 
         if (target.UUID.NotEqual(grp.OwnerID))
@@ -15772,7 +15772,8 @@ public void llDetachFromAvatar()
                         ret.Add(new LSL_Integer(0));
                         break;
                     case ScriptBaseClass.OBJECT_ATTACHED_SLOTS_AVAILABLE:
-                        ret.Add(new LSL_Integer(Constants.MaxAgentAttachments - av.GetAttachmentsCount()));
+                        ret.Add(new LSL_Integer(Math.Max(0,
+                            (World.AttachmentsModule?.MaxAttachments ?? 0) - av.GetAttachmentsCount())));
                         break;
                     case ScriptBaseClass.OBJECT_CREATION_TIME:
                         ret.Add(new LSL_String(""));

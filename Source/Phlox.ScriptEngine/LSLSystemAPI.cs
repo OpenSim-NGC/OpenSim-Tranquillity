@@ -3958,7 +3958,7 @@ namespace Phlox.ScriptEngine
             if (sp == null || sp.IsChildAgent) return;
 
             // before the object changes owner
-            if (attachMod.RefuseAnimated(sp, grp)) return;
+            if (attachMod.RefuseAttachment(sp, grp)) return;
 
             if (sp.UUID != grp.OwnerID && !GiveToTempWearer(grp, sp, item))
             {

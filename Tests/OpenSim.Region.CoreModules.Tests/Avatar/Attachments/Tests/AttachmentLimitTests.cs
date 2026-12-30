@@ -18,8 +18,11 @@ using Xunit;
 
 namespace OpenSim.Region.CoreModules.Avatar.Attachments.Tests;
 
-/// <summary>The number of animated mesh objects an avatar may wear ([Attachments] MaxAnimatedAttachments).</summary>
-public class AnimatedAttachmentLimitTests : OpenSimTestCase
+/// <summary>
+/// How many objects an avatar may wear ([Attachments] MaxAttachments), and how many of them may be animated mesh
+/// (MaxAnimatedAttachments).
+/// </summary>
+public class AttachmentLimitTests : OpenSimTestCase
 {
     private const ushort MeshFlagsParam = 0x70;
     private static readonly byte[] Animated = { 1, 0, 0, 0 };
@@ -35,12 +38,15 @@ public class AnimatedAttachmentLimitTests : OpenSimTestCase
     private Scene m_scene = null!;
     private ScenePresence m_sp = null!;
 
-    private AttachmentsModule Region(string? limit = null)
+    private AttachmentsModule Region(string? limit = null, string? total = null)
     {
         IConfigSource config = new IniConfigSource();
         config.AddConfig("Modules").Set("InventoryAccessModule", "BasicInventoryAccessModule");
+        IConfig attachments = config.AddConfig("Attachments");
         if (limit is not null)
-            config.AddConfig("Attachments").Set("MaxAnimatedAttachments", limit);
+            attachments.Set("MaxAnimatedAttachments", limit);
+        if (total is not null)
+            attachments.Set("MaxAttachments", total);
         var module = new AttachmentsModule();
         m_scene = new SceneHelpers().SetupScene();
         SceneHelpers.SetupSceneModules(m_scene, config, module, new BasicInventoryAccessModule());
@@ -75,8 +81,8 @@ public class AnimatedAttachmentLimitTests : OpenSimTestCase
     private bool Wear(SceneObjectGroup so, AttachmentPoint point = AttachmentPoint.Chest, bool append = true, bool arriving = false)
         => m_scene.AttachmentsModule.AttachObject(m_sp, so, (uint)point, false, false, append, UUID.Zero, arriving);
 
-    private InventoryItemBase Item(string name, int tail)
-        => UserInventoryHelpers.AddInventoryItem(m_scene, Mesh(name, true), tail, tail + 0x1000);
+    private InventoryItemBase Item(string name, int tail, bool animated = true)
+        => UserInventoryHelpers.AddInventoryItem(m_scene, Mesh(name, animated), tail, tail + 0x1000);
 
     [Theory]
     [InlineData(null, 3)]
@@ -86,6 +92,99 @@ public class AnimatedAttachmentLimitTests : OpenSimTestCase
     [InlineData("100", 38)]
     public void TheNumberIsASetting(string? setting, int expected)
         => Assert.Equal(expected, Region(setting).MaxAnimatedAttachments);
+
+    [Theory]
+    [InlineData(null, null, 38, 3)]
+    [InlineData("60", null, 60, 3)]
+    [InlineData("60", "50", 60, 50)]
+    [InlineData("2", null, 2, 2)]       // never more animated ones than objects
+    [InlineData("0", "5", 0, 0)]
+    [InlineData("-1", null, 0, 0)]
+    [InlineData("1000", null, 255, 3)]
+    public void TheTotalIsASetting(string? total, string? animated, int expected, int expectedAnimated)
+    {
+        AttachmentsModule module = Region(animated, total);
+        Assert.Equal(expected, module.MaxAttachments);
+        Assert.Equal(expectedAnimated, module.MaxAnimatedAttachments);
+    }
+
+    [Theory]
+    [InlineData(null, 38)]
+    [InlineData("0", 0)]
+    [InlineData("2", 2)]
+    [InlineData("40", 40)]
+    public void OneMoreThanTheTotalIsRefused(string? setting, int limit)
+    {
+        Region(total: setting);
+        for (int i = 0; i < limit; i++)
+            Assert.True(Wear(InWorld("ring " + i, false)));
+        Assert.Empty(m_alerts);
+
+        SceneObjectGroup extra = InWorld("one too many", false);
+        Assert.False(Wear(extra));
+
+        Assert.False(extra.IsAttachment);
+        Assert.Equal(limit, m_sp.GetAttachmentsCount());
+        Assert.StartsWith($"The limit for worn objects in this region is {limit}. Refused: one too many", Assert.Single(m_alerts));
+    }
+
+    [Fact]
+    public void AnObjectMayReplaceAnotherWhenTheTotalIsReached()
+    {
+        Region(total: "1");
+        SceneObjectGroup first = InWorld("first", false), second = InWorld("second", false);
+        Assert.True(Wear(first));
+
+        // on another point it replaces nothing, and a temporary attachment (not from inventory) is not replaced
+        Assert.False(Wear(second, AttachmentPoint.Spine, append: false));
+        Assert.False(Wear(second, AttachmentPoint.Chest, append: false));
+        first.FromItemID = UUID.Random();
+        Assert.True(Wear(second, AttachmentPoint.Chest, append: false));
+
+        Assert.Same(second, Assert.Single(m_sp.GetAttachments()));
+    }
+
+    /// <summary>From a region with a higher limit. Refused, the objects would be left lying in this one.</summary>
+    [Fact]
+    public void AnAvatarThatArrivesKeepsMoreThanTheTotal()
+    {
+        Region("1", "2");
+        SceneObjectGroup mesh = InWorld("mesh", false);
+        Assert.True(Wear(mesh, arriving: true));
+        for (int i = 0; i < 3; i++)
+            Assert.True(Wear(InWorld("ring " + i, false), arriving: true));
+        Assert.Empty(m_alerts);
+        Assert.False(Wear(InWorld("another", false)));
+        Assert.Single(m_alerts);
+
+        // one that is worn already takes no slot when it is switched to animated
+        mesh.UpdateExtraParam(mesh.LocalId, MeshFlagsParam, true, Animated);
+        Assert.True(mesh.IsAnimatedMesh);
+        Assert.Single(m_alerts);
+    }
+
+    [Fact]
+    public void AnItemOverTheTotalAtLoginCanBeWornLater()
+    {
+        Region(total: "1");
+        InventoryItemBase first = Item("first", 0x20, false), second = Item("second", 0x21, false);
+        m_sp.Appearance.SetAttachment((int)AttachmentPoint.Chest | 0x80, first.ID, first.AssetID);
+        m_sp.Appearance.SetAttachment((int)AttachmentPoint.Spine | 0x80, second.ID, second.AssetID);
+
+        m_scene.AttachmentsModule.RezAttachments(m_sp);
+
+        SceneObjectGroup worn = Assert.Single(m_sp.GetAttachments());
+        AvatarAttachment listed = Assert.Single(m_sp.Appearance.GetAttachments());
+        Assert.Equal(worn.FromItemID, listed.ItemID);
+        Assert.Single(m_alerts);
+        Assert.Same(worn, Assert.Single(m_scene.GetSceneObjectGroups()));   // the refused one is not left in the region
+
+        InventoryItemBase refused = listed.ItemID == first.ID ? second : first;
+        Assert.NotNull(m_scene.InventoryService.GetItem(m_sp.UUID, refused.ID));
+        m_scene.AttachmentsModule.DetachSingleAttachmentToInv(m_sp, worn);
+        Assert.NotNull(m_scene.AttachmentsModule.RezSingleAttachmentFromInventory(m_sp, refused.ID, (uint)AttachmentPoint.Chest));
+        Assert.Equal(refused.ID, Assert.Single(m_sp.GetAttachments()).FromItemID);
+    }
 
     [Theory]
     [InlineData(null, 3)]
@@ -103,8 +202,8 @@ public class AnimatedAttachmentLimitTests : OpenSimTestCase
 
         Assert.False(extra.IsAttachment);
         Assert.Equal(limit, m_sp.GetAttachmentsCount());
-        Assert.Contains("one too many", Assert.Single(m_alerts));
-        Assert.Contains($"in this region is {limit}.", m_alerts[0]);
+        // the reason first: a long name is cut off
+        Assert.StartsWith($"The limit for worn animated mesh objects in this region is {limit}. Refused: one too many", Assert.Single(m_alerts));
         // other objects have their own limit
         Assert.True(Wear(InWorld("shoes", false)));
     }
@@ -138,11 +237,13 @@ public class AnimatedAttachmentLimitTests : OpenSimTestCase
 
     /// <summary>An attachment that another simulator sends by itself, not with the avatar's data.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void AnAttachmentThatArrivesByItselfIsKept(bool hypergrid)
+    [InlineData(false, "0", null)]
+    [InlineData(true, "0", null)]
+    [InlineData(false, null, "0")]
+    [InlineData(true, null, "0")]
+    public void AnAttachmentThatArrivesByItselfIsKept(bool hypergrid, string? animated, string? total)
     {
-        Region("0");
+        Region(animated, total);
         EntityTransferModule transfer = hypergrid ? new HGEntityTransferModule() : new EntityTransferModule();
         IConfigSource config = new IniConfigSource();
         config.AddConfig("Modules").Set("EntityTransferModule", transfer.Name);

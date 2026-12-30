@@ -17,25 +17,34 @@ using Xunit;
 
 namespace OpenSim.Region.ClientStack.Linden.Tests;
 
-/// <summary>AnimatedObjects["MaxAgentAnimatedObjectAttachments"] is the number the region enforces.</summary>
-public class SimulatorFeaturesAnimatedAttachmentsTests
+/// <summary>
+/// MaxAgentAttachments and AnimatedObjects["MaxAgentAnimatedObjectAttachments"] are the numbers the region enforces.
+/// </summary>
+public class SimulatorFeaturesAttachmentsTests
 {
     [Theory]
-    [InlineData(null, 3)]
-    [InlineData("0", 0)]
-    [InlineData("7", 7)]
-    public void ViewersAreToldTheRegionsLimit(string setting, int expected)
+    [InlineData(null, null, 38, 3)]
+    [InlineData(null, "0", 38, 0)]
+    [InlineData(null, "7", 38, 7)]
+    [InlineData("60", null, 60, 3)]
+    [InlineData("2", null, 2, 2)]
+    public void ViewersAreToldTheRegionsLimits(string total, string animated, int expected, int expectedAnimated)
     {
         var config = new IniConfigSource();
         config.AddConfig("Modules").Set("InventoryAccessModule", "BasicInventoryAccessModule");
-        if (setting is not null)
-            config.AddConfig("Attachments").Set("MaxAnimatedAttachments", setting);
+        IConfig attachments = config.AddConfig("Attachments");
+        if (total is not null)
+            attachments.Set("MaxAttachments", total);
+        if (animated is not null)
+            attachments.Set("MaxAnimatedAttachments", animated);
         Scene scene = new SceneHelpers().SetupScene("Example Region", UUID.Random(), 1000, 1000, config);
         var features = new SimulatorFeaturesModule();
         SceneHelpers.SetupSceneModules(scene, config, features, new AttachmentsModule(), new BasicInventoryAccessModule());
 
+        Assert.True(features.TryGetFeature("MaxAgentAttachments", out OSD all));
+        Assert.Equal(expected, all.AsInteger());
         Assert.True(features.TryGetFeature("AnimatedObjects", out OSD value));
-        Assert.Equal(expected, ((OSDMap)value)["MaxAgentAnimatedObjectAttachments"].AsInteger());
+        Assert.Equal(expectedAnimated, ((OSDMap)value)["MaxAgentAnimatedObjectAttachments"].AsInteger());
         Assert.Equal(150000, ((OSDMap)value)["AnimatedObjectMaxTris"].AsInteger());
     }
 }

@@ -3263,7 +3263,7 @@ public partial class Scene : SceneBase
     /// <summary>
     /// As AddSceneObject above.  arrivingAttachment is set only by the entity transfer
     /// modules, for an attachment arriving with its avatar or by itself after it; it skips a
-    /// region-store delete that cannot match anything here, and the limit on animated mesh.
+    /// region-store delete that cannot match anything here, and the limits on what an avatar may wear.
     /// </summary>
     /// <remarks>
     /// A separate overload rather than an optional parameter, for the same reason as

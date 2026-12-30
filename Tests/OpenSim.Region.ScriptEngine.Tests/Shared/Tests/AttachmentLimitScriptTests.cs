@@ -18,19 +18,24 @@ using LslList = OpenSim.Region.ScriptEngine.Shared.LSL_Types.list;
 
 namespace OpenSim.Region.ScriptEngine.Shared.Tests;
 
-/// <summary>Scripts and the number of animated mesh objects an avatar may wear ([Attachments] MaxAnimatedAttachments).</summary>
-public class AnimatedAttachmentScriptTests : OpenSimTestCase
+/// <summary>
+/// Scripts and how many objects an avatar may wear ([Attachments] MaxAttachments), and how many of them may be animated
+/// mesh (MaxAnimatedAttachments).
+/// </summary>
+public class AttachmentLimitScriptTests : OpenSimTestCase
 {
     private readonly Scene scene = new SceneHelpers().SetupScene();
     private readonly MockScriptEngine engine = new();
     private readonly ScenePresence avatar;
 
-    public AnimatedAttachmentScriptTests()
+    public AttachmentLimitScriptTests()
     {
         var config = new IniConfigSource();
         config.AddConfig("XEngine").Set("Enabled", true);
         config.AddConfig("Modules").Set("InventoryAccessModule", "BasicInventoryAccessModule");
-        config.AddConfig("Attachments").Set("MaxAnimatedAttachments", 4);
+        IConfig attachments = config.AddConfig("Attachments");
+        attachments.Set("MaxAttachments", 6);
+        attachments.Set("MaxAnimatedAttachments", 4);
         SceneHelpers.SetupSceneModules(scene, config, new AttachmentsModule(), new BasicInventoryAccessModule());
         engine.Initialise(config);
         engine.AddRegion(scene);
@@ -47,10 +52,11 @@ public class AnimatedAttachmentScriptTests : OpenSimTestCase
         return group;
     }
 
-    private SceneObjectGroup Worn(bool animated)
+    private SceneObjectGroup Worn(bool animated, bool arriving = false)
     {
         SceneObjectGroup group = Mesh(animated, avatar.UUID);
-        Assert.True(scene.AttachmentsModule.AttachObject(avatar, group, (uint)AttachmentPoint.Chest, true, false, true, UUID.Zero));
+        Assert.True(scene.AttachmentsModule.AttachObject(avatar, group, (uint)AttachmentPoint.Chest, true, false, true,
+            UUID.Zero, arriving));
         return group;
     }
 
@@ -88,6 +94,44 @@ public class AnimatedAttachmentScriptTests : OpenSimTestCase
             Worn(true);
             Expect(worn, 4 - worn);
         }
+    }
+
+    [Fact]
+    public void TheTotalIsThatOfTheRegion()
+    {
+        LSL_Api api = Api(SceneHelpers.AddSceneObject(scene));
+        void Expect(int slots) => Assert.Equal($"{slots}", string.Join(",",
+            api.llGetObjectDetails(avatar.UUID.ToString(), new LslList(OBJECT_ATTACHED_SLOTS_AVAILABLE)).Data));
+
+        Expect(6);
+        for (int worn = 1; worn <= 6; worn++)
+        {
+            Worn(false);
+            Expect(6 - worn);
+        }
+        // an avatar that arrives may wear more
+        Worn(false, arriving: true);
+        Expect(0);
+    }
+
+    [Fact]
+    public void ATemporaryAttachmentOverTheTotalKeepsItsOwner()
+    {
+        for (int i = 0; i < 5; i++)
+            Worn(false);
+        SceneObjectGroup last = Worn(false);
+        UUID owner = UUID.Random();
+        SceneObjectGroup demo = Mesh(false, owner);
+        var script = new TaskInventoryItem { PermsGranter = avatar.UUID, PermsMask = PERMISSION_ATTACH };
+
+        Api(demo, script).llAttachToAvatarTemp(ATTACH_CHEST);
+        Assert.False(demo.IsAttachment);
+        Assert.Equal(owner, demo.OwnerID);
+
+        scene.AttachmentsModule.DetachSingleAttachmentToInv(avatar, last);
+        Api(demo, script).llAttachToAvatarTemp(ATTACH_CHEST);
+        Assert.True(demo.IsAttachment);
+        Assert.Equal(avatar.UUID, demo.OwnerID);
     }
 
     [Fact]

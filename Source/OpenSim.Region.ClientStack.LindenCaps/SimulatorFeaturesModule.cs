@@ -104,15 +104,15 @@ public class SimulatorFeaturesModule : INonSharedRegionModule, ISimulatorFeature
     public void RegionLoaded(Scene s)
     {
         GetGridExtraFeatures(s);
-        AddAnimatedAttachmentLimit(s);
+        AddAttachmentLimits(s);
         AddScriptEngines(s);
         AddScriptEngineChoice(s);
     }
 
     /// <summary>
-    /// Tells viewers the number of animated mesh objects this region lets an avatar wear.
+    /// Tells viewers how many objects, and how many animated mesh objects, this region lets an avatar wear.
     /// </summary>
-    private void AddAnimatedAttachmentLimit(Scene scene)
+    private void AddAttachmentLimits(Scene scene)
     {
         IAttachmentsModule attachments = scene.RequestModuleInterface<IAttachmentsModule>();
         if (attachments is null)
@@ -120,6 +120,7 @@ public class SimulatorFeaturesModule : INonSharedRegionModule, ISimulatorFeature
 
         lock (m_features)
         {
+            m_features["MaxAgentAttachments"] = OSD.FromInteger(attachments.MaxAttachments);
             if (m_features.TryGetValue("AnimatedObjects", out OSD animated) && animated is OSDMap map)
                 map["MaxAgentAnimatedObjectAttachments"] = OSD.FromInteger(attachments.MaxAnimatedAttachments);
         }

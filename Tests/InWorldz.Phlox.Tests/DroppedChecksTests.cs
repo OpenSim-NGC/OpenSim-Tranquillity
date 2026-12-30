@@ -246,11 +246,11 @@ public class DroppedChecksTests
     }
 
     [Fact]
-    public void TempAttachingAnAnimatedMeshWithoutASlotKeepsTheOwner()
+    public void TempAttachingWithoutASlotKeepsTheOwner()
     {
         using var h = new SchedulerHarness();
         var rec = FakeAttachments(h);
-        rec.RefusesAnimated = true;
+        rec.RefusesAttachment = true;
         var owner = h.Prim.OwnerID;
         var wearerId = UUID.Random();
         var wearer = Present(h, wearerId);
