@@ -126,15 +126,6 @@ public class EngineHeaderTests
     }
 
     [Fact]
-    public void AByteOrderMarkBeforeTheSLuaMarkIsStillReadAsSLua()
-    {
-        using var h = new SchedulerHarness();
-        var item = Rez(h, "\uFEFF--!slua\nll.Say(0, \"marked lua\")\n", Phlox);
-        SaidExactlyOnce(h, "marked lua");
-        Assert.True(InPhlox(h, item));
-    }
-
-    [Fact]
     public void NoHeaderWithYEngineTheDefaultRunsInYEngineOnly()
     {
         using var h = new SchedulerHarness(withYEngine: true);

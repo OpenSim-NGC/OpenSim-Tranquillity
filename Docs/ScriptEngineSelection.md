@@ -16,7 +16,8 @@ the engine in this order and stops at the first step that gives an answer:
    after a byte order mark, spaces or tabs. YEngine's own name is still read only as written: `//YEngine:` at the
    very start of the script. A first line that names `YEngine`, `XEngine`, `InWorldz.Phlox`, `Phlox` or `SLua` when
    the region has not loaded that engine does not choose an engine; the region logs it and sends the script's
-   owner an alert if the owner is in the region, once for each script item and asset until the region restarts.
+   owner an alert if the owner is in the region, once for each script item and asset (the region
+   forgets what it has reported at a restart, or when it holds 4096).
 2. **Saved state.** The engine that holds saved state for the script's item and asset keeps it, the
    `DefaultScriptEngine` first. A running script therefore stays on its engine across a restart, whatever the
    settings below say. Editing a script gives it a new asset and so no saved state.

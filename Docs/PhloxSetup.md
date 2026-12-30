@@ -66,7 +66,8 @@ default { state_entry() { llOwnerSay("I run on YEngine"); } }
   choose an engine: saved-state routing applies, with the default engine as the final
   fallback. When the name is `YEngine`, `XEngine`, `InWorldz.Phlox`, `Phlox` or `SLua`, the
   region logs it and sends the script's owner an alert if the owner is in the region, once for
-  each script item and asset until the region restarts. Any other name is taken for a comment.
+  each script item and asset (the region forgets what it has reported at a restart, or when it holds
+  4096). Any other name is taken for a comment.
 - **The language part.** Text after the colon is a language name. Both engines read it the
   same way: blanks around it are ignored, case does not matter, and a single character
   written directly after the colon is ignored.
