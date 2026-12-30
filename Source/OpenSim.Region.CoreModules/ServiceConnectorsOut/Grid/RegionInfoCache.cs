@@ -34,7 +34,7 @@ using ReaderWriterLockSlim = System.Threading.ReaderWriterLockSlim;
 
 namespace OpenSim.Region.CoreModules.ServiceConnectorsOut.Grid;
 
-public class RegionInfoCache
+public class RegionInfoCache : IDisposable
 {
     // private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
     private const int CACHE_EXPIRATION_SECONDS = 120; // 2 minutes  opensim regions change a lot
@@ -53,44 +53,19 @@ public class RegionInfoCache
     private readonly Dictionary<ulong, GridRegion> m_innerHandles = new Dictionary<ulong, GridRegion>();
 
     private readonly ReaderWriterLockSlim m_rwLock = new ReaderWriterLockSlim();
-    private Timer m_timer;
+    private readonly Timer m_timer;
     private readonly double starttimeS = Util.GetTimeStamp();
 
-    public RegionInfoCache()
+    public RegionInfoCache(int purgeTime = CACHE_PURGE_TIME)
     {
-        m_timer = new Timer(PurgeCache, null, CACHE_PURGE_TIME, Timeout.Infinite);
-    }
-    /* not if static
-    ~RegionInfoCache()
-    {
-        Dispose(false);
+        m_timer = new Timer(PurgeCache, null, purgeTime, purgeTime);
     }
 
+    /// <summary>Ends the purges. The timer would otherwise keep a cache nobody uses in memory.</summary>
     public void Dispose()
     {
-        Dispose(true);
-        GC.SuppressFinalize(this);
+        m_timer.Dispose();
     }
-
-    private void Dispose(bool disposing)
-    {
-        if (!disposed)
-        {
-            disposed = true;
-            if (m_rwLock != null)
-            {
-                m_rwLock.Dispose();
-                m_rwLock = null;
-            }
-
-            if (m_timer != null)
-            {
-                m_timer.Dispose();
-                m_timer = null;
-            }
-        }
-    }
-    */
 
     public bool AddOrUpdate(GridRegion rinfo)
     {
@@ -450,7 +425,6 @@ public class RegionInfoCache
 
     private void PurgeCache(object ignored)
     {
-        //if(disposed || m_expireControl.Count == 0)
         if (m_expireControl.Count == 0)
             return;
 
@@ -485,7 +459,6 @@ public class RegionInfoCache
         finally
         {
             m_rwLock.ExitWriteLock();
-            m_timer?.Change(CACHE_PURGE_TIME, Timeout.Infinite);
         }
     }
 

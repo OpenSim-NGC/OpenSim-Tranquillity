@@ -139,6 +139,7 @@ public class RegionGridServicesConnector : ISharedRegionModule, IGridService
     public void Close()
     {
         m_ThisGridInfo = null;
+        m_RegionInfoCache?.Dispose();
     }
 
     public void AddRegion(Scene scene)
