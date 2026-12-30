@@ -1103,7 +1103,7 @@ namespace Phlox.ScriptEngine
                 if (answer is ExperienceAnswer.Granted or ExperienceAnswer.Trusted)
                 {
                     ExperiencePermission result = expService.GrantUnlessBlocked(experience, granter, save: answer == ExperienceAnswer.Trusted,
-                        () => SetRestoredGrant(item, granter, bits, experience));
+                        () => { if (!ExperienceCannotRunOnThisLand(experience)) SetRestoredGrant(item, granter, bits, experience); });
                     // The estate can have withdrawn it while the grant was saved, and then found none to end
                     if (result == ExperiencePermission.Allowed) m_ScriptEngine?.RequestExperienceLandCheck(granter);
                 }
@@ -21936,11 +21936,14 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         private bool TakeExperienceGrant(PhloxExperienceAdapter expService, UUID experienceId, UUID agentId, string agent, bool save)
         {
             ExperiencePermission result;
+            bool landRefuses = false;
             try
             {
                 result = expService.GrantUnlessBlocked(experienceId, agentId, save, () =>
                 {
                     if (!IsOurs()) return;   // the script was removed meanwhile
+                    landRefuses = ExperienceCannotRunOnThisLand(experienceId);   // withdrawn during the save
+                    if (landRefuses) return;
                     lock (m_experienceGrantLock) SetExperienceGrant(experienceId, agentId);
                     m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                         "experience_permissions", new object[] { agent }, new DetectParams[0]));
@@ -21951,15 +21954,16 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 m_log.LogWarning("[PhloxAPI]: Could not persist experience permission for agent={0} experience={1}: {2}", agentId, experienceId, ex.Message);
                 result = ExperiencePermission.None;
             }
-            if (result == ExperiencePermission.Allowed)
+            if (result == ExperiencePermission.Allowed && !landRefuses)
             {
-                // The estate can have withdrawn the Experience during the save, and then found no grant to end
+                // The estate can have withdrawn the Experience just before the grant was set, and then found none to end
                 m_ScriptEngine.RequestExperienceLandCheck(agentId);
                 return true;
             }
             m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                 "experience_permissions_denied",
-                new object[] { agent, result == ExperiencePermission.Blocked ? XP_ERROR_NOT_PERMITTED : XP_ERROR_STORAGE_EXCEPTION },
+                new object[] { agent, landRefuses ? XP_ERROR_NOT_PERMITTED_LAND
+                    : result == ExperiencePermission.Blocked ? XP_ERROR_NOT_PERMITTED : XP_ERROR_STORAGE_EXCEPTION },
                 new DetectParams[0]));
             return false;
         }
