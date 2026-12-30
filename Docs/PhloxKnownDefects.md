@@ -231,14 +231,16 @@ These are facts about Phlox's compiler. Where SL's rule is known, it is cited.
 
 ### Which engine runs a script
 - A script runs on the region's default engine (`[Startup] DefaultScriptEngine`) unless
-  its first line names another one. Phlox reads that line exactly as YEngine does:
+  its first line names another one. Phlox reads that line as YEngine does, with the
+  differences for its own names given below:
   - `//YEngine:` keeps a script on YEngine;
   - `//InWorldz.Phlox:` puts it on Phlox;
   - `//InWorldz.Phlox:slua` puts it on Phlox and compiles the rest as SLua. Another language
     name after `//InWorldz.Phlox:` is a compile error in the editor.
-- The header must be the very first characters of the script. The name is case-sensitive.
-  A header naming an engine that is not loaded is ignored, and the script goes to the default
-  engine.
+- Phlox's names are read in any case, and after a byte order mark, spaces or tabs. YEngine's
+  own name is still read only as written, at the very start of the script.
+  A header naming an engine that is not loaded does not choose an engine. When the name is one the
+  server knows, the region logs it and alerts the owner if the owner is in the region.
 - Details are in [PhloxSetup.md](PhloxSetup.md).
 
 ### Saved state

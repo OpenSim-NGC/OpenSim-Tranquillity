@@ -70,14 +70,15 @@ public class ScriptEngineSelectionTests : OpenSimTestCase
     }
 
     [Fact]
-    public void An_alias_is_compared_as_written_like_an_engine_name()
+    public void An_alias_is_compared_without_regard_to_case_like_an_engine_name()
     {
         var alpha = new Engine("Alpha") { HeaderAliases = new[] { "Alf" } };
         var beta = new Engine("Beta");
         Scene scene = Region(beta, alpha);
 
         Assert.Same(alpha, scene.ResolveScriptEngine("Beta", "//Alf:\ndefault {}"));
-        Assert.Same(beta, scene.ResolveScriptEngine("Beta", "//alf:\ndefault {}"));
+        Assert.Same(alpha, scene.ResolveScriptEngine("Beta", "//alf:\ndefault {}"));
+        Assert.Same(beta, scene.ResolveScriptEngine("Beta", "//Alfx:\ndefault {}"));
     }
 
     [Fact]

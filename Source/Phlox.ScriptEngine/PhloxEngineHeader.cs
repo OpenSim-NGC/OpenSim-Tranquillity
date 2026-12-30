@@ -35,6 +35,7 @@
  */
 
 using System.Collections.Generic;
+using OpenSim.Region.Framework.Interfaces;
 
 namespace Phlox.ScriptEngine
 {
@@ -46,24 +47,11 @@ namespace Phlox.ScriptEngine
     internal static class PhloxEngineHeader
     {
         /// <summary>
-        /// The engine the script's first line names, or null. YEngine's parse, call for call: "//" at the very start, a
-        /// first line ending at a '\n' past index 5, trimmed; the first ':' at index 3 or more; the name before it with
-        /// trailing blanks trimmed. The comparison with engine names is ordinal (case matters).
+        /// The engine the script's first line names, or null: YEngine's parse (see <see cref="ScriptEngineHeader"/>), with a
+        /// leading byte order mark or blanks skipped. Phlox's own names are read without regard to case; the names of
+        /// other engines are compared as written, as those engines compare them.
         /// </summary>
-        internal static string NamedEngine(string script)
-        {
-            if (script is null || !script.StartsWith("//"))
-                return null;
-            int lineEnd = script.IndexOf('\n');
-            if (lineEnd <= 5)
-                return null;
-            string firstline = script[2..lineEnd].Trim();
-            int colon = firstline.IndexOf(':');
-            if (colon < 3)
-                return null;
-            string name = firstline[..colon].TrimEnd();
-            return string.IsNullOrEmpty(name) ? null : name;
-        }
+        internal static string NamedEngine(string script) => ScriptEngineHeader.NamedEngine(script);
 
         /// <summary>Phlox's engine name (PhloxEngine.Name), the name its own header carries.</summary>
         internal const string PhloxName = "InWorldz.Phlox";
@@ -72,7 +60,7 @@ namespace Phlox.ScriptEngine
         internal const string PhloxAlias = "Phlox";
 
         /// <summary>Does a name read from a first line mean Phlox: its engine name or its alias?</summary>
-        internal static bool IsPhloxName(string name) => name == PhloxName || name == PhloxAlias;
+        internal static bool IsPhloxName(string name) => ScriptEngineHeader.SameName(name, PhloxName) || ScriptEngineHeader.SameName(name, PhloxAlias);
 
         /// <summary>
         /// The language part of the first line ("//&lt;engine&gt;:&lt;language&gt;"), or "" for none. YEngine's parse, call for
@@ -80,19 +68,7 @@ namespace Phlox.ScriptEngine
         /// lowercased; a shorter one is ignored. YEngine runs "" and "lsl" and declines anything else; Phlox reads its own
         /// header the same way and adds "slua" (<see cref="PhloxScriptLoader.CompileByLanguage"/>).
         /// </summary>
-        internal static string Language(string script)
-        {
-            if (script is null || !script.StartsWith("//"))
-                return "";
-            int lineEnd = script.IndexOf('\n');
-            if (lineEnd <= 5)
-                return "";
-            string firstline = script[2..lineEnd].Trim();
-            int colon = firstline.IndexOf(':');
-            if (colon > 0 && colon < firstline.Length - 2)
-                return firstline[(colon + 1)..].Trim().ToLower();
-            return "";
-        }
+        internal static string Language(string script) => ScriptEngineHeader.Language(script);
 
         /// <summary>
         /// The engine that runs the script: the engine its header names when that engine is loaded in the region, otherwise
@@ -100,14 +76,15 @@ namespace Phlox.ScriptEngine
         /// </summary>
         internal static string Owner(string script, string defaultEngine, IEnumerable<string> loadedEngines)
         {
+            // As the scene resolves it: another engine's name is compared as written, after YEngine's own parse; Phlox's names
+            // are also read without regard to case and after a byte order mark or blanks.
+            string written = ScriptEngineHeader.NamedEngine(script, false);
             string named = NamedEngine(script);
-            if (named is not null)
+            foreach (string loaded in loadedEngines)
             {
-                foreach (string loaded in loadedEngines)
-                {
-                    if (loaded == named || (loaded == PhloxName && named == PhloxAlias))
-                        return loaded;
-                }
+                if ((written is not null && (loaded == written || (loaded == PhloxName && written == PhloxAlias)))
+                    || (loaded == PhloxName && named is not null && IsPhloxName(named)))
+                    return loaded;
             }
             return defaultEngine;
         }

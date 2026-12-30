@@ -55,7 +55,7 @@ namespace InWorldz.Phlox.SLua
         public static bool IsLuaScript(string src)
         {
             if (string.IsNullOrEmpty(src)) return false;
-            string s = src.TrimStart();
+            string s = src.TrimStart().TrimStart('\uFEFF').TrimStart();
             return s.StartsWith("--!slua", StringComparison.OrdinalIgnoreCase)
                 || s.StartsWith("--!lua", StringComparison.OrdinalIgnoreCase)
                 || s.StartsWith("--");

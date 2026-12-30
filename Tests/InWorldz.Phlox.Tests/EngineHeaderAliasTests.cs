@@ -51,14 +51,21 @@ public class EngineHeaderAliasTests
     }
 
     [Theory]
-    [InlineData("//phlox:\ndefault {}")]
-    [InlineData("//PHLOX:\ndefault {}")]
     [InlineData("//Phloxx:\ndefault {}")]
     [InlineData("//Phlox\ndefault {}")]
-    public void TheShortNameIsReadAsWrittenAndNeedsItsColon(string source)
+    public void TheShortNameNeedsItsColonAndTheWholeName(string source)
     {
         Assert.Equal(Phlox, PhloxEngineHeader.Owner("//Phlox:\ndefault {}", Other, Loaded));
         Assert.Equal(Other, PhloxEngineHeader.Owner(source, Other, Loaded));
+    }
+
+    [Theory]
+    [InlineData("//phlox:\ndefault {}")]
+    [InlineData("//PHLOX:\ndefault {}")]
+    [InlineData(" //Phlox:\ndefault {}")]
+    public void TheShortNameIsMatchedWithoutRegardToCase(string source)
+    {
+        Assert.Equal(Phlox, PhloxEngineHeader.Owner(source, Other, Loaded));
     }
 
     [Fact]

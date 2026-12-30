@@ -143,25 +143,33 @@ public partial class Scene
             }
         }
 
-        // the same first-line parse YEngine uses to pick its engine
-        if (scriptSource is not null && scriptSource.StartsWith("//"))
+        // The first-line parse YEngine uses to pick its engine: an engine is named as written.
+        string named = ScriptEngineHeader.NamedEngine(scriptSource, false);
+        if (named is not null)
         {
-            int lineEnd = scriptSource.IndexOf('\n');
-            if (lineEnd > 5)
+            foreach (IScriptModule engine in engines)
             {
-                string firstline = scriptSource[2..lineEnd].Trim();
-                int colon = firstline.IndexOf(':');
-                if (colon >= 3)
-                {
-                    string named = firstline[..colon].TrimEnd();
-                    foreach (IScriptModule engine in engines)
-                    {
-                        if (engine.ScriptEngineName == named
-                            || (engine is IScriptEngineSelection selection && HasHeaderAlias(selection, named)))
-                            return engine;
-                    }
-                }
+                if (engine.ScriptEngineName == named
+                    || (engine is IScriptEngineSelection selection && HasHeaderAlias(selection, named)))
+                    return engine;
             }
+        }
+
+        // An engine that takes part in the selection (IScriptEngineSelection) is also named without regard to case ("//SLUA:"),
+        // and after a leading byte order mark or blanks. YEngine reads its header only as written, so it is named only that way.
+        string tolerantName = ScriptEngineHeader.NamedEngine(scriptSource);
+        if (tolerantName is not null)
+        {
+            bool loadedUnderAnyCase = false;
+            foreach (IScriptModule engine in engines)
+            {
+                if (engine is IScriptEngineSelection selection
+                    && (ScriptEngineHeader.SameName(engine.ScriptEngineName, tolerantName) || HasHeaderAlias(selection, tolerantName, true)))
+                    return engine;
+                loadedUnderAnyCase |= ScriptEngineHeader.SameName(engine.ScriptEngineName, tolerantName);
+            }
+            if (item is not null && !loadedUnderAnyCase && ScriptEngineHeader.IsKnownEngineName(tolerantName))
+                ReportUnloadedEngineHeader(item, tolerantName);
         }
 
         IScriptModule defaultModule = null;
@@ -251,14 +259,41 @@ public partial class Scene
         return false;
     }
 
-    private static bool HasHeaderAlias(IScriptEngineSelection engine, string named)
+    /// <summary>Scripts whose first line named an engine that is not loaded here, by item and asset, so the owner is told once and not at every rez.</summary>
+    private readonly HashSet<(UUID Item, UUID Asset)> m_unloadedHeaderReported = new();
+
+    /// <summary>How many scripts have been reported as naming an engine that is not loaded in this region.</summary>
+    public int UnloadedEngineHeaderReports { get; private set; }
+
+    /// <summary>
+    /// A first line that names a script engine this server knows but this region has not loaded ("//YEngine:" on a region without
+    /// YEngine) does not choose an engine: saved state, a claim or the default places the script. Say so once in the log and tell
+    /// the owner.
+    /// </summary>
+    private void ReportUnloadedEngineHeader(TaskInventoryItem item, string named)
+    {
+        lock (m_unloadedHeaderReported)
+        {
+            if (m_unloadedHeaderReported.Count >= 4096)
+                m_unloadedHeaderReported.Clear();
+            if (!m_unloadedHeaderReported.Add((item.ItemID, item.AssetID)))
+                return;
+            UnloadedEngineHeaderReports++;
+        }
+        m_log.LogWarning(
+            $"[SCENE]: The first line of script {item.Name} ({item.ItemID}) names the script engine {named}, which is not loaded in {RegionInfo.RegionName}; the line does not choose the script's engine there");
+        m_dialogModule?.SendAlertToUser(item.OwnerID,
+            $"The script {item.Name} asks for the script engine {named}, which this region does not run. Its first line does not choose an engine here.");
+    }
+
+    private static bool HasHeaderAlias(IScriptEngineSelection engine, string named, bool ignoreCase = false)
     {
         IReadOnlyList<string> aliases = engine.HeaderAliases;
         if (aliases is null)
             return false;
         for (int i = 0; i < aliases.Count; i++)
         {
-            if (aliases[i] == named)
+            if (ignoreCase ? ScriptEngineHeader.SameName(aliases[i], named) : aliases[i] == named)
                 return true;
         }
         return false;

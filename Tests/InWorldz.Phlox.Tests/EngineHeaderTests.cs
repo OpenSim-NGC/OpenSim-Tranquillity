@@ -113,6 +113,27 @@ public class EngineHeaderTests
         Assert.False(InYEngine(h, item));
     }
 
+    [Theory]
+    [InlineData("//phlox:\n")]
+    [InlineData("\uFEFF//Phlox:\n")]
+    public void PhloxsNameInAnyCaseWithYEngineTheDefaultRunsInPhloxOnly(string header)
+    {
+        using var h = new SchedulerHarness(withYEngine: true);
+        var item = Rez(h, header + Says("any case"), YEngine);
+        SaidExactlyOnce(h, "any case");
+        Assert.True(InPhlox(h, item));
+        Assert.False(InYEngine(h, item));
+    }
+
+    [Fact]
+    public void AByteOrderMarkBeforeTheSLuaMarkIsStillReadAsSLua()
+    {
+        using var h = new SchedulerHarness();
+        var item = Rez(h, "\uFEFF--!slua\nll.Say(0, \"marked lua\")\n", Phlox);
+        SaidExactlyOnce(h, "marked lua");
+        Assert.True(InPhlox(h, item));
+    }
+
     [Fact]
     public void NoHeaderWithYEngineTheDefaultRunsInYEngineOnly()
     {
