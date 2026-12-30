@@ -20516,6 +20516,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 // cap total deletions rather than loop until the store is empty.
                 const int MaxClearKeys = 1_000_000;
                 int deleted = 0;
+                string gone = null;     // listed, but already deleted by someone else
                 while (true)
                 {
                     // Always start at zero: deleting a page shifts the next page into its place.
@@ -20526,10 +20527,15 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                         return 0;
                     if (deleted + keys.Count > MaxClearKeys)
                         return -1;
+                    if (gone != null && keys.Contains(gone))
+                        return -1;      // still listed: it can't be deleted
 
                     foreach (string key in keys)
                     {
-                        if (expService.DeleteKeyValueStatus(expId, key) != "success")
+                        string status = expService.DeleteKeyValueStatus(expId, key);
+                        if (status == "missing")
+                            gone ??= key;
+                        else if (status != "success")
                             return -1;
                         deleted++;
                     }

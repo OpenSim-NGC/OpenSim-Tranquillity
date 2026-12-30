@@ -285,6 +285,12 @@ public class MySqlExperienceData : MySqlFramework, IExperienceData
 
     // KeyValue
 
+    /// <summary>
+    /// Run before a key-value write, in the same command. The key column is latin1: a server without strict mode stores
+    /// a key it can't hold under another name ("?" for each such character) or cuts a value that is too long, and
+    /// answers success. Strict mode makes both an error, whatever the server is set to.
+    /// </summary>
+    private const string StrictWrites = "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'STRICT_ALL_TABLES'); ";
 
     public bool SetKeyValue(UUID experience, string key, string val)
     {
@@ -292,7 +298,7 @@ public class MySqlExperienceData : MySqlFramework, IExperienceData
         {
             dbcon.Open();
 
-            using (MySqlCommand cmd = new MySqlCommand("REPLACE INTO `experience_kv` (`experience`, `key`, `value`) VALUES (?experience, ?key, ?value)", dbcon))
+            using (MySqlCommand cmd = new MySqlCommand(StrictWrites + "REPLACE INTO `experience_kv` (`experience`, `key`, `value`) VALUES (?experience, ?key, ?value)", dbcon))
             {
                 cmd.Parameters.AddWithValue("?experience", experience.ToString());
                 cmd.Parameters.AddWithValue("?key", key);
@@ -313,7 +319,7 @@ public class MySqlExperienceData : MySqlFramework, IExperienceData
             // can substitute characters the latin1_bin key column cannot hold, reporting
             // success under a different key. A duplicate (experience, key) is the only
             // failure mapped to false; other errors propagate.
-            using (MySqlCommand cmd = new MySqlCommand("INSERT INTO `experience_kv` (`experience`, `key`, `value`) VALUES (?experience, ?key, ?value)", dbcon))
+            using (MySqlCommand cmd = new MySqlCommand(StrictWrites + "INSERT INTO `experience_kv` (`experience`, `key`, `value`) VALUES (?experience, ?key, ?value)", dbcon))
             {
                 cmd.Parameters.AddWithValue("?experience", experience.ToString());
                 cmd.Parameters.AddWithValue("?key", key);

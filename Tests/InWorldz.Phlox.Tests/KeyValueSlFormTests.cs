@@ -37,6 +37,8 @@ public class KeyValueSlFormTests
         public int ServiceQuota = int.MaxValue;         // NGC's MAX_QUOTA
         public int ExtraReportedSize;                   // added to GetSize, to reach Phlox's 128 MiB check
         public bool Throw;
+        public bool ThrowOnWrite;                       // reads and size lookups still work
+        public Action<string> BeforeDelete;             // gets the key; another script's delete goes here
         public bool FailDeletes;
         public bool NullKeys;
         public ManualResetEventSlim ReadGate;           // a read waits here when set
@@ -58,9 +60,12 @@ public class KeyValueSlFormTests
             lock (d) return d.TryGetValue(key, out var v) ? v : null;
         }
 
+        private void Written() { if (ThrowOnWrite) throw new InvalidOperationException("write failed"); }
+
         public string CreateKeyValue(UUID experience, string key, string value)
         {
             var d = Of(experience);
+            Written();
             lock (d)
             {
                 if (Size(d) + key.Length + value.Length > ServiceQuota) return "full";
@@ -73,6 +78,7 @@ public class KeyValueSlFormTests
         public string UpdateKeyValue(UUID experience, string key, string val, bool check, string original)
         {
             var d = Of(experience);
+            Written();
             lock (d)
             {
                 if (!d.TryGetValue(key, out var get)) return "missing";
@@ -87,6 +93,8 @@ public class KeyValueSlFormTests
         {
             var d = Of(experience);
             if (FailDeletes) return "failed";
+            Written();
+            BeforeDelete?.Invoke(key);
             lock (d) return d.Remove(key) ? "success" : "missing";
         }
 
@@ -617,6 +625,39 @@ default
         Assert.Equal("0,13", r.Answer("create"));
         Assert.Equal("0,13", r.Answer("read"));
         Assert.Equal("0,13", r.Answer("update"));
+    }
+
+    [Fact]
+    public void AFailureOfTheWriteItselfIsAStorageFailure()
+    {
+        var store = new FakeStore { ThrowOnWrite = true };
+        store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal))["a"] = "old";
+        using var r = Ask(store, @"
+        llSay(0, ""create|"" + llCreateKeyValueSL(""new"", ""1""));
+        llSay(0, ""update|"" + llUpdateKeyValueSL(""a"", ""2"", """"));
+        llSay(0, ""checked|"" + llUpdateKeyValueSL(""a"", ""2"", ""old""));
+        llSay(0, ""clear|"" + (string)llClearKeyValue());
+        llSay(0, ""read|"" + llReadKeyValueSL(""a""));", 5);
+
+        Assert.Equal("0,13", r.Answer("create"));
+        Assert.Equal("0,13", r.Answer("update"));
+        Assert.Equal("0,13", r.Answer("checked"));
+        Assert.Equal("-1", r.Answer("clear"));
+        Assert.Equal("1,old", r.Answer("read"));
+        Assert.Equal(new[] { "a" }, store.Data[Exp].Keys);
+    }
+
+    [Fact]
+    public void ClearKeyValueSucceedsWhenAnotherScriptDeletedAKeyFirst()
+    {
+        var store = new FakeStore();
+        var data = store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal));
+        for (int i = 0; i < 5; i++) data["k" + i] = "v";
+        store.BeforeDelete = key => { if (key == "k2") lock (data) data.Remove("k2"); };
+        using var r = Ask(store, @"llSay(0, ""clear|"" + (string)llClearKeyValue());", 1);
+
+        Assert.Equal("0", r.Answer("clear"));
+        Assert.Empty(data);
     }
 
     [Fact]
