@@ -6,6 +6,8 @@
  */
 
 using System;
+using System.Threading;
+using System.Reflection;
 using System.IO;
 using System.Linq;
 using InWorldz.Phlox.Serialization;
@@ -587,6 +589,99 @@ public class ExperienceGrantRestoreTests
         Assert.Equal(Perms(0, UUID.Zero), Report(h2, item));
         h2.PumpUntilIdle(TimeSpan.FromSeconds(1));
         Assert.Equal(1, h2.Said.Count(s => s.StartsWith("xpdenied=", StringComparison.Ordinal)));
+    }
+
+    /// <summary>The read for a block has its answer, but the region has not heard it yet.</summary>
+    internal class SlowReadEstate : ExperienceWithdrawnTests.ChangingEstate
+    {
+        public readonly ManualResetEventSlim Read = new(), Go = new();
+
+        public static new SlowReadEstate Create(UUID experience, UUID visitor, out IExperienceModule module)
+        {
+            module = Create<IExperienceModule, SlowReadEstate>();
+            var stub = (SlowReadEstate)(object)module;
+            stub.Experience = experience;
+            stub.Visitor = visitor;
+            stub.Allowed.Add(experience);
+            return stub;
+        }
+
+        protected override object Invoke(MethodInfo m, object[] a)
+        {
+            object answer = base.Invoke(m, a);
+            if (m.Name == nameof(IExperienceModule.GetExperiencePermission) && Thread.CurrentThread.Name?.StartsWith("Phlox experience state", StringComparison.Ordinal) == true)
+            {
+                Read.Set();
+                Go.Wait(TimeSpan.FromSeconds(60));
+            }
+            return answer;
+        }
+    }
+
+    /// <summary>
+    /// A second script's grant comes back while the read for the first one's runs. The avatar can have blocked the
+    /// Experience after that read, so its answer says nothing of the second.
+    /// </summary>
+    [Fact]
+    public void AGrantThatCameBackDuringTheReadIsCheckedByTheNextOne()
+    {
+        UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random();
+        UUID asset = UUID.Random(), item = UUID.Random(), asset2 = UUID.Random(), item2 = UUID.Random();
+        GrantAndSave(owner, visitor, experience, asset, item);
+        GrantAndSave(owner, visitor, experience, asset2, item2);
+
+        using var h2 = new SchedulerHarness();
+        SetOwner(h2.Prim.ParentGroup, owner);
+        var estate = SlowReadEstate.Create(experience, visitor, out IExperienceModule module);
+        h2.Scene.RegisterModuleInterface(module);
+        void Start(UUID id, UUID script)
+        {
+            TaskInventoryHelpers.AddScript(h2.Scene.AssetService, h2.Prim, id, script, "game" + id, Game).ExperienceID = experience;
+            Assert.True(h2.Prim.Inventory.CreateScriptInstance(id, 0, false, Phlox, RegionStart));
+            h2.Prim.ParentGroup.ResumeScripts();
+            Assert.True(h2.PumpUntil(() => h2.InterpreterFor(id) != null && Api(h2, id).HasUncheckedGrant(out _, out _)), "not restored");
+        }
+        try
+        {
+            Start(item, asset);
+            Assert.True(h2.PumpUntil(() => estate.Read.IsSet, TimeSpan.FromSeconds(30)), "no read");
+            lock (estate.Allowed) estate.VisitorBlocked = true;
+            Start(item2, asset2);
+        }
+        finally { estate.Go.Set(); }
+        Assert.True(h2.PumpUntil(() => !Api(h2, item).HasUncheckedGrant(out _, out _), TimeSpan.FromSeconds(30)), "not checked");
+        Assert.True(Api(h2, item2).HasUncheckedGrant(out _, out _));
+
+        SavedStateRig.Exe(h2).ReadExperienceStatesNow();
+        Assert.True(h2.PumpUntil(() => h2.Said.Contains("xpdenied=4"), TimeSpan.FromSeconds(30)), SavedStateRig.SaidText(h2));
+        Assert.Equal(0, h2.Prim.Inventory.GetInventoryItem(item2).PermsMask);
+    }
+
+    /// <summary>Another avatar's yes is taken at the moment the region hears that the first one has blocked the Experience.</summary>
+    [Fact]
+    public void AnotherAvatarsNewGrantOutlivesTheNewsOfAnOldBlock()
+    {
+        UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random(), other = UUID.Random();
+        GrantAndSave(owner, visitor, experience, asset, item);
+        using var h2 = RestartWithEstate(owner, asset, item, experience, _ => { }, visitor);
+        LSLSystemAPI api = Api(h2, item);
+        Assert.True(api.HasUncheckedGrant(out _, out _));
+        TaskInventoryItem held = h2.Prim.Inventory.GetInventoryItem(item);
+        var news = new Thread(() => api.GrantChecked(experience, visitor, true)) { IsBackground = true };
+        lock (SavedStateRig.Field(api, "m_experienceGrantLock"))
+        {
+            news.Start();
+            SpinWait.SpinUntil(() => (news.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0, 10000);
+            held.PermsGranter = other;
+            held.PermsMask = ExperiencePerms;
+            typeof(LSLSystemAPI).GetMethod("NoteExperienceGrant", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(api, new object[] { experience, other });
+        }
+        Assert.True(news.Join(10000));
+        h2.PumpUntilIdle(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(other, held.PermsGranter);
+        Assert.Equal(ExperiencePerms, held.PermsMask);
+        Assert.DoesNotContain(h2.Said, s => s.StartsWith("xpdenied=", StringComparison.Ordinal));
     }
 
     /// <summary>The read that looks for a block is over: the grant stays, and is not looked at again.</summary>

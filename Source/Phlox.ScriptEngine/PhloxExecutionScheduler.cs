@@ -38,6 +38,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using OpenMetaverse;
@@ -2485,11 +2486,11 @@ namespace Phlox.ScriptEngine
 
         private void ProcessExperienceLandChecks()
         {
-            List<UUID> batch;
+            HashSet<UUID> batch;
             lock (m_ExperienceLandChecks)
             {
                 if (m_ExperienceLandChecks.Count == 0) return;
-                batch = new List<UUID>(m_ExperienceLandChecks);
+                batch = new HashSet<UUID>(m_ExperienceLandChecks);
                 m_ExperienceLandChecks.Clear();
             }
             foreach (UUID agentId in batch)
@@ -2521,7 +2522,8 @@ namespace Phlox.ScriptEngine
             public UUID Experience;
             public int Code;            // XP_ERROR_NONE, or the code a grant ends with
             public string Failure;      // the lookup failed: nothing changes
-            public UUID Granter;        // not zero: whether this avatar blocked the Experience, in Blocked
+            public UUID Granter;        // whether this avatar blocked the Experience, in Blocked
+            public HashSet<LSLSystemAPI> Checked;   // for the scripts whose grant from it was back before the read; else null
             public bool Blocked;
             public bool RoundDone;      // the read's last post
         }
@@ -2600,12 +2602,15 @@ namespace Phlox.ScriptEngine
             m_NextExperienceStateRead = now + ExperienceStateReadIntervalMs;
             m_SoonExperienceStateRead = ulong.MaxValue;
             var held = new HashSet<UUID>();
-            var restored = new HashSet<(UUID, UUID)>();
+            var restored = new Dictionary<(UUID, UUID), HashSet<LSLSystemAPI>>();
             foreach (LSLSystemAPI api in m_Apis.Values)
             {
                 UUID experience = api.HeldExperienceGrant();
                 if (!experience.IsZero()) held.Add(experience);
-                if (api.HasUncheckedGrant(out experience, out UUID granter)) restored.Add((experience, granter));
+                if (!api.HasUncheckedGrant(out experience, out UUID granter)) continue;
+                if (!restored.TryGetValue((experience, granter), out HashSet<LSLSystemAPI> scripts))
+                    restored[(experience, granter)] = scripts = new HashSet<LSLSystemAPI>();
+                scripts.Add(api);
             }
             if (held.Count == 0) return;
 
@@ -2629,7 +2634,7 @@ namespace Phlox.ScriptEngine
         /// the avatars whose grants came back at the start have blocked the Experience since; what can't be read is read
         /// again in the next round.
         /// </summary>
-        private void ReadExperienceStates(PhloxExperienceAdapter adapter, UUID[] ids, HashSet<(UUID, UUID)> restored)
+        private void ReadExperienceStates(PhloxExperienceAdapter adapter, UUID[] ids, Dictionary<(UUID, UUID), HashSet<LSLSystemAPI>> restored)
         {
             foreach (UUID id in ids)
             {
@@ -2648,12 +2653,12 @@ namespace Phlox.ScriptEngine
                 lock (m_ExperienceStateAnswers) m_ExperienceStateAnswers.Enqueue(answer);
                 m_WorkArrived?.Invoke();
             }
-            foreach ((UUID experience, UUID granter) in restored)
+            foreach (((UUID experience, UUID granter), HashSet<LSLSystemAPI> scripts) in restored)
             {
                 if (m_ExperienceStateReadsStopped) return;
                 if (adapter.ReadBlock(experience, granter) is not bool blocked) continue;
                 lock (m_ExperienceStateAnswers)
-                    m_ExperienceStateAnswers.Enqueue(new ExperienceStateAnswer { Experience = experience, Granter = granter, Blocked = blocked });
+                    m_ExperienceStateAnswers.Enqueue(new ExperienceStateAnswer { Experience = experience, Granter = granter, Checked = scripts, Blocked = blocked });
                 m_WorkArrived?.Invoke();
             }
             if (m_ExperienceStateReadsStopped) return;
@@ -2686,9 +2691,9 @@ namespace Phlox.ScriptEngine
                     WarnExperienceStateReadFailed(answer.Experience, answer.Failure);
                     continue;
                 }
-                if (!answer.Granter.IsZero())
+                if (answer.Checked != null)
                 {
-                    foreach (LSLSystemAPI api in new List<LSLSystemAPI>(m_Apis.Values))
+                    foreach (LSLSystemAPI api in m_Apis.Values.Where(answer.Checked.Contains).ToList())
                         api.GrantChecked(answer.Experience, answer.Granter, answer.Blocked);
                     continue;
                 }
