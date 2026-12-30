@@ -426,6 +426,54 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Empty(m_revoked);
         }
 
+        /// <summary>A script asks as the avatar walks back in, before its permissions were read again.</summary>
+        [Fact]
+        public void WhatWasAllowedOnAnEarlierVisitIsNotTakenOnArrival()
+        {
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+            m_service.Fetch = _ => new() { [m_blocked] = false };
+            object store = typeof(ExperienceModule).GetMethod("PermissionsStoreLock", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(m_module, new object[] { m_avatar.UUID });
+
+            lock (store)   // the reading waits
+            {
+                m_scene.EventManager.TriggerOnMakeRootAgent(m_avatar);
+                Assert.Equal(ExperiencePermission.Blocked, Grant(m_blocked, false, () => Assert.Fail("granted")));
+            }
+        }
+
+        [Theory]
+        [InlineData(true, 200)]
+        [InlineData(false, 500)]
+        public void TheViewerIsToldOfABlockOnlyWhenItWasSaved(bool saved, int status)
+        {
+            m_service.Update = (_, _) => saved;
+            byte[] body = System.Text.Encoding.UTF8.GetBytes(
+                $"<llsd><map><key>{m_blocked}</key><map><key>permission</key><string>Block</string></map></map></llsd>");
+            var response = new TestOSHttpResponse();
+
+            typeof(ExperienceModule).GetMethod("HandlePutExperiencePreferences", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(m_module, new object[] { m_scene, PutRequest.Create(body), response, m_avatar.UUID });
+
+            Assert.Equal(status, response.StatusCode);
+            Assert.Equal(saved, System.Text.Encoding.UTF8.GetString(response.RawBuffer).Contains(m_blocked.ToString()));
+        }
+
+        public class PutRequest : DispatchProxy
+        {
+            private byte[] m_body;
+
+            public static OpenSim.Framework.Servers.HttpServer.IOSHttpRequest Create(byte[] body)
+            {
+                var request = DispatchProxy.Create<OpenSim.Framework.Servers.HttpServer.IOSHttpRequest, PutRequest>();
+                ((PutRequest)(object)request).m_body = body;
+                return request;
+            }
+
+            protected override object Invoke(MethodInfo targetMethod, object[] args)
+                => targetMethod.Name == "get_InputStream" ? new MemoryStream(m_body) : throw new NotSupportedException(targetMethod.Name);
+        }
+
         /// <summary>What a script asks the service itself: a block found there ends the grants, no answer changes nothing.</summary>
         [Theory]
         [InlineData(false, ExperiencePermission.Blocked)]

@@ -39,6 +39,8 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     // access goes through m_permissionsLock (the nested dictionaries are not thread-safe).
     private readonly object m_permissionsLock = new();
     private Dictionary<UUID, Dictionary<UUID, bool>> m_ExperiencePermissions = new Dictionary<UUID, Dictionary<UUID, bool>>();
+    /// <summary>Avatars that just arrived: what they allow may have changed elsewhere, and is still to be read again.</summary>
+    private readonly HashSet<UUID> m_arrived = new();
 
     // Held from the store's read or write until m_ExperiencePermissions has its result, so what an avatar just
     // blocked is not overwritten by a slower read that began before. One per avatar, as the store can be slow.
@@ -131,13 +133,16 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
     /// <summary>
     /// An avatar that walks back in from a neighbouring simulator can have kept its child agent here all along: no new
-    /// client comes, so what it blocked there is read now. Not on this thread, which is making the crossing.
+    /// client comes, so what it blocked there is read now. Not on this thread, which is making the crossing: a script that
+    /// asks before that is done reads it itself (GrantUnlessBlocked).
     /// </summary>
     private void EventManager_OnMakeRootAgent(ScenePresence avatar)
     {
         if (avatar.IsNPC || ServiceFor(avatar.Scene) is not IExperienceService service)
             return;
         UUID agentId = avatar.UUID;
+        lock (m_permissionsLock)
+            m_arrived.Add(agentId);
         Util.FireAndForget(_ => ReadPermissions(service, agentId), null, "ExperienceModule.OnMakeRootAgent");
     }
 
@@ -229,6 +234,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     {
         lock (PermissionsStoreLock(avatar_id))
         {
+            // Before the read: an arrival during it is read again
+            lock (m_permissionsLock)
+                m_arrived.Remove(avatar_id);
+
             Dictionary<UUID, bool> permissions = null;
             try
             {
@@ -407,7 +416,13 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             {
                 bool allowed = m["permission"].AsString() == "Allow";
 
-                ((ISceneExperienceModule)this).SetExperiencePermissions(scene, agentID, experience_id, allowed);
+                if (!((ISceneExperienceModule)this).SetExperiencePermissions(scene, agentID, experience_id, allowed))
+                {
+                    // Not saved: the avatar must not be told that it blocked the Experience
+                    response.RawBuffer = response_bytes;
+                    response.StatusCode = (int)HttpStatusCode.InternalServerError;
+                    return;
+                }
 
                 string response_str = "<llsd><map><key>blocked</key><array>" +
                 (allowed == false ? string.Format("<uuid>{0}</uuid>", experience_id) : "<undef />") +
@@ -563,6 +578,11 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             try
             {
                 ExperiencePermission known = GetExperiencePermission(avatar_id, experience_id);
+                lock (m_permissionsLock)
+                {
+                    if (known == ExperiencePermission.Allowed && m_arrived.Contains(avatar_id))
+                        known = ExperiencePermission.None;
+                }
                 // An answer is saved only over what is stored now, as a block can come from another simulator
                 if (known != ExperiencePermission.Blocked && (save || known == ExperiencePermission.None))
                 {
