@@ -2521,6 +2521,8 @@ namespace Phlox.ScriptEngine
             public UUID Experience;
             public int Code;            // XP_ERROR_NONE, or the code a grant ends with
             public string Failure;      // the lookup failed: nothing changes
+            public UUID Granter;        // not zero: whether this avatar blocked the Experience, in Blocked
+            public bool Blocked;
             public bool RoundDone;      // the read's last post
         }
 
@@ -2598,10 +2600,12 @@ namespace Phlox.ScriptEngine
             m_NextExperienceStateRead = now + ExperienceStateReadIntervalMs;
             m_SoonExperienceStateRead = ulong.MaxValue;
             var held = new HashSet<UUID>();
+            var restored = new HashSet<(UUID, UUID)>();
             foreach (LSLSystemAPI api in m_Apis.Values)
             {
                 UUID experience = api.HeldExperienceGrant();
                 if (!experience.IsZero()) held.Add(experience);
+                if (api.HasUncheckedGrant(out experience, out UUID granter)) restored.Add((experience, granter));
             }
             if (held.Count == 0) return;
 
@@ -2610,7 +2614,7 @@ namespace Phlox.ScriptEngine
             UUID[] ids = new UUID[held.Count];
             held.CopyTo(ids);
             m_ExperienceStateReadRunning = true;
-            var reader = new Thread(() => ReadExperienceStates(adapter, ids))
+            var reader = new Thread(() => ReadExperienceStates(adapter, ids, restored))
             {
                 IsBackground = true,
                 Name = "Phlox experience state " + (m_Engine?.World?.RegionInfo?.RegionName ?? "?"),
@@ -2621,9 +2625,11 @@ namespace Phlox.ScriptEngine
 
         /// <summary>
         /// The reader thread: each Experience through the core's lookup, asked of the service each time (the module keeps
-        /// what it answers for its other callers). One at a time, so a slow service holds one lookup per region.
+        /// what it answers for its other callers). One at a time, so a slow service holds one lookup per region. Then whether
+        /// the avatars whose grants came back at the start have blocked the Experience since; what can't be read is read
+        /// again in the next round.
         /// </summary>
-        private void ReadExperienceStates(PhloxExperienceAdapter adapter, UUID[] ids)
+        private void ReadExperienceStates(PhloxExperienceAdapter adapter, UUID[] ids, HashSet<(UUID, UUID)> restored)
         {
             foreach (UUID id in ids)
             {
@@ -2640,6 +2646,14 @@ namespace Phlox.ScriptEngine
                 }
                 if (m_ExperienceStateReadsStopped) return;
                 lock (m_ExperienceStateAnswers) m_ExperienceStateAnswers.Enqueue(answer);
+                m_WorkArrived?.Invoke();
+            }
+            foreach ((UUID experience, UUID granter) in restored)
+            {
+                if (m_ExperienceStateReadsStopped) return;
+                if (adapter.ReadBlock(experience, granter) is not bool blocked) continue;
+                lock (m_ExperienceStateAnswers)
+                    m_ExperienceStateAnswers.Enqueue(new ExperienceStateAnswer { Experience = experience, Granter = granter, Blocked = blocked });
                 m_WorkArrived?.Invoke();
             }
             if (m_ExperienceStateReadsStopped) return;
@@ -2670,6 +2684,12 @@ namespace Phlox.ScriptEngine
                 if (answer.Failure != null)
                 {
                     WarnExperienceStateReadFailed(answer.Experience, answer.Failure);
+                    continue;
+                }
+                if (!answer.Granter.IsZero())
+                {
+                    foreach (LSLSystemAPI api in new List<LSLSystemAPI>(m_Apis.Values))
+                        api.GrantChecked(answer.Experience, answer.Granter, answer.Blocked);
                     continue;
                 }
                 if (answer.Code != SlConst.XP_ERROR_NONE) EndExperienceGrantsFrom(answer.Experience, answer.Code);

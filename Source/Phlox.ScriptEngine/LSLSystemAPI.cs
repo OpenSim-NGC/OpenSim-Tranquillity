@@ -1000,8 +1000,9 @@ namespace Phlox.ScriptEngine
         /// <para>
         /// A grant from an Experience (llRequestExperiencePermissions) is noted with that Experience. From a row it comes
         /// back whole, as any grant, unless the land no longer lets it run: then it ends as the script starts, told once with
-        /// experience_permissions_denied and XP_ERROR_NOT_PERMITTED_LAND. Whether its Experience is now disabled or suspended
-        /// is read shortly after, off the scheduler thread (<see cref="ExperienceCannotRun"/>). From carried state it comes
+        /// experience_permissions_denied and XP_ERROR_NOT_PERMITTED_LAND. Whether its Experience is now disabled or suspended,
+        /// and whether the granter has blocked it, is read shortly after, off the scheduler thread
+        /// (<see cref="ExperienceCannotRun"/>, <see cref="GrantChecked"/>). From carried state it comes
         /// back only when llRequestExperiencePermissions would grant it now with no dialog, by the same decision (<see cref="DecideExperienceRequest"/>): the script is still in
         /// that Experience, the Experience is allowed here, and the granter, here, still allows it. Its granter need not
         /// wear or sit on the object, so a claim for it is decided when that avatar arrives anywhere in the region.
@@ -1052,6 +1053,7 @@ namespace Phlox.ScriptEngine
                     return;
                 }
                 SetRestoredGrant(item, granter, mask, experience);
+                if (!experience.IsZero()) m_uncheckedGranter = granter;
                 return;
             }
             ScenePresence sp = World?.GetScenePresence(granter);
@@ -1125,9 +1127,32 @@ namespace Phlox.ScriptEngine
             GrantChanged();
         }
 
+        /// <summary>
+        /// Who gave the Experience grant that came back from a saved row, until the region has read whether that avatar
+        /// blocked the Experience while this region was down. Zero for any other grant.
+        /// </summary>
+        private UUID m_uncheckedGranter;
+
+        /// <summary>The Experience and the avatar whose block is still to be looked for (<see cref="m_uncheckedGranter"/>). Scheduler thread.</summary>
+        internal bool HasUncheckedGrant(out UUID experience, out UUID granter)
+        {
+            experience = HeldExperienceGrant();
+            granter = m_uncheckedGranter;
+            return !granter.IsZero() && !experience.IsZero();
+        }
+
+        /// <summary>The read is done: a blocked Experience's grant ends as a block here would end it. Scheduler thread.</summary>
+        internal void GrantChecked(UUID experience, UUID granter, bool blocked)
+        {
+            if (!HasUncheckedGrant(out UUID held, out UUID from) || held != experience || from != granter) return;   // a newer grant
+            m_uncheckedGranter = UUID.Zero;
+            if (blocked) ExperienceCannotRun(experience, XP_ERROR_NOT_PERMITTED);
+        }
+
         /// <summary>The script item's grant now is the one <paramref name="experience"/> gave <paramref name="granter"/>.</summary>
         private void NoteExperienceGrant(UUID experience, UUID granter)
         {
+            m_uncheckedGranter = UUID.Zero;
             if (m_thisScript?.ScriptState is not RuntimeState st) return;
             st.ExperienceGranter = granter.ToString();
             st.ExperienceGrant = experience.ToString();

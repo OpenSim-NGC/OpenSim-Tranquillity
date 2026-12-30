@@ -575,6 +575,33 @@ public class ExperienceGrantRestoreTests
 
     // ── what ends the note ───────────────────────────────────────────────────
 
+    /// <summary>The granter blocked the Experience while the region was down, so no sweep of the core could end the grant here.</summary>
+    [Fact]
+    public void ARestartAfterTheGranterBlockedTheExperienceEndsItsGrantWithOneDenial()
+    {
+        UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random();
+        GrantAndSave(owner, visitor, experience, asset, item);
+
+        using var h2 = RestartWithEstate(owner, asset, item, experience, e => e.VisitorBlocked = true, visitor);
+        Assert.True(h2.PumpUntil(() => h2.Said.Contains("xpdenied=4"), TimeSpan.FromSeconds(30)), SavedStateRig.SaidText(h2));
+        Assert.Equal(Perms(0, UUID.Zero), Report(h2, item));
+        h2.PumpUntilIdle(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, h2.Said.Count(s => s.StartsWith("xpdenied=", StringComparison.Ordinal)));
+    }
+
+    /// <summary>The read that looks for a block is over: the grant stays, and is not looked at again.</summary>
+    [Fact]
+    public void ARestartWhereTheGranterStillAllowsTheExperienceIsCheckedOnce()
+    {
+        UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random();
+        GrantAndSave(owner, visitor, experience, asset, item);
+
+        using var h2 = RestartWithEstate(owner, asset, item, experience, _ => { }, visitor);
+        Assert.True(h2.PumpUntil(() => !Api(h2, item).HasUncheckedGrant(out _, out _), TimeSpan.FromSeconds(30)), "not checked");
+        Assert.Equal(Perms(ExperiencePerms, visitor), Report(h2, item));
+        NoPermissionEvents(h2);
+    }
+
     [Fact]
     public void ANewLlRequestPermissionsEndsTheExperienceNote()
     {
