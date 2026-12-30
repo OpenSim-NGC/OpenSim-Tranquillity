@@ -1053,7 +1053,7 @@ namespace Phlox.ScriptEngine
                     return;
                 }
                 SetRestoredGrant(item, granter, mask, experience);
-                if (!experience.IsZero()) m_uncheckedGranter = granter;
+                if (!experience.IsZero()) m_uncheckedGrant = new UncheckedGrant(experience, granter);
                 return;
             }
             ScenePresence sp = World?.GetScenePresence(granter);
@@ -1130,17 +1130,21 @@ namespace Phlox.ScriptEngine
         }
 
         /// <summary>
-        /// Who gave the Experience grant that came back from a saved row, until the region has read whether that avatar
-        /// blocked the Experience while this region was down. Zero for any other grant.
+        /// The Experience grant that came back from a saved row, until the region has read whether its granter blocked the
+        /// Experience while this region was down. It stays when the script asks for ordinary permissions, as the old grant
+        /// does until that is answered. Set by the restore; null once checked, and when the script gets another grant.
         /// </summary>
-        private UUID m_uncheckedGranter;
+        private UncheckedGrant m_uncheckedGrant;
 
-        /// <summary>The Experience and the avatar whose block is still to be looked for (<see cref="m_uncheckedGranter"/>). Scheduler thread.</summary>
+        private sealed record UncheckedGrant(UUID Experience, UUID Granter);
+
+        /// <summary><see cref="m_uncheckedGrant"/>, for the region's read. Scheduler thread.</summary>
         internal bool HasUncheckedGrant(out UUID experience, out UUID granter)
         {
-            experience = HeldExperienceGrant();
-            granter = m_uncheckedGranter;
-            return !granter.IsZero() && !experience.IsZero();
+            UncheckedGrant grant = m_uncheckedGrant;
+            experience = grant?.Experience ?? UUID.Zero;
+            granter = grant?.Granter ?? UUID.Zero;
+            return grant != null;
         }
 
         /// <summary>The read is done: a blocked Experience's grant ends as a block here would end it. Scheduler thread.</summary>
@@ -1148,16 +1152,19 @@ namespace Phlox.ScriptEngine
         {
             lock (m_experienceGrantLock)
             {
-                if (!HasUncheckedGrant(out UUID held, out UUID from) || held != experience || from != granter) return;   // a newer grant
-                m_uncheckedGranter = UUID.Zero;
-                if (blocked) ExperienceCannotRun(experience, XP_ERROR_NOT_PERMITTED);
+                if (m_uncheckedGrant != new UncheckedGrant(experience, granter)) return;   // a newer grant
+                m_uncheckedGrant = null;
+                if (!blocked || GetInventorySelf() is not TaskInventoryItem item || item.PermsGranter != granter) return;
+                EndExperienceGrant();
+                m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                    "experience_permissions_denied", new object[] { granter.ToString(), XP_ERROR_NOT_PERMITTED }, new DetectParams[0]));
             }
         }
 
         /// <summary>The script item's grant now is the one <paramref name="experience"/> gave <paramref name="granter"/>.</summary>
         private void NoteExperienceGrant(UUID experience, UUID granter)
         {
-            m_uncheckedGranter = UUID.Zero;
+            m_uncheckedGrant = null;
             if (m_thisScript?.ScriptState is not RuntimeState st) return;
             st.ExperienceGranter = granter.ToString();
             st.ExperienceGrant = experience.ToString();
@@ -3262,7 +3269,11 @@ namespace Phlox.ScriptEngine
         /// <param name="fromExperience">The item still holds a grant of the Experience that gave the last one, if one did.</param>
         private void GrantWritten(bool fromExperience)
         {
-            if (!fromExperience) ForgetExperienceGrant();
+            if (!fromExperience)
+            {
+                ForgetExperienceGrant();
+                m_uncheckedGrant = null;
+            }
             m_host.Inventory.ForceInventoryPersistence();
             m_host.ParentGroup.HasGroupChanged = true;
             GrantChanged();
@@ -3330,6 +3341,7 @@ namespace Phlox.ScriptEngine
             using (InventoryLock.Write(m_host.TaskInventory))
                 granted = WhileOurs(() => WriteGrant(item, agentID, perm));
             if (!granted) return true;   // Nothing granted and nothing asked: the instance was let go
+            m_uncheckedGrant = null;
             PermsChange(item, item.PermsGranter, item.PermsMask);
             m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                 "run_time_permissions", new object[] { (int)item.PermsMask },
