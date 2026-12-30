@@ -3261,9 +3261,9 @@ public partial class Scene : SceneBase
     }
 
     /// <summary>
-    /// As AddSceneObject above.  arrivingAttachment is set only by
-    /// EntityTransferModule.HandleIncomingAttachments, for an attachment arriving with its
-    /// avatar; it skips a region-store delete that cannot match anything here.
+    /// As AddSceneObject above.  arrivingAttachment is set only by the entity transfer
+    /// modules, for an attachment arriving with its avatar or by itself after it; it skips a
+    /// region-store delete that cannot match anything here, and the limit on animated mesh.
     /// </summary>
     /// <remarks>
     /// A separate overload rather than an optional parameter, for the same reason as

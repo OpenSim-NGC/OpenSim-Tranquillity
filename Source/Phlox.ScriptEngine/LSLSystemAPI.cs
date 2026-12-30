@@ -3957,6 +3957,9 @@ namespace Phlox.ScriptEngine
             ScenePresence sp = World.GetScenePresence(item.PermsGranter);
             if (sp == null || sp.IsChildAgent) return;
 
+            // before the object changes owner
+            if (attachMod.RefuseAnimated(sp, grp)) return;
+
             if (sp.UUID != grp.OwnerID && !GiveToTempWearer(grp, sp, item))
             {
                 ScriptShoutError("llAttachToAvatarTemp: No permission to transfer");

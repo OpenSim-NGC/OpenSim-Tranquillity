@@ -68,6 +68,8 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
         {
             Enabled = config.GetBoolean("Enabled", true);
             m_wearReplacesAllOption = config.GetBoolean("WearReplacesAll", true);
+            MaxAnimatedAttachments = Math.Clamp(config.GetInt("MaxAnimatedAttachments", MaxAnimatedAttachments),
+                0, Constants.MaxAgentAttachments);
         }
         else
         {
@@ -311,6 +313,45 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
     #endregion
 
     #region IAttachmentsModule
+
+    public int MaxAnimatedAttachments { get; private set; } = Constants.MaxAgentAnimatedObjectAttachments;
+
+    public bool AnimatedSlotFree(IScenePresence sp, SceneObjectGroup group)
+    {
+        return AnimatedSlotFree(sp.GetAttachments(), group, null);
+    }
+
+    public bool RefuseAnimated(IScenePresence sp, SceneObjectGroup group)
+    {
+        return RefuseAnimated(sp, sp.GetAttachments(), group, null);
+    }
+
+    private bool AnimatedSlotFree(List<SceneObjectGroup> worn, SceneObjectGroup group, List<SceneObjectGroup> leaving)
+    {
+        int others = 0;
+        foreach (SceneObjectGroup sog in worn)
+        {
+            // a temporary attachment (no FromItemID) is not taken off by the one that replaces it
+            bool leaves = leaving is not null && sog.FromItemID.IsNotZero() && leaving.Contains(sog);
+            if (sog != group && sog.IsAnimatedMesh && !leaves)
+                ++others;
+        }
+        return others < MaxAnimatedAttachments;
+    }
+
+    /// <param name="leaving">Worn objects at the point this one replaces, null for none.</param>
+    private bool RefuseAnimated(IScenePresence sp, List<SceneObjectGroup> worn, SceneObjectGroup group,
+            List<SceneObjectGroup> leaving)
+    {
+        if (!group.IsAnimatedMesh || AnimatedSlotFree(worn, group, leaving))
+            return false;
+
+        m_log.LogWarning(
+            $"[ATTACHMENTS MODULE]: Refused animated mesh {group.Name} for {sp.Name}, who may wear {MaxAnimatedAttachments}");
+        sp.ControllingClient?.SendAgentAlertMessage(
+            $"'{group.Name}' was refused: the limit for worn animated mesh objects in this region is {MaxAnimatedAttachments}.", false);
+        return true;
+    }
 
     public void CopyAttachments(IScenePresence sp, AgentData ad)
     {
@@ -713,6 +754,11 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
             m_log.LogWarning($"[ATTACHMENTS MODULE]: Max attachments exceded {sp.Name}");
             return false;
         }
+
+        // An attachment that arrives with its avatar (only those skip the storage delete) is worn already: refusing it
+        // here would leave it lying in the region.
+        if (!skipStorageDelete && RefuseAnimated(sp, attachments, group, toRemove))
+            return false;
 
         group.DetachFromBackup();
         group.AttachmentPoint = attachmentPt;
@@ -1385,6 +1431,13 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
             // Make sure the object doesn't stick around and bail
             sp.RemoveAttachment(objatt);
             m_scene.DeleteSceneObject(objatt, false);
+
+            // At login the appearance already lists the item. One refused for want of an animated mesh slot has to
+            // leave it, or every later try to wear the item is ignored as "already worn". No appearance: they left.
+            if (ItemIDNotZero && objatt.IsAnimatedMesh && !AnimatedSlotFree(sp, objatt) &&
+                    sp.Appearance?.DetachAttachment(itemID) == true)
+                m_scene.AvatarFactory?.QueueAppearanceSave(sp.UUID);
+
             return null;
         }
 

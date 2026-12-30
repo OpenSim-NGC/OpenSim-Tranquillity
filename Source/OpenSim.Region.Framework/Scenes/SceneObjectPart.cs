@@ -4794,7 +4794,16 @@ public class SceneObjectPart : EntityBase, IDisposable
 
     public void UpdateExtraParam(ushort type, bool inUse, byte[] data)
     {
+        bool wasAnimated = m_shape.AnimatedMeshFlag;
         m_shape.ReadInUpdateExtraParam(type, inUse, data);
+
+        if (!wasAnimated && m_shape.AnimatedMeshFlag && ParentGroup?.RootPart == this && ParentGroup.IsAttachment)
+        {
+            // The full update below shows the viewer that the object stayed as it was.
+            ScenePresence wearer = ParentGroup.Scene?.GetScenePresence(ParentGroup.AttachedAvatar);
+            if (wearer is not null && ParentGroup.Scene.AttachmentsModule?.RefuseAnimated(wearer, ParentGroup) == true)
+                m_shape.ReadInUpdateExtraParam(0x70, false, null);   // the mesh flags
+        }
 
         if (ParentGroup != null)
         {

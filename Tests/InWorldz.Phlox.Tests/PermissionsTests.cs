@@ -217,9 +217,13 @@ public class RecordingAttachments : DispatchProxy
         return p;
     }
 
+    /// <summary>The answer to RefuseAnimated: no slot for another animated mesh.</summary>
+    public bool RefusesAnimated { get; set; }
+
     protected override object Invoke(MethodInfo targetMethod, object[] args)
     {
         lock (Calls) { Calls.Add(targetMethod.Name); Invocations.Add((targetMethod.Name, args)); }
+        if (targetMethod.Name == nameof(IAttachmentsModule.RefuseAnimated)) return RefusesAnimated;
         var rt = targetMethod.ReturnType;
         return rt == typeof(void) || !rt.IsValueType ? null : Activator.CreateInstance(rt);
     }

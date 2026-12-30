@@ -314,6 +314,11 @@ public partial class SceneObjectGroup : EntityBase, ISceneObject, IDisposable
     }
 
     /// <summary>
+    /// Is this scene object an animated mesh (animesh)? Viewers go by the root prim's flag alone.
+    /// </summary>
+    public bool IsAnimatedMesh => RootPart.Shape.AnimatedMeshFlag;
+
+    /// <summary>
     /// Is this scene object acting as an attachment?
     /// </summary>
     public bool IsAttachment

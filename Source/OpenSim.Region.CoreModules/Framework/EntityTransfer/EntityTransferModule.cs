@@ -3141,7 +3141,7 @@ public class EntityTransferModule : INonSharedRegionModule, IEntityTransferModul
         if (!newPosition.IsZero())
             so.RootPart.GroupPosition = newPosition;
 
-        if (!m_scene.AddSceneObject(so))
+        if (!m_scene.AddSceneObject(so, so.IsAttachmentCheckFull()))
         {
             m_log.LogDebug(
                 "[ENTITY TRANSFER MODULE]: Problem adding scene object {0} {1} into {2} ",

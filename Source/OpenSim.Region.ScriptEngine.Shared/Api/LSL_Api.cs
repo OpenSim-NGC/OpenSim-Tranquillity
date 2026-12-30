@@ -4246,6 +4246,10 @@ public class LSL_Api : ILSL_Api, IScriptApi
         if (!World.TryGetScenePresence(m_item.PermsGranter, out ScenePresence target))
             return;
 
+        // before the object changes owner
+        if (attachmentsModule.RefuseAnimated(target, grp))
+            return;
+
         if (target.UUID.NotEqual(grp.OwnerID))
         {
             uint effectivePerms = grp.EffectiveOwnerPerms;
@@ -9368,6 +9372,12 @@ public void llDetachFromAvatar()
             bool animeshEnable = (type & ScriptBaseClass.PRIM_SCULPT_FLAG_ANIMESH) != 0;
             if (animeshEnable != part.Shape.AnimeshEnabled)
             {
+                SceneObjectGroup group = part.ParentGroup;
+                if (animeshEnable && group.IsAttachment && part == group.RootPart &&
+                        World.TryGetScenePresence(group.AttachedAvatar, out ScenePresence wearer) &&
+                        World.AttachmentsModule?.AnimatedSlotFree(wearer, group) == false)
+                    return;
+
                 part.Shape.AnimeshEnabled = animeshEnable;
                 part.ParentGroup.HasGroupChanged = true;
                 part.TriggerScriptChangedEvent(Changed.SHAPE);
@@ -15784,7 +15794,7 @@ public void llDetachFromAvatar()
                             {
                                 for(int i = 0; i < Attachments.Count;++i)
                                 {
-                                    if(Attachments[i].RootPart.Shape.MeshFlagEntry)
+                                    if(Attachments[i].IsAnimatedMesh)
                                         ++count;
                                 }
                             }
@@ -15806,14 +15816,14 @@ public void llDetachFromAvatar()
                             {
                                 for (int i = 0; i < Attachments.Count; ++i)
                                 {
-                                    if (Attachments[i].RootPart.Shape.MeshFlagEntry)
+                                    if (Attachments[i].IsAnimatedMesh)
                                         ++count;
                                 }
                             }
                             catch { };
                             nAnimated = count;
                         }
-                        count = 2 - count; // for now hardcoded max (simulator features, viewers settings, etc)
+                        count = (World.AttachmentsModule?.MaxAnimatedAttachments ?? 0) - count;
                         if(count < 0)
                             count = 0;
                         ret.Add(new LSL_Integer(count));
@@ -16050,7 +16060,7 @@ public void llDetachFromAvatar()
                         ret.Add(new LSL_Integer(obj.ParentGroup.GetSittingAvatarsCount()));
                         break;
                     case ScriptBaseClass.OBJECT_ANIMATED_COUNT:
-                        if(obj.ParentGroup.RootPart.Shape.MeshFlagEntry)
+                        if(obj.ParentGroup.IsAnimatedMesh)
                             ret.Add(new LSL_Integer(1));
                         else
                             ret.Add(new LSL_Integer(0));

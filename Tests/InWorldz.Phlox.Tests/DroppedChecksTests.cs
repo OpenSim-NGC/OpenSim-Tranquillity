@@ -246,6 +246,24 @@ public class DroppedChecksTests
     }
 
     [Fact]
+    public void TempAttachingAnAnimatedMeshWithoutASlotKeepsTheOwner()
+    {
+        using var h = new SchedulerHarness();
+        var rec = FakeAttachments(h);
+        rec.RefusesAnimated = true;
+        var owner = h.Prim.OwnerID;
+        var wearerId = UUID.Random();
+        var wearer = Present(h, wearerId);
+        var item = h.RezScript(TempAttacher(wearerId));
+        h.PumpUntil(() => wearer.ScriptQuestions.Count >= 1);
+        wearer.FireScriptAnswer(h.Prim.UUID, item, ATTACH);
+        Assert.True(PumpUntil(h, () => h.Said.Any(s => s.StartsWith("owner=")), TestWait.Default), Said(h));
+
+        Assert.Equal(owner, h.Prim.OwnerID);
+        Assert.DoesNotContain("AttachObject", rec.Calls);
+    }
+
+    [Fact]
     public void TempAttachingForTheOwnerKeepsTheOwnerAndCreatesNoInventory()
     {
         using var h = new SchedulerHarness();
