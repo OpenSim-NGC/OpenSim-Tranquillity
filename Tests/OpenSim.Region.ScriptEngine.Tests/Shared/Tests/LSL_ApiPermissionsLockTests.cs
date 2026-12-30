@@ -70,6 +70,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             m_engine.AddRegion(m_scene);
             m_api = new LSL_Api();
             m_api.Initialize(m_engine, m_group.RootPart, m_item);
+            m_engine.RegisterApi(m_item.ItemID, "LSL", m_api);
         }
 
         private TaskInventoryDictionary Inventory => m_group.RootPart.TaskInventory;

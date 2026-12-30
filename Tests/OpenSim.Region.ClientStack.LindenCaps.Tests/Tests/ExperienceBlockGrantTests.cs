@@ -424,6 +424,7 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             m_service.Fetch = _ => new Dictionary<UUID, bool> { [m_blocked] = true };
             var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
             var (_, other) = AddScript(m_other, m_avatar.UUID, SLExperienceMask);
+            var (_, ordinary) = AddScript(m_blocked, m_avatar.UUID, 0x2);   // PERMISSION_DEBIT, from llRequestPermissions
 
             Assert.True(m_module.ForgetUnlessBlocked(m_scene.RegionInfo.RegionID, m_avatar.UUID, m_blocked));
 
@@ -431,6 +432,7 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Equal(ExperiencePermission.None, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
             AssertGrant(item, UUID.Zero, 0);
             AssertGrant(other, m_avatar.UUID, SLExperienceMask);
+            AssertGrant(ordinary, m_avatar.UUID, 0x2);
         }
 
         [Theory]
@@ -471,6 +473,95 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             AssertGrant(item, m_avatar.UUID, SLExperienceMask);
             Assert.Empty(m_engineA.Posts);
             Assert.Empty(m_revoked);
+        }
+
+        /// <summary>
+        /// The avatar was a child agent here, from the start or since it left again right after it came. A script sees it
+        /// walk in, and asks before the region has said that it arrived.
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void WhatWasAllowedOnAnEarlierVisitIsNotTakenOnArrival(bool wasHere)
+        {
+            m_service.Fetch = _ => new() { [m_blocked] = true };
+            ScenePresence avatar;
+            if (wasHere)
+            {
+                avatar = m_avatar;
+                object store = typeof(ExperienceModule).GetMethod("PermissionsStoreLock", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(m_module, new object[] { avatar.UUID });
+                int before = m_service.Fetches;
+                lock (store)   // the reading for its arrival waits, and comes after it has left
+                {
+                    m_scene.EventManager.TriggerOnMakeRootAgent(avatar);
+                    avatar.IsChildAgent = true;
+                    m_scene.EventManager.TriggerOnMakeChildAgent(avatar);
+                }
+                Assert.True(SpinWait.SpinUntil(() => m_service.Fetches == before + 1, 10000));
+                lock (store) { }   // the reading is done
+            }
+            else
+                avatar = SceneHelpers.AddChildScenePresence(m_scene, UUID.Random());
+            Assert.Equal(ExperiencePermission.Allowed, m_module.GetExperiencePermission(avatar.UUID, m_blocked));
+            m_service.Fetch = _ => new() { [m_blocked] = false };
+
+            avatar.IsChildAgent = false;
+            Assert.Equal(ExperiencePermission.Blocked,
+                m_module.GrantUnlessBlocked(m_scene.RegionInfo.RegionID, avatar.UUID, m_blocked, false, () => Assert.Fail("granted")));
+        }
+
+        /// <summary>The avatar leaves at any other moment: the event says so.</summary>
+        [Fact]
+        public void WhatIsKnownIsOldFromWhenTheAvatarLeaves()
+        {
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+            m_scene.EventManager.TriggerOnMakeChildAgent(m_avatar);
+            m_service.Fetch = _ => new() { [m_blocked] = false };
+
+            Assert.Equal(ExperiencePermission.Blocked, Grant(m_blocked, false, () => Assert.Fail("granted")));
+        }
+
+        /// <summary>While the avatar stays, its yes is not read again for every script.</summary>
+        [Fact]
+        public void AnAvatarThatIsHereIsReadOnce()
+        {
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_other, true);
+            int before = m_service.Fetches;
+            Assert.Equal(ExperiencePermission.Allowed, Grant(m_other, false, () => { }));
+            Assert.Equal(before, m_service.Fetches);
+        }
+
+        [Theory]
+        [InlineData(true, 200)]
+        [InlineData(false, 500)]
+        public void TheViewerIsToldOfABlockOnlyWhenItWasSaved(bool saved, int status)
+        {
+            m_service.Update = (_, _) => saved;
+            byte[] body = System.Text.Encoding.UTF8.GetBytes(
+                $"<llsd><map><key>{m_blocked}</key><map><key>permission</key><string>Block</string></map></map></llsd>");
+            var response = new TestOSHttpResponse();
+
+            typeof(ExperienceModule).GetMethod("HandlePutExperiencePreferences", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(m_module, new object[] { m_scene, PutRequest.Create(body), response, m_avatar.UUID });
+
+            Assert.Equal(status, response.StatusCode);
+            Assert.Equal(saved, System.Text.Encoding.UTF8.GetString(response.RawBuffer).Contains(m_blocked.ToString()));
+        }
+
+        public class PutRequest : DispatchProxy
+        {
+            private byte[] m_body;
+
+            public static OpenSim.Framework.Servers.HttpServer.IOSHttpRequest Create(byte[] body)
+            {
+                var request = DispatchProxy.Create<OpenSim.Framework.Servers.HttpServer.IOSHttpRequest, PutRequest>();
+                ((PutRequest)(object)request).m_body = body;
+                return request;
+            }
+
+            protected override object Invoke(MethodInfo targetMethod, object[] args)
+                => targetMethod.Name == "get_InputStream" ? new MemoryStream(m_body) : throw new NotSupportedException(targetMethod.Name);
         }
 
         /// <summary>What a script asks the service itself: a block found there ends the grants, no answer changes nothing.</summary>

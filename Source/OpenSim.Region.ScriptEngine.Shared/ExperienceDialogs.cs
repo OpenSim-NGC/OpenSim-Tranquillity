@@ -34,11 +34,15 @@ using OpenSim.Framework;
 
 namespace OpenSim.Region.ScriptEngine.Shared;
 
-/// <summary>The script that asked for an Experience's permissions, and gets the avatar's answer.</summary>
+/// <summary>Who asked an avatar for permissions, and gets its answer. Held weakly: the script has to keep it.</summary>
 public interface IExperienceDialogOwner
 {
     /// <param name="accepted">False as well when the avatar's connection closed without an answer.</param>
     void ExperienceDialogAnswered(IClientAPI client, UUID experience, bool accepted);
+
+    /// <summary>The answer to a dialog of llRequestPermissions.</summary>
+    /// <param name="answer">The permissions the avatar gives; 0 is a no.</param>
+    void OrdinaryDialogAnswered(IClientAPI client, int answer);
 }
 
 /// <summary>
@@ -49,16 +53,42 @@ public interface IExperienceDialogOwner
 /// </summary>
 public sealed class ExperienceDialogs
 {
+    /// <summary>The open dialogs of one script that name the same permissions for the same Experience: their answers look alike.</summary>
+    private sealed class Dialog
+    {
+        /// <summary>Zero in a dialog of llRequestPermissions.</summary>
+        public UUID Experience;
+        public int Permissions, Open;
+        /// <summary>The one that asked last. It can be gone.</summary>
+        public WeakReference<IExperienceDialogOwner> Owner;
+    }
+
     private sealed class Script
     {
-        public UUID Prim, Experience;
-        /// <summary>What the Experience's dialog names. Script engines name different ones.</summary>
-        public int Permissions;
-        public int Open, OrdinaryOpen;
-        /// <summary>The instance that asked last. It can be gone.</summary>
-        public WeakReference<IExperienceDialogOwner> Owner;
-        /// <summary>The permissions named in the OrdinaryOpen dialogs of llRequestPermissions.</summary>
-        public readonly HashSet<int> Ordinary = new();
+        public UUID Prim;
+        public readonly List<Dialog> Dialogs = new();
+        /// <summary>Answers that were a no while different dialogs were open. Those answered still count in Dialogs.</summary>
+        public int Unplaced;
+
+        public void Add(UUID experience, int permissions, IExperienceDialogOwner owner)
+        {
+            Dialog dialog = Dialogs.Find(d => d.Experience == experience && d.Permissions == permissions);
+            if (dialog == null)
+                Dialogs.Add(dialog = new Dialog { Experience = experience, Permissions = permissions });
+            dialog.Owner = new WeakReference<IExperienceDialogOwner>(owner);
+            dialog.Open++;
+        }
+
+        /// <summary>
+        /// The dialog that a yes belongs to. It is the Experience's only when it can be no other. (A yes names the
+        /// permissions asked for, without those that an older viewer doesn't know.)
+        /// </summary>
+        public Dialog AnsweredWith(int answer)
+            => Dialogs.Find(d => d.Experience.IsZero() && d.Permissions == answer)
+                ?? Dialogs.Find(d => d.Experience.IsZero() && (answer & ~d.Permissions) == 0)
+                ?? Dialogs.Find(d => d.Permissions == answer)
+                ?? Dialogs.Find(d => d.Experience.IsZero())
+                ?? Dialogs[0];
     }
 
     private static readonly ConditionalWeakTable<IClientAPI, ExperienceDialogs> s_clients = new();
@@ -78,30 +108,30 @@ public sealed class ExperienceDialogs
     /// <param name="permissions">The permissions this dialog names, which a yes gives back.</param>
     public static bool TryOpen(IClientAPI client, UUID prim, UUID script, UUID experience, int permissions, IExperienceDialogOwner owner)
     {
-        ExperienceDialogs dialogs = s_clients.GetValue(client, c => new ExperienceDialogs(c));
+        ExperienceDialogs dialogs = For(client);
         lock (dialogs.m_scripts)
         {
-            Script asked = dialogs.Get(prim, script);
-            if (asked.Open > 0 && asked.Experience != experience)
+            Script asker = dialogs.Get(prim, script);
+            if (asker.Dialogs.Exists(d => d.Experience.IsNotZero() && d.Experience != experience))
                 return false;
-            asked.Experience = experience;
-            asked.Permissions = permissions;
-            asked.Owner = new WeakReference<IExperienceDialogOwner>(owner);
-            asked.Open++;
+            asker.Add(experience, permissions, owner);
             return true;
         }
     }
 
     /// <summary>To be called before a dialog of llRequestPermissions is shown, whose answer looks much the same.</summary>
-    public static void NoteOrdinary(IClientAPI client, UUID prim, UUID script, int asked)
+    public static void NoteOrdinary(IClientAPI client, UUID prim, UUID script, int asked, IExperienceDialogOwner owner)
     {
-        ExperienceDialogs dialogs = s_clients.GetValue(client, c => new ExperienceDialogs(c));
+        ExperienceDialogs dialogs = For(client);
         lock (dialogs.m_scripts)
-        {
-            Script asker = dialogs.Get(prim, script);
-            asker.Ordinary.Add(asked);
-            asker.OrdinaryOpen++;
-        }
+            dialogs.Get(prim, script).Add(UUID.Zero, asked, owner);
+    }
+
+    private static ExperienceDialogs For(IClientAPI client)
+    {
+        // The table can make more than one when two scripts ask at once, and each would listen to the client
+        lock (s_clients)
+            return s_clients.GetValue(client, c => new ExperienceDialogs(c));
     }
 
     private Script Get(UUID prim, UUID script)
@@ -114,33 +144,47 @@ public sealed class ExperienceDialogs
 
     private void Answered(IClientAPI client, UUID prim, UUID script, int answer)
     {
-        IExperienceDialogOwner owner;
-        UUID experience;
+        // Whom to tell, and of which Experience; each once
+        List<(IExperienceDialogOwner Owner, UUID Experience)> told = new();
+        void Tell(Dialog dialog)
+        {
+            if (dialog.Owner.TryGetTarget(out IExperienceDialogOwner owner) && !told.Contains((owner, dialog.Experience)))
+                told.Add((owner, dialog.Experience));
+        }
+
         lock (m_scripts)
         {
             if (!m_scripts.TryGetValue(script, out Script asked) || asked.Prim != prim)
                 return;
 
-            // With an ordinary dialog open too, a yes is the Experience's only when it can be no other. (A yes names the
-            // permissions asked for, without those that an older viewer doesn't know.)
-            if (asked.OrdinaryOpen > 0 && (asked.Open == 0 || answer != 0 && (answer != asked.Permissions || asked.Ordinary.Contains(answer))))
+            List<Dialog> open = asked.Dialogs;
+            if (answer == 0 && open.Count > 1)
             {
-                if (--asked.OrdinaryOpen == 0)
-                    asked.Ordinary.Clear();
-                if (asked.OrdinaryOpen == 0 && asked.Open == 0)
-                    m_scripts.Remove(script);
-                return;
+                // It can be any one's: all are told, and which dialog is gone shows with the answers to the others.
+                asked.Unplaced++;
+                open.ForEach(Tell);
+            }
+            else
+            {
+                Dialog answered = asked.AnsweredWith(answer);
+                Tell(answered);
+                if (--answered.Open == 0)
+                    open.Remove(answered);
             }
 
-            // A no can be either's: the script is told, but the Experience's dialog may still be open.
-            if (answer != 0 || asked.OrdinaryOpen == 0)
-                asked.Open--;
-            experience = asked.Experience;
-            asked.Owner.TryGetTarget(out owner);
-            if (asked.Open == 0 && asked.OrdinaryOpen == 0)
+            if (open.Sum(d => d.Open) <= asked.Unplaced)
                 m_scripts.Remove(script);
+            else if (open.Count == 1)
+                (open[0].Open, asked.Unplaced) = (open[0].Open - asked.Unplaced, 0);
         }
-        owner?.ExperienceDialogAnswered(client, experience, answer != 0);
+
+        foreach ((IExperienceDialogOwner owner, UUID experience) in told)
+        {
+            if (experience.IsZero())
+                owner.OrdinaryDialogAnswered(client, answer);
+            else
+                owner.ExperienceDialogAnswered(client, experience, answer != 0);
+        }
     }
 
     private void Closed(IClientAPI client)
@@ -148,16 +192,16 @@ public sealed class ExperienceDialogs
         client.OnScriptAnswer -= Answered;
         client.OnConnectionClosed -= Closed;
 
-        Script[] waiting;
+        Dialog[] open;
         lock (m_scripts)
         {
-            waiting = m_scripts.Values.Where(s => s.Open > 0).ToArray();
+            open = m_scripts.Values.SelectMany(s => s.Dialogs).Where(d => d.Experience.IsNotZero()).ToArray();
             m_scripts.Clear();
         }
-        foreach (Script asked in waiting)
+        foreach (Dialog dialog in open)
         {
-            if (asked.Owner.TryGetTarget(out IExperienceDialogOwner owner))
-                owner.ExperienceDialogAnswered(client, asked.Experience, false);
+            if (dialog.Owner.TryGetTarget(out IExperienceDialogOwner owner))
+                owner.ExperienceDialogAnswered(client, dialog.Experience, false);
         }
     }
 }

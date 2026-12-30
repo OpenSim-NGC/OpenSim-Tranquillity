@@ -281,6 +281,29 @@ public class ExperienceGrantRestoreTests
     }
 
     [Fact]
+    public void CarriedExperienceGrantWaitsAgainWhenItsGranterLeftDuringTheSave()
+    {
+        using var h = new SchedulerHarness();
+        UUID owner = h.Prim.OwnerID, visitor = UUID.Random(), experience = UUID.Random();
+        var estate = PendingPermissionRequestTests.RecordingEstate.Create(experience, out IExperienceModule module, consent: true);
+        lock (estate.Allowed) { estate.Allowed.Clear(); estate.Trusted.Add(experience); }
+        h.Scene.RegisterModuleInterface(module);
+        ScenePresence sp = SceneHelpers.AddScenePresence(h.Scene, visitor);
+        estate.Saved = () => sp.IsChildAgent = true;
+        var item = RezWithCarried(h, owner, experience, st => Forge(st, visitor, ExperiencePerms, owner, experience), out var copy);
+
+        lock (estate.Writes) Assert.NotEmpty(estate.Writes);
+        Assert.Equal(0, MaskOf(copy, item));
+        Assert.True(Api(h, item).HasGrantClaim);
+
+        estate.Saved = null;
+        sp.IsChildAgent = false;
+        h.Scene.EventManager.TriggerOnMakeRootAgent(sp);
+        Assert.True(h.PumpUntil(() => MaskOf(copy, item) == ExperiencePerms), "the claim was not decided on arrival");
+        NoPermissionEvents(h);
+    }
+
+    [Fact]
     public void CarriedExperienceGrantWaitsForItsGranterAndTheirArrivalAnywhereDecidesIt()
     {
         using var h = new SchedulerHarness();

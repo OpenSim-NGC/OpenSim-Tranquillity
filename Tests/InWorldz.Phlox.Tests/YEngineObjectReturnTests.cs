@@ -54,6 +54,43 @@ public class YEngineObjectReturnTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnAnswerAfterAResetIsIgnored(bool byItself)
+    {
+        using var rig = new DataserverToPrimTests.Rig(withYEngine: true);
+        var h = rig.H;
+        var client = (TestClient)SceneHelpers.AddScenePresence(h.Scene, UUID.Random()).ControllingClient;
+        UUID item = SchedulerHarnessYEngine.Rez(h, h.Prim, $$"""
+            default {
+                state_entry() { llSay(0, "entry"); }
+                touch_start(integer n) { if (n) llResetScript(); llRequestPermissions("{{client.AgentId}}", PERMISSION_DEBIT); llSay(0, "asked"); }
+                run_time_permissions(integer p) { llSay(0, "perms=" + (string)p); }
+            }
+            """);
+        Assert.True(rig.PumpUntil(() => rig.Count("entry") == 1), string.Join(" | ", h.Said));
+        var instance = h.YEngine;
+        void Touch(int n) => instance.PostScriptEvent(item, new OpenSim.Region.ScriptEngine.Shared.EventParams("touch_start",
+            new object[] { new OpenSim.Region.ScriptEngine.Shared.LSL_Types.LSLInteger(n) }, Array.Empty<OpenSim.Region.ScriptEngine.Shared.DetectParams>()));
+        void Ask(int times)
+        {
+            Touch(0);
+            Assert.True(rig.PumpUntil(() => client.ScriptQuestions.Count == times), string.Join(" | ", h.Said));
+        }
+        Ask(1);
+        if (byItself) Touch(1);
+        else instance.ResetScript(item);
+        Assert.True(rig.PumpUntil(() => rig.Count("entry") == 2), string.Join(" | ", h.Said));
+
+        client.FireScriptAnswer(h.Prim.UUID, item, 2);
+        Assert.Equal(0, h.Prim.Inventory.GetInventoryItem(item).PermsMask);
+
+        Ask(2);
+        client.FireScriptAnswer(h.Prim.UUID, item, 2);
+        Assert.True(rig.PumpUntil(() => rig.Count("perms=2") == 1), string.Join(" | ", h.Said));
+    }
+
+    [Theory]
     [InlineData(true, true)]
     [InlineData(false, true)]
     [InlineData(true, false)]

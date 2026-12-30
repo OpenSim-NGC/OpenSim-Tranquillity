@@ -39,6 +39,11 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     // access goes through m_permissionsLock (the nested dictionaries are not thread-safe).
     private readonly object m_permissionsLock = new();
     private Dictionary<UUID, Dictionary<UUID, bool>> m_ExperiencePermissions = new Dictionary<UUID, Dictionary<UUID, bool>>();
+    /// <summary>
+    /// Avatars that are not here, or were not a moment ago: what they allow can have changed elsewhere, and is to be read
+    /// again when they come.
+    /// </summary>
+    private readonly HashSet<UUID> m_away = new();
 
     // Held from the store's read or write until m_ExperiencePermissions has its result, so what an avatar just
     // blocked is not overwritten by a slower read that began before. One per avatar, as the store can be slow.
@@ -122,6 +127,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             scene.EventManager.OnAvatarEnteringNewParcel += EventManager_OnAvatarEnteringNewParcel;
             scene.EventManager.OnMakeRootAgent += EventManager_OnMakeRootAgent;
             scene.EventManager.OnExperienceLandChanged += EventManager_OnExperienceLandChanged;
+            scene.EventManager.OnMakeChildAgent += EventManager_OnMakeChildAgent;
         }
     }
 
@@ -147,7 +153,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             return allowed.Contains(experience);
         }
 
-        EndExperienceGrants(scene, false, (part, item) => item.PermsMask == 408628
+        EndExperienceGrants(scene, false, (part, item) => GivenByExperience(item)
             && !(RunsAt(part.AbsolutePosition, item.ExperienceID)
                 && (!scene.TryGetScenePresence(item.PermsGranter, out ScenePresence avatar) || avatar.IsChildAgent
                     || RunsAt(avatar.AbsolutePosition, item.ExperienceID))));
@@ -166,7 +172,8 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
     /// <summary>
     /// An avatar that walks back in from a neighbouring simulator can have kept its child agent here all along: no new
-    /// client comes, so what it blocked there is read now. Not on this thread, which is making the crossing.
+    /// client comes, so what it blocked there is read now. Not on this thread, which is making the crossing: a script that
+    /// asks before that is done reads it itself (GrantUnlessBlocked).
     /// </summary>
     private void EventManager_OnMakeRootAgent(ScenePresence avatar)
     {
@@ -174,6 +181,15 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             return;
         UUID agentId = avatar.UUID;
         Util.FireAndForget(_ => ReadPermissions(service, agentId), null, "ExperienceModule.OnMakeRootAgent");
+    }
+
+    // Noted when it leaves, as scripts see the avatar before the event that says it is back
+    private void EventManager_OnMakeChildAgent(ScenePresence avatar) => NoteAway(avatar.UUID);
+
+    private void NoteAway(UUID avatar_id)
+    {
+        lock (m_permissionsLock)
+            m_away.Add(avatar_id);
     }
 
     public void RemoveRegion(Scene scene)
@@ -200,6 +216,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         scene.EventManager.OnAvatarEnteringNewParcel -= EventManager_OnAvatarEnteringNewParcel;
         scene.EventManager.OnMakeRootAgent -= EventManager_OnMakeRootAgent;
         scene.EventManager.OnExperienceLandChanged -= EventManager_OnExperienceLandChanged;
+        scene.EventManager.OnMakeChildAgent -= EventManager_OnMakeChildAgent;
 
         if (m_capsHandlers.TryGetValue(scene, out EventManager.RegisterCapsEvent capsHandler))
         {
@@ -256,8 +273,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
     private void OnNewClient(Scene scene, IExperienceService service, IClientAPI client)
     {
-        if (service != null && client != null)
-            ReadPermissions(service, client.AgentId);
+        if (service == null || client == null)
+            return;
+
+        ReadPermissions(service, client.AgentId);
     }
 
     /// <summary>What the service has stored for the avatar replaces what is known here.</summary>
@@ -265,6 +284,13 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     {
         lock (PermissionsStoreLock(avatar_id))
         {
+            // Before the read: if the avatar leaves during it, it is read again. It can have left before, or be a child
+            // agent for long, and act in the next region meanwhile.
+            lock (m_permissionsLock)
+                m_away.Remove(avatar_id);
+            if (!RegisteredScenes().Any(s => s.TryGetScenePresence(avatar_id, out ScenePresence avatar) && !avatar.IsChildAgent))
+                NoteAway(avatar_id);
+
             Dictionary<UUID, bool> permissions = null;
             try
             {
@@ -443,7 +469,13 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             {
                 bool allowed = m["permission"].AsString() == "Allow";
 
-                ((ISceneExperienceModule)this).SetExperiencePermissions(scene, agentID, experience_id, allowed);
+                if (!((ISceneExperienceModule)this).SetExperiencePermissions(scene, agentID, experience_id, allowed))
+                {
+                    // Not saved: the avatar must not be told that it blocked the Experience
+                    response.RawBuffer = response_bytes;
+                    response.StatusCode = (int)HttpStatusCode.InternalServerError;
+                    return;
+                }
 
                 string response_str = "<llsd><map><key>blocked</key><array>" +
                 (allowed == false ? string.Format("<uuid>{0}</uuid>", experience_id) : "<undef />") +
@@ -595,6 +627,12 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         {
             try
             {
+                bool away;
+                lock (m_permissionsLock)
+                    away = m_away.Contains(avatar_id);
+                if (away)   // it just came, and the reading for that has not begun
+                    ReadPermissions(service, avatar_id);
+
                 ExperiencePermission known = GetExperiencePermission(avatar_id, experience_id);
                 // An answer is saved only over what is stored now, as a block can come from another simulator
                 if (known != ExperiencePermission.Blocked && (save || known == ExperiencePermission.None))
@@ -655,7 +693,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             }
 
             UncachePermission(avatar_id, experience_id);
-            EndExperienceGrants(avatar_id, x => x == experience_id);
+            // A grant with more than an Experience gives is from llRequestPermissions, and stays
+            foreach (Scene region in RegisteredScenes())
+                EndExperienceGrants(region, avatar_id, true,
+                    item => item.PermsMask != 0 && (item.PermsMask & ~408628) == 0 && item.ExperienceID == experience_id);
             return true;
         }
     }
@@ -1132,7 +1173,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
             // Todo: fix the enum and make a constant for the perm mask
             if (allowedHere != null)
-                EndExperienceGrants(scene, avatar.UUID, via_agent, item => item.PermsMask == 408628 && !Allowed(item.ExperienceID));
+                EndExperienceGrants(scene, avatar.UUID, via_agent, item => GivenByExperience(item) && !Allowed(item.ExperienceID));
         }
         finally
         {
@@ -1161,6 +1202,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
         return ExperiencesAllowedAt(scene, parcel);
     }
+
+    /// <summary>YEngine's grant from an Experience, also after the script released the controls. Phlox looks after its own.</summary>
+    private static bool GivenByExperience(TaskInventoryItem item)
+        => (item.PermsMask | 4 /*ScriptBaseClass.PERMISSION_TAKE_CONTROLS*/) == 408628;
 
     private Scene[] RegisteredScenes()
     {
