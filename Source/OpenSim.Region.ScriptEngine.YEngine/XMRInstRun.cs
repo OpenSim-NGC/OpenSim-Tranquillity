@@ -872,6 +872,7 @@ public partial class XMRInstance
         m_Part.CollisionSound = UUID.Zero;
 
         m_XMRLSLApi?.llResetTime();
+        m_XMRLSLApi?.ForgetPermissionRequests();
 
         //m_RunOnePhase = "ResetLocked: removing script";
         IUrlModule urlModule = m_Engine.World.RequestModuleInterface<IUrlModule>();

@@ -118,6 +118,8 @@ public class LSL_Api : ILSL_Api, IScriptApi, IExperienceDialogOwner
     protected double m_timer = Util.GetTimeStamp();
     
     protected bool m_waitingForScriptAnswer = false;
+    /// <summary>The script has asked an avatar since its last reset, with llRequestPermissions or for its Experience.</summary>
+    private volatile bool m_askedOrdinary, m_askedForExperience;
     /// <summary>Held while the script gets a grant from its Experience, and while its Experience changes.</summary>
     private readonly object m_experienceLock = new();
     protected bool m_automaticLinkPermission = false;
@@ -4848,11 +4850,11 @@ public void llDetachFromAvatar()
                 if (!SetOwnPermissions(agentID, 0))
                     return;   // the script was removed meanwhile
 
-                presence.ControllingClient.OnScriptAnswer += handleScriptAnswer;
                 m_waitingForScriptAnswer=true;
             }
 
-            ExperienceDialogs.NoteOrdinary(presence.ControllingClient, m_host.UUID, m_item.ItemID, perm);
+            m_askedOrdinary = true;
+            ExperienceDialogs.NoteOrdinary(presence.ControllingClient, m_host.UUID, m_item.ItemID, perm, this);
             presence.ControllingClient.SendScriptQuestion(
                 m_host.UUID, m_host.ParentGroup.RootPart.Name, ownerName, m_item.ItemID, perm, UUID.Zero);
 
@@ -4871,8 +4873,7 @@ public void llDetachFromAvatar()
     /// question came. The lock is released however this ends: a lock left held here is never released by this thread,
     /// and the next lock it takes on this inventory logs "already holds the write lock".
     /// </summary>
-    /// <param name="granter">The agent granting, or null to keep the item's granter.</param>
-    private bool SetOwnPermissions(UUID? granter, int mask)
+    private bool SetOwnPermissions(UUID granter, int mask)
     {
         TaskInventoryDictionary inventory = m_host.TaskInventory;
         inventory.LockItemsForWrite(true);
@@ -4882,8 +4883,7 @@ public void llDetachFromAvatar()
                 return false;
             lock (item)   // a grant that ends meanwhile (ExperienceModule) is not this one
             {
-                if (granter.HasValue)
-                    item.PermsGranter = granter.Value;
+                item.PermsGranter = granter;
                 item.PermsMask = mask;
             }
             return true;
@@ -4894,19 +4894,27 @@ public void llDetachFromAvatar()
         }
     }
 
-    void handleScriptAnswer(IClientAPI client, UUID taskID, UUID itemID, int answer)
+    /// <summary>The script was reset: an answer to what it asked before is not for it any more.</summary>
+    public void ForgetPermissionRequests()
     {
-        if (taskID != m_host.UUID)
-            return;
+        m_askedOrdinary = m_askedForExperience = m_waitingForScriptAnswer = false;
+    }
 
-        client.OnScriptAnswer -= handleScriptAnswer;
+    void IExperienceDialogOwner.OrdinaryDialogAnswered(IClientAPI client, int answer)
+    {
+        if (!m_askedOrdinary)
+            return;
         m_waitingForScriptAnswer = false;
 
-        if ((answer & ScriptBaseClass.PERMISSION_TAKE_CONTROLS) == 0)
-            llReleaseControls();
+        // A no takes nothing from what another avatar or the Experience gave while the dialog was open
+        if (answer != 0 || m_item.PermsGranter == client.AgentId && m_item.PermsMask != ExperiencePermissionMask)
+        {
+            if ((answer & ScriptBaseClass.PERMISSION_TAKE_CONTROLS) == 0)
+                llReleaseControls();
 
-        if (!SetOwnPermissions(null, answer))
-            return;   // the script was removed meanwhile
+            if (!SetOwnPermissions(client.AgentId, answer))
+                return;   // the script was removed meanwhile
+        }
 
         m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                 "run_time_permissions", new Object[] {
@@ -19122,6 +19130,7 @@ public void llDetachFromAvatar()
         // The avatar has to answer a dialog for the script's old Experience before the script can ask for the new one.
         if (!ExperienceDialogs.TryOpen(client, m_host.UUID, m_item.ItemID, experience, ExperiencePermissionMask, this))
             return ScriptBaseClass.XP_ERROR_REQUEST_PERM_TIMEOUT;
+        m_askedForExperience = true;
 
         string ownerName = resolveName(m_host.ParentGroup.RootPart.OwnerID);
         if (ownerName == String.Empty)
@@ -19136,8 +19145,8 @@ public void llDetachFromAvatar()
 
     void IExperienceDialogOwner.ExperienceDialogAnswered(IClientAPI client, UUID experience, bool accepted)
     {
-        // The script was recompiled or stopped since: the request is lost, as SL says of a derez, a reset or a crossing
-        if (!ReferenceEquals(m_ScriptEngine.GetApi(m_item.ItemID, "LSL"), this))
+        // The script was reset, recompiled or stopped since: the request is lost, as SL says of a derez, a reset or a crossing
+        if (!m_askedForExperience || !ReferenceEquals(m_ScriptEngine.GetApi(m_item.ItemID, "LSL"), this))
             return;
 
         // The script was removed meanwhile, or put into another Experience: its request ended with that
@@ -19360,9 +19369,11 @@ public void llDetachFromAvatar()
 
         // Clear only the experiences this script's owner administers, walking the avatar's
         // permission rows, not the experiences it owns.
-        foreach ((UUID experienceID, bool allowed) in ReadExperiencePermissions(agentID))
+        // A blocked one stays blocked, but this simulator may not know of the block yet: what the avatar gave here
+        // before ends.
+        foreach (UUID experienceID in ReadExperiencePermissions(agentID).Keys)
         {
-            if (allowed && IsOwnExperienceAdmin(experienceID))
+            if (IsOwnExperienceAdmin(experienceID))
                 ClearExperience(agentID, experienceID);
         }
     }
