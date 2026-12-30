@@ -318,12 +318,19 @@ public class PendingPermissionRequestTests
         Assert.False(Waiting(r.Api));
     }
 
-    /// <summary>A closing client has told its listeners already, while its avatar is still in the region.</summary>
-    [Fact]
-    public void AnAvatarWhoseConnectionIsClosingIsNotAsked()
+    /// <summary>
+    /// A closing client has told its listeners already, while its avatar is still in the region. Or the avatar has given up
+    /// its client.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnAvatarWhoseConnectionIsClosingIsNotAsked(bool gone)
     {
         using var r = new Rig();
         r.Client.IsActive = false;
+        ScenePresence sp = r.H.Scene.GetScenePresence(r.Client.AgentId);
+        if (gone) r.Estate.TrustedRead = () => sp.ControllingClient = null;
         r.Command("xp " + r.Client.AgentId, "asked");
 
         Assert.True(r.H.PumpUntil(() => r.H.Said.Contains("xpdenied=" + r.Client.AgentId + " 4")), SavedStateRig.SaidText(r.H));
