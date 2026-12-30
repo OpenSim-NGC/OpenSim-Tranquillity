@@ -8,7 +8,7 @@
  */
 
 using System;
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Framework;
@@ -43,7 +43,7 @@ public class LSL_ApiKeyValueTests : OpenSimTestCase
 
     [Theory]
     [MemberData(nameof(Calls), DisableDiscoveryEnumeration = true)]
-    public void AStoreThatCannotBeReachedAnswersWithAStorageError(string name, Func<LSL_Api, string> call, string answer)
+    public void AStoreThatCannotBeReachedAnswersOnceWithAStorageError(string name, Func<LSL_Api, string> call, string answer)
     {
         Assert.NotEmpty(name);
         Assert.NotEmpty(answer);
@@ -58,24 +58,6 @@ public class LSL_ApiKeyValueTests : OpenSimTestCase
         Assert.NotEmpty(name);
 
         AssertAnswer(answer, call, storeFails: false);
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ACallIsAnsweredOnce(bool storeFails)
-    {
-        // The dataserver's worker runs on this thread, and is done when the call returns
-        Util.FireAndForgetMethod = FireAndForgetMethod.RegressionTest;
-        try
-        {
-            AssertAnswer(storeFails ? "0," + ScriptBaseClass.XP_ERROR_STORAGE_EXCEPTION : "1,stored",
-                api => api.llReadKeyValue("k"), storeFails);
-        }
-        finally
-        {
-            Util.FireAndForgetMethod = Util.DefaultFireAndForgetMethod;
-        }
     }
 
     [Fact]
@@ -116,15 +98,24 @@ public class LSL_ApiKeyValueTests : OpenSimTestCase
         script.ExperienceID = Experience;
         LSL_Api api = new();
         api.Initialize(engine, so.RootPart, script);
-        using BlockingCollection<EventParams> events = new();
+        List<EventParams> events = [];
         engine.PostEventHook += (_, e) => events.Add(e);
 
-        string query = call(api);
+        // The dataserver's worker runs on this thread and is done when the call returns, so a second answer would be
+        // here too. It waits a second for more work, which is what makes these tests slow.
+        string query;
+        Util.FireAndForgetMethod = FireAndForgetMethod.RegressionTest;
+        try
+        {
+            query = call(api);
+        }
+        finally
+        {
+            Util.FireAndForgetMethod = Util.DefaultFireAndForgetMethod;
+        }
 
-        // Posted by the dataserver's worker
-        Assert.True(events.TryTake(out EventParams answer, 10_000), "no dataserver event");
+        EventParams answer = Assert.Single(events);
         Assert.Equal(1, storeCalls);
-        Assert.Empty(events);
         Assert.Equal("dataserver", answer.EventName);
         Assert.Equal(query, answer.Params[0].ToString());
         Assert.Equal(expected, answer.Params[1].ToString());
