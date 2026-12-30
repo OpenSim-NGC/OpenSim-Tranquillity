@@ -262,9 +262,26 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             // The module here doesn't know it yet
             m_service.Fetch = _ => new Dictionary<UUID, bool> { [m_blocked] = false };
             m_service.Update = (_, _) => throw new InvalidOperationException("nothing may be saved");
+            var (_, earlier) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
 
             Assert.Equal(ExperiencePermission.Blocked, Grant(m_blocked, save, () => Assert.Fail("granted")));
             Assert.Equal(ExperiencePermission.Blocked, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
+            AssertGrant(earlier, UUID.Zero, 0);
+        }
+
+        /// <summary>The avatar was away, blocked the Experience there, and comes back.</summary>
+        [Fact]
+        public void ABlockSetInAnotherSimulatorEndsTheGrantsHereWhenTheAvatarReturns()
+        {
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
+            var (_, other) = AddScript(m_other, m_avatar.UUID, SLExperienceMask);
+            m_service.Fetch = _ => new Dictionary<UUID, bool> { [m_blocked] = false, [m_other] = true };
+
+            m_scene.EventManager.TriggerOnNewClient(m_avatar.ControllingClient);
+
+            AssertGrant(item, UUID.Zero, 0);
+            AssertGrant(other, m_avatar.UUID, SLExperienceMask);
+            Assert.Equal(new object[] { m_avatar.UUID.ToString(), XP_ERROR_NOT_PERMITTED }, Assert.Single(m_engineA.Posts).args);
         }
 
         [Fact]
@@ -426,7 +443,10 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.False(m_module.ForgetUnlessBlocked(why == "another region" ? UUID.Random() : m_scene.RegionInfo.RegionID, m_avatar.UUID, m_blocked));
 
             Assert.Equal(known, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
-            AssertGrant(item, m_avatar.UUID, SLExperienceMask);
+            if (why == "blocked")
+                AssertGrant(item, UUID.Zero, 0);
+            else
+                AssertGrant(item, m_avatar.UUID, SLExperienceMask);
         }
 
         [Fact]

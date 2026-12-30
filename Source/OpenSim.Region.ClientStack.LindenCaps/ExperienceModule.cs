@@ -221,8 +221,12 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                 m_log.LogWarning("[EXPERIENCE]: Could not read the experience permissions of {Agent}: {Error}", client.AgentId, e.Message);
             }
 
+            HashSet<UUID> newBlocks;
             lock (m_permissionsLock)
             {
+                m_ExperiencePermissions.TryGetValue(client.AgentId, out Dictionary<UUID, bool> known);
+                newBlocks = permissions?.Where(x => !x.Value && !(known != null && known.TryGetValue(x.Key, out bool allowed) && !allowed))
+                    .Select(x => x.Key).ToHashSet();
                 if (permissions != null)
                     m_ExperiencePermissions[client.AgentId] = permissions;
                 else if (m_ExperiencePermissions.TryGetValue(client.AgentId, out Dictionary<UUID, bool> old))
@@ -232,6 +236,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                         old.Remove(experience);
                 }
             }
+
+            // Blocked on another simulator since the last visit: scripts here can still hold what the avatar gave them then
+            if (newBlocks?.Count > 0)
+                EndExperienceGrants(client.AgentId, newBlocks.Contains);
         }
     }
 
@@ -514,7 +522,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             // avatar has left. This needs nothing of the parcel, which can change or go meanwhile, and is under the lock
             // so that it never ends a grant made after the avatar allowed the Experience again.
             if (!allow)
-                EndExperienceGrants(avatar_id, experience_id);
+                EndExperienceGrants(avatar_id, x => x == experience_id);
         }
 
         if (!allow && scene.TryGetScenePresence(avatar_id, out ScenePresence blocking))
@@ -544,6 +552,8 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                     {
                         CachePermission(avatar_id, experience_id, allowed);
                         known = allowed ? ExperiencePermission.Allowed : ExperiencePermission.Blocked;
+                        if (!allowed)   // blocked on another simulator
+                            EndExperienceGrants(avatar_id, x => x == experience_id);
                     }
                 }
                 if (known == ExperiencePermission.Blocked)
@@ -591,6 +601,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                     if (!allowed)
                     {
                         CachePermission(avatar_id, experience_id, false);
+                        EndExperienceGrants(avatar_id, x => x == experience_id);   // blocked on another simulator
                         return false;
                     }
                     if (!service.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.None))
@@ -604,7 +615,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             }
 
             UncachePermission(avatar_id, experience_id);
-            EndExperienceGrants(avatar_id, experience_id);
+            EndExperienceGrants(avatar_id, x => x == experience_id);
             return true;
         }
     }
@@ -1079,14 +1090,17 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             .Where(x => agent_allowed.Contains(x)).ToHashSet();
     }
 
-    /// <summary>Ends every grant the avatar gave to a script of this Experience, in all regions of the simulator.</summary>
-    private void EndExperienceGrants(UUID avatar_id, UUID experience_id)
+    private Scene[] RegisteredScenes()
     {
-        Scene[] scenes;
         lock (m_sceneLock)
-            scenes = m_scenes.Values.ToArray();
-        foreach (Scene scene in scenes)
-            EndExperienceGrants(scene, avatar_id, true, item => item.ExperienceID == experience_id && item.PermsMask != 0);
+            return m_scenes.Values.ToArray();
+    }
+
+    /// <summary>The avatar blocked or forgot these Experiences: every grant it gave to their scripts ends, in all regions of the simulator.</summary>
+    private void EndExperienceGrants(UUID avatar_id, Func<UUID, bool> experiences)
+    {
+        foreach (Scene region in RegisteredScenes())
+            EndExperienceGrants(region, avatar_id, true, item => item.PermsMask != 0 && experiences(item.ExperienceID));
     }
 
     private static void EndExperienceGrants(Scene scene, UUID avatar_id, bool via_agent, Func<TaskInventoryItem, bool> ends)
