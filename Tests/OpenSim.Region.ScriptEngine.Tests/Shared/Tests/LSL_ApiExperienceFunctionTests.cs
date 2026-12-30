@@ -1082,40 +1082,29 @@ public class LSL_ApiExperienceFunctionTests
     }
 
     [Fact]
-    public void llGetExperienceList_ReturnsAllowedRowsAsKeyNamePairs()
+    public void llGetExperienceList_OfAnotherAvatarHasTheKeysTheOwnerAdministers()
     {
         (LSL_Api api, FakeExperienceModule module, UUID owner) = MakeApiWithModule();
-        // A third party sees only experiences its owner administers: x only.
-        UUID agent = UUID.Random(), x = UUID.Random(), y = UUID.Random(), blocked = UUID.Random();
-        module.Admins.Add((owner, x));
-        module.Permissions[agent] = new Dictionary<UUID, bool>
-        {
-            [x] = true, [y] = true, [blocked] = false, [UUID.Random()] = true
-        };
-        module.Infos[x] = new ExperienceInfo { public_id = x, name = "First" };
-        module.Infos[y] = new ExperienceInfo { public_id = y, name = "Second" };
-        module.Infos[blocked] = new ExperienceInfo { public_id = blocked, name = "Blocked" };
+        UUID agent = UUID.Random(), mine = UUID.Random(), blocked = UUID.Random();
+        module.Admins.Add((owner, mine));
+        module.Admins.Add((owner, blocked));
+        module.Permissions[agent] = new Dictionary<UUID, bool> { [mine] = true, [blocked] = false, [UUID.Random()] = true };
 
         LSL_List list = api.llGetExperienceList(new LSL_String(agent.ToString()));
 
-        Assert.Equal(2, list.Length);
-        Assert.Equal(x.ToString(), list[0].ToString());
-        Assert.Equal("First", list[1].ToString());
+        Assert.Equal(new[] { mine.ToString() }, list.Data.Select(o => o.ToString()));
+        Assert.IsType<LSL_String>(list.Data[0]);
     }
 
     [Fact]
-    public void llGetExperienceList_SelfQueryReturnsAllAllowedExperiences()
+    public void llGetExperienceList_OfTheOwnerHasEveryKeyItAllowed()
     {
         (LSL_Api api, FakeExperienceModule module, UUID owner) = MakeApiWithModule();
         UUID x = UUID.Random(), y = UUID.Random();
-        module.Permissions[owner] = new Dictionary<UUID, bool> { [x] = true, [y] = true };
-        module.Infos[x] = new ExperienceInfo { public_id = x, name = "First" };
-        module.Infos[y] = new ExperienceInfo { public_id = y, name = "Second" };
+        module.Permissions[owner] = new Dictionary<UUID, bool> { [x] = true, [y] = true, [UUID.Random()] = false };
 
         LSL_List list = api.llGetExperienceList(new LSL_String(owner.ToString()));
 
-        Assert.Equal(4, list.Length);
-        Assert.Equal(x.ToString(), list[0].ToString());
-        Assert.Equal(y.ToString(), list[2].ToString());
+        Assert.Equal(new[] { x.ToString(), y.ToString() }, list.Data.Select(o => o.ToString()));
     }
 }
