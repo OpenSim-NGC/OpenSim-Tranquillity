@@ -1131,8 +1131,7 @@ namespace Phlox.ScriptEngine
 
         /// <summary>
         /// The Experience grant that came back from a saved row, until the region has read whether its granter blocked the
-        /// Experience while this region was down. It stays when the script asks for ordinary permissions, as the old grant
-        /// does until that is answered. Set by the restore; null once checked, and when the script gets another grant.
+        /// Experience while this region was down. Set by the restore; null once checked, and when the script gets another grant.
         /// </summary>
         private UncheckedGrant m_uncheckedGrant;
 
@@ -3245,14 +3244,15 @@ namespace Phlox.ScriptEngine
             return GetInventorySelf()?.ItemID ?? UUID.Zero;
         }
 
-        private void PermsChange(TaskInventoryItem item, UUID granter, int mask)
+        /// <param name="ordinary">The answer to llRequestPermissions, which is never an Experience's grant.</param>
+        private void PermsChange(TaskInventoryItem item, UUID granter, int mask, bool ordinary = false)
         {
             NoteSilentEstateManagement(mask);
             if (item != null)
             {
                 // A grant that came from an Experience stays one while bits of it end (a reset of the controls, a stand);
                 // any other grant, from another granter or with a bit it did not hold, is not that Experience's.
-                bool notThatExperiences = mask == 0 || granter != item.PermsGranter || (mask & ~item.PermsMask) != 0;
+                bool notThatExperiences = ordinary || mask == 0 || granter != item.PermsGranter || (mask & ~item.PermsMask) != 0;
                 if (!WhileOurs(() => WriteGrant(item, granter, mask))) return;
                 GrantWritten(fromExperience: !notThatExperiences);
             }
@@ -3341,8 +3341,7 @@ namespace Phlox.ScriptEngine
             using (InventoryLock.Write(m_host.TaskInventory))
                 granted = WhileOurs(() => WriteGrant(item, agentID, perm));
             if (!granted) return true;   // Nothing granted and nothing asked: the instance was let go
-            m_uncheckedGrant = null;
-            PermsChange(item, item.PermsGranter, item.PermsMask);
+            lock (m_experienceGrantLock) PermsChange(item, item.PermsGranter, item.PermsMask, ordinary: true);
             m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                 "run_time_permissions", new object[] { (int)item.PermsMask },
                 new DetectParams[0]));
@@ -3379,7 +3378,8 @@ namespace Phlox.ScriptEngine
                 int granted = answer & m_requestedPerms;
                 if ((granted & SlConst.PERMISSION_TAKE_CONTROLS) == 0)
                     EndPermissions(SlConst.PERMISSION_TAKE_CONTROLS, releaseControls: true, forgetControls: true);
-                PermsChange(item, client.AgentId, granted);
+                // Until now the script held the old grant, and an Experience's as that Experience's
+                lock (m_experienceGrantLock) PermsChange(item, client.AgentId, granted, ordinary: true);
                 m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                     "run_time_permissions", new object[] { (int)item.PermsMask },
                     new DetectParams[0]));
@@ -3396,7 +3396,6 @@ namespace Phlox.ScriptEngine
             using (InventoryLock.Read(m_host.TaskInventory))
                 item = m_host.TaskInventory[invItemID];
             ClearGrantClaim();   // The answer to this request replaces any grant a restore saved or left waiting
-            ForgetExperienceGrant();   // and whatever it grants is not an Experience's grant
 
             // Halcyon :4518-4527; the llRequestPermissions page
             // (https://wiki.secondlife.com/wiki/LlRequestPermissions) says a temporary attachment

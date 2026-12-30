@@ -685,26 +685,82 @@ public class ExperienceGrantRestoreTests
     {
         UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random();
         GrantAndSave(owner, visitor, experience, asset, item);
-        using var h2 = new SchedulerHarness();
-        SetOwner(h2.Prim.ParentGroup, owner);
-        var estate = SlowReadEstate.Create(experience, visitor, out IExperienceModule module);
-        estate.VisitorBlocked = true;
-        h2.Scene.RegisterModuleInterface(module);
-        SceneHelpers.AddScenePresence(h2.Scene, visitor);
-        TaskInventoryHelpers.AddScript(h2.Scene.AssetService, h2.Prim, item, asset, "game", Game).ExperienceID = experience;
-        Assert.True(h2.Prim.Inventory.CreateScriptInstance(item, 0, false, Phlox, RegionStart));
-        h2.Prim.ParentGroup.ResumeScripts();
+        using var h2 = RestartWithTheReadHeld(owner, visitor, experience, asset, item, out SlowReadEstate estate, out TestClient client);
         try
         {
-            Assert.True(h2.PumpUntil(() => estate.Read.IsSet, TimeSpan.FromSeconds(30)), "no read");
-            Command(h2, "ask " + visitor + " 16");
-            Assert.True(h2.PumpUntil(() => ((Interpreter)h2.InterpreterFor(item)).ScriptState.ExperienceGrant == null), "the ask never ran");
-            Assert.NotEqual(0, h2.Prim.Inventory.GetInventoryItem(item).PermsMask);
+            Ask(h2, visitor, client);
+            Assert.Equal(ExperiencePerms & ~TakeControls, h2.Prim.Inventory.GetInventoryItem(item).PermsMask);
         }
         finally { estate.Go.Set(); }
 
         Assert.True(h2.PumpUntil(() => h2.Said.Contains("xpdenied=4"), TimeSpan.FromSeconds(30)), SavedStateRig.SaidText(h2));
         Assert.Equal(0, h2.Prim.Inventory.GetInventoryItem(item).PermsMask);
+    }
+
+    /// <summary>The avatar says yes to an ordinary request before the region has read its block: that yes is not the Experience's.</summary>
+    [Fact]
+    public void AnOrdinaryYesOutlivesTheNewsOfABlock()
+    {
+        UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random();
+        GrantAndSave(owner, visitor, experience, asset, item);
+        using var h2 = RestartWithTheReadHeld(owner, visitor, experience, asset, item, out SlowReadEstate estate, out TestClient client);
+        try
+        {
+            Ask(h2, visitor, client);
+            client.FireScriptAnswer(h2.Prim.UUID, item, 16);
+            Assert.True(h2.PumpUntil(() => h2.Said.Contains("rtp=16")), SavedStateRig.SaidText(h2));
+            Assert.False(Api(h2, item).HasUncheckedGrant(out _, out _));
+        }
+        finally { estate.Go.Set(); }
+
+        h2.PumpUntilIdle(TimeSpan.FromSeconds(5));
+        Assert.Equal(Perms(16, visitor), Report(h2, item));
+        Assert.DoesNotContain(h2.Said, s => s.StartsWith("xpdenied=", StringComparison.Ordinal));
+    }
+
+    /// <summary>The same for an avatar that sits on the object, which gives the permissions with no dialog.</summary>
+    [Fact]
+    public void AGrantToASeatedAvatarsObjectOutlivesTheNewsOfABlock()
+    {
+        UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random();
+        GrantAndSave(owner, visitor, experience, asset, item);
+        using var h2 = RestartWithTheReadHeld(owner, visitor, experience, asset, item, out SlowReadEstate estate, out _);
+        try
+        {
+            ScenePresence sp = h2.Scene.GetScenePresence(visitor);
+            sp.AbsolutePosition = h2.Prim.AbsolutePosition + new Vector3(1, 1, 0);   // within sit range
+            sp.HandleAgentRequestSit(sp.ControllingClient, sp.UUID, h2.Prim.UUID, Vector3.Zero);
+            Assert.True(h2.Prim.ParentGroup.HasSittingAvatar(visitor), "not seated");
+            Command(h2, "ask " + visitor + " 16", "rtp=16");
+        }
+        finally { estate.Go.Set(); }
+
+        h2.PumpUntilIdle(TimeSpan.FromSeconds(5));
+        Assert.Equal(Perms(16, visitor), Report(h2, item));
+        Assert.DoesNotContain(h2.Said, s => s.StartsWith("xpdenied=", StringComparison.Ordinal));
+    }
+
+    private static void Ask(SchedulerHarness h, UUID visitor, TestClient client)
+    {
+        int asked = client.ScriptQuestions.Count;
+        Command(h, "ask " + visitor + " 16");
+        Assert.True(h.PumpUntil(() => client.ScriptQuestions.Count > asked), "the script never asked: " + SavedStateRig.SaidText(h));
+    }
+
+    private static SchedulerHarness RestartWithTheReadHeld(UUID owner, UUID visitor, UUID experience, UUID asset, UUID item,
+                                                           out SlowReadEstate estate, out TestClient client)
+    {
+        var h = new SchedulerHarness();
+        SetOwner(h.Prim.ParentGroup, owner);
+        SlowReadEstate slow = estate = SlowReadEstate.Create(experience, visitor, out IExperienceModule module);
+        estate.VisitorBlocked = true;
+        h.Scene.RegisterModuleInterface(module);
+        client = (TestClient)SceneHelpers.AddScenePresence(h.Scene, visitor).ControllingClient;
+        TaskInventoryHelpers.AddScript(h.Scene.AssetService, h.Prim, item, asset, "game", Game).ExperienceID = experience;
+        Assert.True(h.Prim.Inventory.CreateScriptInstance(item, 0, false, Phlox, RegionStart));
+        h.Prim.ParentGroup.ResumeScripts();
+        Assert.True(h.PumpUntil(() => slow.Read.IsSet, TimeSpan.FromSeconds(30)), "no read");
+        return h;
     }
 
     /// <summary>Another avatar's yes is taken at the moment the region hears that the first one has blocked the Experience.</summary>
@@ -747,22 +803,35 @@ public class ExperienceGrantRestoreTests
         NoPermissionEvents(h2);
     }
 
-    [Fact]
-    public void ANewLlRequestPermissionsEndsTheExperienceNote()
+    /// <summary>
+    /// The dialog of llRequestPermissions changes nothing until it is answered: a row saved before that still says whose
+    /// grant the script holds, so a restart asks for the block. The answer's grant is no Experience's.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnAnswerToLlRequestPermissionsEndsTheExperienceNote(bool answered)
     {
         UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random();
-        // The visitor is asked for TRIGGER_ANIMATION, already held; a dialog goes to them and is not answered.
         GrantAndSave(owner, visitor, experience, asset, item, h1 =>
         {
-            Command(h1, "ask " + visitor + " 16");
-            // The ask comes over chat and says nothing back (the dialog is not answered): wait for the script to
-            // have run it, which ends the Experience grant, before the state is saved.
-            Assert.True(h1.PumpUntil(() => ((Interpreter)h1.InterpreterFor(item)).ScriptState.ExperienceGrant == null),
-                "the ask never ran: " + SavedStateRig.SaidText(h1));
+            var client = (TestClient)h1.Scene.GetScenePresence(visitor).ControllingClient;
+            Ask(h1, visitor, client);
+            if (!answered) return;
+            client.FireScriptAnswer(h1.Prim.UUID, item, 16);
+            Assert.True(h1.PumpUntil(() => h1.Said.Contains("rtp=16")), SavedStateRig.SaidText(h1));
         });
         SerializedRuntimeState row = RowState(item);
         Assert.Equal(visitor.ToString(), row.PermsGranter);
-        Assert.Null(row.PermsExperience);
+        Assert.Equal(answered ? 16 : ExperiencePerms & ~TakeControls, row.GrantedPermsMask);
+        Assert.Equal(answered ? null : experience.ToString(), row.PermsExperience);
+
+        using var h2 = RestartWithEstate(owner, asset, item, experience, e => e.VisitorBlocked = true, visitor);
+        if (answered)
+            Assert.False(Api(h2, item).HasUncheckedGrant(out _, out _));
+        else
+            Assert.True(h2.PumpUntil(() => h2.Said.Contains("xpdenied=4"), TimeSpan.FromSeconds(30)), SavedStateRig.SaidText(h2));
+        Assert.Equal(answered ? Perms(16, visitor) : Perms(0, UUID.Zero), Report(h2, item));
     }
 
     [Fact]
