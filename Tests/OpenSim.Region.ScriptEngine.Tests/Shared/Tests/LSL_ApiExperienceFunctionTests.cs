@@ -58,7 +58,8 @@ public class LSL_ApiExperienceFunctionTests
         public void SetMinEventDelay(UUID itemID, double delay) { }
         public int GetStartParameter(UUID itemID) => 0;
         public void SetScriptState(UUID itemID, bool state, bool self) { }
-        public bool GetScriptState(UUID itemID) => true;
+        public bool Stopped;
+        public bool GetScriptState(UUID itemID) => !Stopped;
         public void SetState(UUID itemID, string newState) { }
         public void ApiResetScript(UUID itemID) { }
         public void ResetScript(UUID itemID) { }
@@ -284,18 +285,28 @@ public class LSL_ApiExperienceFunctionTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void NothingIsGivenWhenTheEstateWithdrawsTheExperienceDuringTheSave(bool saved)
+    [InlineData(true, "withdrawn", 17)]
+    [InlineData(false, "withdrawn", 17)]
+    [InlineData(false, "next region", 4)]
+    [InlineData(false, "logged out", 4)]
+    public void NothingIsGivenWhenThatChangesDuringTheSave(bool saved, string what, int error)
     {
         var r = new Rig();
         if (saved)
             r.Module.Permissions[r.Client.AgentId] = new Dictionary<UUID, bool> { [r.Experience] = true };
-        ((FakeConsentModule)r.Module).BeforeGrant = () => r.Scene.RegionInfo.EstateSettings.AllowedExperiences = Array.Empty<UUID>();
+        ((FakeConsentModule)r.Module).BeforeGrant = () =>
+        {
+            switch (what)
+            {
+                case "withdrawn": r.Scene.RegionInfo.EstateSettings.AllowedExperiences = Array.Empty<UUID>(); break;
+                case "next region": r.Scene.GetScenePresence(r.Client.AgentId).IsChildAgent = true; break;
+                case "logged out": r.Scene.CloseAgent(r.Client.AgentId, false); break;
+            }
+        };
         r.Ask();
         if (!saved)
             r.Answer(true);
-        r.AssertDenied(17);
+        r.AssertDenied(error);
     }
 
     [Fact]
@@ -459,6 +470,103 @@ public class LSL_ApiExperienceFunctionTests
         Assert.Equal(0x2, r.Item.PermsMask);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ANoToAnOrdinaryDialogLeavesTheExperiencesGrant(bool released)
+    {
+        var r = new Rig();
+        r.Api.llRequestPermissions(r.Client.AgentId.ToString(), 0x2);
+        r.Ask();
+        r.Answer(true);
+        if (released) r.Api.llReleaseControls();
+        int granted = r.Item.PermsMask;
+        Assert.Equal(released, granted != Mask);
+
+        r.Answer(false);
+
+        Assert.Equal("run_time_permissions 0", r.Engine.Events.Last());
+        Assert.Equal(r.Client.AgentId, r.Item.PermsGranter);
+        Assert.Equal(granted, r.Item.PermsMask);
+    }
+
+    /// <summary>One of the ordinary dialogs names exactly what an Experience gives.</summary>
+    [Theory]
+    [InlineData("ordinary", "experience", "debit")]
+    [InlineData("ordinary", "debit", "experience")]
+    [InlineData("debit", "ordinary", "experience")]
+    public void EachOfThreeDialogsGetsItsOwnAnswer(params string[] order)
+    {
+        var r = new Rig();
+        r.Ask();
+        r.Api.llRequestPermissions(r.Client.AgentId.ToString(), Mask);
+        r.Api.llRequestPermissions(r.Client.AgentId.ToString(), 0x2);   // PERMISSION_DEBIT
+        foreach (string dialog in order)
+        {
+            r.Client.FireScriptAnswer(r.Part.UUID, r.Item.ItemID, dialog == "debit" ? 0x2 : Mask);
+            Assert.Equal(dialog switch
+            {
+                "debit" => "run_time_permissions 2",
+                "ordinary" => "run_time_permissions " + Mask,
+                _ => "experience_permissions " + r.Client.AgentId,
+            }, r.Engine.Events.Last());
+        }
+        Assert.Equal(3, r.Engine.Events.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AStoppedScriptGetsNothing(bool beforeTheAnswer)
+    {
+        var r = new Rig();
+        r.Ask();
+        if (beforeTheAnswer) r.Engine.Stopped = true;
+        else ((FakeConsentModule)r.Module).BeforeGrant = () => r.Engine.Stopped = true;
+        r.Answer(true);
+
+        Assert.Empty(r.Engine.Events);
+        Assert.Equal(0, r.Item.PermsMask);
+        Assert.Equal(!beforeTheAnswer, r.Module.Permissions.ContainsKey(r.Client.AgentId));
+    }
+
+    [Fact]
+    public void AResetWhileTheYesIsTakenEndsTheRequest()
+    {
+        var r = new Rig();
+        r.Ask();
+        ((FakeConsentModule)r.Module).BeforeGrant = r.Api.ForgetPermissionRequests;
+        r.Answer(true);
+        Assert.Empty(r.Engine.Events);
+        Assert.Equal(0, r.Item.PermsMask);
+    }
+
+    /// <summary>What the script asks after its reset does not bring the older requests back.</summary>
+    [Fact]
+    public void AnAnswerFromBeforeTheResetIsIgnoredWhenTheScriptAskedAgain()
+    {
+        var r = new Rig();
+        TestClient second = r.AddAvatar();
+        r.Ask();
+        r.Api.llRequestPermissions(r.Client.AgentId.ToString(), 0x2);
+        r.Api.ForgetPermissionRequests();
+        r.Ask(second);
+        r.Api.llRequestPermissions(second.AgentId.ToString(), 0x2);
+
+        r.Answer(true);
+        r.Client.FireScriptAnswer(r.Part.UUID, r.Item.ItemID, 0x2);
+        Assert.Empty(r.Engine.Events);
+        Assert.Equal(0, r.Item.PermsMask);
+        Assert.False(r.Module.Permissions.ContainsKey(r.Client.AgentId));
+
+        r.Answer(true, second);
+        r.AssertGranted(second);
+        r.Api.ForgetPermissionRequests();
+        r.Api.llRequestPermissions(r.Client.AgentId.ToString(), 0x4);
+        second.FireScriptAnswer(r.Part.UUID, r.Item.ItemID, 0x2);
+        Assert.Single(r.Engine.Events);
+    }
+
     [Fact]
     public void AnAnswerAfterAResetIsIgnored()
     {
@@ -478,10 +586,16 @@ public class LSL_ApiExperienceFunctionTests
         r.AssertGranted();
     }
 
+    private sealed class Asker : IExperienceDialogOwner
+    {
+        public void ExperienceDialogAnswered(IClientAPI client, UUID experience, bool accepted) { }
+        public void OrdinaryDialogAnswered(IClientAPI client, int answer) { }
+    }
+
     [Fact]
     public void ScriptsThatAskAtTheSameMomentListenToTheClientOnce()
     {
-        var r = new Rig();
+        var asker = new Asker();
         for (int round = 0; round < 200; round++)
         {
             int listeners = 0;
@@ -494,7 +608,7 @@ public class LSL_ApiExperienceFunctionTests
             Thread[] scripts = Enumerable.Range(0, 4).Select(_ => new Thread(() =>
             {
                 together.SignalAndWait();
-                ExperienceDialogs.NoteOrdinary(client, UUID.Random(), UUID.Random(), 0x2, r.Api);
+                ExperienceDialogs.NoteOrdinary(client, UUID.Random(), UUID.Random(), 0x2, asker);
             })).ToArray();
             foreach (Thread script in scripts) script.Start();
             foreach (Thread script in scripts) script.Join();

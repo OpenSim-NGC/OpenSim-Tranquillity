@@ -53,8 +53,10 @@ public class YEngineObjectReturnTests
         Run(false, "second", -5);
     }
 
-    [Fact]
-    public void AnAnswerAfterAResetIsIgnored()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnAnswerAfterAResetIsIgnored(bool byItself)
     {
         using var rig = new DataserverToPrimTests.Rig(withYEngine: true);
         var h = rig.H;
@@ -62,20 +64,22 @@ public class YEngineObjectReturnTests
         UUID item = SchedulerHarnessYEngine.Rez(h, h.Prim, $$"""
             default {
                 state_entry() { llSay(0, "entry"); }
-                touch_start(integer n) { llRequestPermissions("{{client.AgentId}}", PERMISSION_DEBIT); llSay(0, "asked"); }
+                touch_start(integer n) { if (n) llResetScript(); llRequestPermissions("{{client.AgentId}}", PERMISSION_DEBIT); llSay(0, "asked"); }
                 run_time_permissions(integer p) { llSay(0, "perms=" + (string)p); }
             }
             """);
         Assert.True(rig.PumpUntil(() => rig.Count("entry") == 1), string.Join(" | ", h.Said));
         var instance = h.YEngine;
+        void Touch(int n) => instance.PostScriptEvent(item, new OpenSim.Region.ScriptEngine.Shared.EventParams("touch_start",
+            new object[] { new OpenSim.Region.ScriptEngine.Shared.LSL_Types.LSLInteger(n) }, Array.Empty<OpenSim.Region.ScriptEngine.Shared.DetectParams>()));
         void Ask(int times)
         {
-            instance.PostScriptEvent(item, new OpenSim.Region.ScriptEngine.Shared.EventParams("touch_start",
-                new object[] { new OpenSim.Region.ScriptEngine.Shared.LSL_Types.LSLInteger(0) }, Array.Empty<OpenSim.Region.ScriptEngine.Shared.DetectParams>()));
+            Touch(0);
             Assert.True(rig.PumpUntil(() => client.ScriptQuestions.Count == times), string.Join(" | ", h.Said));
         }
         Ask(1);
-        instance.ResetScript(item);
+        if (byItself) Touch(1);
+        else instance.ResetScript(item);
         Assert.True(rig.PumpUntil(() => rig.Count("entry") == 2), string.Join(" | ", h.Said));
 
         client.FireScriptAnswer(h.Prim.UUID, item, 2);

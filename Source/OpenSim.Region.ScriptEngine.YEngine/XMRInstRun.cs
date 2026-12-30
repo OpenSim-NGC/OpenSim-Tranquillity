@@ -819,6 +819,7 @@ public partial class XMRInstance
             }
 
             // Reset everything and queue up default's start_entry() event.
+            m_XMRLSLApi?.ForgetPermissionRequests();
             ClearQueue();
             ResetLocked("external Reset");
         }
@@ -872,7 +873,6 @@ public partial class XMRInstance
         m_Part.CollisionSound = UUID.Zero;
 
         m_XMRLSLApi?.llResetTime();
-        m_XMRLSLApi?.ForgetPermissionRequests();
 
         //m_RunOnePhase = "ResetLocked: removing script";
         IUrlModule urlModule = m_Engine.World.RequestModuleInterface<IUrlModule>();

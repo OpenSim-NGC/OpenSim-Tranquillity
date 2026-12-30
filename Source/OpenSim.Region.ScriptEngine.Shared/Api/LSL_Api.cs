@@ -77,7 +77,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api;
 /// <summary>
 /// Contains all LSL ll-functions. This class will be in Default AppDomain.
 /// </summary>
-public class LSL_Api : ILSL_Api, IScriptApi, IExperienceDialogOwner
+public class LSL_Api : ILSL_Api, IScriptApi
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
@@ -118,9 +118,9 @@ public class LSL_Api : ILSL_Api, IScriptApi, IExperienceDialogOwner
     protected double m_timer = Util.GetTimeStamp();
     
     protected bool m_waitingForScriptAnswer = false;
-    /// <summary>The script has asked an avatar since its last reset, with llRequestPermissions or for its Experience.</summary>
-    private volatile bool m_askedOrdinary, m_askedForExperience;
-    /// <summary>Held while the script gets a grant from its Experience, and while its Experience changes.</summary>
+    /// <summary>Gets the answers to what the script asked avatars for since its last reset.</summary>
+    private volatile PermissionRequests m_requests;
+    /// <summary>Held while the script gets what an avatar allowed, while its Experience changes, and while it is reset.</summary>
     private readonly object m_experienceLock = new();
     protected bool m_automaticLinkPermission = false;
     protected int m_notecardLineReadCharsMax = 255;
@@ -486,6 +486,7 @@ public class LSL_Api : ILSL_Api, IScriptApi, IExperienceDialogOwner
         World = m_ScriptEngine.World;
         m_host = host;
         m_item = item;
+        m_requests = new PermissionRequests(this);
         m_debuggerSafe = m_ScriptEngine.Config.GetBoolean("DebuggerSafe", false);
 
         LoadConfig();
@@ -4853,8 +4854,7 @@ public void llDetachFromAvatar()
                 m_waitingForScriptAnswer=true;
             }
 
-            m_askedOrdinary = true;
-            ExperienceDialogs.NoteOrdinary(presence.ControllingClient, m_host.UUID, m_item.ItemID, perm, this);
+            ExperienceDialogs.NoteOrdinary(presence.ControllingClient, m_host.UUID, m_item.ItemID, perm, m_requests);
             presence.ControllingClient.SendScriptQuestion(
                 m_host.UUID, m_host.ParentGroup.RootPart.Name, ownerName, m_item.ItemID, perm, UUID.Zero);
 
@@ -4894,32 +4894,64 @@ public void llDetachFromAvatar()
         }
     }
 
-    /// <summary>The script was reset: an answer to what it asked before is not for it any more.</summary>
-    public void ForgetPermissionRequests()
+    /// <summary>What the script asked avatars for, from one reset to the next.</summary>
+    private sealed class PermissionRequests : IExperienceDialogOwner
     {
-        m_askedOrdinary = m_askedForExperience = m_waitingForScriptAnswer = false;
+        private readonly LSL_Api m_api;
+
+        public PermissionRequests(LSL_Api api) => m_api = api;
+
+        public void ExperienceDialogAnswered(IClientAPI client, UUID experience, bool accepted)
+            => m_api.ExperienceDialogAnswered(this, client, experience, accepted);
+
+        public void OrdinaryDialogAnswered(IClientAPI client, int answer)
+            => m_api.OrdinaryDialogAnswered(this, client, answer);
     }
 
-    void IExperienceDialogOwner.OrdinaryDialogAnswered(IClientAPI client, int answer)
+    /// <summary>
+    /// The script is about to be reset: an answer to what it asked before is not for it any more. To be called before the
+    /// reset clears its events and permissions, as one that is being taken now still gives both.
+    /// </summary>
+    public void ForgetPermissionRequests()
     {
-        if (!m_askedOrdinary)
+        lock (m_experienceLock)
+        {
+            m_requests = new PermissionRequests(this);
+            m_waitingForScriptAnswer = false;
+        }
+    }
+
+    /// <summary>
+    /// The script still waits for the answers to these. It doesn't when it was reset, recompiled or removed since: the
+    /// request is lost, as SL says of a derez, a reset or a crossing.
+    /// </summary>
+    private bool StillAsked(PermissionRequests requests)
+        => ReferenceEquals(m_requests, requests) && ReferenceEquals(m_ScriptEngine.GetApi(m_item.ItemID, "LSL"), this);
+
+    private void OrdinaryDialogAnswered(PermissionRequests requests, IClientAPI client, int answer)
+    {
+        if (!StillAsked(requests))
             return;
-        m_waitingForScriptAnswer = false;
 
         // A no takes nothing from what another avatar or the Experience gave while the dialog was open
-        if (answer != 0 || m_item.PermsGranter == client.AgentId && m_item.PermsMask != ExperiencePermissionMask)
+        bool taken = answer != 0 || m_item.PermsGranter == client.AgentId && !HasExperienceGrant(m_item);
+        if (taken && (answer & ScriptBaseClass.PERMISSION_TAKE_CONTROLS) == 0)
+            llReleaseControls();
+
+        lock (m_experienceLock)
         {
-            if ((answer & ScriptBaseClass.PERMISSION_TAKE_CONTROLS) == 0)
-                llReleaseControls();
+            if (!StillAsked(requests))
+                return;
+            m_waitingForScriptAnswer = false;
 
-            if (!SetOwnPermissions(client.AgentId, answer))
+            if (taken && !SetOwnPermissions(client.AgentId, answer))
                 return;   // the script was removed meanwhile
-        }
 
-        m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
-                "run_time_permissions", new Object[] {
-                new LSL_Integer(answer) },
-                Array.Empty<DetectParams>()));
+            m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
+                    "run_time_permissions", new Object[] {
+                    new LSL_Integer(answer) },
+                    Array.Empty<DetectParams>()));
+        }
     }
 
     public LSL_Key llGetPermissionsKey()
@@ -19067,7 +19099,7 @@ public void llDetachFromAvatar()
             switch (World.ExperienceModule.GetExperiencePermission(agentID, experience))
             {
                 case ExperiencePermission.Allowed:
-                    denial = TakeExperienceGrant(experience, agentID, false);
+                    denial = TakeExperienceGrant(m_requests, experience, agentID, false);
                     break;
                 case ExperiencePermission.Blocked:
                     denial = ScriptBaseClass.XP_ERROR_NOT_PERMITTED;
@@ -19128,9 +19160,8 @@ public void llDetachFromAvatar()
     private int AskForExperience(UUID experience, IClientAPI client)
     {
         // The avatar has to answer a dialog for the script's old Experience before the script can ask for the new one.
-        if (!ExperienceDialogs.TryOpen(client, m_host.UUID, m_item.ItemID, experience, ExperiencePermissionMask, this))
+        if (!ExperienceDialogs.TryOpen(client, m_host.UUID, m_item.ItemID, experience, ExperiencePermissionMask, m_requests))
             return ScriptBaseClass.XP_ERROR_REQUEST_PERM_TIMEOUT;
-        m_askedForExperience = true;
 
         string ownerName = resolveName(m_host.ParentGroup.RootPart.OwnerID);
         if (ownerName == String.Empty)
@@ -19143,10 +19174,13 @@ public void llDetachFromAvatar()
         return ScriptBaseClass.XP_ERROR_NONE;
     }
 
-    void IExperienceDialogOwner.ExperienceDialogAnswered(IClientAPI client, UUID experience, bool accepted)
+    /// <summary>The script still waits for this answer, and would get the event. (A stopped script gets none.)</summary>
+    private bool CanTakeExperienceGrant(PermissionRequests requests)
+        => StillAsked(requests) && m_ScriptEngine.GetScriptState(m_item.ItemID);
+
+    private void ExperienceDialogAnswered(PermissionRequests requests, IClientAPI client, UUID experience, bool accepted)
     {
-        // The script was reset, recompiled or stopped since: the request is lost, as SL says of a derez, a reset or a crossing
-        if (!m_askedForExperience || !ReferenceEquals(m_ScriptEngine.GetApi(m_item.ItemID, "LSL"), this))
+        if (accepted ? !CanTakeExperienceGrant(requests) : !StillAsked(requests))
             return;
 
         // The script was removed meanwhile, or put into another Experience: its request ended with that
@@ -19165,7 +19199,7 @@ public void llDetachFromAvatar()
             if (presence != null && !presence.IsChildAgent)
                 denial = ExperienceDenial(experience, presence);
             if (presence != null && denial == ScriptBaseClass.XP_ERROR_NONE)
-                denial = TakeExperienceGrant(experience, client.AgentId, true);
+                denial = TakeExperienceGrant(requests, experience, client.AgentId, true);
             if (denial == ScriptBaseClass.XP_ERROR_NONE)
             {
                 m_log.LogInformation("[EXPERIENCE] Permissions granted by {0} to {1}", client.AgentId, experience);
@@ -19175,46 +19209,51 @@ public void llDetachFromAvatar()
 
         // What this avatar granted before ends. A grant of another avatar stays.
         if (m_item.PermsGranter == client.AgentId)
-        {
             llReleaseControls();
-            lock (m_experienceLock)
-            {
-                if (m_item.PermsGranter == client.AgentId && !SetOwnPermissions(UUID.Zero, 0))
-                    return;   // the script was removed meanwhile
-            }
-        }
+        lock (m_experienceLock)
+        {
+            if (!StillAsked(requests))
+                return;
+            if (m_item.PermsGranter == client.AgentId && !SetOwnPermissions(UUID.Zero, 0))
+                return;   // the script was removed meanwhile
 
-        DenyExperience(client.AgentId, denial);
+            DenyExperience(client.AgentId, denial);
+        }
     }
 
     /// <summary>
     /// Gives the script the Experience's permissions and tells it, unless the avatar has blocked the Experience by now.
     /// Returns XP_ERROR_NONE, or why it got nothing.
     /// </summary>
+    /// <param name="requests">What the script waits for: it gets nothing when it was reset or stopped meanwhile.</param>
     /// <param name="save">The avatar has just said yes: that is saved first. False: it must have allowed it before.</param>
-    private int TakeExperienceGrant(UUID experience, UUID agentID, bool save)
+    private int TakeExperienceGrant(PermissionRequests requests, UUID experience, UUID agentID, bool save)
     {
         if (m_item.PermsGranter != agentID)
             llReleaseControls();
 
-        bool landRefuses = false;
+        int refused = ScriptBaseClass.XP_ERROR_NONE;
         void Grant()
         {
             lock (m_experienceLock)
             {
-                if (m_item.ExperienceID != experience)
-                    return;   // llSetExperienceKey came first, and ended the request
+                if (m_item.ExperienceID != experience || !CanTakeExperienceGrant(requests))
+                    return;   // llSetExperienceKey, a reset or a stop came first, and ended the request
 
                 SendExperienceEvent(ExperienceEvent.Permissions);
 
                 if (!SetOwnPermissions(agentID, ExperiencePermissionMask))
                     return;   // the script was removed meanwhile
 
-                // The land can have withdrawn the Experience during the save. Looked at with the grant set, as what ends
-                // grants then has nothing to find before.
-                if (World.GetScenePresence(agentID) is ScenePresence presence && LandRefuses(experience, presence))
+                // The avatar can have left during the save, or the land withdrawn the Experience. Looked at with the grant
+                // set, as what ends grants then has nothing to find before.
+                ScenePresence presence = World.GetScenePresence(agentID);
+                if (presence == null || presence.IsChildAgent)
+                    refused = ScriptBaseClass.XP_ERROR_NOT_PERMITTED;
+                else if (LandRefuses(experience, presence))
+                    refused = ScriptBaseClass.XP_ERROR_NOT_PERMITTED_LAND;
+                if (refused != ScriptBaseClass.XP_ERROR_NONE)
                 {
-                    landRefuses = true;
                     SetOwnPermissions(UUID.Zero, 0);
                     return;
                 }
@@ -19239,8 +19278,8 @@ public void llDetachFromAvatar()
                 Grant();
         }
 
-        if (landRefuses)
-            return ScriptBaseClass.XP_ERROR_NOT_PERMITTED_LAND;
+        if (refused != ScriptBaseClass.XP_ERROR_NONE)
+            return refused;
         return result switch
         {
             ExperiencePermission.Allowed => ScriptBaseClass.XP_ERROR_NONE,
