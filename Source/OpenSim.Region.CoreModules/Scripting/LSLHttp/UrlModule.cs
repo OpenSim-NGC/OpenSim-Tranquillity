@@ -230,13 +230,32 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             return urlcode;
         }
 
+        PostUrlAnswer(engine, itemID, urlcode, AddUrl(engine, host, itemID, options, urlcode));
+        return urlcode;
+    }
+
+    /// <summary>
+    /// Tell the script whether it has its URL. Never call this with m_UrlMap held: posting an event takes the script
+    /// engine's own lock, and an engine that is removing a script holds that lock while it calls ScriptRemoved here,
+    /// which takes m_UrlMap. Each would then wait for the other for good.
+    /// </summary>
+    /// <param name="url">The URL, or null if there are too many already</param>
+    private static void PostUrlAnswer(IScriptModule engine, UUID itemID, UUID urlcode, string url)
+    {
+        // keep ending / because legacy
+        engine.PostScriptEvent(itemID, "http_request", url is null
+            ? new Object[] { urlcode.ToString(), "URL_REQUEST_DENIED", "Too many URLs already open" }
+            : new Object[] { urlcode.ToString(), "URL_REQUEST_GRANTED", url + "/" });
+    }
+
+    /// <summary>Set up a URL for the script. Returns null if there are too many already.</summary>
+    private string AddUrl(IScriptModule engine, SceneObjectPart host, UUID itemID, Hashtable options, UUID urlcode)
+    {
         lock (m_UrlMap)
         {
             if (m_UrlMap.Count >= TotalUrls)
             {
-                engine.PostScriptEvent(itemID, "http_request", new Object[] { urlcode.ToString(), "URL_REQUEST_DENIED",
-                    "Too many URLs already open" });
-                return urlcode;
+                return null;
             }
             string url = "http://" + ExternalHostNameForLSL + ":" + m_HttpServer.Port.ToString() + "/lslhttp/" + urlcode.ToString();
 
@@ -277,10 +296,8 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             //    "[URL MODULE]: Set up incoming request url {0} for {1} in {2} {3}",
             //     uri, itemID, host.Name, host.LocalId);
 
-            engine.PostScriptEvent(itemID, "http_request", new Object[] { urlcode.ToString(), "URL_REQUEST_GRANTED", url + "/"});
+            return url;
         }
-
-        return urlcode;
     }
 
     public UUID RequestSecureURL(IScriptModule engine, SceneObjectPart host, UUID itemID, Hashtable options)
@@ -299,13 +316,18 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             return urlcode;
         }
 
+        PostUrlAnswer(engine, itemID, urlcode, AddSecureUrl(engine, host, itemID, options, urlcode));
+        return urlcode;
+    }
+
+    /// <summary>Set up a URL for the script. Returns null if there are too many already.</summary>
+    private string AddSecureUrl(IScriptModule engine, SceneObjectPart host, UUID itemID, Hashtable options, UUID urlcode)
+    {
         lock (m_UrlMap)
         {
             if (m_UrlMap.Count >= TotalUrls)
             {
-                engine.PostScriptEvent(itemID, "http_request", new Object[] { urlcode.ToString(), "URL_REQUEST_DENIED",
-                    "Too many URLs already open" });
-                return urlcode;
+                return null;
             }
             string url = "https://" + ExternalHostNameForLSL + ":" + m_HttpsServer.Port.ToString() + "/lslhttps/" + urlcode.ToString();
 
@@ -343,11 +365,8 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             //m_log.LogDebug(
             //    "[URL MODULE]: Set up incoming secure request url {0} for {1} in {2} {3}",
             //     uri, itemID, host.Name, host.LocalId);
-            // keep ending / because legacy
-            engine.PostScriptEvent(itemID, "http_request", new Object[] { urlcode.ToString(), "URL_REQUEST_GRANTED", url + "/"});
+            return url;
         }
-
-        return urlcode;
     }
 
     public void ReleaseURL(string url)
