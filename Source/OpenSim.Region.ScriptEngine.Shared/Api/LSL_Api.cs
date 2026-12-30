@@ -19479,24 +19479,12 @@ public void llDetachFromAvatar()
         if (World.ExperienceModule is null || !UUID.TryParse(agentid, out UUID agentID) || agentID.IsZero())
             return result;
 
-        // Another avatar's allowed experiences are private consent data: the avatar
-        // itself may list all of them, but a third party sees only the experiences
-        // the script's owner administers.
-        // The experiences the agent has allowed, from its permission rows (not the ones it owns).
-        List<UUID> experienceIDs = ReadExperiencePermissions(agentID)
-            .Where(pair => pair.Value).Select(pair => pair.Key).ToList();
-        if (agentID != m_host.OwnerID)
-            experienceIDs = experienceIDs
-                .Where(IsOwnExperienceAdmin).ToList();
-        if (experienceIDs.Count == 0)
-            return result;
-
-        foreach (ExperienceInfo info in World.ExperienceModule.GetExperienceInfos(experienceIDs.ToArray()))
+        // What another avatar allowed is private: a script of its own sees all of it, any other only the Experiences that
+        // the script's owner administers. Linden Lab's lsl_definitions.yaml has the keys only, no names.
+        foreach ((UUID experienceID, bool allowed) in ReadExperiencePermissions(agentID))
         {
-            if (info is null)
-                continue;
-            result.Add(new LSL_Key(info.public_id.ToString()));
-            result.Add(new LSL_String(info.name));
+            if (allowed && (agentID == m_host.OwnerID || IsOwnExperienceAdmin(experienceID)))
+                result.Add(new LSL_Key(experienceID.ToString()));
         }
         return result;
     }
