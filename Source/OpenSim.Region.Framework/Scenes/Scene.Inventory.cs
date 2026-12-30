@@ -615,9 +615,8 @@ public partial class Scene
     {
         if (item.Folder.IsNotZero() && InventoryService.AddItem(item))
         {
-            int userlevel = Permissions.IsGod(item.Owner) ? 1 : 0;
             if (trigger)
-                EventManager.TriggerOnNewInventoryItemUploadComplete(item, userlevel);
+                TellOfNewItem(item);
 
             return true;
         }
@@ -651,9 +650,8 @@ public partial class Scene
 
         if (InventoryService.AddItem(item))
         {
-            int userlevel = Permissions.IsGod(item.Owner) ? 1 : 0;
             if (trigger)
-                EventManager.TriggerOnNewInventoryItemUploadComplete(item, userlevel);
+                TellOfNewItem(item);
 
             if (originalFolder.IsNotZero())
             {
@@ -678,6 +676,19 @@ public partial class Scene
             m_log.LogWarning($"[AGENT INVENTORY]: Agent {item.Owner} could not add item {item.Name} {item.ID}");
 
             return false;
+        }
+    }
+
+    // The item is already persisted: a failure here, as of the user account lookup, must not report that it is not.
+    private void TellOfNewItem(InventoryItemBase item)
+    {
+        try
+        {
+            EventManager.TriggerOnNewInventoryItemUploadComplete(item, Permissions.IsGod(item.Owner) ? 1 : 0);
+        }
+        catch (Exception ex)
+        {
+            m_log.LogWarning("[AGENT INVENTORY]: Notification of new item {0} failed: {1}", item.ID, ex.Message);
         }
     }
 
@@ -2947,7 +2958,8 @@ public partial class Scene
             if (part is null || grp.IsDeleted)
             {
                 //Client still thinks the object exists, kill it
-                deleteIDs.Add(localID);
+                if (grp.IsDeletedForGood) // another take can have begun since the check above
+                    deleteIDs.Add(localID);
                 continue;
             }
 

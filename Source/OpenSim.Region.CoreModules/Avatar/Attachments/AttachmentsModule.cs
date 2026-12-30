@@ -741,6 +741,10 @@ public class AttachmentsModule : IAttachmentsModule, INonSharedRegionModule
                     group.CheckParcelCrossing();
                 return false;
             }
+
+            // A worn object is not pushed, nor when it is dropped again
+            group.RootPart.SetForce(Vector3.Zero);
+            group.RootPart.SetAngularImpulse(Vector3.Zero, false);
         }
 
         group.DetachFromBackup();
