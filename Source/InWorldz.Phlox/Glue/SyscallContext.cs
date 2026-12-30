@@ -61,6 +61,9 @@ namespace InWorldz.Phlox.Glue
         /// </summary>
         public bool IsAbandoned => Call != null && Call.IsFinished;
 
+        /// <summary>A deadline runs for this call: it answers the script when the call takes too long.</summary>
+        public bool HasDeadline => Call != null;
+
         private List<Action<bool>> m_afterAnswer;
 
         /// <summary>

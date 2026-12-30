@@ -170,7 +170,7 @@ default
 
     /// <summary>Rez, give the script its Experience, touch, and wait for <paramref name="answers"/> answers.</summary>
     /// <param name="timeUp">Once this is true, the time of the call the script is waiting for is up.</param>
-    private Run Ask(FakeStore store, string calls, int answers, UUID? experience = null, string deferral = "auto", IExperienceModule module = null, bool serviceOnly = false, Func<bool> timeUp = null)
+    private Run Ask(FakeStore store, string calls, int answers, UUID? experience = null, string deferral = "auto", IExperienceModule module = null, bool serviceOnly = false, Func<bool> timeUp = null, IStandInScriptEngine otherEngine = null)
     {
         var r = new Run { H = new SchedulerHarness(cfg =>
         {
@@ -186,6 +186,7 @@ default
             }
         }
         if (module != null) r.H.Scene.RegisterModuleInterface(module);
+        if (otherEngine != null) r.H.Scene.StackModuleInterface<IScriptModule>(otherEngine);
         r.Item = r.H.RezScript(Script(calls));
         r.H.Prim.Inventory.GetInventoryItem(r.Item).ExperienceID = experience ?? Exp;
         Assert.True(r.H.PumpUntil(() => r.H.InterpreterFor(r.Item) != null), "not loaded: " + r.H.Diagnose(r.Item));
@@ -777,6 +778,30 @@ default
         // Nor does the script hear of a query it has no id for
         Assert.DoesNotContain(r.H.Said, said => said.StartsWith("unknown|", StringComparison.Ordinal));
         lock (data) Assert.Equal(new[] { "a=old" }, data.Select(p => p.Key + "=" + p.Value));
+    }
+
+    /// <summary>
+    /// The reply is offered to the other script engines of the region too. One that does not return holds up the call, not
+    /// the script: its deadline still runs.
+    /// </summary>
+    [Fact]
+    public void AnotherEngineThatHoldsTheReplyDoesNotHoldTheScript()
+    {
+        using var gate = new ManualResetEventSlim();
+        using var held = new ManualResetEventSlim();
+        IStandInScriptEngine engine = StandInEngine.Create(throws: false);
+        StandInEngine.Of(engine).InObjectPost = () => { held.Set(); gate.Wait(TimeSpan.FromSeconds(60)); };
+        try
+        {
+            using var r = Ask(new FakeStore(), @"llSay(0, ""answer|"" + (string)llCreateKeyValue(""new"", ""v""));", 1,
+                timeUp: () => held.IsSet, otherEngine: engine);
+            Assert.Equal(UUID.Zero.ToString(), r.Answer("answer"));
+
+            gate.Set();
+            FinishCalls(r);
+            Assert.DoesNotContain(r.H.Said, said => said.StartsWith("unknown|", StringComparison.Ordinal));
+        }
+        finally { gate.Set(); }
     }
 
     [Fact]

@@ -232,6 +232,8 @@ public class StandInEngine : DispatchProxy
     public readonly List<(UUID Item, EventParams Parms)> Posts = new();
     public readonly List<(uint LocalId, EventParams Parms)> ObjectPosts = new();
     public bool Throws;
+    /// <summary>Runs inside PostObjectEvent, on the caller's thread.</summary>
+    public Action InObjectPost;
 
     public static IStandInScriptEngine Create(bool throws)
     {
@@ -253,6 +255,7 @@ public class StandInEngine : DispatchProxy
         if (targetMethod.Name == "PostObjectEvent" && args.Length == 2 && args[0] is uint id && args[1] is EventParams o)
         {
             lock (ObjectPosts) ObjectPosts.Add((id, o));
+            InObjectPost?.Invoke();
             if (Throws) throw new InvalidOperationException("stand-in engine failure");
             return false;
         }
