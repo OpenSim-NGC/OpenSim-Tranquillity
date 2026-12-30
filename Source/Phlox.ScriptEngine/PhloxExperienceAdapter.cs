@@ -141,6 +141,13 @@ namespace Phlox.ScriptEngine
             allowed = null;
             if (m_service == null)
                 return true;
+            if (m_module is IExperienceConsentModule consent)
+            {
+                ExperiencePermission? permission = consent.ReadPermission(m_scene.RegionInfo.RegionID, agentId, experienceId);
+                if (permission is ExperiencePermission.Allowed or ExperiencePermission.Blocked)
+                    allowed = permission == ExperiencePermission.Allowed;
+                return permission != null;
+            }
             try
             {
                 if (m_service.FetchExperiencePermissions(agentId).TryGetValue(experienceId, out bool stored))

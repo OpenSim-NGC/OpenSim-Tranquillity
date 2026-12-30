@@ -156,6 +156,8 @@ public class LSL_ApiExperienceFunctionTests
             Cleared.Add((regionId, avatar_id, experience_id));
             return true;
         }
+
+        public ExperiencePermission? ReadPermission(UUID regionId, UUID avatar_id, UUID experience_id) => GetExperiencePermission(avatar_id, experience_id);
     }
 
     /// <summary>A script in an Experience that the estate allows, and an avatar it can ask.</summary>

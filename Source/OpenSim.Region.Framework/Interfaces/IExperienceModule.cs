@@ -93,4 +93,10 @@ public interface IExperienceConsentModule : IExperienceModule
     /// avatar's own block stays. False: it has blocked the Experience, or that could not be read or saved.
     /// </summary>
     bool ForgetUnlessBlocked(UUID regionId, UUID avatar_id, UUID experience_id);
+
+    /// <summary>
+    /// What is stored now, whatever this simulator knows: a block that was set on another one ends the grants here. Null
+    /// when it could not be read.
+    /// </summary>
+    ExperiencePermission? ReadPermission(UUID regionId, UUID avatar_id, UUID experience_id);
 }
