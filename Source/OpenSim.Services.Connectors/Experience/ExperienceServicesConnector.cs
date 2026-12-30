@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Xml;
 using Nini.Config;
 using OpenSim.Framework;
 using OpenSim.Services.Interfaces;
@@ -65,32 +66,38 @@ public class ExperienceServicesConnector : BaseServiceConnector, IExperienceServ
         Dictionary<UUID, bool> experiences = new Dictionary<UUID, bool>();
 
         string reply = SynchronousRestFormsRequester.MakeRequest("POST", m_ServerURI, request_str, m_Auth);
-        if (reply != string.Empty)
+        if (string.IsNullOrEmpty(reply))
+            throw new InvalidOperationException("The experience service did not answer");
+
+        // An avatar without permissions gets an answer without any field, so anything else must not look like one
+        XmlDocument doc = new XmlDocument();
+        doc.LoadXml(reply);
+        if (doc.DocumentElement.Name != "ServerResponse" || doc.DocumentElement["result"] != null)
+            throw new InvalidOperationException("The experience service could not read the permissions");
+
+        Dictionary<string, object> replyData = ServerUtils.ParseXmlResponse(reply);
+
+        int iter = 0;
+        while(true)
         {
-            Dictionary<string, object> replyData = ServerUtils.ParseXmlResponse(reply);
+            string key = string.Format("uuid_{0}", iter);
+            string perm = string.Format("perm_{0}", iter);
 
-            int iter = 0;
-            while(true)
+            if (replyData.ContainsKey(key) && replyData.ContainsKey(perm))
             {
-                string key = string.Format("uuid_{0}", iter);
-                string perm = string.Format("perm_{0}", iter);
-
-                if (replyData.ContainsKey(key) && replyData.ContainsKey(perm))
+                UUID experience_id;
+                if (UUID.TryParse(replyData[key].ToString(), out experience_id))
                 {
-                    UUID experience_id;
-                    if (UUID.TryParse(replyData[key].ToString(), out experience_id))
-                    {
-                        bool allow = bool.Parse(replyData[perm].ToString());
+                    bool allow = bool.Parse(replyData[perm].ToString());
 
-                        experiences.Add(experience_id, allow);
+                    experiences.Add(experience_id, allow);
 
-                        //m_log.LogInformation("[EXPERIENCE SERVICE CONNECTOR]: {0} = {1}", experience_id, allow);
-                    }
+                    //m_log.LogInformation("[EXPERIENCE SERVICE CONNECTOR]: {0} = {1}", experience_id, allow);
                 }
-                else break;
-
-                iter++;
             }
+            else break;
+
+            iter++;
         }
 
         return experiences;

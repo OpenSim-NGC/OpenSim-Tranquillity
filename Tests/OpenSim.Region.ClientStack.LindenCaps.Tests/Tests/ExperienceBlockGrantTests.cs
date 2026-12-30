@@ -262,17 +262,19 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         public void ABlockSetWhileTheAvatarsPermissionsAreReadIsKept()
         {
             Thread block = null;
+            bool blockDoneOrWaiting = false;
             m_service.Fetch = avatar =>
             {
                 // The store read its rows before the block. The block is either done before they arrive, or waits
                 block = new Thread(() => m_module.SetExperiencePermissions(avatar, m_blocked, false));
                 block.Start();
-                Assert.True(SpinWait.SpinUntil(() => (block.ThreadState & (ThreadState.Stopped | ThreadState.WaitSleepJoin)) != 0, 10_000));
+                blockDoneOrWaiting = SpinWait.SpinUntil(() => (block.ThreadState & (ThreadState.Stopped | ThreadState.WaitSleepJoin)) != 0, 10_000);
                 return new Dictionary<UUID, bool> { [m_blocked] = true };
             };
 
             Connect(m_avatar.UUID);
 
+            Assert.True(blockDoneOrWaiting);
             Assert.True(block.Join(10_000));
             Assert.Equal(ExperiencePermission.Blocked, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
         }
@@ -299,6 +301,20 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
                 (method.Name == nameof(ILandChannel.GetLandObject), null));
 
             Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
+
+            AssertGrant(item, UUID.Zero, 0);
+        }
+
+        [Fact]
+        public void ABlockEndsTheGrantWhenTheParcelIsGone()
+        {
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
+            ILandObject parcel = m_scene.LandChannel.GetLandObject(m_avatar.AbsolutePosition);
+            parcel.LandData.ParcelAccessList = null;    // reading the parcel fails
+            m_scene.LandChannel = StubProxy.Create<ILandChannel>((method, _) =>
+                (method.Name == nameof(ILandChannel.GetLandObject), parcel));
+
+            Record.Exception(() => m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
 
             AssertGrant(item, UUID.Zero, 0);
         }

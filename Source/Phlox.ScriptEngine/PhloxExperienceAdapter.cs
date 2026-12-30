@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using Microsoft.Extensions.Logging;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
@@ -31,6 +32,8 @@ namespace Phlox.ScriptEngine
     /// </summary>
     public class PhloxExperienceAdapter
     {
+        private static readonly ILogger m_log = LoggerProvider.CreateLogger(typeof(PhloxExperienceAdapter));
+
         private readonly Scene m_scene;
         private readonly SceneObjectPart m_host;
         private readonly IExperienceService m_service;
@@ -124,9 +127,26 @@ namespace Phlox.ScriptEngine
         {
             if (m_module != null)
                 return m_module.GetExperiencePermission(agentId, experienceId) == ExperiencePermission.Allowed;
-            if (m_service != null)
-                return m_service.FetchExperiencePermissions(agentId).TryGetValue(experienceId, out bool granted) && granted;
-            return false;
+            return TryReadPermission(experienceId, agentId, out bool? allowed) && allowed == true;
+        }
+
+        /// <summary>What the service has stored: allowed, blocked, or null for neither. False when it cannot be read.</summary>
+        private bool TryReadPermission(UUID experienceId, UUID agentId, out bool? allowed)
+        {
+            allowed = null;
+            if (m_service == null)
+                return true;
+            try
+            {
+                if (m_service.FetchExperiencePermissions(agentId).TryGetValue(experienceId, out bool stored))
+                    allowed = stored;
+                return true;
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[PhloxExperience]: Could not read the experience permissions of {Agent}: {Error}", agentId, e.Message);
+                return false;
+            }
         }
 
         public bool IsAgentBlocked(UUID experienceId, UUID agentId)
@@ -144,9 +164,8 @@ namespace Phlox.ScriptEngine
                 if (p == ExperiencePermission.Allowed) return false;
                 // p == None -> cache miss; fall through to the service.
             }
-            if (m_service != null)
-                return m_service.FetchExperiencePermissions(agentId).TryGetValue(experienceId, out bool granted) && !granted;
-            return false;
+            // A block that cannot be read may be there
+            return !TryReadPermission(experienceId, agentId, out bool? allowed) || allowed == false;
         }
 
         public bool GrantPermission(UUID experienceId, UUID agentId)

@@ -912,14 +912,21 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     private void UpdateScriptExperiencePerms(ScenePresence avatar, bool via_agent, UUID blockedExperience)
     {
         var scene = avatar.Scene;
-        var engines = scene.RequestModuleInterfaces<IScriptModule>();
+
+        // A block ends every grant the avatar gave to a script of the blocked Experience, whatever mask the script
+        // engine recorded for it: the item carries no other mark of an Experience grant. This comes first, as it
+        // needs nothing of the parcel, which can change or go meanwhile.
+        if (via_agent && blockedExperience != UUID.Zero)
+            EndExperienceGrants(avatar, via_agent,
+                item => item.ExperienceID == blockedExperience && item.PermsMask != 0, worn => worn == blockedExperience);
+
         var land = scene.LandChannel.GetLandObject(avatar.AbsolutePosition);
 
         var estate_experiences = scene.RegionInfo.EstateSettings.AllowedExperiences.Union(scene.RegionInfo.EstateSettings.KeyExperiences);
 
         // An avatar that is crossing a border can be outside every parcel
-        var parcel_experiences = land == null ? Enumerable.Empty<UUID>()
-            : land.LandData.ParcelAccessList.Where(x => (int)x.Flags == ACCESS_LIST_ALLOWED).Select(x => x.AgentID);
+        var parcel_experiences = (land?.LandData?.ParcelAccessList.ToArray() ?? Array.Empty<LandAccessEntry>())
+            .Where(x => (int)x.Flags == ACCESS_LIST_ALLOWED).Select(x => x.AgentID);
 
         HashSet<UUID> agent_allowed;
         lock (m_permissionsLock)
@@ -931,25 +938,25 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         var allowed = estate_experiences.Union(parcel_experiences).Except(scene.RegionInfo.EstateSettings.BlockedExperiences)
             .Where(x => agent_allowed.Contains(x)).ToHashSet();
 
+        // Todo: fix the enum and make a constant for the perm mask
+        EndExperienceGrants(avatar, via_agent,
+            item => item.PermsMask == 408628 && !allowed.Contains(item.ExperienceID), worn => !allowed.Contains(worn));
+    }
+
+    /// <summary>Ends the grants of the avatar that ends() picks, and detaches what an Experience that detaches() picks attached.</summary>
+    private static void EndExperienceGrants(ScenePresence avatar, bool via_agent, Func<TaskInventoryItem, bool> ends, Func<UUID, bool> detaches)
+    {
+        var scene = avatar.Scene;
+        var engines = scene.RequestModuleInterfaces<IScriptModule>();
+
         scene.ForEachSOG(sog =>
         {
             sog.ForEachPart(part =>
             {
                 foreach (TaskInventoryItem item in part.Inventory.GetInventoryItems())
                 {
-                    // Todo: fix the enum and make a constant for the perm mask
-                    if (item.PermsMask == 408628 && item.PermsGranter == avatar.UUID)
-                    {
-                        if (!allowed.Contains(item.ExperienceID))
-                            EndExperienceGrant(scene, engines, part, item, avatar.UUID, via_agent);
-                    }
-                    // A block ends every grant the avatar gave to a script of the blocked Experience, whatever mask
-                    // the script engine recorded for it: the item carries no other mark of an Experience grant.
-                    else if (via_agent && blockedExperience != UUID.Zero && item.ExperienceID == blockedExperience &&
-                        item.PermsGranter == avatar.UUID && item.PermsMask != 0)
-                    {
+                    if (item.PermsGranter == avatar.UUID && ends(item))
                         EndExperienceGrant(scene, engines, part, item, avatar.UUID, via_agent);
-                    }
                 }
             });
         });
@@ -958,7 +965,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         // The presence owns the ordered snapshot, including temporary attachments.
         foreach (var attachment in avatar.GetAttachments())
         {
-            if (attachment.AttachedExperienceID != UUID.Zero && !allowed.Contains(attachment.AttachedExperienceID))
+            if (attachment.AttachedExperienceID != UUID.Zero && detaches(attachment.AttachedExperienceID))
                 scene.AttachmentsModule?.DetachSingleAttachmentToInv(avatar, attachment);
         }
     }
