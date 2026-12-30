@@ -21869,8 +21869,17 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             SetExperienceGrant(experienceId, agentId);
             m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                 "experience_permissions", new object[] { agent }, new DetectParams[0]));
-            var expInfo = expService.GetExperience(experienceId);
-            if (expInfo != null) NoteExperienceState(experienceId, expInfo.Properties);
+            PhloxExperienceAdapter.PhloxExperienceInfo expInfo = null;
+            try
+            {
+                expInfo = expService.GetExperience(experienceId);
+                if (expInfo != null) NoteExperienceState(experienceId, expInfo.Properties);
+            }
+            catch (Exception ex)
+            {
+                // The permission is saved and the script told; the name and the state are only read along the way.
+                m_log.LogWarning("[PhloxAPI]: Could not look up experience {0} after its permission was granted: {1}", experienceId, ex.Message);
+            }
             s_experienceGrantedLog.Log(m_log, LogLevel.Information, "[PhloxAPI]: Experience permission granted: agent={0} experience={1}",
                 agentId, expInfo?.Name ?? experienceId.ToString());
         }
@@ -21987,32 +21996,55 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     m_expHookedClient = null;
                 }
 
-                string agent = pending.AgentId.ToString();
-                var expService = GetExperienceAdapter();
-                if (granted)
+                try
                 {
-                    if (expService == null)
+                    AnswerExperienceRequest(pending, granted, errorCode);
+                }
+                finally
+                {
+                    if (clientToUnhook != null)
                     {
-                        m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                            "experience_permissions_denied",
-                            new object[] { agent, XP_ERROR_NOT_FOUND },
-                            new DetectParams[0]));
-                    }
-                    else
-                    {
-                        GrantExperienceAndNotify(expService, pending.ExperienceId, pending.AgentId, agent);
+                        clientToUnhook.OnScriptAnswer -= HandleExperienceScriptAnswer;
+                        clientToUnhook.OnConnectionClosed -= HandleExperienceConnectionClosed;
                     }
                 }
-                else
-                    m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                        "experience_permissions_denied",
-                        new object[] { agent, errorCode },
-                        new DetectParams[0]));
             }
-            if (clientToUnhook != null)
+        }
+
+        /// <summary>
+        /// Applies the answer to <paramref name="pending"/>. A yes is held to the decision a new request would get: while
+        /// the dialog was open the avatar may have blocked the Experience or left, or the estate withdrawn it, and an old
+        /// dialog must not undo that.
+        /// </summary>
+        private void AnswerExperienceRequest(PendingExperiencePerm pending, bool granted, int errorCode)
+        {
+            string agent = pending.AgentId.ToString();
+            if (granted)
             {
-                clientToUnhook.OnScriptAnswer -= HandleExperienceScriptAnswer;
-                clientToUnhook.OnConnectionClosed -= HandleExperienceConnectionClosed;
+                var expService = GetExperienceAdapter();
+                if (expService == null)
+                    errorCode = XP_ERROR_NOT_FOUND;
+                else if (StillGrantable(expService, pending, out errorCode))
+                {
+                    GrantExperienceAndNotify(expService, pending.ExperienceId, pending.AgentId, agent);
+                    return;
+                }
+            }
+            m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                "experience_permissions_denied", new object[] { agent, errorCode }, new DetectParams[0]));
+        }
+
+        private bool StillGrantable(PhloxExperienceAdapter expService, PendingExperiencePerm pending, out int denial)
+        {
+            try
+            {
+                return DecideExperienceRequest(expService, pending.ExperienceId, pending.AgentId, out denial) != ExperienceAnswer.Denied;
+            }
+            catch (Exception ex)
+            {
+                m_log.LogWarning("[PhloxAPI]: Could not check the answer of agent={0} for experience={1}: {2}", pending.AgentId, pending.ExperienceId, ex.Message);
+                denial = XP_ERROR_STORAGE_EXCEPTION;
+                return false;
             }
         }
 

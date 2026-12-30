@@ -60,6 +60,8 @@ public class PendingPermissionRequestTests
     {
         public readonly List<string> Writes = new();
         public bool FailWrites { get; set; }
+        /// <summary>The module method that throws from now on.</summary>
+        public volatile string Throws;
 
         public static RecordingEstate Create(UUID experience, out IExperienceModule module)
         {
@@ -75,6 +77,7 @@ public class PendingPermissionRequestTests
         {
             if (m.Name.StartsWith("Set", StringComparison.Ordinal))
                 lock (Writes) Writes.Add(m.Name);
+            if (m.Name == Throws) throw new InvalidOperationException("no answer from " + m.Name);
             if (m.Name == nameof(IExperienceModule.SetExperiencePermissions) ||
                 m.Name == nameof(IExperienceModule.SetExperiencePermission))
                 return !FailWrites;
@@ -178,6 +181,73 @@ public class PendingPermissionRequestTests
         Assert.DoesNotContain(r.H.Said, s => s == "xp=" + agent);
         Assert.Equal(0, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
         Assert.False(Waiting(r.Api));
+    }
+
+    /// <summary>The API no longer listens to the client's answers.</summary>
+    private static bool Unhooked(Rig r)
+        => (SavedStateRig.Field(r.Client, nameof(r.Client.OnScriptAnswer)) as Delegate)?.GetInvocationList().Any(d => d.Target == r.Api) != true;
+
+    /// <summary>The dialog is answered with yes; the script must hear this denial and get nothing.</summary>
+    private static void YesIsDenied(Rig r, int error)
+    {
+        r.Answer(true);
+        Assert.True(r.H.PumpUntil(() => ExperienceAnswered(r.H.Said)), SavedStateRig.SaidText(r.H));
+        Assert.Equal(new[] { "xpdenied=" + r.Client.AgentId + " " + error }, r.H.Said.Where(s => ExperienceAnswered(new[] { s })));
+        Assert.Equal(0, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
+        lock (r.Estate.Writes) Assert.Empty(r.Estate.Writes);
+        Assert.False(Waiting(r.Api));
+        Assert.True(Unhooked(r));
+    }
+
+    [Fact]
+    public void AYesToAnOldDialogDoesNotUndoABlockSetSince()
+    {
+        using var r = new Rig();
+        r.Ask(true);
+        Assert.False(Unhooked(r));
+        r.Estate.VisitorBlocked = true;
+        r.Estate.Visitor = r.Client.AgentId;
+        YesIsDenied(r, 4);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AYesToAnOldDialogIsDeniedWhenTheEstateWithdrewTheExperience(bool blocked)
+    {
+        using var r = new Rig();
+        r.Ask(true);
+        lock (r.Estate.Allowed)
+        {
+            if (blocked) r.Estate.Blocked.Add(r.Exp);
+            else r.Estate.Allowed.Clear();
+        }
+        YesIsDenied(r, 17);
+    }
+
+    [Fact]
+    public void AYesThatCannotBeCheckedIsDenied()
+    {
+        using var r = new Rig();
+        r.Ask(true);
+        r.Estate.Throws = nameof(IExperienceModule.GetEstateBlockedExperiences);
+        YesIsDenied(r, 13);
+    }
+
+    [Fact]
+    public void AFailedLookupAfterTheGrantWasSavedLeavesTheGrantAndEndsTheDialog()
+    {
+        using var r = new Rig();
+        r.Ask(true);
+        r.Estate.Throws = nameof(IExperienceModule.GetExperienceInfo);
+        r.Answer(true);
+
+        Assert.True(r.H.PumpUntil(() => ExperienceAnswered(r.H.Said)), SavedStateRig.SaidText(r.H));
+        Assert.Contains("xp=" + r.Client.AgentId, r.H.Said);
+        Assert.Equal(ExperiencePerms, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
+        lock (r.Estate.Writes) Assert.Single(r.Estate.Writes);
+        Assert.False(Waiting(r.Api));
+        Assert.True(Unhooked(r));
     }
 
     [Fact]

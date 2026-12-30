@@ -5,6 +5,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+using System;
 using System.Collections.Generic;
 using OpenMetaverse;
 using OpenSim.Region.Framework.Interfaces;
@@ -16,31 +17,63 @@ using Xunit;
 
 namespace InWorldz.Phlox.Tests;
 
+/// <summary>The adapter answers from the module's cache, and asks the service what the cache doesn't have.</summary>
 public class PhloxExperienceAdapterTests
 {
-    [Fact]
-    public void IsAgentGrantedFallsBackToServiceOnModuleCacheMiss()
+    private readonly UUID m_experience = UUID.Random(), m_agent = UUID.Random();
+    private int m_asked;
+
+    private PhloxExperienceAdapter Adapter(ExperiencePermission cached, Func<Dictionary<UUID, bool>> stored)
     {
         var scene = new SceneHelpers().SetupScene();
         var host = SceneHelpers.AddSceneObject(scene, "host", UUID.Random()).RootPart;
-        UUID experience = UUID.Random(), agent = UUID.Random();
-
-        IExperienceModule module = StubProxy.Create<IExperienceModule>((method, args) =>
+        scene.RegisterModuleInterface(StubProxy.Create<IExperienceModule>((method, args) =>
+            method.Name == nameof(IExperienceModule.GetExperiencePermission) ? (true, cached) : (false, null)));
+        scene.RegisterModuleInterface(StubProxy.Create<IExperienceService>((method, args) =>
         {
-            if (method.Name == nameof(IExperienceModule.GetExperiencePermission))
-                return (true, ExperiencePermission.None);
-            return (false, null);
-        });
-        IExperienceService service = StubProxy.Create<IExperienceService>((method, args) =>
-        {
-            if (method.Name == nameof(IExperienceService.FetchExperiencePermissions))
-                return (true, new Dictionary<UUID, bool> { [experience] = true });
-            return (false, null);
-        });
-        scene.RegisterModuleInterface(module);
-        scene.RegisterModuleInterface(service);
-        var adapter = new PhloxExperienceAdapter(scene, host);
+            if (method.Name != nameof(IExperienceService.FetchExperiencePermissions)) return (false, null);
+            m_asked++;
+            return (true, stored());
+        }));
+        return new PhloxExperienceAdapter(scene, host);
+    }
 
-        Assert.True(adapter.IsAgentGranted(experience, agent));
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WhatTheCacheDoesNotHaveIsReadFromTheService(bool allow)
+    {
+        var adapter = Adapter(ExperiencePermission.None, () => new() { [m_experience] = allow });
+        Assert.Equal(allow, adapter.IsAgentGranted(m_experience, m_agent));
+        Assert.Equal(!allow, adapter.IsAgentBlocked(m_experience, m_agent));
+    }
+
+    [Fact]
+    public void AnAvatarNobodyKnowsIsNeitherGrantedNorBlocked()
+    {
+        var adapter = Adapter(ExperiencePermission.None, () => new());
+        Assert.False(adapter.IsAgentGranted(m_experience, m_agent));
+        Assert.False(adapter.IsAgentBlocked(m_experience, m_agent));
+    }
+
+    [Theory]
+    [InlineData(ExperiencePermission.Allowed)]
+    [InlineData(ExperiencePermission.Blocked)]
+    public void WhatTheCacheHasWinsAndTheServiceIsNotAsked(ExperiencePermission cached)
+    {
+        var adapter = Adapter(cached, () => new() { [m_experience] = cached != ExperiencePermission.Allowed });
+        Assert.Equal(cached == ExperiencePermission.Allowed, adapter.IsAgentGranted(m_experience, m_agent));
+        Assert.Equal(cached == ExperiencePermission.Blocked, adapter.IsAgentBlocked(m_experience, m_agent));
+        Assert.Equal(0, m_asked);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AServiceThatFailsGrantsNothing(bool throws)
+    {
+        var adapter = Adapter(ExperiencePermission.None, () => throws ? throw new InvalidOperationException("service down") : null);
+        Assert.False(adapter.IsAgentGranted(m_experience, m_agent));
+        Assert.True(adapter.IsAgentBlocked(m_experience, m_agent));
     }
 }
