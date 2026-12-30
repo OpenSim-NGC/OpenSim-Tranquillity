@@ -441,7 +441,8 @@ public class MySqlExperienceData : MySqlFramework, IExperienceData
         {
             dbcon.Open();
 
-            using (MySqlCommand cmd = new MySqlCommand("SELECT IFNULL(SUM(LENGTH(`key`) + LENGTH(`value`)), 0) AS `size` FROM `experience_kv` WHERE `experience` = ?experience", dbcon))
+            // In UTF-8 bytes, as the scripts count: the key column is latin1, where an accented letter is one byte
+            using (MySqlCommand cmd = new MySqlCommand("SELECT IFNULL(SUM(LENGTH(CONVERT(`key` USING utf8mb4)) + LENGTH(`value`)), 0) AS `size` FROM `experience_kv` WHERE `experience` = ?experience", dbcon))
             {
                 cmd.Parameters.AddWithValue("?experience", experience.ToString());
 

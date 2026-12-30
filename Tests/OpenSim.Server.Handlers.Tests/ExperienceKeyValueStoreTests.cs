@@ -102,6 +102,7 @@ public sealed class ExperienceKeyValueStoreTests : IDisposable
             AssertMode(connection, mode);
             Assert.Equal("\u732b", store.GetKeyValue(Experience, "caf\u00e9"));
             Assert.Equal(new[] { "caf\u00e9" }, store.GetKeys(Experience, 0, 10));
+            Assert.Equal(5 + 3, store.GetKeyValueSize(Experience));   // UTF-8 bytes
         }
     }
 
