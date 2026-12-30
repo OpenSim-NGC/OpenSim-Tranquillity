@@ -46,6 +46,8 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     private readonly HashSet<UUID> m_away = new();
     // Avatars that came, and whose permissions were not read since: what is known can be from an earlier visit
     private readonly HashSet<UUID> m_unread = new();
+    // Attachments that a check is taking off now
+    private readonly HashSet<SceneObjectGroup> m_comingOff = new();
 
     // Held from the store's read or write until m_ExperiencePermissions has its result, so what an avatar just
     // blocked is not overwritten by a slower read that began before. One per avatar, as the store can be slow.
@@ -167,7 +169,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             foreach (SceneObjectGroup attachment in avatar.GetAttachments())
             {
                 if (attachment.AttachedExperienceID.IsNotZero() && !RunsAt(avatar.AbsolutePosition, attachment.AttachedExperienceID))
-                    scene.AttachmentsModule?.DetachSingleAttachmentToInv(avatar, attachment);
+                    TakeOff(avatar, attachment);
             }
         }
     }
@@ -1228,7 +1230,34 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             UUID experience = attachment.AttachedExperienceID;
             if (experience != UUID.Zero && (allowedHere == null ? experience == blockedExperience
                     : !AllowedHere(avatar.UUID, experience, allowedHere, blockedExperience)))
+                TakeOff(avatar, attachment);
+        }
+    }
+
+    /// <summary>
+    /// The attachment comes off once. The checks run on several threads, and taking it off waits for its scripts, so no
+    /// lock is held then: who finds it being taken off leaves it. One that fails doesn't keep the others on.
+    /// </summary>
+    private void TakeOff(ScenePresence avatar, SceneObjectGroup attachment)
+    {
+        lock (m_comingOff)
+        {
+            if (!m_comingOff.Add(attachment))
+                return;
+        }
+        try
+        {
+            if (avatar.GetAttachments().Contains(attachment))
                 avatar.Scene.AttachmentsModule?.DetachSingleAttachmentToInv(avatar, attachment);
+        }
+        catch (Exception e)
+        {
+            m_log.LogError(e, "[EXPERIENCE]: Can't take {Attachment} off {Avatar}", attachment.Name, avatar.Name);
+        }
+        finally
+        {
+            lock (m_comingOff)
+                m_comingOff.Remove(attachment);
         }
     }
 

@@ -1044,6 +1044,56 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Equal(allowed ? 0 : 1, detached);
         }
 
+        /// <summary>
+        /// The check at the arrival and the one for the attachments that came later can run at once. While the first thing
+        /// comes off, another check begins: it leaves that one alone, and what it takes off is not taken off again.
+        /// </summary>
+        [Theory]
+        [InlineData("arrival")]
+        [InlineData("land")]
+        public void TwoChecksAtOnceTakeEachAttachmentOffOnce(string first)
+        {
+            var off = new List<UUID>();
+            Wear(m_blocked, null);
+            Wear(m_other, null);
+            m_scene.AttachmentsModule = StubProxy.Create<IAttachmentsModule>((method, args) =>
+            {
+                if (method.Name == nameof(IAttachmentsModule.DetachSingleAttachmentToInv) && off.Count < 5)
+                {
+                    var attachment = (SceneObjectGroup)args[1];
+                    off.Add(attachment.AttachedExperienceID);
+                    m_module.CheckAttachments(m_avatar);
+                    m_avatar.RemoveAttachment(attachment);
+                }
+                return (true, null);
+            });
+
+            if (first == "land")
+                m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
+            else
+                m_module.CheckAttachments(m_avatar);
+
+            Assert.Equal(new[] { m_blocked, m_other }, off);
+            Assert.Empty(m_avatar.GetAttachments());
+        }
+
+        [Fact]
+        public void AnAttachmentThatCannotComeOffDoesNotKeepTheOthersOn()
+        {
+            var off = new List<UUID>();
+            Wear(m_blocked, null);
+            Wear(m_other, experience =>
+            {
+                off.Add(experience);
+                if (experience == m_blocked)
+                    throw new InvalidOperationException("gone meanwhile");
+            });
+
+            m_module.CheckAttachments(m_avatar);
+
+            Assert.Equal(new[] { m_blocked, m_other }, off);
+        }
+
         private void Connect(UUID avatar) =>
             m_scene.EventManager.TriggerOnNewClient(StubProxy.Create<IClientAPI>((method, _) =>
                 method.Name == "get_AgentId" ? (true, (object)avatar) : (false, null)));

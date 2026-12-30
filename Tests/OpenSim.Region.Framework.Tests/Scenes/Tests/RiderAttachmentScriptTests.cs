@@ -86,4 +86,33 @@ public class RiderAttachmentScriptTests : HeldCrossingFixture
         Arrive(rider2.UUID);
         Assert.Contains(worn2.ItemID, m_engineB.Resumed);
     }
+    /// <summary>
+    /// An attachment can come off while the scripts of the arriving avatar start: a check on another thread finds that its
+    /// Experience can't run here. The arrival goes on with the others.
+    /// </summary>
+    [Theory]
+    [InlineData("start")]
+    [InlineData("resume")]
+    public void An_attachment_that_comes_off_during_the_arrival_does_not_end_it(string during)
+    {
+        TestHelpers.InMethod();
+        Setup();
+        ScenePresence rider = AddStandingRider(0x13, StandingOffset);
+        Cross(rider);
+        Elapse(RideOnLimits.ArriveHoldMs + 1);   // so the scripts start with the avatar, not with the object
+        TaskInventoryItem first = WearInDestination(rider.UUID, 0x61);
+        TaskInventoryItem last = WearInDestination(rider.UUID, 0x62);
+        ScenePresence arriving = m_sceneB.GetScenePresence(rider.UUID);
+        SceneObjectGroup comesOff = arriving.GetAttachments()[0];
+        if (during == "start")
+            m_sceneB.EventManager.OnRezScript += (_, item, _, _, _, _, _) => { if (item == first.ItemID) arriving.RemoveAttachment(comesOff); };
+        else
+            m_engineB.OnResume = item => { if (item == first.ItemID) arriving.RemoveAttachment(comesOff); };
+
+        Arrive(rider.UUID);
+
+        Assert.False(arriving.IsChildAgent);
+        Assert.Single(arriving.GetAttachments());
+        Assert.Contains(last.ItemID, m_engineB.Resumed);
+    }
 }

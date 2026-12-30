@@ -185,6 +185,43 @@ public class ExperienceWithdrawnTests
         Assert.Equal("perms=0 key=" + UUID.Zero, r.Report());
     }
 
+    /// <summary>The avatar is on one parcel and the script on another: the Experience needs both.</summary>
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("avatar blocks", false)]
+    [InlineData("script blocks", false)]
+    [InlineData("avatar allows", false)]   // and the estate doesn't
+    [InlineData("script allows", false)]
+    [InlineData("avatar allows, script allows", true)]
+    public void TheParcelsOfTheAvatarAndOfTheScriptCount(string lists, bool runs)
+    {
+        using var r = new Rig();
+        var land = new StripLand(r.H.Scene, (128, UUID.Random()), (256, UUID.Random()));
+        r.Sp.AbsolutePosition = new Vector3(40, 128, 25);
+        r.H.Prim.ParentGroup.AbsolutePosition = new Vector3(210, 128, 25);
+        foreach (string list in lists.Split(", ", StringSplitOptions.RemoveEmptyEntries))
+        {
+            LandData parcel = land.Parcels[list.StartsWith("avatar", StringComparison.Ordinal) ? 0 : 1].LandData;
+            if (list.EndsWith("blocks", StringComparison.Ordinal))
+                parcel.BlockedExperiences = new[] { r.Experience };
+            else
+            {
+                parcel.AllowedExperiences = new[] { r.Experience };
+                lock (r.Estate.Allowed) r.Estate.Allowed.Clear();
+            }
+        }
+        r.H.Scene.LandChannel = land;
+
+        r.H.Scene.SimChat("xp " + r.Visitor, ChatTypeEnum.Region, 7, r.H.Prim.AbsolutePosition, "tester", UUID.Random(), false);
+        string answer = null;
+        Assert.True(r.H.PumpUntil(() => (answer = r.H.Said.FirstOrDefault(s => s.StartsWith("xp=", StringComparison.Ordinal)
+            || s.StartsWith("xpdenied=", StringComparison.Ordinal))) != null), SavedStateRig.SaidText(r.H));
+        Assert.Equal(runs ? "xp=" + r.Visitor : Denied(r.Visitor), answer);
+        Assert.Equal(runs ? 1 : 0, r.Api.llAgentInExperience(r.Visitor.ToString()));
+        const int noPermission = -2;   // ENV_NO_EXPERIENCE_PERMISSION
+        Assert.Equal(!runs, r.Api.llReplaceAgentEnvironment(r.Visitor.ToString(), 0f, "") == noPermission);
+    }
+
     [Fact]
     public void TheGrantEndsWhenTheEstateBlocksTheExperience()
     {
