@@ -1101,8 +1101,12 @@ namespace Phlox.ScriptEngine
                     return;
                 ExperienceAnswer answer = DecideExperienceRequest(expService, experience, granter, out _);
                 if (answer is ExperienceAnswer.Granted or ExperienceAnswer.Trusted)
-                    expService.GrantUnlessBlocked(experience, granter, save: answer == ExperienceAnswer.Trusted,
+                {
+                    ExperiencePermission result = expService.GrantUnlessBlocked(experience, granter, save: answer == ExperienceAnswer.Trusted,
                         () => SetRestoredGrant(item, granter, bits, experience));
+                    // The estate can have withdrawn it while the grant was saved, and then found none to end
+                    if (result == ExperiencePermission.Allowed) m_ScriptEngine?.RequestExperienceLandCheck(granter);
+                }
                 return;
             }
             int silent = mask & GetImplicitPermissions(item, granter);
@@ -1120,8 +1124,6 @@ namespace Phlox.ScriptEngine
                 // The Experience may have been disabled or suspended since the grant was given: the region reads its state
                 // shortly, off the scheduler thread, and the grant ends then if it cannot run (ExperienceCannotRun).
                 m_ScriptEngine?.ExperienceGrantRestored();
-                // The estate can have withdrawn it while the grant was saved, and then found none to end
-                m_ScriptEngine?.RequestExperienceLandCheck(granter);
             }
             NoteGrant(m_thisScript.ScriptState, granter, mask, m_host.OwnerID, experience);
             GrantChanged();
@@ -1144,9 +1146,12 @@ namespace Phlox.ScriptEngine
         /// <summary>The read is done: a blocked Experience's grant ends as a block here would end it. Scheduler thread.</summary>
         internal void GrantChecked(UUID experience, UUID granter, bool blocked)
         {
-            if (!HasUncheckedGrant(out UUID held, out UUID from) || held != experience || from != granter) return;   // a newer grant
-            m_uncheckedGranter = UUID.Zero;
-            if (blocked) ExperienceCannotRun(experience, XP_ERROR_NOT_PERMITTED);
+            lock (m_experienceGrantLock)
+            {
+                if (!HasUncheckedGrant(out UUID held, out UUID from) || held != experience || from != granter) return;   // a newer grant
+                m_uncheckedGranter = UUID.Zero;
+                if (blocked) ExperienceCannotRun(experience, XP_ERROR_NOT_PERMITTED);
+            }
         }
 
         /// <summary>The script item's grant now is the one <paramref name="experience"/> gave <paramref name="granter"/>.</summary>
