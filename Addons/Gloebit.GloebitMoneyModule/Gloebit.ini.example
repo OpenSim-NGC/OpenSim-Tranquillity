@@ -62,6 +62,17 @@
     ;# {GLBShowWelcomeMessage} {Show welcome message when entering a region}
     ; GLBShowWelcomeMessage = true
 
+    ;;;;; STARTUP REPORT ;;;;;
+    ;; When each region starts, the Gloebit module sends Gloebit a short report,
+    ;; signed with GLBSecret: your app key, the region's id and name, the grid's
+    ;; name and nick, the module version, the simulator's version text, and the
+    ;; time sent.  If Gloebit can't be reached it gives up after 5 seconds.  It
+    ;; helps Gloebit tell you when a release affects your grid and diagnose
+    ;; problems quickly.  It contains nothing about your users.  Set to false to
+    ;; turn it off.  This only stops the startup report: every request to Gloebit
+    ;; still carries the module and simulator version in its headers.
+    ; GLBReportStartup = true
+
     ;;;;; CONFIGURE SINGLE GLOEBIT DB FOR APP OR GRID ;;;;;;
     ;; Optional - If not configured here, Gloebit will use the DataService 
     ;; ConnectionString

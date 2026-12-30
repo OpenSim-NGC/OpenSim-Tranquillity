@@ -123,6 +123,7 @@ public class GloebitMoneyModule : IMoneyModule, ISharedRegionModule, GloebitTran
     private bool m_showNewSessionPurchaseIM = false;
     private bool m_showNewSessionAuthIM = true;
     private bool m_showWelcomeMessage = true;
+    private bool m_reportStartup = true;    // GLBReportStartup: send Gloebit a startup report from each region
     private bool m_forceNewLandPassFlow = false;
     private bool m_forceNewHTTPFlow = false;
     
@@ -376,6 +377,8 @@ public class GloebitMoneyModule : IMoneyModule, ISharedRegionModule, GloebitTran
             
             // Should we send a welcome message informing user that Gloebit is enabled
             m_showWelcomeMessage = config.GetBoolean("GLBShowWelcomeMessage", true);
+            // Report each region's module and simulator versions to Gloebit at startup
+            m_reportStartup = config.GetBoolean("GLBReportStartup", true);
             string nsms_msg = "\n\t";
             nsms_msg = String.Format("{0}Welcome Message: {1},\tTo modify, set GLBShowWelcomeMessage in [Gloebit] section of config\n\t", nsms_msg, m_showWelcomeMessage);
             nsms_msg = String.Format("{0}Auth Message: {1},\tTo modify, set GLBShowNewSessionAuthIM in [Gloebit] section of config\n\t", nsms_msg, m_showNewSessionAuthIM);
@@ -619,6 +622,7 @@ public class GloebitMoneyModule : IMoneyModule, ISharedRegionModule, GloebitTran
         }
 
         m_log.LogInformation("[GLOEBITMONEYMODULE] region loaded {0}", scene.RegionInfo.RegionID.ToString());
+        SendStartupReport(scene);
         
         ISimulatorFeaturesModule featuresModule = scene.RequestModuleInterface<ISimulatorFeaturesModule>();
         bool enabled = !m_disablePerSimCurrencyExtras;
@@ -627,6 +631,35 @@ public class GloebitMoneyModule : IMoneyModule, ISharedRegionModule, GloebitTran
         }
     }
     
+    /// <summary>
+    /// SendStartupReport tells Gloebit, in the background, which module and simulator versions
+    /// this region runs: this app's key, the region's id and name, the grid's name and nick, the
+    /// module version, and the simulator's version text (scene.GetSimulatorVersion()).  It does
+    /// nothing when GLBReportStartup is false or GLBSecret isn't set (the report is signed with it).
+    /// Any failure is logged at debug level: the report must never affect the region.
+    /// </summary>
+    private void SendStartupReport(Scene scene) {
+        if (!m_reportStartup || String.IsNullOrEmpty(m_secret) || m_apiW == null) {
+            return;
+        }
+        _ = Task.Run(async () => {
+            try {
+                OSDMap report = new OSDMap();
+                report["client-id"] = m_key;
+                report["region-id"] = scene.RegionInfo.RegionID.ToString();
+                report["region-name"] = scene.RegionInfo.RegionName;
+                report["grid-name"] = m_gridname;
+                report["grid-nick"] = m_gridnick;
+                report["module-version"] = GloebitAPI.MODULE_VERSION;
+                report["simulator-version"] = scene.GetSimulatorVersion();
+                report["sent-at"] = DateTime.UtcNow.ToString("o");
+                await m_apiW.ReportModuleStartupAsync(report).ConfigureAwait(false);
+            } catch (Exception e) {
+                m_log.LogDebug("[GLOEBITMONEYMODULE] Startup report for region {0} not sent: {1}", scene.RegionInfo.RegionID, e.Message);
+            }
+        });
+    }
+
     private void OnSimulatorFeaturesRequest(UUID agentID, ref OSDMap features, Scene scene)
     {
         if (m_enabled == false)
