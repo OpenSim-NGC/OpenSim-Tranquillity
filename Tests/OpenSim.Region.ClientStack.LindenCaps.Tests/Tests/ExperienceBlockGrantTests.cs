@@ -68,6 +68,7 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         private readonly UUID m_other = UUID.Random();
 
         private readonly TestScene m_scene;
+        private readonly StubExperienceService m_service;
         private readonly ExperienceModule m_module;
         private readonly ScenePresence m_avatar;
         private readonly RecordingEngine m_engineA;
@@ -78,7 +79,9 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         {
             m_scene = new SceneHelpers().SetupScene();
 
-            m_scene.RegisterModuleInterface<IExperienceService>(StubExperienceService.Create());
+            IExperienceService service = StubExperienceService.Create();
+            m_service = (StubExperienceService)(object)service;
+            m_scene.RegisterModuleInterface(service);
             m_engineA = RecordingEngine.Create("EngineA");
             m_engineB = RecordingEngine.Create("EngineB");
             m_scene.StackModuleInterface<IScriptModule>((IScriptModule)(object)m_engineA);
@@ -173,6 +176,179 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Empty(m_revoked);
         }
 
+        // ── a script's grant, in one step with the check for a block ──
+
+        private ExperiencePermission Grant(UUID experience, bool save, Action grant)
+            => m_module.GrantUnlessBlocked(m_scene.RegionInfo.RegionID, m_avatar.UUID, experience, save, grant);
+
+        [Fact]
+        public void AYesIsSavedAndKnownBeforeTheScriptGetsItsGrant()
+        {
+            var saved = new List<ExperiencePermission>();
+            m_service.Update = (_, permission) => { saved.Add(permission); return true; };
+            int grants = 0;
+
+            Assert.Equal(ExperiencePermission.Allowed, Grant(m_other, true, () =>
+            {
+                grants++;
+                Assert.Equal(new[] { ExperiencePermission.Allowed }, saved);
+                Assert.Equal(ExperiencePermission.Allowed, m_module.GetExperiencePermission(m_avatar.UUID, m_other));
+            }));
+            Assert.Equal(1, grants);
+        }
+
+        [Fact]
+        public void AGrantWithNoNewAnswerNeedsOneThatIsStoredAndSavesNothing()
+        {
+            m_service.Update = (_, _) => throw new InvalidOperationException("nothing may be saved");
+            Assert.Equal(ExperiencePermission.None, Grant(m_other, false, () => Assert.Fail("granted")));
+
+            m_service.Fetch = _ => new Dictionary<UUID, bool> { [m_other] = true };
+            int grants = 0;
+            Assert.Equal(ExperiencePermission.Allowed, Grant(m_other, false, () => grants++));
+            Assert.Equal(1, grants);
+            Assert.Equal(ExperiencePermission.Allowed, m_module.GetExperiencePermission(m_avatar.UUID, m_other));
+        }
+
+        /// <summary>The avatar forgets the Experience after the script's request found it allowed.</summary>
+        [Fact]
+        public void AnExperienceForgottenMeanwhileGrantsNothing()
+        {
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_other, true);
+            m_module.ForgetExperiencePermissions(m_avatar.UUID, m_other);
+
+            Assert.Equal(ExperiencePermission.None, Grant(m_other, false, () => Assert.Fail("granted")));
+        }
+
+        [Fact]
+        public void ABlockEndsTheGrantsInEveryRegionOfTheSimulator()
+        {
+            var second = new SceneHelpers().SetupScene();
+            second.RegisterModuleInterface<IExperienceService>((IExperienceService)(object)m_service);
+            m_module.AddRegion(second);
+            m_module.RegionLoaded(second);
+            var (_, here) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
+            var (_, item) = AddScript(second, m_blocked, m_avatar.UUID, SLExperienceMask);
+            var (_, other) = AddScript(second, m_other, m_avatar.UUID, SLExperienceMask);
+            Assert.Null(second.GetScenePresence(m_avatar.UUID));
+
+            Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
+
+            AssertGrant(here, UUID.Zero, 0);
+            AssertGrant(item, UUID.Zero, 0);
+            AssertGrant(other, m_avatar.UUID, SLExperienceMask);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ABlockSetInAnotherSimulatorStays(bool save)
+        {
+            // The module here doesn't know it yet
+            m_service.Fetch = _ => new Dictionary<UUID, bool> { [m_blocked] = false };
+            m_service.Update = (_, _) => throw new InvalidOperationException("nothing may be saved");
+
+            Assert.Equal(ExperiencePermission.Blocked, Grant(m_blocked, save, () => Assert.Fail("granted")));
+            Assert.Equal(ExperiencePermission.Blocked, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
+        }
+
+        [Fact]
+        public void AnAnswerThatCannotBeReadOrSavedGrantsNothing()
+        {
+            void None() => Assert.Equal(ExperiencePermission.None, Grant(m_other, true, () => Assert.Fail("granted")));
+            m_service.Update = (_, _) => false;
+            None();
+            m_service.Update = (_, _) => throw new InvalidOperationException("service down");
+            None();
+            m_service.Update = (_, _) => true;
+            m_service.Fetch = _ => null;
+            None();
+            m_service.Fetch = _ => throw new InvalidOperationException("service down");
+            None();
+
+            Assert.Equal(ExperiencePermission.None, m_module.GetExperiencePermission(m_avatar.UUID, m_other));
+        }
+
+        [Fact]
+        public void ARegionTheModuleDoesNotServeGrantsNothing()
+            => Assert.Equal(ExperiencePermission.None,
+                m_module.GrantUnlessBlocked(UUID.Random(), m_avatar.UUID, m_other, true, () => Assert.Fail("granted")));
+
+        /// <summary>
+        /// The avatar blocks the Experience while its earlier yes is being handled: before the save, or between the grant
+        /// and the message to the script. The block waits, then ends the whole grant, and the script hears of it last.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ABlockSetWhileAGrantIsMadeEndsIt(bool afterTheSave)
+        {
+            ExperiencePermission stored = ExperiencePermission.None;
+            m_service.Update = (_, permission) => { stored = permission; return true; };
+            var (_, item) = AddScript(m_blocked, UUID.Zero, 0);
+            var block = new Thread(() => m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false)) { IsBackground = true };
+            void Block()
+            {
+                block.Start();
+                Assert.True(SpinWait.SpinUntil(() => (block.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0, 10000));
+                Thread.Sleep(50);
+                Assert.True((block.ThreadState & ThreadState.WaitSleepJoin) != 0, "the block did not wait");
+            }
+            m_service.Fetch = _ =>
+            {
+                if (!afterTheSave) Block();
+                return new Dictionary<UUID, bool>();
+            };
+
+            Assert.Equal(ExperiencePermission.Allowed, Grant(m_blocked, true, () =>
+            {
+                item.PermsGranter = m_avatar.UUID;
+                item.PermsMask = SLExperienceMask;
+                if (afterTheSave) Block();
+                ((IScriptModule)(object)m_engineA).PostScriptEvent(item.ItemID, "experience_permissions", new object[] { m_avatar.UUID.ToString() });
+            }));
+
+            Assert.True(block.Join(10000));
+            Assert.Equal(ExperiencePermission.Blocked, stored);
+            Assert.Equal(ExperiencePermission.Blocked, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
+            Assert.Equal(UUID.Zero, item.PermsGranter);
+            Assert.Equal(0, item.PermsMask);
+            Assert.Equal(new[] { "experience_permissions", "experience_permissions_denied" }, m_engineA.Posts.Select(p => p.name));
+            Assert.Single(m_revoked);
+        }
+
+        [Fact]
+        public void AnExperienceAllowedAgainWhileItsBlockEndsGrantsKeepsTheNewGrant()
+        {
+            AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
+            var (_, item) = AddScript(m_blocked, UUID.Zero, 0);
+            var allow = new Thread(() =>
+            {
+                m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+                Grant(m_blocked, true, () =>
+                {
+                    item.PermsGranter = m_avatar.UUID;
+                    item.PermsMask = SLExperienceMask;
+                });
+            }) { IsBackground = true };
+            bool waited = false;
+            m_scene.EventManager.OnExperiencePermissionsRevoked += (_, itemId, _, _, _, _) =>
+            {
+                if (itemId == item.ItemID || waited)
+                    return;
+                allow.Start();
+                Assert.True(SpinWait.SpinUntil(() => (allow.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0, 10000));
+                Thread.Sleep(50);
+                waited = (allow.ThreadState & ThreadState.WaitSleepJoin) != 0;
+            };
+
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false);
+
+            Assert.True(allow.Join(10000));
+            Assert.True(waited);
+            AssertGrant(item, m_avatar.UUID, SLExperienceMask);
+        }
+
         [Fact]
         public void AllowingAnExperienceEndsNoGrant()
         {
@@ -232,6 +408,133 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Equal((part.UUID, yengine.ItemID, m_avatar.UUID, m_blocked, YEngineExperienceMask, XP_ERROR_NOT_PERMITTED_LAND), revoked);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void EnteringAParcelThatAllowsWhatTheEstateBlocksEndsTheGrant(bool estateBlocks)
+        {
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, YEngineExperienceMask);
+            Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true));
+            ILandObject parcel = m_scene.LandChannel.GetLandObject(m_avatar.AbsolutePosition);
+            m_scene.LandChannel = StubProxy.Create<ILandChannel>((method, _) =>
+                method.Name == nameof(ILandChannel.GetLandObject) ? (true, (object)parcel) : (false, null));
+            parcel.LandData.ParcelAccessList.Add(
+                new LandAccessEntry { AgentID = m_blocked, Flags = (AccessList)ExperienceModule.ACCESS_LIST_ALLOWED });
+            if (estateBlocks)
+                m_scene.RegionInfo.EstateSettings.BlockedExperiences = new[] { m_blocked };
+
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(m_avatar, 1, m_scene.RegionInfo.RegionID);
+
+            if (estateBlocks)
+                AssertGrant(item, UUID.Zero, 0);
+            else
+                AssertGrant(item, m_avatar.UUID, YEngineExperienceMask);
+        }
+
+        [Fact]
+        public void ABlockSetWhileTheAvatarsPermissionsAreReadIsKept()
+        {
+            Thread block = null;
+            bool blockDoneOrWaiting = false;
+            m_service.Fetch = avatar =>
+            {
+                // The store read its rows before the block. The block is either done before they arrive, or waits
+                block = new Thread(() => m_module.SetExperiencePermissions(avatar, m_blocked, false));
+                block.Start();
+                blockDoneOrWaiting = SpinWait.SpinUntil(() => (block.ThreadState & (ThreadState.Stopped | ThreadState.WaitSleepJoin)) != 0, 10_000);
+                return new Dictionary<UUID, bool> { [m_blocked] = true };
+            };
+
+            Connect(m_avatar.UUID);
+
+            Assert.True(blockDoneOrWaiting);
+            Assert.True(block.Join(10_000));
+            Assert.Equal(ExperiencePermission.Blocked, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
+        }
+
+        [Fact]
+        public void AnAvatarWhosePermissionsCannotBeReadKeepsOnlyItsBlocks()
+        {
+            m_service.Fetch = _ => new Dictionary<UUID, bool> { [m_blocked] = false, [m_other] = true };
+            Connect(m_avatar.UUID);
+            Assert.Equal(ExperiencePermission.Allowed, m_module.GetExperiencePermission(m_avatar.UUID, m_other));
+
+            m_service.Fetch = _ => throw new InvalidOperationException("no database");
+            Connect(m_avatar.UUID);
+
+            Assert.Equal(ExperiencePermission.None, m_module.GetExperiencePermission(m_avatar.UUID, m_other));
+            Assert.Equal(ExperiencePermission.Blocked, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
+        }
+
+        [Fact]
+        public void ABlockOutsideEveryParcelEndsOnlyTheGrantsOfThatExperience()
+        {
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
+            var (_, other) = AddScript(m_other, m_avatar.UUID, YEngineExperienceMask);
+            var detached = new List<UUID>();
+            Wear(m_blocked, detached.Add);
+            Wear(m_other, detached.Add);
+            m_scene.LandChannel = StubProxy.Create<ILandChannel>((method, _) =>
+                (method.Name == nameof(ILandChannel.GetLandObject), null));
+
+            Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
+
+            AssertGrant(item, UUID.Zero, 0);
+            AssertGrant(other, m_avatar.UUID, YEngineExperienceMask);
+            Assert.Equal(new[] { m_blocked }, detached);
+        }
+
+        [Fact]
+        public void ABlockEndsTheGrantWhenTheParcelIsGone()
+        {
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
+            int detached = 0;
+            Wear(m_blocked, _ => detached++);
+            ILandObject parcel = m_scene.LandChannel.GetLandObject(m_avatar.AbsolutePosition);
+            parcel.LandData.ParcelAccessList = null;    // reading the parcel fails
+            m_scene.LandChannel = StubProxy.Create<ILandChannel>((method, _) =>
+                (method.Name == nameof(ILandChannel.GetLandObject), parcel));
+
+            Record.Exception(() => m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
+
+            AssertGrant(item, UUID.Zero, 0);
+            Assert.Equal(1, detached);
+        }
+
+        [Fact]
+        public void ABlockDetachesAfterEveryGrantHasEnded()
+        {
+            // The block also ends this one, of another Experience, which no estate or parcel allows
+            var (_, other) = AddScript(m_other, m_avatar.UUID, YEngineExperienceMask);
+            var masksWhenDetached = new List<int>();
+            Wear(m_blocked, _ => masksWhenDetached.Add(other.PermsMask));
+
+            Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
+
+            Assert.Equal(new[] { 0 }, masksWhenDetached);
+        }
+
+        /// <summary>The avatar wears an object that the Experience attached; detached() gets the Experience when it comes off.</summary>
+        private void Wear(UUID experience, Action<UUID> detached)
+        {
+            SceneObjectGroup worn = SceneHelpers.AddSceneObject(m_scene, "worn", m_avatar.UUID);
+            worn.IsAttachment = true;
+            worn.AttachedAvatar = m_avatar.UUID;
+            worn.AttachmentPoint = 1;
+            worn.AttachedExperienceID = experience;
+            m_avatar.AddAttachment(worn);
+            m_scene.AttachmentsModule = StubProxy.Create<IAttachmentsModule>((method, args) =>
+            {
+                if (method.Name == nameof(IAttachmentsModule.DetachSingleAttachmentToInv))
+                    detached(((SceneObjectGroup)args[1]).AttachedExperienceID);
+                return (true, null);
+            });
+        }
+
+        private void Connect(UUID avatar) =>
+            m_scene.EventManager.TriggerOnNewClient(StubProxy.Create<IClientAPI>((method, _) =>
+                method.Name == "get_AgentId" ? (true, (object)avatar) : (false, null)));
+
         public class RecordingAttachments : DispatchProxy
         {
             public readonly List<SceneObjectGroup> Detached = new();
@@ -283,8 +586,11 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         }
 
         private (SceneObjectPart part, TaskInventoryItem item) AddScript(UUID experience, UUID granter, int mask)
+            => AddScript(m_scene, experience, granter, mask);
+
+        private static (SceneObjectPart part, TaskInventoryItem item) AddScript(Scene scene, UUID experience, UUID granter, int mask)
         {
-            SceneObjectPart part = SceneHelpers.AddSceneObject(m_scene, "Test Object", UUID.Random()).RootPart;
+            SceneObjectPart part = SceneHelpers.AddSceneObject(scene, "Test Object", UUID.Random()).RootPart;
             var item = new TaskInventoryItem
             {
                 ItemID = UUID.Random(),
@@ -309,14 +615,17 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         /// <summary>IExperienceService stand-in: stores every permission change, knows no Experience.</summary>
         public class StubExperienceService : DispatchProxy
         {
+            public Func<UUID, Dictionary<UUID, bool>> Fetch = _ => new Dictionary<UUID, bool>();
+            public Func<UUID, ExperiencePermission, bool> Update = (_, _) => true;
+
             public static IExperienceService Create() => DispatchProxy.Create<IExperienceService, StubExperienceService>();
 
             protected override object Invoke(MethodInfo targetMethod, object[] args)
             {
                 return targetMethod.Name switch
                 {
-                    nameof(IExperienceService.FetchExperiencePermissions) => new Dictionary<UUID, bool>(),
-                    nameof(IExperienceService.UpdateExperiencePermissions) => true,
+                    nameof(IExperienceService.FetchExperiencePermissions) => Fetch((UUID)args[0]),
+                    nameof(IExperienceService.UpdateExperiencePermissions) => Update((UUID)args[1], (ExperiencePermission)args[2]),
                     _ => throw new NotSupportedException(targetMethod.Name),
                 };
             }

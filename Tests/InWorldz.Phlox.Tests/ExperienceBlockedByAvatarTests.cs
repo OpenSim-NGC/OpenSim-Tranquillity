@@ -224,6 +224,25 @@ public class ExperienceBlockedByAvatarTests
         Assert.Equal(0, r.Denials("s3"));
     }
 
+    /// <summary>The engine hears of the block only after the avatar allowed the Experience again and gave a new grant.</summary>
+    [Fact]
+    public void AGrantGivenAfterTheBlockOutlivesTheNewsOfIt()
+    {
+        using var r = new Rig();
+        r.Grant("s1", r.A);
+        Block(r, r.A, r.X);   // nothing pumps the scheduler until the new grant is made
+        Assert.True(r.Module.SetExperiencePermissions(r.A, r.X, true));
+        Api(r.H, r.Item("s1")).llRequestExperiencePermissions(r.A.ToString(), "");
+
+        string granted = "s1 xp=" + r.A;
+        Assert.True(r.H.PumpUntil(() => r.H.Said.Count(s => s == granted) == 2), SavedStateRig.SaidText(r.H));
+        r.H.PumpUntilIdle(TimeSpan.FromSeconds(2));
+        Assert.Equal(new[] { granted, "s1 xpdenied=" + r.A + " 4", granted },
+            r.H.Said.Where(s => s.StartsWith("s1 xp=", StringComparison.Ordinal) || s.StartsWith("s1 xpdenied=", StringComparison.Ordinal)));
+        Assert.Equal(Perms("s1", ExperiencePerms, r.A), r.Report("s1"));
+        Assert.True(Api(r.H, r.Item("s1")).HoldsExperienceGrantFrom(r.A));
+    }
+
     [Fact]
     public void TheEndedGrantStaysEndedAfterARegionStopAndStart()
     {
