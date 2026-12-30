@@ -1084,6 +1084,7 @@ namespace InWorldz.Phlox.Glue
         void llMapBeacon(string agent, string text, Vector3 color);
         string llGetStartString();
         void llSetGroundTexture(string texture, int corner);
+        int llSetGroundTexture(LSLList changes);
         void llTargetedEmail(int targetType, string address, string subject, string message);
 
         // ---- SL names and arities. Older spellings above stay as aliases. ----

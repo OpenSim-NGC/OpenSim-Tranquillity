@@ -79,13 +79,17 @@ public class ScriptEnvironmentRightsTests
         : $"llReplaceEnvironment({pos}, \"\", -1, {NewLength}, {NewOffset})";
 
     /// <summary>The value the script got back.</summary>
-    private int Run(Rig r, string function, string pos)
+    private int Run(Rig r, string function, string pos) => int.Parse(Answer(r, "(string)" + Call(function, pos)));
+
+    /// <summary>What the script says of a string expression.</summary>
+    private string Answer(Rig r, string expression)
     {
-        r.H.RezScript("default { state_entry() { llSay(0, \"r=\" + (string)" + Call(function, pos) + "); } }");
+        r.H.ClearSaid(UUID.Zero);
+        r.H.RezScript("default { state_entry() { llSay(0, \"r=\" + " + expression + "); } }");
         Assert.True(r.H.PumpUntil(() => r.H.Said.Any(s => s.StartsWith("r=")), TestWait.Default),
             "the script never answered: " + string.Join(" | ", r.H.Said));
         _out.WriteLine(string.Join("\n", r.H.Said));
-        return int.Parse(r.H.Said.First(s => s.StartsWith("r=")).Substring(2));
+        return r.H.Said.First(s => s.StartsWith("r=")).Substring(2);
     }
 
     [Theory]
@@ -188,5 +192,80 @@ public class ScriptEnvironmentRightsTests
         Assert.Equal(1, result);
         Assert.Equal((NewLength, NewOffset), r.RegionDay);
         Assert.Null(r.OwnLand.LandData.Environment);
+    }
+
+    // What each rule gives is ScriptEnvironment, tested with the shared script API; this is that Phlox uses it.
+    [Fact]
+    public void llGetEnvironment_ReadsTheEnvironmentThatIsSet()
+    {
+        using var r = NewRig();
+        r.OwnLand.LandData.Environment = new ViewerEnvironment { DayLength = NewLength, DayOffset = NewOffset };
+
+        // Day length, day offset, seconds into the day
+        Assert.Matches(@"^20000\|3600\|[\d.]+$", Answer(r, $"llDumpList2String(llGetEnvironment({Own}, [ENVIRONMENT_DAYINFO]), \"|\")"));
+        Assert.Matches(@"^14400\|57600\|[\d.]+$", Answer(r, $"llDumpList2String(llGetEnvironment({Region}, [ENVIRONMENT_DAYINFO]), \"|\")"));
+
+        // Every type a value can have gets to the script: vector, float, integer, rotation
+        string types = Answer(r, $"(string)llGetListEntryType(llGetEnvironment({Region}, [SKY_CLOUDS]), 0) + "
+            + $"(string)llGetListEntryType(llGetEnvironment({Region}, [SKY_SUN]), 0) + "
+            + $"(string)llGetListEntryType(llGetEnvironment({Region}, [WATER_FOG]), 1) + "
+            + $"(string)llGetListEntryType(llGetEnvironment({Region}, [SKY_TEXTURE_DEFAULTS]), 0)");
+        Assert.Equal("5621", types);
+
+        Assert.Equal("0", Answer(r, $"(string)llGetListLength(llGetEnvironment({Region}, [99999, \"x\"]))"));
+        Assert.Contains(r.H.Said, s => s.Contains("llGetEnvironment: unknown or unsupported parameter 99999"));
+    }
+
+    [Fact]
+    public void llReplaceEnvironment_RemovesTheParcelsOwn_AndRefusesWhatItCannotLoad()
+    {
+        using var r = NewRig();
+        r.OwnLand.LandData.Environment = new ViewerEnvironment { DayLength = 14400, DayOffset = 57600 };
+
+        // It was said to have worked, with nothing loaded
+        Assert.Equal("-5", Answer(r, $"(string)llReplaceEnvironment({Own}, \"sunset\", -1, -1, -1)"));
+        Assert.NotNull(r.OwnLand.LandData.Environment);
+
+        Assert.Equal("1", Answer(r, $"(string)llReplaceEnvironment({Own}, \"\", -1, -1, -1)"));
+        Assert.Null(r.OwnLand.LandData.Environment);
+    }
+
+    [Fact]
+    public void llSetEnvironment_OfWhichNothingWasApplied_IsNoSuccess()
+    {
+        using var r = NewRig();
+        r.OwnLand.LandData.Environment = new ViewerEnvironment { DayLength = 14400, DayOffset = 57600 };
+
+        Assert.Equal("-5", Answer(r, $"(string)llSetEnvironment({Own}, [SKY_GAMMA, 1.0])"));
+        Assert.Equal("-5", Answer(r, $"(string)llSetEnvironment({Own}, [ENVIRONMENT_DAYINFO, 5])"));
+    }
+
+    [Fact]
+    public void llSetGroundTexture_HasSecondLifesForm_AndTheOldOne()
+    {
+        using var r = NewRig();
+        r.H.Scene.RegionInfo.EstateSettings.EstateOwner = r.Owner;
+        UUID grass = UUID.Random(), rock = UUID.Random();
+        var settings = r.H.Scene.RegionInfo.RegionSettings;
+
+        Assert.Equal("0", Answer(r, $"(string)llSetGroundTexture([TERRAIN_DETAIL_2, \"{grass}\", TERRAIN_HEIGHT_RANGE_NE, 5, 9.5])"));
+        Assert.Equal(grass, settings.TerrainTexture2);
+        Assert.Equal((5.0, 9.5), (settings.Elevation1NE, settings.Elevation2NE));
+
+        r.H.RezScript($"default {{ state_entry() {{ llSetGroundTexture(\"{rock}\", 3); llSay(0, \"old form\"); }} }}");
+        Assert.True(r.H.PumpUntil(() => r.H.Said.Contains("old form"), TestWait.Default), string.Join(" | ", r.H.Said));
+        Assert.Equal(rock, settings.TerrainTexture4);
+    }
+
+    [Fact]
+    public void llSetGroundTexture_NeedsEstateRights()
+    {
+        using var r = NewRig();
+        UUID before = r.H.Scene.RegionInfo.RegionSettings.TerrainTexture1;
+
+        Answer(r, $"(string)llSetGroundTexture([TERRAIN_DETAIL_1, \"{UUID.Random()}\"])");
+
+        Assert.Equal(before, r.H.Scene.RegionInfo.RegionSettings.TerrainTexture1);
+        Assert.Contains(r.H.Said, s => s.Contains("llSetGroundTexture: requires estate manager permissions"));
     }
 }

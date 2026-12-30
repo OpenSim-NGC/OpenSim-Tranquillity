@@ -912,8 +912,6 @@ such list.
   raise "not yet supported for setting".
 - `llReplaceEnvironment` applies the day length and offset but never loads the named
   environment asset.
-- `llSetAgentEnvironment` cannot apply its settings list yet: after SL's checks it shouts an
-  error and returns `ENV_INVALID_RULE`. `llReplaceAgentEnvironment` works.
 - `llGetEnvironment` returns fixed defaults for most sky parameters.
 - `llGetAgentInfo` never sets `AGENT_AUTOPILOT`.
 - `llGetParcelDetails` / `osGetParcelDetails`:

@@ -65,6 +65,9 @@ public interface IEnvironmentModule
     /// </summary>
     bool ClearWeatherOverlay(UUID setter, int transition);
 
+    /// <summary>What viewers are shown in place of the stored environments, or null without weather.</summary>
+    ViewerEnvironment Weather { get; }
+
     /// <summary>The parcel environment version to tell a viewer: -1 (use the region's) while weather shows.</summary>
     int ViewerParcelEnvironmentVersion(int storedVersion);
 

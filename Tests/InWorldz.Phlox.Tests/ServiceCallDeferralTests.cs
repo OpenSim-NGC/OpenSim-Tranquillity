@@ -113,7 +113,7 @@ public class ServiceCallDeferralTests
         => InstallAccountDelay(h, id => { gateForId(id)?.Pass(); return 0; });
 
     /// <summary>Service threads waiting for work: a thread is idle again only after its call's answer was handled.</summary>
-    private static int IdleServiceThreads(SchedulerHarness h)
+    internal static int IdleServiceThreads(SchedulerHarness h)
     {
         var exe = typeof(global::Phlox.ScriptEngine.PhloxEngine).GetField("m_ExeScheduler", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(h.Engine)!;
         return (int)exe.GetType().GetField("m_ServiceThreadsIdle", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(exe)!;
