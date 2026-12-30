@@ -58,7 +58,13 @@ public class AvatarFactoryModule : IAvatarFactoryModule, INonSharedRegionModule
     private object m_updatesLock = new object();
     private int m_updatesbusy = 0;
 
-    private object m_setAppearanceLock = new object();
+    private readonly object m_setAppearanceLock = new object();
+
+    public void WithAppearanceLock(Action commit)
+    {
+        lock (m_setAppearanceLock)
+            commit();
+    }
 
     #region Region Module interface
 
@@ -200,16 +206,19 @@ public class AvatarFactoryModule : IAvatarFactoryModule, INonSharedRegionModule
 
     public void SetAppearance(IScenePresence sp, Primitive.TextureEntry textureEntry, byte[] visualParams, Vector3 avSize, WearableCacheItem[] cacheItems)
     {
-        float oldoff = sp.Appearance.AvatarFeetOffset;
-        Vector3 oldbox = sp.Appearance.AvatarBoxSize;
+        lock (m_setAppearanceLock)
+        {
+            float oldoff = sp.Appearance.AvatarFeetOffset;
+            Vector3 oldbox = sp.Appearance.AvatarBoxSize;
 
-        SetAppearance(sp, textureEntry, visualParams, cacheItems);
-        sp.Appearance.SetSize(avSize);
+            SetAppearance(sp, textureEntry, visualParams, cacheItems);
+            sp.Appearance.SetSize(avSize);
 
-        float off = sp.Appearance.AvatarFeetOffset;
-        Vector3 box = sp.Appearance.AvatarBoxSize;
-        if (oldoff != off || oldbox != box)
-            ((ScenePresence)sp).SetSize(box, off);
+            float off = sp.Appearance.AvatarFeetOffset;
+            Vector3 box = sp.Appearance.AvatarBoxSize;
+            if (oldoff != off || oldbox != box)
+                ((ScenePresence)sp).SetSize(box, off);
+        }
     }
 
     /// <summary>

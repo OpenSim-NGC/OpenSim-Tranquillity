@@ -34,6 +34,9 @@ public delegate void ReportOutputAction(string format, params object[] args);
 
 public interface IAvatarFactoryModule
 {
+    /// <summary>Commit a conditional appearance change on the same lock as viewer updates.</summary>
+    void WithAppearanceLock(Action commit) => commit();
+
     void SetAppearance(IScenePresence sp, AvatarAppearance appearance, WearableCacheItem[] cacheItems);
     void SetAppearance(IScenePresence sp, Primitive.TextureEntry textureEntry, byte[] visualParams, WearableCacheItem[] cacheItems);
     void SetPreferencesHoverZ(UUID agentId, float val);
