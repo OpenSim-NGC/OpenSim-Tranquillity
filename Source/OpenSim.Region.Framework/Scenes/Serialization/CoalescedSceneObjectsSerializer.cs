@@ -62,8 +62,9 @@ public class CoalescedSceneObjectsSerializer
     /// <param name="doScriptStates">
     /// If true then serialize script states.  This will halt any running scripts
     /// </param>
+    /// <param name="withForces">If false, the constant force and torque of llSetForce and llSetTorque are written as zero.</param>
     /// <returns></returns>
-    public static string ToXml(CoalescedSceneObjects coa, bool doScriptStates)
+    public static string ToXml(CoalescedSceneObjects coa, bool doScriptStates, bool withForces = true)
     {
         using (StringWriter sw = new StringWriter())
         {
@@ -100,7 +101,7 @@ public class CoalescedSceneObjectsSerializer
                     writer.WriteAttributeString("offsety", offsets[i].Y.ToString(Culture.FormatProvider));
                     writer.WriteAttributeString("offsetz", offsets[i].Z.ToString(Culture.FormatProvider));
 
-                    SceneObjectSerializer.ToOriginalXmlFormat(obj, writer, doScriptStates);
+                    SceneObjectSerializer.ToOriginalXmlFormat(obj, writer, doScriptStates, false, withForces);
 
                     writer.WriteEndElement(); // SceneObjectGroup
                 }

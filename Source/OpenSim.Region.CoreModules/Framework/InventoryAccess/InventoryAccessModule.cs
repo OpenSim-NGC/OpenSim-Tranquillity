@@ -507,9 +507,6 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
         {
             objectGroup.RootPart.KeyframeMotion?.Suspend();
 
-            objectGroup.RootPart.SetForce(Vector3.Zero);
-            objectGroup.RootPart.SetAngularImpulse(Vector3.Zero, false);
-
             //originalKeyframes[objectGroup.UUID] = objectGroup.RootPart.KeyframeMotion;
             //objectGroup.RootPart.KeyframeMotion = null;
 
@@ -554,10 +551,13 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
             // in any reasonable time period.  Therefore, we'll avoid it.  The worst that can happen is that if
             // the client/server crashes rather than logging out normally, the attachment's scripts will resume
             // without state on relog.  Arguably, this is what we want anyway.
+            //
+            // The stored copy carries no llSetForce or llSetTorque. The live object keeps them: it stays in the region
+            // when it is only copied, or when the take fails.
             if (objlist.Count > 1)
-                itemXml = CoalescedSceneObjectsSerializer.ToXml(coa, !asAttachment);
+                itemXml = CoalescedSceneObjectsSerializer.ToXml(coa, !asAttachment, false);
             else
-                itemXml = SceneObjectSerializer.ToOriginalXmlFormat(objlist[0], !asAttachment);
+                itemXml = SceneObjectSerializer.ToOriginalXmlFormat(objlist[0], !asAttachment, false);
         }
         finally
         {
@@ -615,9 +615,15 @@ public class BasicInventoryAccessModule : INonSharedRegionModule, IInventoryAcce
             Utils.StringToBytes(itemXml),
             objlist[0].OwnerID.ToString());
         // A failed asset store must not leave a persisted inventory record pointing at a
-        // missing asset (the deleter would then delete the scene original).
-        if (string.IsNullOrEmpty(m_Scene.AssetService.Store(asset)))
+        // missing asset (the deleter would then delete the scene original). The asset services answer an
+        // all-zero ID, not an empty one, when the store fails.
+        string storedID = m_Scene.AssetService.Store(asset);
+        if (string.IsNullOrEmpty(storedID) || storedID == UUID.ZeroString)
+        {
+            m_log.LogWarning("[INVENTORY ACCESS MODULE]: The asset for object {0} {1} could not be stored; it is not copied to inventory",
+                name, objlist[0].UUID);
             return null;
+        }
 
         item.Description = desc;
         item.Name = name;

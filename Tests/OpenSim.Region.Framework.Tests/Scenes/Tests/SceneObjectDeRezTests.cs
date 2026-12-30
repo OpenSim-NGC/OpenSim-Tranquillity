@@ -27,11 +27,15 @@
 
 using System.Threading;
 using System.Threading.Tasks;
+using System.Reflection;
 using OpenSim.Framework;
 using OpenSim.Region.CoreModules.Framework.EntityTransfer;
 using OpenSim.Region.CoreModules.Framework.InventoryAccess;
 using OpenSim.Region.CoreModules.ServiceConnectorsOut.Simulation;
 using OpenSim.Region.CoreModules.World.Permissions;
+using OpenSim.Region.Framework.Interfaces;
+using OpenSim.Region.PhysicsModules.BasicPhysics;
+using OpenSim.Region.PhysicsModules.SharedBase;
 using OpenSim.Services.Interfaces;
 using OpenSim.Tests.Common;
 
@@ -158,6 +162,33 @@ namespace OpenSim.Region.Framework.Scenes.Tests
 
             Assert.Equal(new List<uint> { soLocalId }, client.ReceivedKills);
             Assert.Empty(other.ReceivedKills);
+        }
+
+        [Fact]
+        public void DeRezObjects_ChildPrimDoesNotKillOrDeleteGroup()
+        {
+            UUID userId = UUID.Parse("10000000-0000-0000-0000-000000000001");
+            UUID otherId = UUID.Parse("10000000-0000-0000-0000-000000000002");
+
+            TestScene scene = new SceneHelpers().SetupScene();
+            IConfigSource configSource = new IniConfigSource();
+            IConfig config = configSource.AddConfig("Startup");
+            config.Set("serverside_object_permissions", true);
+            SceneHelpers.SetupSceneModules(scene, configSource, new object[] { new DefaultPermissionsModule() });
+            TestClient client = (TestClient)SceneHelpers.AddScenePresence(scene, userId).ControllingClient;
+            TestClient other = (TestClient)SceneHelpers.AddScenePresence(scene, otherId).ControllingClient;
+            scene.SceneObjectGroupDeleter.Enabled = false;
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(scene, 2, userId, "linkset", 0x10);
+            uint childId = so.Parts[1].LocalId;
+            client.ReceivedKills.Clear();
+            other.ReceivedKills.Clear();
+
+            scene.DeRezObjects(client, new List<uint> { childId }, UUID.Zero, DeRezAction.Delete, UUID.Zero);
+
+            Assert.DoesNotContain(childId, client.ReceivedKills);
+            Assert.Empty(other.ReceivedKills);
+            Assert.False(so.IsDeleted);
+            Assert.Same(so, scene.SceneGraph.GetGroupByPrim(childId));
         }
 
         private static SceneObjectGroup AddAttachment(TestScene scene, UUID ownerId)
@@ -356,9 +387,8 @@ namespace OpenSim.Region.Framework.Scenes.Tests
 
             SceneHelpers.SetupSceneModules(scene, new object[] { });
 
-            // Turn off the timer on the async sog deleter - we'll crank it by hand for this test.
-            AsyncSceneObjectGroupDeleter sogd = scene.SceneObjectGroupDeleter;
-            sogd.Enabled = false;
+            // Exercise the normal drain path; the blocking module holds the first copy open for the duplicate assertion.
+            scene.SceneObjectGroupDeleter.Enabled = true;
 
             SceneObjectGroup so = SceneHelpers.AddSceneObject(scene, myObjectName, agentId);
 
@@ -408,6 +438,152 @@ namespace OpenSim.Region.Framework.Scenes.Tests
         }
 
         [Fact]
+        public async Task DeleteToInventory_ATakeThatOverlapsAPendingOneStillTakesItsOtherObjects()
+        {
+            UUID userId = UUID.Parse("10000000-0000-0000-0000-000000000001");
+            TestScene scene = new SceneHelpers().SetupScene();
+            IConfigSource configSource = new IniConfigSource();
+            configSource.AddConfig("Modules").Set("InventoryAccessModule", "BasicInventoryAccessModule");
+            BlockingInventoryAccessModule inventoryAccess = new();
+            SceneHelpers.SetupSceneModules(scene, configSource, new object[] { inventoryAccess });
+            UserAccountHelpers.CreateUserWithInventory(scene, userId);
+            TestClient client = (TestClient)SceneHelpers.AddScenePresence(scene, userId).ControllingClient;
+            scene.SceneObjectGroupDeleter.Enabled = true;
+            SceneObjectGroup first = SceneHelpers.AddSceneObject(scene, "first", userId);
+            SceneObjectGroup second = SceneHelpers.AddSceneObject(scene, "second", userId);
+
+            Task pending = Task.Run(() => scene.SceneObjectGroupDeleter.DeleteToInventory(
+                DeRezAction.Take, UUID.Zero, new List<SceneObjectGroup> { first }, client, true),
+                TestContext.Current.CancellationToken);
+            try
+            {
+                Assert.True(inventoryAccess.Entered.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+                scene.SceneObjectGroupDeleter.DeleteToInventory(
+                    DeRezAction.Take, UUID.Zero, new List<SceneObjectGroup> { first, second }, client, true);
+                Assert.True(second.IsDeletePending);
+            }
+            finally
+            {
+                inventoryAccess.Release.Set();
+            }
+            await pending.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+            Assert.Equal(2, inventoryAccess.Calls);
+            Assert.Null(scene.SceneGraph.GetGroupByPrim(first.LocalId));
+            Assert.Null(scene.SceneGraph.GetGroupByPrim(second.LocalId));
+        }
+
+        [Fact]
+        public void DeRezObjects_DuplicateIdsAreProcessedOnce()
+        {
+            UUID userId = UUID.Parse("10000000-0000-0000-0000-000000000001");
+            TestScene scene = new SceneHelpers().SetupScene();
+            IConfigSource configSource = new IniConfigSource();
+            IConfig config = configSource.AddConfig("Modules");
+            config.Set("InventoryAccessModule", "BasicInventoryAccessModule");
+            RecordingInventoryAccessModule inventoryAccess = new();
+            SceneHelpers.SetupSceneModules(scene, configSource, new object[] { inventoryAccess });
+            TestClient client = (TestClient)SceneHelpers.AddScenePresence(scene, userId).ControllingClient;
+            scene.SceneObjectGroupDeleter.Enabled = false;
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(scene, "so1", userId);
+
+            scene.DeRezObjects(client, new List<uint> { so.LocalId, so.LocalId }, UUID.Zero, DeRezAction.Take, UUID.Zero);
+
+            Assert.Equal(1, inventoryAccess.Calls);
+            Assert.Equal(1, inventoryAccess.LastGroupCount);
+            Assert.True(so.IsDeleted);
+        }
+
+        [Fact]
+        public void DeRezObjects_ChildBeforeRootStillDerezzesGroupOnce()
+        {
+            UUID userId = UUID.Parse("10000000-0000-0000-0000-000000000001");
+            TestScene scene = new SceneHelpers().SetupScene();
+            IConfigSource configSource = new IniConfigSource();
+            IConfig config = configSource.AddConfig("Modules");
+            config.Set("InventoryAccessModule", "BasicInventoryAccessModule");
+            RecordingInventoryAccessModule inventoryAccess = new();
+            SceneHelpers.SetupSceneModules(scene, configSource, new object[] { inventoryAccess });
+            TestClient client = (TestClient)SceneHelpers.AddScenePresence(scene, userId).ControllingClient;
+            scene.SceneObjectGroupDeleter.Enabled = false;
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(scene, 2, userId, "linkset", 0x10);
+            uint childId = so.Parts[1].LocalId;
+
+            scene.DeRezObjects(client, new List<uint> { childId, so.LocalId }, UUID.Zero, DeRezAction.Take, UUID.Zero);
+
+            Assert.Equal(1, inventoryAccess.Calls);
+            Assert.Equal(1, inventoryAccess.LastGroupCount);
+            Assert.True(so.IsDeleted);
+        }
+
+        [Fact]
+        public void DeRezObjects_PreUnlinkDeletionFailureStillCompletesDeletion()
+        {
+            // A physics failure during dismantle must not strand a registered,
+            // script-less group next to its persisted inventory copy: deletion
+            // completes (logged) and the group leaves the scene graph.
+            UUID userId = UUID.Parse("10000000-0000-0000-0000-000000000001");
+            TestScene scene = new SceneHelpers().SetupScene();
+            ThrowingPhysicsScene physics = new();
+            scene.PhysicsScene = physics;
+            IConfigSource configSource = new IniConfigSource();
+            IConfig config = configSource.AddConfig("Modules");
+            config.Set("InventoryAccessModule", "BasicInventoryAccessModule");
+            RecordingInventoryAccessModule inventoryAccess = new();
+            SceneHelpers.SetupSceneModules(scene, configSource, new object[] { inventoryAccess });
+            TestClient client = (TestClient)SceneHelpers.AddScenePresence(scene, userId).ControllingClient;
+            scene.SceneObjectGroupDeleter.Enabled = false;
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(scene, "physical", userId);
+            Assert.NotNull(so.RootPart.PhysActor);
+
+            scene.DeRezObjects(client, new List<uint> { so.LocalId }, UUID.Zero, DeRezAction.Take, UUID.Zero);
+
+            Assert.True(physics.Removals > 0, "the physics failure was not reached");
+            Assert.False(so.IsDeletePending);
+            Assert.True(so.IsDeleted);
+            Assert.Null(scene.SceneGraph.GetGroupByPrim(so.LocalId));
+        }
+
+        [Fact]
+        public void DeRezObjects_PostUnlinkDeletionFailureLeavesGroupDeleted()
+        {
+            UUID userId = UUID.Parse("10000000-0000-0000-0000-000000000001");
+            TestScene scene = new SceneHelpers().SetupScene();
+            IConfigSource configSource = new IniConfigSource();
+            IConfig config = configSource.AddConfig("Modules");
+            config.Set("InventoryAccessModule", "BasicInventoryAccessModule");
+            RecordingInventoryAccessModule inventoryAccess = new();
+            SceneHelpers.SetupSceneModules(scene, configSource, new object[] { inventoryAccess });
+            TestClient client = (TestClient)SceneHelpers.AddScenePresence(scene, userId).ControllingClient;
+            scene.SceneObjectGroupDeleter.Enabled = false;
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(scene, "physical", userId);
+            ISimulationDataService inner = scene.SimulationDataService;
+            int removals = 0;
+            ISimulationDataService throwing = StubProxy.Create<ISimulationDataService>((method, args) =>
+            {
+                if (method.Name == nameof(ISimulationDataService.RemoveObject))
+                {
+                    removals++;
+                    throw new InvalidOperationException("injected post-unlink failure");
+                }
+                return (true, method.Invoke(inner, args));
+            });
+            FieldInfo field = typeof(Scene).GetField("m_SimulationDataService", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(field);
+            field.SetValue(scene, throwing);
+            client.ReceivedKills.Clear();
+
+            scene.DeRezObjects(client, new List<uint> { so.LocalId }, UUID.Zero, DeRezAction.Take, UUID.Zero);
+
+            // The database failed after the object left the scene, and the viewers are still told that it is gone.
+            Assert.Equal(1, removals);
+            Assert.Contains(so.LocalId, client.ReceivedKills);
+            Assert.True(so.IsDeleted);
+            Assert.False(so.IsDeletePending);
+            Assert.Null(scene.SceneGraph.GetGroupByPrim(so.LocalId));
+        }
+
+        [Fact]
         public void FailedInventoryCopyLeavesObjectLiveAndClearsPending()
         {
             UUID userId = UUID.Parse("10000000-0000-0000-0000-000000000001");
@@ -425,6 +601,71 @@ namespace OpenSim.Region.Framework.Scenes.Tests
             Assert.False(so.IsDeletePending);
             Assert.False(so.IsDeleted);
             Assert.Same(so, scene.GetSceneObjectPart(so.LocalId)?.ParentGroup);
+            // what changed while it was marked deleted was not sent, so the viewers get all of it again
+            Assert.Equal(PrimUpdateFlags.FullUpdate, so.RootPart.UpdateFlag & PrimUpdateFlags.FullUpdate);
+        }
+
+        /// <summary>
+        /// One take after the other fails. Whoever looks at any moment must not take the object for one that is gone.
+        /// </summary>
+        [Fact]
+        public void AnObjectWhoseTakesFailIsNeverDeletedForGood()
+        {
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(new SceneHelpers().SetupScene());
+            const BindingFlags NonPublic = BindingFlags.Instance | BindingFlags.NonPublic;
+            Action begin = typeof(SceneObjectGroup).GetMethod("BeginDelivery", NonPublic).CreateDelegate<Action>(so);
+            Action<bool> end = typeof(SceneObjectGroup).GetMethod("EndDelivery", NonPublic).CreateDelegate<Action<bool>>(so);
+            bool done = false;
+            using ManualResetEventSlim taking = new();
+            Thread taker = new(() =>
+            {
+                while (!Volatile.Read(ref done))
+                {
+                    begin();
+                    end(true);
+                    taking.Set();
+                }
+            }) { IsBackground = true };
+            int gone = 0;
+
+            taker.Start();
+            Assert.True(taking.Wait(30_000));
+            for (long until = Environment.TickCount64 + 200; Environment.TickCount64 < until;)
+                if (so.IsDeletedForGood)
+                    gone++;
+            Volatile.Write(ref done, true);
+            taker.Join();
+
+            Assert.Equal(0, gone);
+            begin();
+            end(false);
+            Assert.True(so.IsDeletedForGood);
+        }
+
+        private sealed class ThrowingPhysicsScene : BasicScene
+        {
+            public int Removals { get; private set; }
+
+            public override void RemovePrim(PhysicsActor prim)
+            {
+                Removals++;
+                throw new InvalidOperationException("injected deletion failure");
+            }
+        }
+
+        private sealed class RecordingInventoryAccessModule : BasicInventoryAccessModule
+        {
+            public int Calls { get; private set; }
+            public int LastGroupCount { get; private set; }
+
+            public override List<InventoryItemBase> CopyToInventory(
+                DeRezAction action, UUID folderID, List<SceneObjectGroup> objectGroups,
+                IClientAPI remoteClient, bool asAttachment)
+            {
+                Calls++;
+                LastGroupCount = objectGroups.Count;
+                return new() { new InventoryItemBase() };
+            }
         }
 
         private sealed class FailingInventoryAccessModule : BasicInventoryAccessModule
@@ -432,7 +673,12 @@ namespace OpenSim.Region.Framework.Scenes.Tests
             public override List<InventoryItemBase> CopyToInventory(
                 DeRezAction action, UUID folderID, List<SceneObjectGroup> objectGroups,
                 IClientAPI remoteClient, bool asAttachment)
-                => new() { null };
+            {
+                // any earlier update is dropped by now, as the object is marked deleted
+                foreach (SceneObjectGroup g in objectGroups)
+                    g.RootPart.UpdateFlag = PrimUpdateFlags.None;
+                return new() { null };
+            }
         }
 
         private sealed class BlockingInventoryAccessModule : BasicInventoryAccessModule

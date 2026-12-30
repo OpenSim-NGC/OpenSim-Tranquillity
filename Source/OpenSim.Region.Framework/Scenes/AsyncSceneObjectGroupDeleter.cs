@@ -90,16 +90,12 @@ public class AsyncSceneObjectGroupDeleter
         {
             lock (m_pendingLock)
             {
-                foreach (SceneObjectGroup g in objectGroups)
-                {
-                    if (g.IsDeletePending || g.IsDeleted)
-                        return;
-                }
-                foreach (SceneObjectGroup g in objectGroups)
-                {
-                    g.IsDeleted = true;
-                    g.IsDeletePending = true;
-                }
+                // An object another request is already taking is left to that request; the rest of this one goes on.
+                dtis.objectGroups = objectGroups.FindAll(g => !g.IsDeletePending && !g.IsDeleted);
+                if (dtis.objectGroups.Count == 0)
+                    return;
+                foreach (SceneObjectGroup g in dtis.objectGroups)
+                    g.BeginDelivery();
             }
         }
 
@@ -134,16 +130,22 @@ public class AsyncSceneObjectGroupDeleter
 
     private void ClearDeletePending(IEnumerable<SceneObjectGroup> groups, bool restore)
     {
+        List<SceneObjectGroup> restored = new();
         lock (m_pendingLock)
         {
             foreach (SceneObjectGroup g in groups)
             {
-                if (restore && g.IsDeletePending &&
-                    m_scene.SceneGraph.GetGroupByPrim(g.RootPart.LocalId) == g)
-                    g.IsDeleted = false;
-                g.IsDeletePending = false;
+                bool stays = restore && g.IsDeletePending &&
+                    m_scene.SceneGraph.GetGroupByPrim(g.RootPart.LocalId) == g;
+                g.EndDelivery(stays);
+                if (stays)
+                    restored.Add(g);
             }
         }
+
+        // Updates that came while the object was marked deleted were not sent
+        foreach (SceneObjectGroup g in restored)
+            g.ScheduleGroupForFullUpdate();
     }
 
     /// <summary>
