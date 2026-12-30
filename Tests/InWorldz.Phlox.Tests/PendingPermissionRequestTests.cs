@@ -250,7 +250,7 @@ public class PendingPermissionRequestTests
     }
 
     [Fact]
-    public void AnotherExperienceEndsTheGrantOfTheOldOneAndIsSaved()
+    public void AnotherExperienceEndsTheGrantOfTheOldOne()
     {
         using var r = new Rig(consent: true);
         r.Ask(true);
@@ -266,18 +266,19 @@ public class PendingPermissionRequestTests
         PutIntoAnother(r);
         Assert.Equal(0, item.PermsMask);
         Assert.Equal(UUID.Zero, r.Api.HeldExperienceGrant());
-        Assert.True(r.H.Prim.ParentGroup.HasGroupChanged);
     }
 
     [Fact]
-    public void AnotherExperienceLeavesAnOrdinaryGrant()
+    public void AnotherExperienceLeavesAnOrdinaryGrantAndIsSaved()
     {
         using var r = new Rig(consent: true);
         r.Ask(false);
         r.Answer(false);
         Assert.True(r.H.PumpUntil(() => r.H.Said.Contains("rtp=" + TriggerAnimation)), SavedStateRig.SaidText(r.H));
+        r.H.Prim.ParentGroup.HasGroupChanged = false;
         PutIntoAnother(r);
         Assert.Equal(TriggerAnimation, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
+        Assert.True(r.H.Prim.ParentGroup.HasGroupChanged);
     }
 
     /// <summary>The script goes to another Experience while the yes to the old one is saved.</summary>
