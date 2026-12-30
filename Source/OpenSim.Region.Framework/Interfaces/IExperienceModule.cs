@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using OpenMetaverse;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Services.Interfaces;
@@ -67,4 +68,26 @@ public interface IRegionExperienceModule : IExperienceModule
 
     /// <summary>All three estate lists for one region, read as one snapshot.</summary>
     (UUID[] Allowed, UUID[] Trusted, UUID[] Blocked) GetEstateExperiences(UUID regionId);
+}
+
+/// <summary>Gives a script what an avatar allows an Experience, in one step.</summary>
+public interface IExperienceConsentModule : IExperienceModule
+{
+    /// <summary>
+    /// Runs <paramref name="grant"/> unless the avatar has blocked the Experience. A block of the same avatar comes
+    /// wholly before this or wholly after it, so it either stops the grant or finds it and ends it. Allowed: the grant
+    /// was made. Blocked: the avatar has blocked the Experience, and that stays. None: its answer could not be read or
+    /// saved, or without <paramref name="save"/> the avatar does not allow the Experience (any more).
+    /// </summary>
+    /// <param name="regionId">The region the script is in.</param>
+    /// <param name="save">The avatar has just said yes, or need not be asked: save that first. False: only what it has
+    /// allowed before counts.</param>
+    /// <param name="grant">Gives the script the permissions and tells it. Must not wait for another thread.</param>
+    ExperiencePermission GrantUnlessBlocked(UUID regionId, UUID avatar_id, UUID experience_id, bool save, Action grant);
+
+    /// <summary>
+    /// Forgets that the avatar allows the Experience and ends every grant it gave through it on this simulator. The
+    /// avatar's own block stays. False: it has blocked the Experience, or that could not be read or saved.
+    /// </summary>
+    bool ForgetUnlessBlocked(UUID regionId, UUID avatar_id, UUID experience_id);
 }

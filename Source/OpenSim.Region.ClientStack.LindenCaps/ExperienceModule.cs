@@ -1,4 +1,5 @@
-﻿using System.Reflection;
+﻿using System.Collections.Concurrent;
+using System.Reflection;
 using Nini.Config;
 using OpenMetaverse;
 using OpenMetaverse.StructuredData;
@@ -29,7 +30,7 @@ internal interface ISceneExperienceModule
     ExperienceInfo UpdateExperienceInfo(Scene scene, ExperienceInfo info);
 }
 
-public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionExperienceModule, ISceneExperienceModule
+public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionExperienceModule, ISceneExperienceModule, IExperienceConsentModule
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
@@ -38,6 +39,13 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     // access goes through m_permissionsLock (the nested dictionaries are not thread-safe).
     private readonly object m_permissionsLock = new();
     private Dictionary<UUID, Dictionary<UUID, bool>> m_ExperiencePermissions = new Dictionary<UUID, Dictionary<UUID, bool>>();
+
+    // Held from the store's read or write until m_ExperiencePermissions has its result, so what an avatar just
+    // blocked is not overwritten by a slower read that began before. One per avatar, as the store can be slow.
+    private readonly ConcurrentDictionary<UUID, object> m_permissionsStoreLocks = new();
+
+    private object PermissionsStoreLock(UUID avatar_id)
+        => m_permissionsStoreLocks.GetOrAdd(avatar_id, _ => new object());
 
     // Keyed by service as well as experience: distinct regions can run distinct
     // services, and a UUID cached from one must never be served to another.
@@ -201,11 +209,29 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         if (service == null || client == null)
             return;
 
-        Dictionary<UUID, bool> permissions = service.FetchExperiencePermissions(client.AgentId);
-        if (permissions != null)
+        lock (PermissionsStoreLock(client.AgentId))
         {
+            Dictionary<UUID, bool> permissions = null;
+            try
+            {
+                permissions = service.FetchExperiencePermissions(client.AgentId);
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[EXPERIENCE]: Could not read the experience permissions of {Agent}: {Error}", client.AgentId, e.Message);
+            }
+
             lock (m_permissionsLock)
-                m_ExperiencePermissions[client.AgentId] = permissions;
+            {
+                if (permissions != null)
+                    m_ExperiencePermissions[client.AgentId] = permissions;
+                else if (m_ExperiencePermissions.TryGetValue(client.AgentId, out Dictionary<UUID, bool> old))
+                {
+                    // What the avatar allowed on an earlier visit can be blocked by now; what it blocked stays blocked
+                    foreach (UUID experience in old.Where(x => x.Value).Select(x => x.Key).ToArray())
+                        old.Remove(experience);
+                }
+            }
         }
     }
 
@@ -476,26 +502,130 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         if (service == null)
             return false;
 
-        bool updated = service.UpdateExperiencePermissions(avatar_id, experience_id, allow ? ExperiencePermission.Allowed : ExperiencePermission.Blocked);
-        if(updated)
+        lock (PermissionsStoreLock(avatar_id))
         {
-            lock (m_permissionsLock)
-            {
-                if (!m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
-                    m_ExperiencePermissions[avatar_id] = perms = new Dictionary<UUID, bool>();
-                perms[experience_id] = allow;
-            }
+            bool updated = service.UpdateExperiencePermissions(avatar_id, experience_id, allow ? ExperiencePermission.Allowed : ExperiencePermission.Blocked);
+            if (!updated)
+                return false;
+            CachePermission(avatar_id, experience_id, allow);
 
-            if (!allow && scene != null)
+            // A block ends every grant the avatar gave to a script of this Experience, whatever mask the script engine
+            // recorded for it: the item carries no other mark of an Experience grant. The script can be in a region the
+            // avatar has left. This needs nothing of the parcel, which can change or go meanwhile, and is under the lock
+            // so that it never ends a grant made after the avatar allowed the Experience again.
+            if (!allow)
+                EndExperienceGrants(avatar_id, experience_id);
+        }
+
+        if (!allow && scene.TryGetScenePresence(avatar_id, out ScenePresence blocking))
+            UpdateScriptExperiencePerms(blocking, true, experience_id);
+        return true;
+    }
+
+    public ExperiencePermission GrantUnlessBlocked(UUID regionId, UUID avatar_id, UUID experience_id, bool save, Action grant)
+    {
+        IExperienceService service = ServiceFor(regionId);
+        if (service == null)
+            return ExperiencePermission.None;
+
+        // SetExperiencePermissions saves a block and ends the grants it finds under the same lock
+        lock (PermissionsStoreLock(avatar_id))
+        {
+            try
             {
-                ScenePresence scenePresence;
-                if (scene.TryGetScenePresence(avatar_id, out scenePresence))
+                ExperiencePermission known = GetExperiencePermission(avatar_id, experience_id);
+                // An answer is saved only over what is stored now, as a block can come from another simulator
+                if (known != ExperiencePermission.Blocked && (save || known == ExperiencePermission.None))
                 {
-                    UpdateScriptExperiencePerms(scenePresence, true, experience_id);
+                    Dictionary<UUID, bool> stored = service.FetchExperiencePermissions(avatar_id);
+                    if (stored == null)
+                        return ExperiencePermission.None;
+                    if (stored.TryGetValue(experience_id, out bool allowed))
+                    {
+                        CachePermission(avatar_id, experience_id, allowed);
+                        known = allowed ? ExperiencePermission.Allowed : ExperiencePermission.Blocked;
+                    }
+                }
+                if (known == ExperiencePermission.Blocked)
+                    return ExperiencePermission.Blocked;
+
+                if (!save)
+                {
+                    // The avatar may have forgotten the Experience since the script asked
+                    if (known != ExperiencePermission.Allowed)
+                        return ExperiencePermission.None;
+                }
+                else
+                {
+                    if (!service.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.Allowed))
+                        return ExperiencePermission.None;
+                    CachePermission(avatar_id, experience_id, true);
                 }
             }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[EXPERIENCE]: Could not read or save whether {Agent} allows experience {Experience}: {Error}", avatar_id, experience_id, e.Message);
+                return ExperiencePermission.None;
+            }
+
+            grant();
+            return ExperiencePermission.Allowed;
         }
-        return updated;
+    }
+
+    public bool ForgetUnlessBlocked(UUID regionId, UUID avatar_id, UUID experience_id)
+    {
+        IExperienceService service = ServiceFor(regionId);
+        if (service == null)
+            return false;
+
+        lock (PermissionsStoreLock(avatar_id))
+        {
+            try
+            {
+                Dictionary<UUID, bool> stored = service.FetchExperiencePermissions(avatar_id);
+                if (stored == null)
+                    return false;
+                if (stored.TryGetValue(experience_id, out bool allowed))
+                {
+                    if (!allowed)
+                    {
+                        CachePermission(avatar_id, experience_id, false);
+                        return false;
+                    }
+                    if (!service.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.None))
+                        return false;
+                }
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[EXPERIENCE]: Could not forget that {Agent} allows experience {Experience}: {Error}", avatar_id, experience_id, e.Message);
+                return false;
+            }
+
+            UncachePermission(avatar_id, experience_id);
+            EndExperienceGrants(avatar_id, experience_id);
+            return true;
+        }
+    }
+
+    private void UncachePermission(UUID avatar_id, UUID experience_id)
+    {
+        lock (m_permissionsLock)
+        {
+            if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                perms.Remove(experience_id);
+        }
+    }
+
+    private void CachePermission(UUID avatar_id, UUID experience_id, bool allow)
+    {
+        lock (m_permissionsLock)
+        {
+            if (!m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                m_ExperiencePermissions[avatar_id] = perms = new Dictionary<UUID, bool>();
+            perms[experience_id] = allow;
+        }
     }
 
     public bool ForgetExperiencePermissions(UUID avatar_id, UUID experience_id)
@@ -506,16 +636,13 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         if (service == null)
             return false;
 
-        bool updated = service.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.None);
-        if (updated)
+        lock (PermissionsStoreLock(avatar_id))
         {
-            lock (m_permissionsLock)
-            {
-                if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
-                    perms.Remove(experience_id);
-            }
+            bool updated = service.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.None);
+            if (updated)
+                UncachePermission(avatar_id, experience_id);
+            return updated;
         }
-        return updated;
     }
 
     public UUID[] GetAllowedExperiences(UUID avatar_id)
@@ -544,7 +671,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     }
 
     public Dictionary<UUID, bool> FetchExperiencePermissions(UUID agent_id)
-        => m_ExperienceService?.FetchExperiencePermissions(agent_id) ?? new Dictionary<UUID, bool>();
+        => ServiceFor(GetLegacyScene())?.FetchExperiencePermissions(agent_id) ?? new Dictionary<UUID, bool>();
 
     public ExperienceInfo GetExperienceInfo(UUID experience_id, bool fetch)
         => ((ISceneExperienceModule)this).GetExperienceInfo(GetLegacyScene(), experience_id, fetch);
@@ -819,6 +946,15 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         return m_scenes.Values.FirstOrDefault();
     }
 
+    /// <summary>The service of a region that this module serves, else null.</summary>
+    private IExperienceService ServiceFor(UUID regionId)
+    {
+        Scene scene;
+        lock (m_sceneLock)
+            m_scenes.TryGetValue(regionId, out scene);
+        return scene == null ? null : ServiceFor(scene);
+    }
+
     private Scene GetLegacyScene()
     {
         lock (m_sceneLock)
@@ -880,20 +1016,68 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     // Legacy parcel allow marker: a ParcelAccessList entry whose AgentID is an Experience and whose
     // Flags is 8 allowed that Experience on the parcel. Kept as a read-only alias alongside
     // LandData.AllowedExperiences; new parcel lists live on LandData.
-    public const int ACCESS_LIST_ALLOWED = 8;
+    public const int ACCESS_LIST_ALLOWED = (int)LandData.ExperienceAllowedFlag;
 
     /// <summary>
     /// Ends the Experience grants the avatar gave that may no longer stand. via_agent is true when the avatar
     /// blocked blockedExperience (SL: experience_permissions_denied is raised when "The agent has blocked the
-    /// experience from the experience profile"), false when the avatar entered a new parcel.
+    /// experience from the experience profile"), false when the avatar entered a new parcel. The grants of the blocked
+    /// Experience itself have ended before (SetExperiencePermissions).
     /// </summary>
     private void UpdateScriptExperiencePerms(ScenePresence avatar, bool via_agent, UUID blockedExperience)
     {
         var scene = avatar.Scene;
-        var engines = scene.RequestModuleInterfaces<IScriptModule>();
-        var land = scene.LandChannel.GetLandObject(avatar.AbsolutePosition);
 
-        var allowed = AllowedExperiencesAt(scene, avatar.UUID, land);
+        HashSet<UUID> allowed = null;
+        try
+        {
+            allowed = AllowedExperiences(avatar);
+
+            // Todo: fix the enum and make a constant for the perm mask
+            if (allowed != null)
+                EndExperienceGrants(scene, avatar.UUID, via_agent, item => item.PermsMask == 408628 && !allowed.Contains(item.ExperienceID));
+        }
+        finally
+        {
+            // Last, as a temporary attachment and its scripts are gone then.
+            // A shared module receives parcel events from every scene in the process.
+            // The presence owns the ordered snapshot, including temporary attachments.
+            foreach (var attachment in avatar.GetAttachments())
+            {
+                UUID experience = attachment.AttachedExperienceID;
+                if (experience != UUID.Zero && (allowed == null ? experience == blockedExperience : !allowed.Contains(experience)))
+                    scene.AttachmentsModule?.DetachSingleAttachmentToInv(avatar, attachment);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The Experiences the avatar allows that the estate or the parcel it is on allows too. Null while its parcel is not
+    /// known: it is crossing a border, or the region's parcels are being loaded.
+    /// </summary>
+    private HashSet<UUID> AllowedExperiences(ScenePresence avatar)
+    {
+        var scene = avatar.Scene;
+        var parcel = scene.LandChannel.GetLandObject(avatar.AbsolutePosition)?.LandData;
+        if (parcel == null)
+            return null;
+
+        return AllowedExperiencesAt(scene, avatar.UUID, parcel);
+    }
+
+    /// <summary>Ends every grant the avatar gave to a script of this Experience, in all regions of the simulator.</summary>
+    private void EndExperienceGrants(UUID avatar_id, UUID experience_id)
+    {
+        Scene[] scenes;
+        lock (m_sceneLock)
+            scenes = m_scenes.Values.ToArray();
+        foreach (Scene scene in scenes)
+            EndExperienceGrants(scene, avatar_id, true, item => item.ExperienceID == experience_id && item.PermsMask != 0);
+    }
+
+    private static void EndExperienceGrants(Scene scene, UUID avatar_id, bool via_agent, Func<TaskInventoryItem, bool> ends)
+    {
+        var engines = scene.RequestModuleInterfaces<IScriptModule>();
 
         scene.ForEachSOG(sog =>
         {
@@ -901,48 +1085,36 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             {
                 foreach (TaskInventoryItem item in part.Inventory.GetInventoryItems())
                 {
-                    // Todo: fix the enum and make a constant for the perm mask
-                    if (item.PermsMask == 408628 && item.PermsGranter == avatar.UUID)
+                    int revokedMask;
+                    // The engines write a script's grant under this lock: another avatar's new one is not taken for this one
+                    lock (item)
                     {
-                        if (!allowed.Contains(item.ExperienceID))
-                            EndExperienceGrant(scene, engines, part, item, avatar.UUID, via_agent);
+                        if (item.PermsGranter != avatar_id || !ends(item))
+                            continue;
+                        revokedMask = item.PermsMask;
+                        item.PermsGranter = UUID.Zero;
+                        item.PermsMask = 0;
                     }
-                    // A block ends every grant the avatar gave to a script of the blocked Experience, whatever mask
-                    // the script engine recorded for it: the item carries no other mark of an Experience grant.
-                    else if (via_agent && blockedExperience != UUID.Zero && item.ExperienceID == blockedExperience &&
-                        item.PermsGranter == avatar.UUID && item.PermsMask != 0)
-                    {
-                        EndExperienceGrant(scene, engines, part, item, avatar.UUID, via_agent);
-                    }
+                    TellGrantEnded(scene, engines, part, item, avatar_id, revokedMask, via_agent);
                 }
             });
         });
-
-        // A shared module receives parcel events from every scene in the process.
-        // The presence owns the ordered snapshot, including temporary attachments.
-        foreach (var attachment in avatar.GetAttachments())
-        {
-            if (attachment.AttachedExperienceID != UUID.Zero && !allowed.Contains(attachment.AttachedExperienceID))
-                scene.AttachmentsModule?.DetachSingleAttachmentToInv(avatar, attachment);
-        }
     }
 
-    /// <summary>The Experiences an avatar may run on a parcel: estate allow or trusted, or the
-    /// parcel's allow list, minus estate and parcel blocks, and the avatar's own consent.</summary>
-    private HashSet<UUID> AllowedExperiencesAt(Scene scene, UUID avatarId, ILandObject land)
+    /// <summary>
+    /// The Experiences the avatar allows that the estate or the parcel allows too, less those either blocks. On a parcel,
+    /// entries of the access list with an Experience's flag count as well: older viewers and regions stored them there.
+    /// </summary>
+    private HashSet<UUID> AllowedExperiencesAt(Scene scene, UUID avatarId, LandData land)
     {
-        var estate_experiences = scene.RegionInfo.EstateSettings.AllowedExperiences.Union(scene.RegionInfo.EstateSettings.KeyExperiences);
-
-        // Parcel allows: the parcel's own list, plus legacy flag-8 access-list entries kept as an alias.
-        IEnumerable<UUID> parcel_experiences = land?.LandData.AllowedExperiences ?? Array.Empty<UUID>();
-        if (land?.LandData.ParcelAccessList != null)
-            parcel_experiences = parcel_experiences.Union(
-                land.LandData.ParcelAccessList.Where(x => (int)x.Flags == ACCESS_LIST_ALLOWED).Select(x => x.AgentID));
-
-        // Block-wins: an estate or parcel block removes the Experience even when an allow list names it.
-        IEnumerable<UUID> blocked = scene.RegionInfo.EstateSettings.BlockedExperiences ?? Array.Empty<UUID>();
-        if (land?.LandData.BlockedExperiences != null)
-            blocked = blocked.Union(land.LandData.BlockedExperiences);
+        EstateSettings estate = scene.RegionInfo.EstateSettings;
+        IEnumerable<UUID> allowed = estate.AllowedExperiences.Union(estate.KeyExperiences);
+        IEnumerable<UUID> blocked = estate.BlockedExperiences;
+        if (land != null)
+        {
+            allowed = allowed.Union(land.ExperiencesWith(LandData.ExperienceAllowedFlag));
+            blocked = blocked.Union(land.ExperiencesWith(LandData.ExperienceBlockedFlag));
+        }
 
         HashSet<UUID> agent_allowed;
         lock (m_permissionsLock)
@@ -950,26 +1122,22 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                 ? perms.Where(x => x.Value).Select(x => x.Key).ToHashSet()
                 : new HashSet<UUID>();
 
-        return estate_experiences.Union(parcel_experiences)
-            .Except(blocked).Where(x => agent_allowed.Contains(x)).ToHashSet();
+        // A block wins over every allow, as when a script asks for the permission
+        return allowed.Except(blocked).Where(x => agent_allowed.Contains(x)).ToHashSet();
     }
 
     public bool IsExperienceAllowedAt(Scene scene, UUID avatar_id, UUID experience_id, Vector3 position)
     {
         if (scene == null || experience_id.IsZero())
             return false;
-        var land = scene.LandChannel?.GetLandObject(position);
+        LandData land = scene.LandChannel?.GetLandObject(position)?.LandData;
         return AllowedExperiencesAt(scene, avatar_id, land).Contains(experience_id);
     }
 
-    private static void EndExperienceGrant(Scene scene, IScriptModule[] engines, SceneObjectPart part, TaskInventoryItem item, UUID agent, bool via_agent)
+    private static void TellGrantEnded(Scene scene, IScriptModule[] engines, SceneObjectPart part, TaskInventoryItem item, UUID agent, int revokedMask, bool via_agent)
     {
         // I've decided to just hard code the ints rather than include Shared.Api.Runtime in LindenCaps
         int reason = via_agent ? 4 /*ScriptBaseClass.XP_ERROR_NOT_PERMITTED*/ : 17 /*ScriptBaseClass.XP_ERROR_NOT_PERMITTED_LAND*/;
-        int revokedMask = item.PermsMask;
-
-        item.PermsGranter = UUID.Zero;
-        item.PermsMask = 0;
 
         foreach (var e in engines)
         {

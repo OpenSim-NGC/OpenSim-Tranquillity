@@ -62,11 +62,14 @@ public class ExperienceModuleRegionTests
     {
         public Dictionary<UUID, bool> Permissions;
         public UUID[] AgentExperiences;
+        public bool Fails;
 
         public static IExperienceService Create() => DispatchProxy.Create<IExperienceService, ServiceStub>();
 
         protected override object Invoke(MethodInfo method, object[] args)
         {
+            if (Fails)
+                throw new InvalidOperationException("no database");
             if (method.Name == nameof(IExperienceService.FetchExperiencePermissions))
                 return Permissions ?? new Dictionary<UUID, bool>();
             if (method.Name == nameof(IExperienceService.GetAgentExperiences))
@@ -274,6 +277,25 @@ public class ExperienceModuleRegionTests
 
     private static IClientAPI Client(UUID agentId) => StubProxy.Create<IClientAPI>((method, args) =>
         method.Name == "get_AgentId" ? (true, (object)agentId) : (false, null));
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public void PermissionsThatCannotBeReadAreTakenForABlock(bool fails, bool withModule)
+    {
+        TestScene scene = Scene(new SceneHelpers(), "Region", UUID.Random(), UUID.Random(), UUID.Random(), UUID.Random());
+        IExperienceService service = ServiceStub.Create();
+        ((ServiceStub)(object)service).Fails = fails;
+        scene.RegisterModuleInterface(service);
+        if (withModule)
+            scene.RegisterModuleInterface<IExperienceModule>(EnabledModule());
+        PhloxExperienceAdapter adapter = Adapter(scene);
+
+        Assert.Equal(fails, adapter.IsAgentBlocked(UUID.Random(), UUID.Random()));
+        Assert.False(adapter.IsAgentGranted(UUID.Random(), UUID.Random()));
+    }
 
     [Fact]
     public void AlreadyIssuedAdminCapFailsClosedAfterRemoval()

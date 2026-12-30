@@ -533,6 +533,10 @@ public interface ILSL_Api
   LSL_Integer llAgentInExperience(string agent_id);
   LSL_List llGetExperienceDetails(string experience_key);
   LSL_String llGetExperienceErrorMessage(LSL_Integer error);
+  void llClearExperience(LSL_String agentid, LSL_String experienceid);
+  void llClearExperiencePermissions(LSL_String agentid);
+  LSL_List llGetExperienceList(LSL_String agentid);
+  LSL_Integer llSetExperienceKey(LSL_String experienceid);
   LSL_Integer llSitOnLink(string agent_id, LSL_Integer link);
   LSL_Key llCreateKeyValue(string key, string value);
   LSL_Key llDeleteKeyValue(string key);

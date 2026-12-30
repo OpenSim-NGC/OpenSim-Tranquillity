@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using Microsoft.Extensions.Logging;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
@@ -31,6 +32,8 @@ namespace Phlox.ScriptEngine
     /// </summary>
     public class PhloxExperienceAdapter
     {
+        private static readonly ILogger m_log = LoggerProvider.CreateLogger(typeof(PhloxExperienceAdapter));
+
         private readonly Scene m_scene;
         private readonly SceneObjectPart m_host;
         private readonly IExperienceService m_service;
@@ -123,43 +126,76 @@ namespace Phlox.ScriptEngine
         public bool IsAgentGranted(UUID experienceId, UUID agentId)
         {
             if (m_module != null)
-                return m_module.GetExperiencePermission(agentId, experienceId) == ExperiencePermission.Allowed;
-            if (m_service != null)
-                return m_service.FetchExperiencePermissions(agentId).TryGetValue(experienceId, out bool granted) && granted;
-            return false;
+            {
+                ExperiencePermission permission = m_module.GetExperiencePermission(agentId, experienceId);
+                if (permission == ExperiencePermission.Allowed) return true;
+                if (permission == ExperiencePermission.Blocked) return false;
+                // Not in the module's cache: the service may still have the permission
+            }
+            return TryReadPermission(experienceId, agentId, out bool? allowed) && allowed == true;
         }
 
-        public bool IsAgentBlocked(UUID experienceId, UUID agentId)
+        /// <summary>What the service has stored: allowed, blocked, or null for neither. False when it cannot be read.</summary>
+        private bool TryReadPermission(UUID experienceId, UUID agentId, out bool? allowed)
         {
-            // Block enforcement read. The module's per-agent cache (loaded on login, updated on
-            // the ExperiencePreferences PUT) is authoritative when it HAS the entry. On a cache MISS
-            // (None) — or when only the service is available — consult the service: Tranquillity's
-            // single permissions table stores block as allow=FALSE, so a present entry with allow=false
-            // is a BLOCK and an ABSENT entry is not-granted. FetchExperiencePermissions returns both,
-            // so a persisted block IS distinguishable here (closes the earlier sl-semantics TODO).
+            allowed = null;
+            if (m_service == null)
+                return true;
+            try
+            {
+                if (m_service.FetchExperiencePermissions(agentId).TryGetValue(experienceId, out bool stored))
+                    allowed = stored;
+                return true;
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[PhloxExperience]: Could not read the experience permissions of {Agent}: {Error}", agentId, e.Message);
+                return false;
+            }
+        }
+
+        /// <summary>The avatar has blocked the Experience, or it cannot be told whether it has.</summary>
+        public bool IsAgentBlocked(UUID experienceId, UUID agentId)
+            => ReadBlock(experienceId, agentId) != false;
+
+        /// <summary>
+        /// True: the avatar has blocked the Experience. False: it has not. Null: it could not be read, so a block may be
+        /// there.
+        /// </summary>
+        public bool? ReadBlock(UUID experienceId, UUID agentId)
+        {
+            // The module's cache (loaded on login, updated on every change here) is asked first. What it does not have
+            // comes from the service, which stores a block as allow = false and nothing for an avatar that never answered.
             if (m_module != null)
             {
                 ExperiencePermission p = m_module.GetExperiencePermission(agentId, experienceId);
                 if (p == ExperiencePermission.Blocked) return true;
                 if (p == ExperiencePermission.Allowed) return false;
-                // p == None -> cache miss; fall through to the service.
             }
-            if (m_service != null)
-                return m_service.FetchExperiencePermissions(agentId).TryGetValue(experienceId, out bool granted) && !granted;
-            return false;
+            return TryReadPermission(experienceId, agentId, out bool? allowed) ? allowed == false : null;
         }
 
-        public bool GrantPermission(UUID experienceId, UUID agentId)
+        /// <summary>
+        /// Runs <paramref name="grant"/> unless the avatar has blocked the Experience, and with <paramref name="save"/>
+        /// saves first that the avatar allows it. Allowed: the grant was made. Blocked: the block stays. None: the
+        /// avatar's answer could not be read or saved, or there is none and <paramref name="save"/> is false.
+        /// </summary>
+        public ExperiencePermission GrantUnlessBlocked(UUID experienceId, UUID agentId, bool save, Action grant)
         {
-            // Prefer the MODULE's setter: it writes the service AND updates the per-agent cache that
-            // the read path (GetExperiencePermission) uses — so an accepted grant is immediately seen
-            // as already-granted (no re-prompt on the next request). Service-only would persist the DB
-            // but leave the cache stale until the next login reload. (NGC storage untouched.)
-            if (m_module != null)
-                return m_module.SetExperiencePermissions(agentId, experienceId, true);
-            if (m_service != null)
-                return m_service.UpdateExperiencePermissions(agentId, experienceId, ExperiencePermission.Allowed);
-            return false;
+            // Only the module can keep a block of the same moment out of it.
+            if (m_module is IExperienceConsentModule consent)
+                return consent.GrantUnlessBlocked(m_scene.RegionInfo.RegionID, agentId, experienceId, save, grant);
+
+            bool? blocked = ReadBlock(experienceId, agentId);
+            if (blocked == null) return ExperiencePermission.None;
+            if (blocked == true) return ExperiencePermission.Blocked;
+            if (!save && !IsAgentGranted(experienceId, agentId)) return ExperiencePermission.None;
+            if (save && !(m_module != null
+                    ? m_module.SetExperiencePermissions(agentId, experienceId, true)
+                    : m_service != null && m_service.UpdateExperiencePermissions(agentId, experienceId, ExperiencePermission.Allowed)))
+                return ExperiencePermission.None;
+            grant();
+            return ExperiencePermission.Allowed;
         }
 
         // ────────────────────────── Region allow list ──────────────────────────
@@ -209,36 +245,11 @@ namespace Phlox.ScriptEngine
 
         /// <summary>Experiences the parcel at <paramref name="pos"/> allows, on top of the estate lists.</summary>
         public List<UUID> GetParcelAllowedExperiences(Vector3 pos)
-            => ParcelExperienceList(pos, allowed: true);
+            => LandAt(pos)?.ExperiencesWith(LandData.ExperienceAllowedFlag) ?? new List<UUID>();
 
         /// <summary>Experiences the parcel at <paramref name="pos"/> blocks; a parcel block wins over estate allow.</summary>
         public List<UUID> GetParcelBlockedExperiences(Vector3 pos)
-            => ParcelExperienceList(pos, allowed: false);
-
-        // Dedicated LandData lists first, then legacy flag-8 / flag-16 ParcelAccessList
-        // entries written before the move (Shared and the core module honor both).
-        private List<UUID> ParcelExperienceList(Vector3 pos, bool allowed)
-        {
-            LandData land = LandAt(pos);
-            if (land == null)
-                return new List<UUID>();
-
-            uint legacyFlag = allowed ? 8u : 0x10u;
-            HashSet<UUID> seen = new();
-            List<UUID> result = new();
-            foreach (UUID id in allowed ? land.AllowedExperiences ?? Array.Empty<UUID>()
-                                        : land.BlockedExperiences ?? Array.Empty<UUID>())
-            {
-                if (id.IsNotZero() && seen.Add(id))
-                    result.Add(id);
-            }
-            foreach (LandAccessEntry entry in land.ParcelAccessList ?? new List<LandAccessEntry>())
-            {
-                if ((uint)entry.Flags == legacyFlag && entry.AgentID.IsNotZero() && seen.Add(entry.AgentID))
-                    result.Add(entry.AgentID);
-            }
-            return result;
-        }
+            => LandAt(pos)?.ExperiencesWith(LandData.ExperienceBlockedFlag) ?? new List<UUID>();
 
         /// <summary>Block-wins at a position: estate-blocked or parcel-blocked.</summary>
         public bool IsBlockedAt(Vector3 pos, UUID experienceId)

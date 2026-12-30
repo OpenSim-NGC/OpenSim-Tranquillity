@@ -584,6 +584,25 @@ public class LandData
         set { _blockedExperiences = value ?? Array.Empty<UUID>(); }
     }
 
+    /// <summary>The access list's flags for entries that name an Experience, as the viewer sends them.</summary>
+    public const uint ExperienceAllowedFlag = 8, ExperienceBlockedFlag = 16;
+
+    /// <summary>
+    /// The Experiences this parcel allows (<see cref="ExperienceAllowedFlag"/>) or blocks
+    /// (<see cref="ExperienceBlockedFlag"/>), with those that older regions stored in the access list.
+    /// </summary>
+    public List<UUID> ExperiencesWith(uint flag)
+    {
+        List<UUID> result = new(flag == ExperienceBlockedFlag ? BlockedExperiences : AllowedExperiences);
+        // A copy: scripts add and remove bans on other threads
+        foreach (LandAccessEntry entry in ParcelAccessList?.ToArray() ?? Array.Empty<LandAccessEntry>())
+        {
+            if (entry != null && (uint)entry.Flags == flag && !entry.AgentID.IsZero() && !result.Contains(entry.AgentID))
+                result.Add(entry.AgentID);
+        }
+        return result;
+    }
+
     /// <summary>
     /// List of access data for the parcel.  User data, some bitflags, and a time
     /// </summary>

@@ -51,8 +51,8 @@ public class LandObject : ILandObject
 
     // ParcelAccessListUpdate / ParcelAccessListRequest flags for the viewer's parcel
     // Experiences tab (llparcelflags.h: AL_ALLOW_EXPERIENCE, AL_BLOCK_EXPERIENCE).
-    public const uint AllowedExperienceFlag = 8u;
-    public const uint BlockedExperienceFlag = 0x10u;
+    public const uint AllowedExperienceFlag = LandData.ExperienceAllowedFlag;
+    public const uint BlockedExperienceFlag = LandData.ExperienceBlockedFlag;
     public const int MaxParcelExperienceList = 24;
 
     private int m_lastSeqId = 0;
@@ -1126,40 +1126,21 @@ public class LandObject : ILandObject
         // Parcel experience lists live on LandData; legacy flag-8 / flag-16 ParcelAccessList
         // entries written before that move still belong in the reply.
         if ((flags & AllowedExperienceFlag) != 0)
-            SendExperienceList(remote_client, AllowedExperienceFlag,
-                ExperienceListWithLegacy(AllowedExperienceFlag, LandData.AllowedExperiences));
+            SendExperienceList(remote_client, AllowedExperienceFlag);
         if ((flags & BlockedExperienceFlag) != 0)
-            SendExperienceList(remote_client, BlockedExperienceFlag,
-                ExperienceListWithLegacy(BlockedExperienceFlag, LandData.BlockedExperiences));
+            SendExperienceList(remote_client, BlockedExperienceFlag);
     }
 
     private void SendAccessListReply(IClientAPI remote_client, List<LandAccessEntry> list, uint flag)
         => remote_client.SendLandAccessListData(list, flag, LandData.LocalID);
 
-    private void SendExperienceList(IClientAPI remote_client, uint flag, UUID[] ids)
+    private void SendExperienceList(IClientAPI remote_client, uint flag)
     {
-        List<LandAccessEntry> list = ids
+        List<LandAccessEntry> list = LandData.ExperiencesWith(flag)
             .Select(id => new LandAccessEntry { AgentID = id, Expires = 0 }).ToList();
         if (list.Count == 0)
             list.Add(new LandAccessEntry());
         remote_client.SendLandAccessListData(list, flag, LandData.LocalID);
-    }
-
-    private UUID[] ExperienceListWithLegacy(uint legacyFlag, UUID[] primary)
-    {
-        HashSet<UUID> seen = new();
-        List<UUID> result = new();
-        foreach (UUID id in primary ?? Array.Empty<UUID>())
-        {
-            if (id.IsNotZero() && seen.Add(id))
-                result.Add(id);
-        }
-        foreach (LandAccessEntry entry in LandData.ParcelAccessList)
-        {
-            if ((uint)entry.Flags == legacyFlag && entry.AgentID.IsNotZero() && seen.Add(entry.AgentID))
-                result.Add(entry.AgentID);
-        }
-        return result.ToArray();
     }
 
     public void UpdateAccessList(uint flags, UUID transactionID, List<LandAccessEntry> entries)
@@ -1260,7 +1241,10 @@ public class LandObject : ILandObject
                 // A first packet replaces the list wholesale: drop legacy flag-8/16
                 // ParcelAccessList entries too, or they keep granting admission and
                 // get merged back into storage on the next save.
-                LandData.ParcelAccessList?.RemoveAll(e => (uint)e.Flags == flag);
+                // A new list, as scripts read the old one on other threads.
+                List<LandAccessEntry> accessList = new(LandData.ParcelAccessList);
+                accessList.RemoveAll(e => (uint)e.Flags == flag);
+                LandData.ParcelAccessList = accessList;
             }
 
             // A delete-all command: a single zero entry on the first packet.
