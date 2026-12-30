@@ -8,6 +8,8 @@
  */
 
 using Nini.Config;
+using OpenMetaverse;
+using OpenSim.Region.CoreModules.Tests.World.Warp3DMap;
 using OpenSim.Region.CoreModules.World.LegacyMap;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Tests.Common;
@@ -53,6 +55,30 @@ public class MapImageModuleTests
         SKColor land = tile.GetPixel(200, 128);
         Assert.NotEqual(Water, land);
         Assert.NotEqual(SKColors.Black, land);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ObjectOverlayUsesTheConfiguredVisibilityAndDecodedTint(bool drawObjects)
+    {
+        Scene scene = Warp3DTileScene.NewScene((x, y) => 25f);
+        IConfigSource config = new IniConfigSource();
+        var map = config.AddConfig("Map");
+        map.Set("DrawPrimOnMapTile", drawObjects.ToString());
+        MapImageModule module = new();
+        SceneHelpers.SetupSceneModules(scene, config, module);
+        using SKBitmap terrain = module.CreateMapTile();
+
+        Vector3 size = new(12, 12, 4);
+        Warp3DTileScene.AddBox(scene, new Vector3(64, 128, 27), size, UUID.Random(), Color4.White);
+        Warp3DTileScene.AddBox(scene, new Vector3(128, 128, 27), size, UUID.Random(), new Color4(1f, 0f, 0f, 1f));
+        Warp3DTileScene.AddBox(scene, new Vector3(192, 128, 27), size, UUID.Random(), new Color4(1f, 1f, 1f, 0f));
+        using SKBitmap tile = module.CreateMapTile();
+
+        Assert.Equal(drawObjects ? SKColors.Gray : terrain.GetPixel(64, 128), tile.GetPixel(64, 128));
+        Assert.Equal(drawObjects ? SKColors.Red : terrain.GetPixel(128, 128), tile.GetPixel(128, 128));
+        Assert.Equal(terrain.GetPixel(192, 128), tile.GetPixel(192, 128));
     }
 
     [Fact]

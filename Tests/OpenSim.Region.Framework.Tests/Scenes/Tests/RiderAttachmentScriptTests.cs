@@ -35,6 +35,26 @@ public class RiderAttachmentScriptTests : HeldCrossingFixture
         return item;
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DisposedAttachmentPartDoesNotAbortOtherPartsDuringArrival(bool startInstances)
+    {
+        Setup();
+        var owner = UUID.Random();
+        var worn = SceneHelpers.AddSceneObject(m_sceneB, 2, owner, "return crossing attachment", 0x67);
+        var script = TaskInventoryHelpers.AddScript(m_sceneB.AssetService, worn.RootPart, "surviving script",
+            "default { state_entry() { } }");
+        foreach (var part in worn.Parts)
+            if (part != worn.RootPart)
+                part.Dispose();
+
+        if (startInstances)
+            worn.CreateScriptInstances(0, false, m_sceneB.DefaultScriptEngine, 0);
+        worn.ResumeScripts();
+        Assert.Contains(script.ItemID, m_engineB.Resumed);
+    }
+
     [Fact]
     public void The_attachment_scripts_of_a_rider_wait_for_the_other_rider_and_start_with_the_object()
     {

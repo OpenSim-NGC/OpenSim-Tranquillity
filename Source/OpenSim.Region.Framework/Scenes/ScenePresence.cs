@@ -2252,37 +2252,40 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     private bool WaitForUpdateAgent(IClientAPI client)
     {
-        // Before the source region executes UpdateAgent
-        // (which triggers Scene.IncomingUpdateChildAgent(AgentData cAgentData) here in the destination,
-        // m_originRegionID is UUID.Zero; after, it's non-Zero.  The CompleteMovement sequence initiated from the
-        // viewer (in turn triggered by the source region sending it a TeleportFinish event) waits until it's non-zero
+        AutoResetEvent ready = m_updateAgentReceivedAfterTransferEvent;
+        if (ready is null)
+            return false;
 
+        // CopyFrom can still be applying the authenticated update after the viewer connects.
+        // Give it the configured arrival window, preserving the historical minimum for crossings.
+        long waitMs = Math.Max(10_000L, (long)Scene.RootAgentWait.TotalMilliseconds);
+        long deadline = System.Environment.TickCount64 + waitMs;
         try
         {
-            if(m_updateAgentReceivedAfterTransferEvent.WaitOne(10000))
+            while (!IsClosedOrClosing)
             {
-                UUID originID = UUID.Zero;
-
-                lock (m_originRegionIDAccessLock)
-                    originID = m_originRegionID;
-                if (originID.Equals(UUID.Zero))
+                long left = deadline - System.Environment.TickCount64;
+                if (ready.WaitOne((int)Math.Clamp(left, 0L, 250L)))
                 {
-                    // Movement into region will fail
-                    m_log.LogWarning("[SCENE PRESENCE]: Update agent {0} at {1} got invalid origin region id ", client.Name, Scene.Name);
+                    lock (m_originRegionIDAccessLock)
+                    {
+                        if (m_originRegionID != UUID.Zero)
+                            return true;
+                    }
+                    m_log.LogWarning("[SCENE PRESENCE]: Update for {0} at {1} has an invalid origin region", client.Name, Scene.Name);
                     return false;
                 }
-                return true;
-           }
-           else
-           {
-               m_log.LogWarning("[SCENE PRESENCE]: Update agent {0} at {1} did not receive agent update ", client.Name, Scene.Name);
-               return false;
-           }
+                if (System.Environment.TickCount64 >= deadline)
+                {
+                    m_log.LogWarning("[SCENE PRESENCE]: Avatar update for {0} at {1} was not ready within {2} ms",
+                        client.Name, Scene.Name, waitMs);
+                    return false;
+                }
+            }
         }
-        catch { }
-        finally
+        catch (ObjectDisposedException)
         {
-            m_updateAgentReceivedAfterTransferEvent?.Reset();
+            // Closing the presence disposes its arrival event.
         }
 
         return false;
@@ -2352,7 +2355,6 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             {
                 // Let's wait until UpdateAgent (called by departing region) is done
                 if (!WaitForUpdateAgent(client))
-                    // The sending region never sent the UpdateAgent data, we have to refuse
                     return;
             }
 
@@ -2573,15 +2575,16 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             }
             else
             {
-                if (m_attachments.Count > 0)
+                var attachments = GetAttachments();
+                if (attachments.Count > 0)
                 {
-                    foreach (SceneObjectGroup sog in m_attachments)
-                        sog.RootPart.ParentGroup.CreateScriptInstances(0, false, m_scene.DefaultScriptEngine, GetStateSource());
+                    foreach (SceneObjectGroup sog in attachments)
+                        sog.CreateScriptInstances(0, false, m_scene.DefaultScriptEngine, GetStateSource());
 
                     // When an object that crossed with this avatar is held for it, the scripts start with that object
-                    if (!m_scene.DeferAttachmentScripts(UUID, m_attachments))
+                    if (!m_scene.DeferAttachmentScripts(UUID, attachments))
                     {
-                        foreach (SceneObjectGroup sog in m_attachments)
+                        foreach (SceneObjectGroup sog in attachments)
                             sog.ResumeScripts();
                     }
 

@@ -20,6 +20,7 @@ public class warp_RenderPipeline: IDisposable
     int zFar = int.MaxValue;
 
     public int[] zBuffer;
+    public bool PreserveBuffers { get; set; }
 
     public warp_RenderPipeline(warp_Scene scene, int w, int h)
     {
@@ -48,19 +49,19 @@ public class warp_RenderPipeline: IDisposable
     {
         rasterizer.rebuildReferences(this);
 
-        warp_Math.clearBuffer(zBuffer, zFar);
-        //System.Array.Copy(screen.zBuffer,0,zBuffer,0,zBuffer.Length);
-
-        if(scene.environment.background != null)
+        if (!PreserveBuffers)
         {
-            screen.drawBackground(scene.environment.background, 0, 0, screen.width, screen.height);
+            warp_Math.clearBuffer(zBuffer, zFar);
+            if (scene.environment.background != null)
+                screen.drawBackground(scene.environment.background, 0, 0, screen.width, screen.height);
+            else
+                screen.clear(scene.environment.bgcolor);
         }
+
+        if (cam.isOrthographic && cam.fullWidth > 0)
+            cam.setScreensize(cam.fullWidth, cam.fullHeight);
         else
-        {
-            screen.clear(scene.environment.bgcolor);
-        }
-
-        cam.setScreensize(screen.width, screen.height);
+            cam.setScreensize(screen.width, screen.height);
         scene.prepareForRendering();
         emptyQueues();
 

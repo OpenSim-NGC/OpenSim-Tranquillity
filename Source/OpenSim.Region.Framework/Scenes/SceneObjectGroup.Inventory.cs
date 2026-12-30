@@ -75,7 +75,19 @@ public partial class SceneObjectGroup : EntityBase
         {
             SceneObjectPart[] parts = m_parts.GetArray();
             for (int i = 0; i < parts.Length; i++)
-                scriptsStarted += parts[i].Inventory.CreateScriptInstances(startParam, postOnRez, engine, stateSource);
+            {
+                SceneObjectPart part = parts[i];
+                if (part.IsDeleted || IsDeleted)
+                    continue;
+                try
+                {
+                    scriptsStarted += part.Inventory.CreateScriptInstances(startParam, postOnRez, engine, stateSource);
+                }
+                catch (Exception e) when (DisposedDuringScriptStart(part, e))
+                {
+                    m_log.LogDebug(e, "[PRIM INVENTORY]: Part {0} left during script creation", part.UUID);
+                }
+            }
         }
 
         return scriptsStarted;
@@ -607,6 +619,9 @@ public partial class SceneObjectGroup : EntityBase
         }
     }
 
+    private bool DisposedDuringScriptStart(SceneObjectPart part, Exception e)
+        => (IsDeleted || part.IsDeleted) && (e is ObjectDisposedException or NullReferenceException);
+
     public void ResumeScripts()
     {
         if (m_scene.RegionInfo.RegionSettings.DisableScripts)
@@ -614,7 +629,19 @@ public partial class SceneObjectGroup : EntityBase
 
         SceneObjectPart[] parts = m_parts.GetArray();
         for (int i = 0; i < parts.Length; i++)
-            parts[i].Inventory.ResumeScripts();
+        {
+            SceneObjectPart part = parts[i];
+            if (part.IsDeleted || IsDeleted)
+                continue;
+            try
+            {
+                part.Inventory.ResumeScripts();
+            }
+            catch (Exception e) when (DisposedDuringScriptStart(part, e))
+            {
+                m_log.LogDebug(e, "[PRIM INVENTORY]: Part {0} left during script resume", part.UUID);
+            }
+        }
     }
 
     /// <summary>

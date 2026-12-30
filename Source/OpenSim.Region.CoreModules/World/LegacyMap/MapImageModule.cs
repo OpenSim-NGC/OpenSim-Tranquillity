@@ -122,7 +122,9 @@ public class MapImageModule : IMapImageGenerator, INonSharedRegionModule
             terrainRenderer.Initialise(m_scene, m_config);
             terrainRenderer.TerrainToBitmap(mapbmp);
 
-            if (m_scene?.Entities != null && m_scene.Entities.Count > 0)
+            bool drawObjects = Util.GetConfigVarFromSections<bool>(
+                m_config, "DrawPrimOnMapTile", new string[] { "Map", "Startup" }, true);
+            if (drawObjects && m_scene.Entities.Count > 0)
             {
                 mapbmp = DrawObjectVolume(m_scene, mapbmp);
             }
@@ -294,7 +296,6 @@ public class MapImageModule : IMapImageGenerator, INonSharedRegionModule
                     if (obj is SceneObjectGroup)
                     {
                         SceneObjectGroup mapdot = (SceneObjectGroup)obj;
-                        SKColor mapdotspot = new SKColor(128, 128, 128); // Default gray when prim color is white
                         // Loop over prim in group
                         foreach (SceneObjectPart part in mapdot.Parts)
                         {
@@ -304,56 +305,32 @@ public class MapImageModule : IMapImageGenerator, INonSharedRegionModule
                             // Draw if the object is at least 1 meter wide in any direction
                             if (part.Scale.X > 1f || part.Scale.Y > 1f || part.Scale.Z > 1f)
                             {
-                                // Try to get the RGBA of the default texture entry..
-                                //
+                                if (part.Shape is null || part.Shape.PCode == (byte)PCode.Tree
+                                    || part.Shape.PCode == (byte)PCode.NewTree || part.Shape.PCode == (byte)PCode.Grass)
+                                    continue;
+
+                                SKColor mapdotspot;
                                 try
                                 {
-                                    // get the null checks out of the way
-                                    // skip the ones that break
-                                    if (part == null)
+                                    var face = part.Shape.Textures?.DefaultTexture;
+                                    if (face is null || face.RGBA.A <= 0f)
                                         continue;
 
-                                    if (part.Shape == null)
-                                        continue;
-
-                                    if (part.Shape.PCode == (byte)PCode.Tree || part.Shape.PCode == (byte)PCode.NewTree || part.Shape.PCode == (byte)PCode.Grass)
-                                        continue; // eliminates trees from this since we don't really have a good tree representation
-                                    // if you want tree blocks on the map comment the above line and uncomment the below line
-                                    //mapdotspot = new SKColor(152, 251, 152); // PaleGreen
-
-                                    Primitive.TextureEntry textureEntry = part.Shape.Textures;
-
-                                    if (textureEntry == null || textureEntry.DefaultTexture == null)
-                                        continue;
-
-                                    Color4 texcolor = textureEntry.DefaultTexture.RGBA;
-
-                                    // Not sure why some of these are null, oh well.
-
-                                    int colorr = 255 - (int)(texcolor.R * 255f);
-                                    int colorg = 255 - (int)(texcolor.G * 255f);
-                                    int colorb = 255 - (int)(texcolor.B * 255f);
-
-                                    if (!(colorr == 255 && colorg == 255 && colorb == 255))
-                                    {
-                                        //Try to set the map spot color
-                                        try
-                                        {
-                                            // If the color gets goofy somehow, skip it *shakes fist at Color4
-                                            mapdotspot = new SKColor((byte)colorr, (byte)colorg, (byte)colorb);
-                                        }
-                                        catch (ArgumentException)
-                                        {
-                                        }
-                                    }
+                                    // TextureEntry has already decoded the on-wire inverted tint.
+                                    // Use neutral gray for untinted objects whose texture is not drawn.
+                                    Color4 tint = face.RGBA;
+                                    byte alpha = (byte)(tint.A * 255f);
+                                    mapdotspot = tint.R == 1f && tint.G == 1f && tint.B == 1f
+                                        ? SKColors.Gray.WithAlpha(alpha)
+                                        : new SKColor((byte)(tint.R * 255f), (byte)(tint.G * 255f), (byte)(tint.B * 255f), alpha);
                                 }
                                 catch (IndexOutOfRangeException)
                                 {
-                                    // Windows Array
+                                    continue;
                                 }
                                 catch (ArgumentOutOfRangeException)
                                 {
-                                    // Mono Array
+                                    continue;
                                 }
 
                                 Vector3 pos = part.GetWorldPosition();

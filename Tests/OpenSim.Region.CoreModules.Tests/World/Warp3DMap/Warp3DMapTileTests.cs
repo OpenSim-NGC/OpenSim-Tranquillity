@@ -10,6 +10,7 @@
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.CoreModules.World.Warp3DMap;
+using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using SkiaSharp;
 using Xunit;
@@ -24,6 +25,130 @@ namespace OpenSim.Region.CoreModules.Tests.World.Warp3DMap;
 [Collection("Warp3D map tiles")]
 public class Warp3DMapTileTests
 {
+    [Theory]
+    [InlineData(0.4f, 0.5f, 60f, -1)]
+    [InlineData(3f, 5f, 10f, 0)]
+    [InlineData(12f, 0.5f, 2f, 1)]
+    [InlineData(32f, 7f, 8f, 2)]
+    [InlineData(100f, 4f, 10f, 3)]
+    public void MapMeshDetailUsesTheVisibleFootprint(float x, float y, float z, int expected)
+    {
+        var detail = Warp3DImageModule.MapMeshDetail(new Vector3(x, y, z), new Warp3D.warp_Matrix());
+        Assert.Equal(expected, detail.HasValue ? (int)detail.Value : -1);
+    }
+
+    [Fact]
+    public void TallNarrowPrimUsesItsLengthWhenLaidOnItsSide()
+    {
+        var rotation = Warp3D.warp_Matrix.rotateMatrix(MathF.PI / 2f, 0f, 0f);
+        var detail = Warp3DImageModule.MapMeshDetail(new Vector3(0.4f, 0.5f, 60f), rotation);
+        Assert.Equal(OpenMetaverse.Rendering.DetailLevel.High, detail);
+    }
+
+    [Fact]
+    public void CoLocatedPartsStayWithinTheGeometryAndPixelBudgets()
+    {
+        var scene = GreyTerrainScene((x, y) => 25f);
+        for (int i = 0; i < 64; i++)
+            AddBox(scene, new Vector3(117, 113, 28 + i), new Vector3(12, 12, 0.5f),
+                UUID.Zero, new Color4(i / 64f, 0, 1, 1));
+        var module = AddModule(scene);
+        var passes = new List<(int Pixels, int Parts)>();
+        module.ObservePass = (w, h, n) => passes.Add((w * h, n));
+        using var reference = module.CreateMapTile();
+        Assert.NotNull(reference);
+        int fullPixels = Assert.Single(passes).Pixels;
+        passes.Clear();
+        module.MaxPartsPerPass = 8;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        using var result = module.CreateMapTile();
+        Assert.NotNull(result);
+        Assert.NotEmpty(passes);
+        TestContext.Current.TestOutputHelper?.WriteLine($"fullPixels={fullPixels} passes={passes.Count} peakPixels={passes.Max(p => p.Pixels)} peakParts={passes.Max(p => p.Parts)} elapsedMs={clock.ElapsedMilliseconds}");
+        Assert.InRange(passes.Max(p => p.Parts), 1, 8);
+        Assert.True(passes.Max(p => p.Pixels) <= fullPixels / 2);
+        Assert.True(reference.GetPixelSpan().SequenceEqual(result.GetPixelSpan()));
+    }
+
+    [Fact]
+    public void SectionedRenderPreservesTexturedPrimsAcrossBothAxes()
+    {
+        Scene scene = GreyTerrainScene((x, y) => 25f);
+        UUID checks = AddTexture(scene, SKColors.DarkGreen, SKColors.Orange);
+        AddBox(scene, new Vector3(127, 125, 29), new Vector3(50, 36, 5), checks, Color4.White);
+        AddBox(scene, new Vector3(90, 156, 27), new Vector3(12, 12, 4), UUID.Zero, Color4.White);
+        AddBox(scene, new Vector3(165, 90, 27), new Vector3(16, 8, 4), UUID.Zero, Color4.White);
+        var module = AddModule(scene, ("TexturePrimSize", "8"));
+        using var reference = module.CreateMapTile();
+        module.MaxPartsPerPass = 1;
+        using var sectioned = module.CreateMapTile();
+        Assert.NotNull(sectioned);
+        Assert.True(reference.GetPixelSpan().SequenceEqual(sectioned.GetPixelSpan()),
+            "Section boundaries changed the finished map pixels.");
+    }
+
+    private sealed class CountingTerrain() : TerrainChannel(256, 256), ITerrainChannel
+    {
+        public long Samples { get; set; }
+
+        float ITerrainChannel.this[int x, int y]
+        {
+            get { Samples++; return this[x, y]; }
+            set => this[x, y] = value;
+        }
+    }
+
+    [Fact]
+    public void SectionedRenderSamplesTerrainOnceAndKeepsShorelineAndTransparentFaces()
+    {
+        Scene scene = GreyTerrainScene(Ridge);
+        var terrain = new CountingTerrain();
+        for (int y = 0; y < terrain.Height; y++)
+            for (int x = 0; x < terrain.Width; x++)
+                terrain[x, y] = Ridge(x, y) - 10f + y / 32f;
+        scene.Heightmap = terrain;
+        for (int x = 32; x < 256; x += 64)
+            for (int y = 32; y < 256; y += 64)
+                AddBox(scene, new Vector3(x, y, 22), new Vector3(9, 11, 8), UUID.Zero, new Color4(1, 0, 0, 0.5f));
+
+        var module = AddModule(scene);
+        terrain.Samples = 0;
+        using var reference = module.CreateMapTile();
+        long singlePassSamples = terrain.Samples;
+        module.MaxPartsPerPass = 2;
+        terrain.Samples = 0;
+        using var sectioned = module.CreateMapTile();
+
+        Assert.NotNull(reference);
+        Assert.NotNull(sectioned);
+        Assert.True(reference.GetPixelSpan().SequenceEqual(sectioned.GetPixelSpan()));
+        Assert.InRange(terrain.Samples, 1, singlePassSamples * 2);
+    }
+
+    [Fact]
+    public void RectangularMapKeepsEdgePixelsWhenTerrainGridDoesNotDivideHeight()
+    {
+        var scene = new OpenSim.Tests.Common.SceneHelpers().SetupScene("Map test", UUID.Random(), 1000, 1000,
+            768, 512, new Nini.Config.IniConfigSource());
+        for (int y = 0; y < 512; y++)
+            for (int x = 0; x < 768; x++)
+                scene.Heightmap[x, y] = 12f + x / 16f + 4f * MathF.Sin(y / 17f);
+        UUID texture = AddTexture(scene, SKColors.Green, SKColors.SandyBrown);
+        SetTerrain(scene, texture, texture, texture, texture);
+        foreach (int y in new[] { 3, 150, 508 })
+            foreach (int x in new[] { 12, 383, 754 })
+                AddBox(scene, new Vector3(x, y, 60), new Vector3(30, 30, 6), texture, Color4.White);
+
+        var module = AddModule(scene, ("TexturePrimSize", "8"));
+        using var reference = module.CreateMapTile();
+        module.MaxPartsPerPass = 2;
+        using var sectioned = module.CreateMapTile();
+
+        Assert.NotNull(reference);
+        Assert.NotNull(sectioned);
+        Assert.True(reference.GetPixelSpan().SequenceEqual(sectioned.GetPixelSpan()));
+    }
+
     private static readonly SKColor Grey = new(128, 128, 128);
 
     /// <summary>A scene whose four terrain textures are one plain grey, so terrain colour does not vary by layer.</summary>
