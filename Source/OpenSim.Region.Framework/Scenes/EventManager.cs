@@ -744,6 +744,16 @@ public class EventManager
     public Action<ScenePresence> OnMakeRootAgent;
 
     /// <summary>
+    /// Triggered when the Experiences that the estate or a parcel of this region allows or blocks may have changed, so
+    /// what scripts got from one that is no longer allowed can end.
+    /// </summary>
+    /// <remarks>
+    /// Triggered by <see cref="TriggerExperienceLandChanged"/> in <see cref="Scene.ReloadEstateData"/> and when a parcel's
+    /// lists were edited.
+    /// </remarks>
+    public event Action<Scene> OnExperienceLandChanged;
+
+    /// <summary>
     /// Triggered when an object or attachment enters a scene
     /// </summary>
     public delegate void OnIncomingSceneObjectDelegate(SceneObjectGroup so);
@@ -2224,6 +2234,27 @@ public class EventManager
                 {
                     m_log.LogError(
                         "[EVENT MANAGER]: Delegate for TriggerOnMakeRootAgent failed - continuing.  {0} {1}",
+                        e.Message, e.StackTrace);
+                }
+            }
+        }
+    }
+
+    public void TriggerExperienceLandChanged(Scene scene)
+    {
+        Action<Scene> handlerExperienceLandChanged = OnExperienceLandChanged;
+        if (handlerExperienceLandChanged != null)
+        {
+            foreach (Action<Scene> d in handlerExperienceLandChanged.GetInvocationList())
+            {
+                try
+                {
+                    d(scene);
+                }
+                catch (Exception e)
+                {
+                    m_log.LogError(
+                        "[EVENT MANAGER]: Delegate for TriggerExperienceLandChanged failed - continuing.  {0} {1}",
                         e.Message, e.StackTrace);
                 }
             }

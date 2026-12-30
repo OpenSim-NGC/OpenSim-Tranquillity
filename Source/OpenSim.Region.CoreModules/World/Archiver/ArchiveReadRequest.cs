@@ -1006,7 +1006,9 @@ public class ArchiveReadRequest
             List<LandAccessEntry> accessList = new();
             foreach (LandAccessEntry entry in parcel.ParcelAccessList)
             {
-                if (ResolveUserUuid(scene, entry.AgentID))
+                // An Experience is no user: older regions stored those a parcel allows or blocks in this list too
+                if (((uint)entry.Flags & (LandData.ExperienceAllowedFlag | LandData.ExperienceBlockedFlag)) != 0
+                    || ResolveUserUuid(scene, entry.AgentID))
                     accessList.Add(entry);
                 // else, drop this access rule
             }

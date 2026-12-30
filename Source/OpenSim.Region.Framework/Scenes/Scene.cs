@@ -3307,8 +3307,12 @@ public partial class Scene : SceneBase
                 // information that this is due to a teleport/border cross rather than an ordinary attachment.
                 // We currently do this in Scene.MakeRootAgent() instead.
                 bool attached = false;
+                // Attaching sets which Experience did it. This one was put on elsewhere, and what this land allows is
+                // looked at when the avatar's arrival is complete: here its position is not final yet.
+                UUID experience = grp.AttachedExperienceID;
                 if (AttachmentsModule is not null)
                     attached = AttachmentsModule.AttachObject(sp, grp, 0, false, false, true, UUID.Zero);
+                grp.AttachedExperienceID = experience;
 
                 if (attached)
                     RootPrim.RemFlag(PrimFlags.TemporaryOnRez);
@@ -6476,6 +6480,7 @@ Environment.Exit(1);
             RegionInfo.EstateSettings = es;
             if(parcelEnvOvr && !RegionInfo.EstateSettings.AllowEnvironmentOverride)
                 ClearAllParcelEnvironments();
+            EventManager.TriggerExperienceLandChanged(this);
         }
     }
 

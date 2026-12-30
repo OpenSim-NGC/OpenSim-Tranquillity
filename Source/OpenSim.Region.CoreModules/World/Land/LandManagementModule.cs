@@ -729,20 +729,9 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
                 // change is lost on restart.
                 UpdateLandObject(land.LandData.LocalID, land.LandData);
 
-                // An experience allow/block edit must take effect for avatars already standing on the
-                // parcel, not only on their next move: re-run the parcel-entry revalidation for each
-                // root avatar here (ExperienceModule ends grants the new lists no longer admit).
-                if ((flags & (uint)8u) != 0 || (flags & (uint)0x10u) != 0)
-                {
-                    foreach (ScenePresence avatar in m_scene.GetScenePresences())
-                    {
-                        if (avatar.IsChildAgent || avatar.IsDeleted)
-                            continue;
-                        ILandObject over = GetLandObject(avatar.AbsolutePosition.X, avatar.AbsolutePosition.Y);
-                        if (over is not null && over.LandData.LocalID == land.LandData.LocalID)
-                            m_scene.EventManager.TriggerAvatarEnteringNewParcel(avatar, over.LandData.LocalID, m_scene.RegionInfo.RegionID);
-                    }
-                }
+                // It takes effect at once, not only when an avatar moves on
+                if ((flags & (LandData.ExperienceAllowedFlag | LandData.ExperienceBlockedFlag)) != 0)
+                    m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
             }
         }
         else

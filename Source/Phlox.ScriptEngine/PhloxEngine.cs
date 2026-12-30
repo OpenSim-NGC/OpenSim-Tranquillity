@@ -482,6 +482,7 @@ namespace Phlox.ScriptEngine
             m_Scene.EventManager.OnRemovePresence            += OnRemovePresenceForControls;
             m_Scene.EventManager.OnMakeRootAgent             += OnMakeRootAgentForControls;
             m_Scene.EventManager.OnAvatarEnteringNewParcel   += OnAvatarEnteringNewParcelForExperiences;
+            m_Scene.EventManager.OnExperienceLandChanged     += OnExperienceLandChanged;
             m_Scene.EventManager.OnExperiencePermissionsRevoked += OnExperiencePermissionsRevoked;
             m_Scene.EventManager.OnScriptPermissionsRemoved += OnScriptPermissionsRemoved;
             if (PhysicsThrottle) m_Scene.EventManager.OnFrame += OnFrameForPhysicsTime;
@@ -758,6 +759,7 @@ namespace Phlox.ScriptEngine
             m_Scene.EventManager.OnRemovePresence            -= OnRemovePresenceForControls;
             m_Scene.EventManager.OnMakeRootAgent             -= OnMakeRootAgentForControls;
             m_Scene.EventManager.OnAvatarEnteringNewParcel   -= OnAvatarEnteringNewParcelForExperiences;
+            m_Scene.EventManager.OnExperienceLandChanged     -= OnExperienceLandChanged;
             m_Scene.EventManager.OnExperiencePermissionsRevoked -= OnExperiencePermissionsRevoked;
             m_Scene.EventManager.OnScriptPermissionsRemoved -= OnScriptPermissionsRemoved;
             LSLSystemAPI.ClearRegionCharacters(scene.RegionInfo.RegionID);
@@ -1428,6 +1430,12 @@ namespace Phlox.ScriptEngine
         private void OnAvatarEnteringNewParcelForExperiences(ScenePresence sp, int localLandID, UUID regionID)
         {
             if (sp != null && !sp.IsChildAgent) m_ExeScheduler?.RequestExperienceLandCheck(sp.UUID);
+        }
+
+        // The estate's or a parcel's lists were edited: the same question for every avatar here.
+        private void OnExperienceLandChanged(Scene scene)
+        {
+            scene.ForEachRootScenePresence(sp => m_ExeScheduler?.RequestExperienceLandCheck(sp.UUID));
         }
 
         /// <summary>A script here was given back a grant from an Experience (a restore): its state is read shortly.</summary>

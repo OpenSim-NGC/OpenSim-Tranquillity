@@ -121,12 +121,47 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             m_scene = scene;
             scene.EventManager.OnAvatarEnteringNewParcel += EventManager_OnAvatarEnteringNewParcel;
             scene.EventManager.OnMakeRootAgent += EventManager_OnMakeRootAgent;
+            scene.EventManager.OnExperienceLandChanged += EventManager_OnExperienceLandChanged;
         }
     }
 
     private void EventManager_OnAvatarEnteringNewParcel(ScenePresence avatar, int localLandID, UUID regionID)
     {
         UpdateScriptExperiencePerms(avatar, false, UUID.Zero);
+    }
+
+    /// <summary>
+    /// The estate's or a parcel's lists were edited. A grant ends when its Experience can't run any more where the script
+    /// is or where the avatar is, and an attachment it put on comes off.
+    /// </summary>
+    private void EventManager_OnExperienceLandChanged(Scene scene)
+    {
+        var lists = new Dictionary<LandData, HashSet<UUID>>();
+        bool RunsAt(Vector3 position, UUID experience)
+        {
+            LandData land = scene.LandChannel?.GetLandObject(position)?.LandData;
+            if (land == null)
+                return true;   // crossing a border, or the parcels are being loaded
+            if (!lists.TryGetValue(land, out HashSet<UUID> allowed))
+                lists[land] = allowed = ExperiencesAllowedAt(scene, land);
+            return allowed.Contains(experience);
+        }
+
+        EndExperienceGrants(scene, false, (part, item) => item.PermsMask == 408628
+            && !(RunsAt(part.AbsolutePosition, item.ExperienceID)
+                && (!scene.TryGetScenePresence(item.PermsGranter, out ScenePresence avatar) || avatar.IsChildAgent
+                    || RunsAt(avatar.AbsolutePosition, item.ExperienceID))));
+
+        foreach (ScenePresence avatar in scene.GetScenePresences())
+        {
+            if (avatar.IsChildAgent)
+                continue;
+            foreach (SceneObjectGroup attachment in avatar.GetAttachments())
+            {
+                if (attachment.AttachedExperienceID.IsNotZero() && !RunsAt(avatar.AbsolutePosition, attachment.AttachedExperienceID))
+                    scene.AttachmentsModule?.DetachSingleAttachmentToInv(avatar, attachment);
+            }
+        }
     }
 
     /// <summary>
@@ -164,6 +199,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     {
         scene.EventManager.OnAvatarEnteringNewParcel -= EventManager_OnAvatarEnteringNewParcel;
         scene.EventManager.OnMakeRootAgent -= EventManager_OnMakeRootAgent;
+        scene.EventManager.OnExperienceLandChanged -= EventManager_OnExperienceLandChanged;
 
         if (m_capsHandlers.TryGetValue(scene, out EventManager.RegisterCapsEvent capsHandler))
         {
@@ -1140,6 +1176,9 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     }
 
     private static void EndExperienceGrants(Scene scene, UUID avatar_id, bool via_agent, Func<TaskInventoryItem, bool> ends)
+        => EndExperienceGrants(scene, via_agent, (_, item) => item.PermsGranter == avatar_id && ends(item));
+
+    private static void EndExperienceGrants(Scene scene, bool via_agent, Func<SceneObjectPart, TaskInventoryItem, bool> ends)
     {
         var engines = scene.RequestModuleInterfaces<IScriptModule>();
 
@@ -1150,10 +1189,12 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                 foreach (TaskInventoryItem item in part.Inventory.GetInventoryItems())
                 {
                     int revokedMask;
+                    UUID granter;
                     // The engines write a script's grant under this lock: another avatar's new one is not taken for this one
                     lock (item)
                     {
-                        if (item.PermsGranter != avatar_id || !ends(item))
+                        granter = item.PermsGranter;
+                        if (granter.IsZero() || !ends(part, item))
                             continue;
                         revokedMask = item.PermsMask;
                         item.PermsGranter = UUID.Zero;
@@ -1161,8 +1202,8 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                     }
                     // Without the grant the script cannot let go of the controls any more, and would keep the avatar's movement keys
                     if ((revokedMask & 4 /*ScriptBaseClass.PERMISSION_TAKE_CONTROLS*/) != 0)
-                        scene.GetScenePresence(avatar_id)?.UnRegisterControlEventsToScript(part.LocalId, item.ItemID);
-                    TellGrantEnded(scene, engines, part, item, avatar_id, revokedMask, via_agent);
+                        scene.GetScenePresence(granter)?.UnRegisterControlEventsToScript(part.LocalId, item.ItemID);
+                    TellGrantEnded(scene, engines, part, item, granter, revokedMask, via_agent);
                 }
             });
         });

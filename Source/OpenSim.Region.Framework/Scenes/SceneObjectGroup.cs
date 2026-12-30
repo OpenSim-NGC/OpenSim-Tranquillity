@@ -6853,38 +6853,30 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
 
     public virtual string ExtraToXmlString()
     {
-        return $"<ExtraFromItemID>{FromItemID}</ExtraFromItemID>";
+        string extra = $"<ExtraFromItemID>{FromItemID}</ExtraFromItemID>";
+        // Which Experience put a temporary attachment on, for the simulator the avatar goes to
+        if (AttachedExperienceID.IsNotZero())
+            extra += $"<ExtraExperienceID>{AttachedExperienceID}</ExtraExperienceID>";
+        return extra;
     }
 
     public virtual void ExtraFromXmlString(string xmlstr)
     {
-        if (string.IsNullOrEmpty(xmlstr))
-        {
-            FromItemID = UUID.Zero;
-            return;
-        }
+        FromItemID = ExtraID(xmlstr, "ExtraFromItemID");
+        AttachedExperienceID = ExtraID(xmlstr, "ExtraExperienceID");
+    }
 
-        int indx = xmlstr.IndexOf("<ExtraFromItemID>");
-        if (indx < 0)
-        {
-            FromItemID = UUID.Zero;
-            return;
-        }
-        indx += 17;
-        if(indx >= xmlstr.Length)
-        {
-            FromItemID = UUID.Zero;
-            return;
-        }
+    /// <summary>The id in this element, or zero when it isn't there. Older simulators send only some of them.</summary>
+    private static UUID ExtraID(string xmlstr, string element)
+    {
+        string open = $"<{element}>";
+        int start = string.IsNullOrEmpty(xmlstr) ? -1 : xmlstr.IndexOf(open, StringComparison.Ordinal);
+        if (start < 0)
+            return UUID.Zero;
 
-        int indx2 = xmlstr.IndexOf("</ExtraFromItemID>", indx);
-        UUID uuid;
-        if (indx2 < 0)
-            _ = UUID.TryParse(xmlstr.AsSpan()[indx..], out uuid);
-        else
-            _ = UUID.TryParse(xmlstr.AsSpan()[indx..indx2], out uuid);
-
-        FromItemID = uuid;
+        start += open.Length;
+        int end = xmlstr.IndexOf($"</{element}>", start, StringComparison.Ordinal);
+        return UUID.TryParse(end < 0 ? xmlstr.AsSpan(start) : xmlstr.AsSpan(start, end - start), out UUID id) ? id : UUID.Zero;
     }
 
     public void ResetOwnerChangeFlag()
