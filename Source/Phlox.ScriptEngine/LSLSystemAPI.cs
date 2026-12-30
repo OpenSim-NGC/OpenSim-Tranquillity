@@ -1097,7 +1097,7 @@ namespace Phlox.ScriptEngine
                 int bits = mask & EXPERIENCE_PERMISSIONS;
                 if (bits != 0 && GetScriptExperienceId() == experience && GetExperienceAdapter() is PhloxExperienceAdapter expService
                     && DecideExperienceRequest(expService, experience, granter, out _) is ExperienceAnswer.Granted or ExperienceAnswer.Trusted)
-                    SetRestoredGrant(item, granter, bits, experience);
+                    expService.GrantUnlessBlocked(experience, granter, save: false, () => SetRestoredGrant(item, granter, bits, experience));
                 return;
             }
             int silent = mask & GetImplicitPermissions(item, granter);
@@ -21693,7 +21693,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // Already granted -> the grant, notified at once, no dialog.
             if (answer == ExperienceAnswer.Granted)
             {
-                TakeExperienceGrant(expService, experienceId, agentId, agent);
+                TakeExperienceGrant(expService, experienceId, agentId, agent, save: false);
                 return;
             }
 
@@ -21841,50 +21841,41 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
 
         /// <summary>
-        /// Gives the script the grant and tells it, unless the avatar blocks the Experience right now. A block saves
-        /// itself first and then ends the grants it finds, so one that came too early to find this grant is seen here.
+        /// Gives the script the grant and tells it, or tells it why not: the avatar has blocked the Experience by now, or
+        /// its answer could not be read or saved. True when the script has the grant.
         /// </summary>
-        private bool TakeExperienceGrant(PhloxExperienceAdapter expService, UUID experienceId, UUID agentId, string agent)
+        /// <param name="save">The avatar's yes, or a trusted Experience's, is saved first.</param>
+        private bool TakeExperienceGrant(PhloxExperienceAdapter expService, UUID experienceId, UUID agentId, string agent, bool save)
         {
-            SetExperienceGrant(experienceId, agentId);
-            if (expService.IsKnownBlocked(experienceId, agentId))
+            ExperiencePermission result;
+            try
             {
-                if (GetInventorySelf()?.PermsGranter != agentId) return false;   // the block ended it, and told the script
-                EndPermissions(ALL_PERMISSIONS, releaseControls: true, forgetControls: true);
-                m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                    "experience_permissions_denied", new object[] { agent, XP_ERROR_NOT_PERMITTED }, new DetectParams[0]));
-                return false;
+                result = expService.GrantUnlessBlocked(experienceId, agentId, save, () =>
+                {
+                    SetExperienceGrant(experienceId, agentId);
+                    m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                        "experience_permissions", new object[] { agent }, new DetectParams[0]));
+                });
             }
+            catch (Exception ex)
+            {
+                m_log.LogWarning("[PhloxAPI]: Could not persist experience permission for agent={0} experience={1}: {2}", agentId, experienceId, ex.Message);
+                result = ExperiencePermission.None;
+            }
+            if (result == ExperiencePermission.Allowed) return true;
             m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                "experience_permissions", new object[] { agent }, new DetectParams[0]));
-            return true;
+                "experience_permissions_denied",
+                new object[] { agent, result == ExperiencePermission.Blocked ? XP_ERROR_NOT_PERMITTED : XP_ERROR_STORAGE_EXCEPTION },
+                new DetectParams[0]));
+            return false;
         }
 
         // Grant + persist an experience permission and post experience_permissions. Shared by the
         // trusted-bypass path and the accepted-answer path.
         private void GrantExperienceAndNotify(PhloxExperienceAdapter expService, UUID experienceId, UUID agentId, string agent)
         {
-            ExperiencePermission saved;
-            try
-            {
-                saved = expService.GrantPermission(experienceId, agentId);
-            }
-            catch (Exception ex)
-            {
-                m_log.LogWarning("[PhloxAPI]: Could not persist experience permission for agent={0} experience={1}: {2}", agentId, experienceId, ex.Message);
-                saved = ExperiencePermission.None;
-            }
-            if (saved != ExperiencePermission.Allowed)
-            {
-                m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                    "experience_permissions_denied",
-                    new object[] { agent, saved == ExperiencePermission.Blocked ? XP_ERROR_NOT_PERMITTED : XP_ERROR_STORAGE_EXCEPTION },
-                    new DetectParams[0]));
-                return;
-            }
-
+            if (!TakeExperienceGrant(expService, experienceId, agentId, agent, save: true)) return;
             expService.InvalidatePermission(experienceId, agentId);
-            if (!TakeExperienceGrant(expService, experienceId, agentId, agent)) return;
             PhloxExperienceAdapter.PhloxExperienceInfo expInfo = null;
             try
             {

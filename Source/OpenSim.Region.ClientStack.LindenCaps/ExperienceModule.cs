@@ -502,58 +502,82 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         if (service == null)
             return false;
 
-        bool updated;
+        ScenePresence blocking = null;
         lock (PermissionsStoreLock(avatar_id))
         {
-            updated = service.UpdateExperiencePermissions(avatar_id, experience_id, allow ? ExperiencePermission.Allowed : ExperiencePermission.Blocked);
-            if (updated)
-            {
-                lock (m_permissionsLock)
-                {
-                    if (!m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
-                        m_ExperiencePermissions[avatar_id] = perms = new Dictionary<UUID, bool>();
-                    perms[experience_id] = allow;
-                }
-            }
+            bool updated = service.UpdateExperiencePermissions(avatar_id, experience_id, allow ? ExperiencePermission.Allowed : ExperiencePermission.Blocked);
+            if (!updated)
+                return false;
+            CachePermission(avatar_id, experience_id, allow);
+
+            // A block ends every grant the avatar gave to a script of this Experience, whatever mask the script engine
+            // recorded for it: the item carries no other mark of an Experience grant. This needs nothing of the parcel,
+            // which can change or go meanwhile, and is under the lock so that it never ends a grant made after the avatar
+            // allowed the Experience again.
+            if (!allow && scene.TryGetScenePresence(avatar_id, out blocking))
+                EndExperienceGrants(blocking, true, item => item.ExperienceID == experience_id && item.PermsMask != 0);
         }
 
-        if (updated && !allow && scene.TryGetScenePresence(avatar_id, out ScenePresence scenePresence))
-            UpdateScriptExperiencePerms(scenePresence, true, experience_id);
-        return updated;
+        if (blocking != null)
+            UpdateScriptExperiencePerms(blocking, true, experience_id);
+        return true;
     }
 
-    public ExperiencePermission AllowUnlessBlocked(UUID avatar_id, UUID experience_id)
+    public ExperiencePermission GrantUnlessBlocked(UUID regionId, UUID avatar_id, UUID experience_id, bool save, Action grant)
     {
-        IExperienceService service = ServiceFor(GetLegacyScene());
+        Scene scene;
+        lock (m_sceneLock)
+            m_scenes.TryGetValue(regionId, out scene);
+        IExperienceService service = scene == null ? null : ServiceFor(scene);
         if (service == null)
             return ExperiencePermission.None;
 
-        // A block set meanwhile waits for the lock, and then wins
+        // SetExperiencePermissions saves a block and ends the grants it finds under the same lock
         lock (PermissionsStoreLock(avatar_id))
         {
             try
             {
-                Dictionary<UUID, bool> stored = service.FetchExperiencePermissions(avatar_id);
-                if (stored == null)
-                    return ExperiencePermission.None;
-
-                bool blocked = stored.TryGetValue(experience_id, out bool allowed) && !allowed;
-                if (!blocked && !service.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.Allowed))
-                    return ExperiencePermission.None;
-
-                lock (m_permissionsLock)
+                ExperiencePermission known = GetExperiencePermission(avatar_id, experience_id);
+                // An answer is saved only over what is stored now, as a block can come from another simulator
+                if (known != ExperiencePermission.Blocked && (save || known == ExperiencePermission.None))
                 {
-                    if (!m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
-                        m_ExperiencePermissions[avatar_id] = perms = new Dictionary<UUID, bool>();
-                    perms[experience_id] = !blocked;
+                    Dictionary<UUID, bool> stored = service.FetchExperiencePermissions(avatar_id);
+                    if (stored == null)
+                        return ExperiencePermission.None;
+                    if (stored.TryGetValue(experience_id, out bool allowed) && !allowed)
+                    {
+                        CachePermission(avatar_id, experience_id, false);
+                        known = ExperiencePermission.Blocked;
+                    }
                 }
-                return blocked ? ExperiencePermission.Blocked : ExperiencePermission.Allowed;
+                if (known == ExperiencePermission.Blocked)
+                    return ExperiencePermission.Blocked;
+
+                if (save)
+                {
+                    if (!service.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.Allowed))
+                        return ExperiencePermission.None;
+                    CachePermission(avatar_id, experience_id, true);
+                }
             }
             catch (Exception e)
             {
-                m_log.LogWarning("[EXPERIENCE]: Could not save that {Agent} allows experience {Experience}: {Error}", avatar_id, experience_id, e.Message);
+                m_log.LogWarning("[EXPERIENCE]: Could not read or save whether {Agent} allows experience {Experience}: {Error}", avatar_id, experience_id, e.Message);
                 return ExperiencePermission.None;
             }
+
+            grant();
+            return ExperiencePermission.Allowed;
+        }
+    }
+
+    private void CachePermission(UUID avatar_id, UUID experience_id, bool allow)
+    {
+        lock (m_permissionsLock)
+        {
+            if (!m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                m_ExperiencePermissions[avatar_id] = perms = new Dictionary<UUID, bool>();
+            perms[experience_id] = allow;
         }
     }
 
@@ -942,17 +966,12 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     /// <summary>
     /// Ends the Experience grants the avatar gave that may no longer stand. via_agent is true when the avatar
     /// blocked blockedExperience (SL: experience_permissions_denied is raised when "The agent has blocked the
-    /// experience from the experience profile"), false when the avatar entered a new parcel.
+    /// experience from the experience profile"), false when the avatar entered a new parcel. The grants of the blocked
+    /// Experience itself have ended before (SetExperiencePermissions).
     /// </summary>
     private void UpdateScriptExperiencePerms(ScenePresence avatar, bool via_agent, UUID blockedExperience)
     {
         var scene = avatar.Scene;
-
-        // A block ends every grant the avatar gave to a script of the blocked Experience, whatever mask the script
-        // engine recorded for it: the item carries no other mark of an Experience grant. This comes first, as it
-        // needs nothing of the parcel, which can change or go meanwhile.
-        if (via_agent && blockedExperience != UUID.Zero)
-            EndExperienceGrants(avatar, via_agent, item => item.ExperienceID == blockedExperience && item.PermsMask != 0);
 
         HashSet<UUID> allowed = null;
         try

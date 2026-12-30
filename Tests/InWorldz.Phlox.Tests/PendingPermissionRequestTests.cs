@@ -80,14 +80,19 @@ public class PendingPermissionRequestTests
 
         protected override object Invoke(MethodInfo m, object[] a)
         {
-            if (m.Name == nameof(IExperienceConsentModule.AllowUnlessBlocked) && VisitorBlocked) return ExperiencePermission.Blocked;
-            bool allows = m.Name == nameof(IExperienceConsentModule.AllowUnlessBlocked);
-            if (allows || m.Name.StartsWith("Set", StringComparison.Ordinal))
+            bool grants = m.Name == nameof(IExperienceConsentModule.GrantUnlessBlocked);
+            if (grants && VisitorBlocked) return ExperiencePermission.Blocked;
+            if (grants ? (bool)a[3] : m.Name.StartsWith("Set", StringComparison.Ordinal))
             {
                 lock (Writes) Writes.Add(m.Name);
                 if (!FailWrites) Saved?.Invoke();
             }
-            if (allows) return FailWrites ? ExperiencePermission.None : ExperiencePermission.Allowed;
+            if (grants)
+            {
+                if (FailWrites) return ExperiencePermission.None;
+                ((Action)a[4])();
+                return ExperiencePermission.Allowed;
+            }
             if (m.Name == nameof(IExperienceModule.GetExperienceInfo) && Throws != m.Name)
             {
                 var info = (ExperienceInfo)base.Invoke(m, a);
@@ -207,13 +212,13 @@ public class PendingPermissionRequestTests
         => (SavedStateRig.Field(r.Client, nameof(r.Client.OnScriptAnswer)) as Delegate)?.GetInvocationList().Any(d => d.Target == r.Api) != true;
 
     /// <summary>The dialog is answered with yes; the script must hear this denial and get nothing.</summary>
-    private static void YesIsDenied(Rig r, int error, int writes = 0)
+    private static void YesIsDenied(Rig r, int error)
     {
         r.Answer(true);
         Assert.True(r.H.PumpUntil(() => ExperienceAnswered(r.H.Said)), SavedStateRig.SaidText(r.H));
         Assert.Equal(new[] { "xpdenied=" + r.Client.AgentId + " " + error }, r.H.Said.Where(s => ExperienceAnswered(new[] { s })));
         Assert.Equal(0, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
-        lock (r.Estate.Writes) Assert.Equal(writes, r.Estate.Writes.Count);
+        lock (r.Estate.Writes) Assert.Empty(r.Estate.Writes);
         Assert.False(Waiting(r.Api));
         Assert.True(Unhooked(r));
     }
@@ -226,21 +231,6 @@ public class PendingPermissionRequestTests
         r.Ask(true);
         r.Estate.VisitorBlocked = true;   // only the saving step sees it: the avatar isn't the Visitor
         YesIsDenied(r, 4);
-    }
-
-    /// <summary>The block comes after the save, and looks for grants to end before the script has its own.</summary>
-    [Fact]
-    public void ABlockSetBetweenTheSaveAndTheGrantEndsTheGrant()
-    {
-        using var r = new Rig(consent: true);
-        r.Ask(true);
-        r.Estate.Saved = () =>
-        {
-            r.Estate.VisitorBlocked = true;
-            r.Estate.Visitor = r.Client.AgentId;
-        };
-        YesIsDenied(r, 4, writes: 1);
-        Assert.Equal(UUID.Zero, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsGranter);
     }
 
     [Theory]

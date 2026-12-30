@@ -176,28 +176,26 @@ namespace Phlox.ScriptEngine
         }
 
         /// <summary>
-        /// Saves that the avatar allows the Experience. Allowed: saved. Blocked: the avatar has blocked it meanwhile, and
-        /// that stays. None: it could not be saved.
+        /// Runs <paramref name="grant"/> unless the avatar has blocked the Experience, and with <paramref name="save"/>
+        /// saves first that the avatar allows it. Allowed: the grant was made. Blocked: the block stays. None: the
+        /// avatar's answer could not be read or saved.
         /// </summary>
-        public ExperiencePermission GrantPermission(UUID experienceId, UUID agentId)
+        public ExperiencePermission GrantUnlessBlocked(UUID experienceId, UUID agentId, bool save, Action grant)
         {
-            // The module writes the service and its own cache, so the next request sees the permission. Its one-step call
-            // is the only one a block set at the same moment cannot be lost to.
+            // Only the module can keep a block of the same moment out of it.
             if (m_module is IExperienceConsentModule consent)
-                return consent.AllowUnlessBlocked(agentId, experienceId);
+                return consent.GrantUnlessBlocked(m_scene.RegionInfo.RegionID, agentId, experienceId, save, grant);
 
             bool? blocked = ReadBlock(experienceId, agentId);
             if (blocked == null) return ExperiencePermission.None;
             if (blocked == true) return ExperiencePermission.Blocked;
-            bool saved = m_module != null
-                ? m_module.SetExperiencePermissions(agentId, experienceId, true)
-                : m_service != null && m_service.UpdateExperiencePermissions(agentId, experienceId, ExperiencePermission.Allowed);
-            return saved ? ExperiencePermission.Allowed : ExperiencePermission.None;
+            if (save && !(m_module != null
+                    ? m_module.SetExperiencePermissions(agentId, experienceId, true)
+                    : m_service != null && m_service.UpdateExperiencePermissions(agentId, experienceId, ExperiencePermission.Allowed)))
+                return ExperiencePermission.None;
+            grant();
+            return ExperiencePermission.Allowed;
         }
-
-        /// <summary>The module knows that the avatar has blocked the Experience. Does not ask the service.</summary>
-        public bool IsKnownBlocked(UUID experienceId, UUID agentId)
-            => m_module?.GetExperiencePermission(agentId, experienceId) == ExperiencePermission.Blocked;
 
         // ────────────────────────── Region allow list ──────────────────────────
 

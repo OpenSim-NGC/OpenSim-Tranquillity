@@ -176,65 +176,145 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Empty(m_revoked);
         }
 
-        // ── the answer to a script's dialog ──
+        // ── a script's grant, in one step with the check for a block ──
+
+        private ExperiencePermission Grant(UUID experience, bool save, Action grant)
+            => m_module.GrantUnlessBlocked(m_scene.RegionInfo.RegionID, m_avatar.UUID, experience, save, grant);
 
         [Fact]
-        public void AnAnswerIsSavedAndKnownHere()
+        public void AYesIsSavedAndKnownBeforeTheScriptGetsItsGrant()
         {
             var saved = new List<ExperiencePermission>();
             m_service.Update = (_, permission) => { saved.Add(permission); return true; };
+            int grants = 0;
 
-            Assert.Equal(ExperiencePermission.Allowed, m_module.AllowUnlessBlocked(m_avatar.UUID, m_other));
-
-            Assert.Equal(new[] { ExperiencePermission.Allowed }, saved);
-            Assert.Equal(ExperiencePermission.Allowed, m_module.GetExperiencePermission(m_avatar.UUID, m_other));
+            Assert.Equal(ExperiencePermission.Allowed, Grant(m_other, true, () =>
+            {
+                grants++;
+                Assert.Equal(new[] { ExperiencePermission.Allowed }, saved);
+                Assert.Equal(ExperiencePermission.Allowed, m_module.GetExperiencePermission(m_avatar.UUID, m_other));
+            }));
+            Assert.Equal(1, grants);
         }
 
         [Fact]
-        public void AnAnswerDoesNotReplaceAStoredBlock()
+        public void AGrantWithNoNewAnswerSavesNothing()
         {
-            // Set in another simulator: the module here doesn't know it yet
+            m_service.Update = (_, _) => throw new InvalidOperationException("nothing may be saved");
+            int grants = 0;
+            Assert.Equal(ExperiencePermission.Allowed, Grant(m_other, false, () => grants++));
+            Assert.Equal(1, grants);
+            Assert.Equal(ExperiencePermission.None, m_module.GetExperiencePermission(m_avatar.UUID, m_other));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ABlockSetInAnotherSimulatorStays(bool save)
+        {
+            // The module here doesn't know it yet
             m_service.Fetch = _ => new Dictionary<UUID, bool> { [m_blocked] = false };
             m_service.Update = (_, _) => throw new InvalidOperationException("nothing may be saved");
 
-            Assert.Equal(ExperiencePermission.Blocked, m_module.AllowUnlessBlocked(m_avatar.UUID, m_blocked));
+            Assert.Equal(ExperiencePermission.Blocked, Grant(m_blocked, save, () => Assert.Fail("granted")));
             Assert.Equal(ExperiencePermission.Blocked, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
         }
 
         [Fact]
-        public void AnAnswerThatCannotBeCheckedOrSavedChangesNothing()
+        public void AnAnswerThatCannotBeReadOrSavedGrantsNothing()
         {
+            void None() => Assert.Equal(ExperiencePermission.None, Grant(m_other, true, () => Assert.Fail("granted")));
             m_service.Update = (_, _) => false;
-            Assert.Equal(ExperiencePermission.None, m_module.AllowUnlessBlocked(m_avatar.UUID, m_other));
+            None();
             m_service.Update = (_, _) => throw new InvalidOperationException("service down");
-            Assert.Equal(ExperiencePermission.None, m_module.AllowUnlessBlocked(m_avatar.UUID, m_other));
+            None();
             m_service.Update = (_, _) => true;
             m_service.Fetch = _ => null;
-            Assert.Equal(ExperiencePermission.None, m_module.AllowUnlessBlocked(m_avatar.UUID, m_other));
+            None();
             m_service.Fetch = _ => throw new InvalidOperationException("service down");
-            Assert.Equal(ExperiencePermission.None, m_module.AllowUnlessBlocked(m_avatar.UUID, m_other));
+            None();
 
             Assert.Equal(ExperiencePermission.None, m_module.GetExperiencePermission(m_avatar.UUID, m_other));
         }
 
         [Fact]
-        public void ABlockSetWhileAnAnswerIsBeingSavedWins()
+        public void ARegionTheModuleDoesNotServeGrantsNothing()
+            => Assert.Equal(ExperiencePermission.None,
+                m_module.GrantUnlessBlocked(UUID.Random(), m_avatar.UUID, m_other, true, () => Assert.Fail("granted")));
+
+        /// <summary>
+        /// The avatar blocks the Experience while its earlier yes is being handled: before the save, or between the grant
+        /// and the message to the script. The block waits, then ends the whole grant, and the script hears of it last.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ABlockSetWhileAGrantIsMadeEndsIt(bool afterTheSave)
         {
             ExperiencePermission stored = ExperiencePermission.None;
             m_service.Update = (_, permission) => { stored = permission; return true; };
-            Task<bool> block = null;
+            var (_, item) = AddScript(m_blocked, UUID.Zero, 0);
+            var block = new Thread(() => m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false)) { IsBackground = true };
+            void Block()
+            {
+                block.Start();
+                Assert.True(SpinWait.SpinUntil(() => (block.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0, 10000));
+                Thread.Sleep(50);
+                Assert.True((block.ThreadState & ThreadState.WaitSleepJoin) != 0, "the block did not wait");
+            }
             m_service.Fetch = _ =>
             {
-                block = Task.Run(() => m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
-                Assert.False(block.Wait(300));   // it waits for the answer to be saved
+                if (!afterTheSave) Block();
                 return new Dictionary<UUID, bool>();
             };
 
-            Assert.Equal(ExperiencePermission.Allowed, m_module.AllowUnlessBlocked(m_avatar.UUID, m_blocked));
+            Assert.Equal(ExperiencePermission.Allowed, Grant(m_blocked, true, () =>
+            {
+                item.PermsGranter = m_avatar.UUID;
+                item.PermsMask = SLExperienceMask;
+                if (afterTheSave) Block();
+                ((IScriptModule)(object)m_engineA).PostScriptEvent(item.ItemID, "experience_permissions", new object[] { m_avatar.UUID.ToString() });
+            }));
 
-            Assert.True(block.Wait(10000));
+            Assert.True(block.Join(10000));
             Assert.Equal(ExperiencePermission.Blocked, stored);
             Assert.Equal(ExperiencePermission.Blocked, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
+            Assert.Equal(UUID.Zero, item.PermsGranter);
+            Assert.Equal(0, item.PermsMask);
+            Assert.Equal(new[] { "experience_permissions", "experience_permissions_denied" }, m_engineA.Posts.Select(p => p.name));
+            Assert.Single(m_revoked);
+        }
+
+        [Fact]
+        public void AnExperienceAllowedAgainWhileItsBlockEndsGrantsKeepsTheNewGrant()
+        {
+            AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
+            var (_, item) = AddScript(m_blocked, UUID.Zero, 0);
+            var allow = new Thread(() =>
+            {
+                m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+                Grant(m_blocked, true, () =>
+                {
+                    item.PermsGranter = m_avatar.UUID;
+                    item.PermsMask = SLExperienceMask;
+                });
+            }) { IsBackground = true };
+            bool waited = false;
+            m_scene.EventManager.OnExperiencePermissionsRevoked += (_, itemId, _, _, _, _) =>
+            {
+                if (itemId == item.ItemID || waited)
+                    return;
+                allow.Start();
+                Assert.True(SpinWait.SpinUntil(() => (allow.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0, 10000));
+                Thread.Sleep(50);
+                waited = (allow.ThreadState & ThreadState.WaitSleepJoin) != 0;
+            };
+
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false);
+
+            Assert.True(allow.Join(10000));
+            Assert.True(waited);
+            AssertGrant(item, m_avatar.UUID, SLExperienceMask);
         }
 
         [Fact]
