@@ -432,7 +432,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
     {
         if (HasExperienceGrant(m_item))
         {
-            ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
+            UUID granter = m_item.PermsGranter;
+            ScenePresence presence = World.GetScenePresence(granter);
             if (presence != null && World.ExperienceModule != null)
             {
                 ExperienceInfo info = World.ExperienceModule.GetExperienceInfo(m_item.ExperienceID);
@@ -445,15 +446,19 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
                         if (allowed_on_land && agent_on_experience_land)
                         {
-                            if (World.ExperienceModule.GetExperiencePermission(m_item.PermsGranter, m_item.ExperienceID) == ExperiencePermission.Allowed)
+                            if (World.ExperienceModule.GetExperiencePermission(granter, m_item.ExperienceID) == ExperiencePermission.Allowed)
                                 return true;
                         }
                     }
                 }
             }
 
-            m_item.PermsGranter = UUID.Zero;
-            m_item.PermsMask = 0;
+            // With the controls that came with it: the script can't give them back without the grant
+            lock (m_experienceLock)
+            {
+                if (m_item.PermsGranter == granter && HasExperienceGrant(m_item))
+                    ReplaceGrant(UUID.Zero, 0);
+            }
         }
 
         return false;

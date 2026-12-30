@@ -239,6 +239,28 @@ public class ExperienceWithdrawnTests
         Assert.False(r.Sp.HasScriptControls(r.Item), "the controls are still taken");
     }
 
+    /// <summary>The avatar blocks the Experience while its grant is being ended for the land: the core has told the script.</summary>
+    [Fact]
+    public void AGrantThatABlockEndedMeanwhileIsNotDeniedTwice()
+    {
+        using var r = new Rig();
+        r.Command("xp " + r.Visitor, "xp=" + r.Visitor);
+        r.Command("take", "took");
+        Assert.True(r.H.PumpUntil(() => r.Sp.HasScriptControls(r.Item)), "the controls were never taken");
+        TaskInventoryItem item = r.H.Prim.Inventory.GetInventoryItem(r.Item);
+        ((TestClient)r.Sp.ControllingClient).OnSendTakeControls = () =>
+        {
+            lock (item) { item.PermsGranter = UUID.Zero; item.PermsMask = 0; }
+        };
+
+        lock (r.Estate.Allowed) r.Estate.Allowed.Clear();
+        r.EnterParcel();
+        Assert.True(r.H.PumpUntil(() => !r.Sp.HasScriptControls(r.Item)), "the controls are still taken");
+        Assert.Equal("perms=0 key=" + UUID.Zero, r.Report());   // after whatever the script was told
+
+        Assert.DoesNotContain(r.H.Said, s => s.StartsWith("xpdenied=", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void WhereTheExperienceStillRunsTheGrantStays()
     {

@@ -777,6 +777,25 @@ public class LSL_ApiExperienceFunctionTests
         Assert.False(first.HasScriptControls(r.Item.ItemID));
     }
 
+    /// <summary>A call finds that the avatar allows the Experience no more, before anything else ended the grant.</summary>
+    [Fact]
+    public void AGrantThatACallFindsWithdrawnGivesTheControlsBack()
+    {
+        var r = new Rig();
+        r.Ask();
+        r.Answer(true);
+        r.Api.llTakeControls(1, 1, 0);
+        ScenePresence presence = r.Scene.GetScenePresence(r.Client.AgentId);
+        Assert.True(presence.HasScriptControls(r.Item.ItemID));
+        Assert.Equal(Mask, (int)r.Api.llGetPermissions());
+
+        r.Module.Permissions.Clear();
+
+        Assert.Equal(0, (int)r.Api.llGetPermissions());
+        Assert.False(presence.HasScriptControls(r.Item.ItemID));
+        Assert.Equal(UUID.Zero, r.Item.PermsGranter);
+    }
+
     /// <summary>The no is being taken when the other avatar's yes to the Experience comes in between.</summary>
     [Fact]
     public void ANoTakesNothingFromAGrantOfTheSameMoment()
