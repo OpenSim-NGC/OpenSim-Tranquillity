@@ -198,13 +198,45 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         }
 
         [Fact]
-        public void AGrantWithNoNewAnswerSavesNothing()
+        public void AGrantWithNoNewAnswerNeedsOneThatIsStoredAndSavesNothing()
         {
             m_service.Update = (_, _) => throw new InvalidOperationException("nothing may be saved");
+            Assert.Equal(ExperiencePermission.None, Grant(m_other, false, () => Assert.Fail("granted")));
+
+            m_service.Fetch = _ => new Dictionary<UUID, bool> { [m_other] = true };
             int grants = 0;
             Assert.Equal(ExperiencePermission.Allowed, Grant(m_other, false, () => grants++));
             Assert.Equal(1, grants);
-            Assert.Equal(ExperiencePermission.None, m_module.GetExperiencePermission(m_avatar.UUID, m_other));
+            Assert.Equal(ExperiencePermission.Allowed, m_module.GetExperiencePermission(m_avatar.UUID, m_other));
+        }
+
+        /// <summary>The avatar forgets the Experience after the script's request found it allowed.</summary>
+        [Fact]
+        public void AnExperienceForgottenMeanwhileGrantsNothing()
+        {
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_other, true);
+            m_module.ForgetExperiencePermissions(m_avatar.UUID, m_other);
+
+            Assert.Equal(ExperiencePermission.None, Grant(m_other, false, () => Assert.Fail("granted")));
+        }
+
+        [Fact]
+        public void ABlockEndsTheGrantsInEveryRegionOfTheSimulator()
+        {
+            var second = new SceneHelpers().SetupScene();
+            second.RegisterModuleInterface<IExperienceService>((IExperienceService)(object)m_service);
+            m_module.AddRegion(second);
+            m_module.RegionLoaded(second);
+            var (_, here) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
+            var (_, item) = AddScript(second, m_blocked, m_avatar.UUID, SLExperienceMask);
+            var (_, other) = AddScript(second, m_other, m_avatar.UUID, SLExperienceMask);
+            Assert.Null(second.GetScenePresence(m_avatar.UUID));
+
+            Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
+
+            AssertGrant(here, UUID.Zero, 0);
+            AssertGrant(item, UUID.Zero, 0);
+            AssertGrant(other, m_avatar.UUID, SLExperienceMask);
         }
 
         [Theory]
@@ -554,8 +586,11 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         }
 
         private (SceneObjectPart part, TaskInventoryItem item) AddScript(UUID experience, UUID granter, int mask)
+            => AddScript(m_scene, experience, granter, mask);
+
+        private static (SceneObjectPart part, TaskInventoryItem item) AddScript(Scene scene, UUID experience, UUID granter, int mask)
         {
-            SceneObjectPart part = SceneHelpers.AddSceneObject(m_scene, "Test Object", UUID.Random()).RootPart;
+            SceneObjectPart part = SceneHelpers.AddSceneObject(scene, "Test Object", UUID.Random()).RootPart;
             var item = new TaskInventoryItem
             {
                 ItemID = UUID.Random(),

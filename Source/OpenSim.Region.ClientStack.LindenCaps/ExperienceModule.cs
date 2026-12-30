@@ -502,7 +502,6 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         if (service == null)
             return false;
 
-        ScenePresence blocking = null;
         lock (PermissionsStoreLock(avatar_id))
         {
             bool updated = service.UpdateExperiencePermissions(avatar_id, experience_id, allow ? ExperiencePermission.Allowed : ExperiencePermission.Blocked);
@@ -511,14 +510,17 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             CachePermission(avatar_id, experience_id, allow);
 
             // A block ends every grant the avatar gave to a script of this Experience, whatever mask the script engine
-            // recorded for it: the item carries no other mark of an Experience grant. This needs nothing of the parcel,
-            // which can change or go meanwhile, and is under the lock so that it never ends a grant made after the avatar
-            // allowed the Experience again.
-            if (!allow && scene.TryGetScenePresence(avatar_id, out blocking))
-                EndExperienceGrants(blocking, true, item => item.ExperienceID == experience_id && item.PermsMask != 0);
+            // recorded for it: the item carries no other mark of an Experience grant. The script can be in a region the
+            // avatar has left. This needs nothing of the parcel, which can change or go meanwhile, and is under the lock
+            // so that it never ends a grant made after the avatar allowed the Experience again.
+            if (!allow)
+            {
+                foreach (Scene region in RegisteredScenes())
+                    EndExperienceGrants(region, avatar_id, true, item => item.ExperienceID == experience_id && item.PermsMask != 0);
+            }
         }
 
-        if (blocking != null)
+        if (!allow && scene.TryGetScenePresence(avatar_id, out ScenePresence blocking))
             UpdateScriptExperiencePerms(blocking, true, experience_id);
         return true;
     }
@@ -544,16 +546,22 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                     Dictionary<UUID, bool> stored = service.FetchExperiencePermissions(avatar_id);
                     if (stored == null)
                         return ExperiencePermission.None;
-                    if (stored.TryGetValue(experience_id, out bool allowed) && !allowed)
+                    if (stored.TryGetValue(experience_id, out bool allowed))
                     {
-                        CachePermission(avatar_id, experience_id, false);
-                        known = ExperiencePermission.Blocked;
+                        CachePermission(avatar_id, experience_id, allowed);
+                        known = allowed ? ExperiencePermission.Allowed : ExperiencePermission.Blocked;
                     }
                 }
                 if (known == ExperiencePermission.Blocked)
                     return ExperiencePermission.Blocked;
 
-                if (save)
+                if (!save)
+                {
+                    // The avatar may have forgotten the Experience since the script asked
+                    if (known != ExperiencePermission.Allowed)
+                        return ExperiencePermission.None;
+                }
+                else
                 {
                     if (!service.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.Allowed))
                         return ExperiencePermission.None;
@@ -980,7 +988,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
             // Todo: fix the enum and make a constant for the perm mask
             if (allowed != null)
-                EndExperienceGrants(avatar, via_agent, item => item.PermsMask == 408628 && !allowed.Contains(item.ExperienceID));
+                EndExperienceGrants(scene, avatar.UUID, via_agent, item => item.PermsMask == 408628 && !allowed.Contains(item.ExperienceID));
         }
         finally
         {
@@ -1022,9 +1030,14 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             .Where(x => agent_allowed.Contains(x)).ToHashSet();
     }
 
-    private static void EndExperienceGrants(ScenePresence avatar, bool via_agent, Func<TaskInventoryItem, bool> ends)
+    private Scene[] RegisteredScenes()
     {
-        var scene = avatar.Scene;
+        lock (m_sceneLock)
+            return m_scenes.Values.ToArray();
+    }
+
+    private static void EndExperienceGrants(Scene scene, UUID avatar_id, bool via_agent, Func<TaskInventoryItem, bool> ends)
+    {
         var engines = scene.RequestModuleInterfaces<IScriptModule>();
 
         scene.ForEachSOG(sog =>
@@ -1033,8 +1046,8 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             {
                 foreach (TaskInventoryItem item in part.Inventory.GetInventoryItems())
                 {
-                    if (item.PermsGranter == avatar.UUID && ends(item))
-                        EndExperienceGrant(scene, engines, part, item, avatar.UUID, via_agent);
+                    if (item.PermsGranter == avatar_id && ends(item))
+                        EndExperienceGrant(scene, engines, part, item, avatar_id, via_agent);
                 }
             });
         });

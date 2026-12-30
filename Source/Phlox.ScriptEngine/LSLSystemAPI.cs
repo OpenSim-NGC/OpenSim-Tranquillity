@@ -1095,9 +1095,12 @@ namespace Phlox.ScriptEngine
             if (!experience.IsZero())
             {
                 int bits = mask & EXPERIENCE_PERMISSIONS;
-                if (bits != 0 && GetScriptExperienceId() == experience && GetExperienceAdapter() is PhloxExperienceAdapter expService
-                    && DecideExperienceRequest(expService, experience, granter, out _) is ExperienceAnswer.Granted or ExperienceAnswer.Trusted)
-                    expService.GrantUnlessBlocked(experience, granter, save: false, () => SetRestoredGrant(item, granter, bits, experience));
+                if (bits == 0 || GetScriptExperienceId() != experience || GetExperienceAdapter() is not PhloxExperienceAdapter expService)
+                    return;
+                ExperienceAnswer answer = DecideExperienceRequest(expService, experience, granter, out _);
+                if (answer is ExperienceAnswer.Granted or ExperienceAnswer.Trusted)
+                    expService.GrantUnlessBlocked(experience, granter, save: answer == ExperienceAnswer.Trusted,
+                        () => SetRestoredGrant(item, granter, bits, experience));
                 return;
             }
             int silent = mask & GetImplicitPermissions(item, granter);
@@ -1204,13 +1207,13 @@ namespace Phlox.ScriptEngine
         /// has already cleared the item's grant and posted experience_permissions_denied to the script, so the script is
         /// told nothing more here: what the engine keeps for the grant ends as when the land ends it, and a request this
         /// script is still waiting on from that avatar under that Experience ends unanswered, since the core's denial is
-        /// its answer. An item whose grant has since gone to another avatar is left alone. Scheduler thread.
+        /// its answer. An item that holds a grant again by now, from anyone, is left alone. Scheduler thread.
         /// </summary>
         internal void ExperienceGrantEndedByCore(UUID agentId, UUID experience)
         {
             TaskInventoryItem item = GetInventorySelf();
             if (item == null || World == null) return;
-            if (item.PermsGranter != UUID.Zero && item.PermsGranter != agentId) return;
+            if (item.PermsGranter != UUID.Zero) return;   // The core cleared the grant that ended, so this is a newer one
             CancelPendingExperiencePermFor(agentId, experience);
             EndExperienceGrant();
         }
@@ -21852,6 +21855,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             {
                 result = expService.GrantUnlessBlocked(experienceId, agentId, save, () =>
                 {
+                    if (!IsOurs()) return;   // the script was removed meanwhile
                     SetExperienceGrant(experienceId, agentId);
                     m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                         "experience_permissions", new object[] { agent }, new DetectParams[0]));
@@ -22043,6 +22047,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         private bool StillGrantable(PhloxExperienceAdapter expService, PendingExperiencePerm pending, out int denial)
         {
+            // The script was removed meanwhile, or is not in that Experience any more
+            if (!IsOurs() || GetScriptExperienceId() != pending.ExperienceId)
+            {
+                denial = XP_ERROR_NO_EXPERIENCE;
+                return false;
+            }
             try
             {
                 denial = ExperienceStateDenial(expService, pending.ExperienceId);

@@ -233,6 +233,28 @@ public class PendingPermissionRequestTests
         YesIsDenied(r, 4);
     }
 
+    [Fact]
+    public void AYesToAnOldDialogIsDeniedWhenTheScriptIsInAnotherExperienceNow()
+    {
+        using var r = new Rig();
+        r.Ask(true);
+        r.H.Prim.Inventory.GetInventoryItem(r.Item).ExperienceID = UUID.Random();
+        YesIsDenied(r, 5);
+    }
+
+    /// <summary>The region has taken the script out, but the engine hasn't unloaded it yet.</summary>
+    [Fact]
+    public void AYesForARemovedScriptSavesNothing()
+    {
+        using var r = new Rig();
+        r.Ask(true);
+        r.H.Scene.EventManager.TriggerRemoveScript(r.H.Prim.LocalId, r.Item);
+        r.Answer(true);
+
+        Assert.Equal(0, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
+        lock (r.Estate.Writes) Assert.Empty(r.Estate.Writes);
+    }
+
     [Theory]
     [InlineData((int)ExperienceFlags.Disabled, 8)]
     [InlineData((int)ExperienceFlags.Suspended, 9)]

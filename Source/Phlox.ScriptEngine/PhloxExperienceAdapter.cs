@@ -178,7 +178,7 @@ namespace Phlox.ScriptEngine
         /// <summary>
         /// Runs <paramref name="grant"/> unless the avatar has blocked the Experience, and with <paramref name="save"/>
         /// saves first that the avatar allows it. Allowed: the grant was made. Blocked: the block stays. None: the
-        /// avatar's answer could not be read or saved.
+        /// avatar's answer could not be read or saved, or there is none and <paramref name="save"/> is false.
         /// </summary>
         public ExperiencePermission GrantUnlessBlocked(UUID experienceId, UUID agentId, bool save, Action grant)
         {
@@ -189,6 +189,7 @@ namespace Phlox.ScriptEngine
             bool? blocked = ReadBlock(experienceId, agentId);
             if (blocked == null) return ExperiencePermission.None;
             if (blocked == true) return ExperiencePermission.Blocked;
+            if (!save && !IsAgentGranted(experienceId, agentId)) return ExperiencePermission.None;
             if (save && !(m_module != null
                     ? m_module.SetExperiencePermissions(agentId, experienceId, true)
                     : m_service != null && m_service.UpdateExperiencePermissions(agentId, experienceId, ExperiencePermission.Allowed)))
