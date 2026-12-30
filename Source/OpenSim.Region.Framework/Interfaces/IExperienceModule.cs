@@ -43,3 +43,13 @@ public interface IExperienceModule
     string[] GetKeys(UUID experience, int start, int count);
     int GetSize(UUID experience);
 }
+
+public interface IRegionExperienceModule : IExperienceModule
+{
+    UUID[] GetEstateAllowedExperiences(UUID regionId);
+    UUID[] GetEstateKeyExperiences(UUID regionId);
+    UUID[] GetEstateBlockedExperiences(UUID regionId);
+
+    /// <summary>All three estate lists for one region, read as one snapshot.</summary>
+    (UUID[] Allowed, UUID[] Trusted, UUID[] Blocked) GetEstateExperiences(UUID regionId);
+}

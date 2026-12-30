@@ -9,12 +9,14 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using InWorldz.Phlox.Types;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Services.Interfaces;
 using OpenSim.Tests.Common;
+using Phlox.ScriptEngine;
 using Xunit;
 
 namespace InWorldz.Phlox.Tests;
@@ -110,6 +112,8 @@ public class ExperienceWithdrawnTests
             H.Scene.SimChat(msg, ChatTypeEnum.Region, 7, H.Prim.AbsolutePosition, "tester", UUID.Random(), false);
             Assert.True(H.PumpUntil(() => H.Said.Count(s => s == expect) > before), "no '" + expect + "' after '" + msg + "': " + SavedStateRig.SaidText(H));
         }
+
+        public LSLSystemAPI Api => ((Dictionary<UUID, LSLSystemAPI>)SavedStateRig.Field(SavedStateRig.Exe(H), "m_Apis"))[Item];
 
         public string Report()
         {
@@ -222,4 +226,26 @@ public class ExperienceWithdrawnTests
         Assert.False(other.HasScriptControls(r.Item), "the other granter's controls are still taken");
         Assert.Equal("perms=" + ExperiencePerms + " key=" + r.Visitor, r.Report());
     }
+
+    [Fact]
+    public void RegionBlockRefusesExperienceGatedCalls()
+    {
+        using var r = new Rig();
+        r.Estate.Blocked.Add(r.Experience);
+
+        Assert.Equal(SlConst.ENV_NO_EXPERIENCE_PERMISSION,
+            r.Api.llSetAgentEnvironment(r.Visitor.ToString(), 1.0f, new LSLList(new List<object>())));
+    }
+
+    [Fact]
+    public void TrustedOnlyExperiencePassesThePermissionCheck()
+    {
+        using var r = new Rig();
+        r.Estate.Allowed.Clear();
+        r.Estate.Trusted.Add(r.Experience);
+
+        Assert.Equal(SlConst.ENV_INVALID_RULE,
+            r.Api.llSetAgentEnvironment(r.Visitor.ToString(), 1.0f, new LSLList(new List<object>())));
+    }
+
 }

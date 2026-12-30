@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using Microsoft.Extensions.Logging;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
@@ -31,6 +32,8 @@ namespace Phlox.ScriptEngine
     /// </summary>
     public class PhloxExperienceAdapter
     {
+        private static readonly ILogger m_log = LoggerProvider.CreateLogger(typeof(PhloxExperienceAdapter));
+
         private readonly Scene m_scene;
         private readonly SceneObjectPart m_host;
         private readonly IExperienceService m_service;
@@ -127,11 +130,28 @@ namespace Phlox.ScriptEngine
                 ExperiencePermission permission = m_module.GetExperiencePermission(agentId, experienceId);
                 if (permission == ExperiencePermission.Allowed) return true;
                 if (permission == ExperiencePermission.Blocked) return false;
-                // A cache miss is not a denial: the service may hold the authoritative grant.
+                // Not in the module's cache: the service may still have the permission
             }
-            if (m_service != null)
-                return m_service.FetchExperiencePermissions(agentId).TryGetValue(experienceId, out bool granted) && granted;
-            return false;
+            return TryReadPermission(experienceId, agentId, out bool? allowed) && allowed == true;
+        }
+
+        /// <summary>What the service has stored: allowed, blocked, or null for neither. False when it cannot be read.</summary>
+        private bool TryReadPermission(UUID experienceId, UUID agentId, out bool? allowed)
+        {
+            allowed = null;
+            if (m_service == null)
+                return true;
+            try
+            {
+                if (m_service.FetchExperiencePermissions(agentId).TryGetValue(experienceId, out bool stored))
+                    allowed = stored;
+                return true;
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[PhloxExperience]: Could not read the experience permissions of {Agent}: {Error}", agentId, e.Message);
+                return false;
+            }
         }
 
         public bool IsAgentBlocked(UUID experienceId, UUID agentId)
@@ -149,9 +169,8 @@ namespace Phlox.ScriptEngine
                 if (p == ExperiencePermission.Allowed) return false;
                 // p == None -> cache miss; fall through to the service.
             }
-            if (m_service != null)
-                return m_service.FetchExperiencePermissions(agentId).TryGetValue(experienceId, out bool granted) && !granted;
-            return false;
+            // A block that cannot be read may be there
+            return !TryReadPermission(experienceId, agentId, out bool? allowed) || allowed == false;
         }
 
         public bool GrantPermission(UUID experienceId, UUID agentId)
@@ -174,7 +193,9 @@ namespace Phlox.ScriptEngine
             // TODO(sl-semantics): the port source's allow-list is per-REGION. NGC exposes estate-scoped
             // (GetEstateAllowedExperiences) and avatar-scoped lists, not a direct per-region list.
             // Estate scope is the closest analogue for gating an experience inside the region.
-            UUID[] allowed = m_module?.GetEstateAllowedExperiences();
+            UUID[] allowed = m_module is IRegionExperienceModule regional
+                ? regional.GetEstateAllowedExperiences(regionId)
+                : m_module?.GetEstateAllowedExperiences();
             return allowed != null ? new List<UUID>(allowed) : new List<UUID>();
         }
 
@@ -186,7 +207,9 @@ namespace Phlox.ScriptEngine
         /// </summary>
         public List<UUID> GetTrustedExperiences(UUID regionId)
         {
-            UUID[] trusted = m_module?.GetEstateKeyExperiences();
+            UUID[] trusted = m_module is IRegionExperienceModule regional
+                ? regional.GetEstateKeyExperiences(regionId)
+                : m_module?.GetEstateKeyExperiences();
             return trusted != null ? new List<UUID>(trusted) : new List<UUID>();
         }
 
@@ -197,7 +220,9 @@ namespace Phlox.ScriptEngine
         /// </summary>
         public List<UUID> GetBlockedExperiences(UUID regionId)
         {
-            UUID[] blocked = m_module?.GetEstateBlockedExperiences();
+            UUID[] blocked = m_module is IRegionExperienceModule regional
+                ? regional.GetEstateBlockedExperiences(regionId)
+                : m_module?.GetEstateBlockedExperiences();
             return blocked != null ? new List<UUID>(blocked) : new List<UUID>();
         }
 

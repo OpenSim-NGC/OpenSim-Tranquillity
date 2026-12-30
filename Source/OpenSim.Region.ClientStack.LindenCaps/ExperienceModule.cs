@@ -1,4 +1,5 @@
-﻿using System.Reflection;
+﻿using System.Collections.Concurrent;
+using System.Reflection;
 using Nini.Config;
 using OpenMetaverse;
 using OpenMetaverse.StructuredData;
@@ -17,19 +18,51 @@ using Microsoft.Extensions.Logging;
 
 namespace OpenSim.Region.ClientStack.LindenCaps;
 
-public class ExperienceModule : IExperienceModule, ISharedRegionModule
+/// <summary>Scene-scoped operations for caps registered by one region of a shared module.</summary>
+internal interface ISceneExperienceModule
+{
+    UUID[] GetAdminExperiences(Scene scene, UUID agent_id);
+    UUID[] GetConributorExperiences(Scene scene, UUID agent_id);
+    bool IsExperienceAdmin(Scene scene, UUID agent_id, UUID experience_id);
+    bool IsExperienceContributor(Scene scene, UUID agent_id, UUID experience_id);
+    bool SetExperiencePermissions(Scene scene, UUID avatar_id, UUID experience_id, bool allow);
+    ExperienceInfo GetExperienceInfo(Scene scene, UUID experience_id, bool fetch = false);
+    ExperienceInfo UpdateExperienceInfo(Scene scene, ExperienceInfo info);
+}
+
+public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionExperienceModule, ISceneExperienceModule
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
-    // Dictionary of Agent IDs, with a dictionary of experience permissions and their bools
+    // Dictionary of Agent IDs, with a dictionary of experience permissions and their bools.
+    // Several scenes share this module, and clients can connect concurrently, so every
+    // access goes through m_permissionsLock (the nested dictionaries are not thread-safe).
+    private readonly object m_permissionsLock = new();
     private Dictionary<UUID, Dictionary<UUID, bool>> m_ExperiencePermissions = new Dictionary<UUID, Dictionary<UUID, bool>>();
 
-    private ExpiringCache<UUID, ExperienceInfo> m_ExperienceInfoCache = new ExpiringCache<UUID, ExperienceInfo>();
+    // Held from the store's read or write until m_ExperiencePermissions has its result, so what an avatar just
+    // blocked is not overwritten by a slower read that began before. One per avatar, as the store can be slow.
+    private readonly ConcurrentDictionary<UUID, object> m_permissionsStoreLocks = new();
+
+    private object PermissionsStoreLock(UUID avatar_id)
+        => m_permissionsStoreLocks.GetOrAdd(avatar_id, _ => new object());
+
+    // Keyed by service as well as experience: distinct regions can run distinct
+    // services, and a UUID cached from one must never be served to another.
+    private ExpiringCache<(IExperienceService, UUID), ExperienceInfo> m_ExperienceInfoCache = new();
 
     private IExperienceService m_ExperienceService = null;
 
 
     protected Scene m_scene = null;
+
+    // A shared module can serve several scenes. Keep the registry and the legacy scene
+    // pointer under one lock so a removed or replaced scene cannot leave stale policy behind.
+    private readonly object m_sceneLock = new();
+    private readonly Dictionary<UUID, Scene> m_scenes = new();
+    private readonly Dictionary<Scene, EventManager.RegisterCapsEvent> m_capsHandlers = new();
+    private readonly Dictionary<Scene, EventManager.OnNewClientDelegate> m_clientHandlers = new();
+    private readonly Dictionary<Scene, IExperienceService> m_services = new();
 
     private bool m_Enabled = false;
 
@@ -69,9 +102,25 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
         if (!m_Enabled)
             return;
 
-        m_scene = scene;
+        lock (m_sceneLock)
+        {
+            UUID regionId = scene.RegionInfo.RegionID;
+            if (m_scenes.TryGetValue(regionId, out Scene previous))
+            {
+                if (ReferenceEquals(previous, scene))
+                {
+                    m_scene = scene;
+                    return;
+                }
 
-        m_scene.EventManager.OnAvatarEnteringNewParcel += EventManager_OnAvatarEnteringNewParcel;
+                // A replacement must not leave the old scene's callbacks active.
+                RemoveRegionEvents(previous);
+            }
+
+            m_scenes[regionId] = scene;
+            m_scene = scene;
+            scene.EventManager.OnAvatarEnteringNewParcel += EventManager_OnAvatarEnteringNewParcel;
+        }
     }
 
     private void EventManager_OnAvatarEnteringNewParcel(ScenePresence avatar, int localLandID, UUID regionID)
@@ -84,10 +133,40 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
         if (!m_Enabled)
             return;
 
+        lock (m_sceneLock)
+        {
+            UUID regionId = scene.RegionInfo.RegionID;
+            if (m_scenes.TryGetValue(regionId, out Scene registered) && ReferenceEquals(registered, scene))
+                m_scenes.Remove(regionId);
+
+            // Removing an old scene must not evict a replacement registered under the same ID.
+            if (ReferenceEquals(m_scene, scene))
+                m_scene = m_scenes.Values.FirstOrDefault(s => !ReferenceEquals(s, scene));
+
+            RemoveRegionEvents(scene);
+        }
+    }
+
+    private void RemoveRegionEvents(Scene scene)
+    {
         scene.EventManager.OnAvatarEnteringNewParcel -= EventManager_OnAvatarEnteringNewParcel;
+
+        if (m_capsHandlers.TryGetValue(scene, out EventManager.RegisterCapsEvent capsHandler))
+        {
+            scene.EventManager.OnRegisterCaps -= capsHandler;
+            m_capsHandlers.Remove(scene);
+        }
+
+        if (m_clientHandlers.TryGetValue(scene, out EventManager.OnNewClientDelegate clientHandler))
+        {
+            scene.EventManager.OnNewClient -= clientHandler;
+            m_clientHandlers.Remove(scene);
+        }
+
+        m_services.Remove(scene);
+
+        // Retain compatibility with the original RegisterCaps method-group subscription.
         scene.EventManager.OnRegisterCaps -= RegisterCaps;
-        scene.EventManager.OnNewClient -= OnNewClient;
-        scene = null;
     }
 
     public void RegionLoaded(Scene scene)
@@ -95,23 +174,65 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
         if (!m_Enabled)
             return;
 
-        m_ExperienceService = scene.RequestModuleInterface<IExperienceService>();
-        if (m_ExperienceService == null)
+        IExperienceService service = scene.RequestModuleInterface<IExperienceService>();
+        if (service == null)
         {
             m_log.LogInformation("[EXPERIENCE]: Module disabled becuase IExperienceService was not found!");
             return;
         }
 
+        // Capture the scene in the delegate. The shared module's legacy m_scene is allowed to
+        // change when another region loads, and must not redirect this region's capabilities.
+        EventManager.RegisterCapsEvent capsHandler = (agent, caps) => RegisterCaps(scene, agent, caps);
+        EventManager.OnNewClientDelegate clientHandler = client => OnNewClient(scene, service, client);
 
-        scene.RegisterModuleInterface<IExperienceModule>(this);
+        lock (m_sceneLock)
+        {
+            UUID regionId = scene.RegionInfo.RegionID;
+            if (!m_scenes.TryGetValue(regionId, out Scene registered) || !ReferenceEquals(registered, scene))
+                return;
+            if (m_capsHandlers.ContainsKey(scene))
+                return;
 
-        scene.EventManager.OnRegisterCaps += RegisterCaps;
-        scene.EventManager.OnNewClient += OnNewClient;
+            m_ExperienceService = service;
+            m_services[scene] = service;
+            scene.RegisterModuleInterface<IExperienceModule>(this);
+            scene.EventManager.OnRegisterCaps += capsHandler;
+            scene.EventManager.OnNewClient += clientHandler;
+            m_capsHandlers.Add(scene, capsHandler);
+            m_clientHandlers.Add(scene, clientHandler);
+        }
     }
 
-    private void OnNewClient(IClientAPI client)
+    private void OnNewClient(Scene scene, IExperienceService service, IClientAPI client)
     {
-        m_ExperiencePermissions[client.AgentId] = m_ExperienceService.FetchExperiencePermissions(client.AgentId);
+        if (service == null || client == null)
+            return;
+
+        lock (PermissionsStoreLock(client.AgentId))
+        {
+            Dictionary<UUID, bool> permissions = null;
+            try
+            {
+                permissions = service.FetchExperiencePermissions(client.AgentId);
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[EXPERIENCE]: Could not read the experience permissions of {Agent}: {Error}", client.AgentId, e.Message);
+            }
+
+            lock (m_permissionsLock)
+            {
+                if (permissions != null)
+                    m_ExperiencePermissions[client.AgentId] = permissions;
+                else if (m_ExperiencePermissions.TryGetValue(client.AgentId, out Dictionary<UUID, bool> old))
+                {
+                    // What the avatar allowed on an earlier visit can be blocked by now; what it blocked stays blocked
+                    foreach (UUID experience in old.Where(x => x.Value).Select(x => x.Key).ToArray())
+                        old.Remove(experience);
+                }
+            }
+        }
     }
 
     public void PostInitialise() {}
@@ -129,9 +250,16 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
 
     public void RegisterCaps(UUID agent, Caps caps)
     {
+        RegisterCaps(GetLegacyScene(), agent, caps);
+    }
+
+    private void RegisterCaps(Scene scene, UUID agent, Caps caps)
+    {
+        UUID? regionId = scene == null ? null : scene.RegionInfo.RegionID;
+
         caps.RegisterHandler("GetExperiences", new GetExperiencesGetHandler(agent, this));
-        caps.RegisterHandler("GetAdminExperiences", new GetAdminExperiencesGetHandler(agent, this));
-        caps.RegisterHandler("GetCreatorExperiences", new GetCreatorExperiencesGetHandler(agent, this));
+        caps.RegisterHandler("GetAdminExperiences", new GetAdminExperiencesGetHandler(agent, this, scene));
+        caps.RegisterHandler("GetCreatorExperiences", new GetCreatorExperiencesGetHandler(agent, this, scene));
         // AgentExperiences is GET (Owned tab) AND POST (Acquire).
         // RegisterSimpleHandler method-dispatches both on one cap URL (like ExperiencePreferences),
         // replacing the former GET-only handler. POST creates an experience owned by the agent when
@@ -140,14 +268,14 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
         caps.RegisterSimpleHandler("AgentExperiences",
             new SimpleStreamHandler(string.Format("/caps/{0}", UUID.Random()), delegate (IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
             {
-                HandleAgentExperiences(httpRequest, httpResponse, agent);
+                HandleAgentExperiences(scene, httpRequest, httpResponse, agent);
             }));
         caps.RegisterHandler("GetExperienceInfo", new GetExperienceInfoGetHandler(agent, this));
-        caps.RegisterHandler("IsExperienceAdmin", new IsExperienceAdminGetHandler(agent, this));
-        caps.RegisterHandler("IsExperienceContributor", new IsExperienceContributorGetHandler(agent, this));
-        caps.RegisterHandler("RegionExperiences", new RegionExperiencesGetHandler(agent, this));
-        caps.RegisterHandler("UpdateExperience", new UpdateExperiencePostHandler(agent, this));
-        caps.RegisterHandler("GetMetadata", new GetMetadataPostHandler(agent, this, m_scene));
+        caps.RegisterHandler("IsExperienceAdmin", new IsExperienceAdminGetHandler(agent, this, scene));
+        caps.RegisterHandler("IsExperienceContributor", new IsExperienceContributorGetHandler(agent, this, scene));
+        caps.RegisterHandler("RegionExperiences", new RegionExperiencesGetHandler(agent, this, regionId));
+        caps.RegisterHandler("UpdateExperience", new UpdateExperiencePostHandler(agent, this, scene));
+        caps.RegisterHandler("GetMetadata", new GetMetadataPostHandler(agent, this, scene));
         caps.RegisterHandler("GroupExperiences", new GroupExperiencesGetHandler(agent, this));
         caps.RegisterHandler("FindExperienceByName", new FindExperienceByNameGetHandler(agent, this));
         // A documented no-op: SL uses ExperienceQuery to clear
@@ -160,17 +288,17 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
         caps.RegisterSimpleHandler("ExperiencePreferences",
             new SimpleStreamHandler(string.Format("/caps/{0}", UUID.Random()), delegate (IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
             {
-                HandleExperiencePreferences(httpRequest, httpResponse, agent);
+                HandleExperiencePreferences(scene, httpRequest, httpResponse, agent);
             }));
     }
 
 
-    private void HandleExperiencePreferences(IOSHttpRequest request, IOSHttpResponse response, UUID agentID)
+    private void HandleExperiencePreferences(Scene scene, IOSHttpRequest request, IOSHttpResponse response, UUID agentID)
     {
         switch (request.HttpMethod)
         {
             case "PUT":
-                HandlePutExperiencePreferences(request, response, agentID);
+                HandlePutExperiencePreferences(scene, request, response, agentID);
                 return;
             case "GET":
                 HandleGetExperiencePreferences(request, response, agentID);
@@ -236,7 +364,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
         response.StatusCode = (int)HttpStatusCode.OK;
     }
 
-    private void HandlePutExperiencePreferences(IOSHttpRequest request, IOSHttpResponse response, UUID agentID)
+    private void HandlePutExperiencePreferences(Scene scene, IOSHttpRequest request, IOSHttpResponse response, UUID agentID)
     {
         OSDMap map = (OSDMap)OSDParser.DeserializeLLSDXml(request.InputStream);
 
@@ -253,7 +381,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
             {
                 bool allowed = m["permission"].AsString() == "Allow";
 
-                SetExperiencePermissions(agentID, experience_id, allowed);
+                ((ISceneExperienceModule)this).SetExperiencePermissions(scene, agentID, experience_id, allowed);
 
                 string response_str = "<llsd><map><key>blocked</key><array>" +
                 (allowed == false ? string.Format("<uuid>{0}</uuid>", experience_id) : "<undef />") +
@@ -274,9 +402,9 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
     // fresh experience owned by the agent; the viewer snapshots its owned ids, POSTs, diffs the
     // returned experience_ids, and opens the profile (edit mode) on the new id for the user to name
     // it (llfloaterexperiences.cpp:246-264).
-    private void HandleAgentExperiences(IOSHttpRequest request, IOSHttpResponse response, UUID agentID)
+    private void HandleAgentExperiences(Scene scene, IOSHttpRequest request, IOSHttpResponse response, UUID agentID)
     {
-        bool canAcquire = CanAcquireExperience(agentID);
+        bool canAcquire = CanAcquireExperience(scene, agentID);
 
         if (request.HttpMethod == "POST")
         {
@@ -294,7 +422,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
                     name = string.Empty,
                     properties = (int)ExperienceFlags.Grid
                 };
-                ExperienceInfo stored = UpdateExperienceInfo(created);
+                ExperienceInfo stored = ((ISceneExperienceModule)this).UpdateExperienceInfo(scene, created);
                 if (stored != null)
                     m_log.LogInformation("[EXPERIENCE]: agent {0} acquired experience {1} (policy={2})",
                         agentID, created.public_id, m_AcquirePolicy);
@@ -311,7 +439,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
             }
         }
 
-        UUID[] owned = GetAgentExperiences(agentID); // owner_id = agent (the agent's OWNED experiences)
+        UUID[] owned = ServiceFor(scene)?.GetAgentExperiences(agentID) ?? Array.Empty<UUID>(); // owner_id = agent (the agent's OWNED experiences)
 
         string response_str = "<llsd><map><key>experience_ids</key>";
         if (owned.Length > 0)
@@ -338,14 +466,14 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
     // Acquire policy check. Default EstateManagersAndRegionOwners uses the estate-command
     // gate (estate owner/manager OR god). Grid-configurable via [Experience]
     // ExperienceCreators; Anyone -> always, AdminsOnly -> god/administrator only.
-    private bool CanAcquireExperience(UUID agentId)
+    private bool CanAcquireExperience(Scene scene, UUID agentId)
     {
         switch (m_AcquirePolicy)
         {
             case "Anyone": return true;
-            case "AdminsOnly": return m_scene.Permissions.IsAdministrator(agentId);
+            case "AdminsOnly": return scene?.Permissions.IsAdministrator(agentId) == true;
             case "EstateManagersAndRegionOwners":
-            default: return m_scene.Permissions.CanIssueEstateCommand(agentId, false);
+            default: return scene?.Permissions.CanIssueEstateCommand(agentId, false) == true;
         }
     }
 
@@ -353,85 +481,86 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
 
     public ExperiencePermission GetExperiencePermission(UUID avatar_id, UUID experience_id)
     {
-        if(m_ExperiencePermissions.ContainsKey(avatar_id))
+        lock (m_permissionsLock)
         {
-            if(m_ExperiencePermissions[avatar_id].ContainsKey(experience_id))
-            {
-                return m_ExperiencePermissions[avatar_id][experience_id] ? ExperiencePermission.Allowed : ExperiencePermission.Blocked;
-            }
+            if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms)
+                && perms.TryGetValue(experience_id, out bool allowed))
+                return allowed ? ExperiencePermission.Allowed : ExperiencePermission.Blocked;
         }
         return ExperiencePermission.None;
     }
 
     public bool SetExperiencePermissions(UUID avatar_id, UUID experience_id, bool allow)
+        => ((ISceneExperienceModule)this).SetExperiencePermissions(GetLegacyScene(), avatar_id, experience_id, allow);
+
+    bool ISceneExperienceModule.SetExperiencePermissions(Scene scene, UUID avatar_id, UUID experience_id, bool allow)
     {
-        bool updated = m_ExperienceService.UpdateExperiencePermissions(avatar_id, experience_id, allow ? ExperiencePermission.Allowed : ExperiencePermission.Blocked);
-        if(updated)
+        if (!IsSceneRegistered(scene))
+            return false;
+
+        IExperienceService service = ServiceFor(scene);
+        if (service == null)
+            return false;
+
+        bool updated;
+        lock (PermissionsStoreLock(avatar_id))
         {
-            if (m_ExperiencePermissions.ContainsKey(avatar_id) == false)
-                m_ExperiencePermissions.Add(avatar_id, new Dictionary<UUID, bool>());
-
-            m_ExperiencePermissions[avatar_id][experience_id] = allow;
-
-            if (!allow)
+            updated = service.UpdateExperiencePermissions(avatar_id, experience_id, allow ? ExperiencePermission.Allowed : ExperiencePermission.Blocked);
+            if (updated)
             {
-                ScenePresence scenePresence;
-                if (m_scene.TryGetScenePresence(avatar_id, out scenePresence))
+                lock (m_permissionsLock)
                 {
-                    UpdateScriptExperiencePerms(scenePresence, true, experience_id);
+                    if (!m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                        m_ExperiencePermissions[avatar_id] = perms = new Dictionary<UUID, bool>();
+                    perms[experience_id] = allow;
                 }
             }
         }
+
+        if (updated && !allow && scene.TryGetScenePresence(avatar_id, out ScenePresence scenePresence))
+            UpdateScriptExperiencePerms(scenePresence, true, experience_id);
         return updated;
     }
 
     public bool ForgetExperiencePermissions(UUID avatar_id, UUID experience_id)
     {
-        if (m_ExperiencePermissions.ContainsKey(avatar_id))
+        // The store is authoritative: forgetting must reach it even when this avatar is not in
+        // the local cache (a bulk clear walks persisted rows, most of which are uncached).
+        IExperienceService service = ServiceFor(GetLegacyScene());
+        if (service == null)
+            return false;
+
+        lock (PermissionsStoreLock(avatar_id))
         {
-            if (m_ExperiencePermissions[avatar_id].ContainsKey(experience_id))
+            bool updated = service.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.None);
+            if (updated)
             {
-                bool updated = m_ExperienceService.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.None);
-                if(updated)
+                lock (m_permissionsLock)
                 {
-                    m_ExperiencePermissions[avatar_id].Remove(experience_id);
+                    if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                        perms.Remove(experience_id);
                 }
-                return updated;
             }
+            return updated;
         }
-        return false;
     }
 
     public UUID[] GetAllowedExperiences(UUID avatar_id)
     {
-        if (m_ExperiencePermissions.ContainsKey(avatar_id))
+        lock (m_permissionsLock)
         {
-            List<UUID> allowed_experiences = new List<UUID>();
-            foreach(var x in m_ExperiencePermissions[avatar_id])
-            {
-                if(x.Value)
-                {
-                    allowed_experiences.Add(x.Key);
-                }
-            }
-            return allowed_experiences.ToArray();
+            if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                return perms.Where(x => x.Value).Select(x => x.Key).ToArray();
         }
         return new UUID[0];
     }
 
     public UUID[] GetBlockedExperiences(UUID avatar_id)
     {
-        if (m_ExperiencePermissions.ContainsKey(avatar_id))
+        lock (m_permissionsLock)
         {
-            List<UUID> allowed_experiences = new List<UUID>();
-            foreach (var x in m_ExperiencePermissions[avatar_id])
-            {
-                if (x.Value == false)
-                {
-                    allowed_experiences.Add(x.Key);
-                }
-            }
-            return allowed_experiences.ToArray();
+            if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                return perms.Where(x => !x.Value).Select(x => x.Key).ToArray();
         }
         return new UUID[0];
     }
@@ -442,16 +571,23 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
     }
 
     public ExperienceInfo GetExperienceInfo(UUID experience_id, bool fetch)
-    {
-        if (!fetch && m_ExperienceInfoCache.Contains(experience_id))
-        {
-            return (ExperienceInfo)m_ExperienceInfoCache[experience_id];
-        }
+        => ((ISceneExperienceModule)this).GetExperienceInfo(GetLegacyScene(), experience_id, fetch);
 
-        ExperienceInfo[] infos = m_ExperienceService.GetExperienceInfos(new UUID[] { experience_id });
+    ExperienceInfo ISceneExperienceModule.GetExperienceInfo(Scene scene, UUID experience_id, bool fetch)
+        => GetExperienceInfo(ServiceFor(scene), experience_id, fetch);
+
+    private ExperienceInfo GetExperienceInfo(IExperienceService service, UUID experience_id, bool fetch)
+    {
+        if (service == null)
+            return null;
+
+        if (!fetch && m_ExperienceInfoCache.TryGetValue((service, experience_id), out ExperienceInfo cached))
+            return cached;
+
+        ExperienceInfo[] infos = service.GetExperienceInfos(new UUID[] { experience_id });
         if (infos.Length == 1)
         {
-            m_ExperienceInfoCache.AddOrUpdate(experience_id, infos[0], CacheTimeout);
+            m_ExperienceInfoCache.AddOrUpdate((service, experience_id), infos[0], CacheTimeout);
             return infos[0];
         }
         else return null;
@@ -462,12 +598,16 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
         List<ExperienceInfo> infos = new List<ExperienceInfo>();
         List<UUID> missing = new List<UUID>();
 
+        IExperienceService service = m_ExperienceService;
+        if (service == null)
+            return Array.Empty<ExperienceInfo>();
+
         if (!fetch)
         {
             foreach (var key in experience_ids)
             {
                 ExperienceInfo info;
-                if (m_ExperienceInfoCache.TryGetValue(key, out info))
+                if (m_ExperienceInfoCache.TryGetValue((service, key), out info))
                 {
                     infos.Add(info);
                 }
@@ -479,11 +619,11 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
         }
         else missing.AddRange(experience_ids);
 
-        ExperienceInfo[] retrieved = m_ExperienceService.GetExperienceInfos(missing.ToArray());
+        ExperienceInfo[] retrieved = service.GetExperienceInfos(missing.ToArray());
 
         foreach(var info in retrieved)
         {
-            m_ExperienceInfoCache.AddOrUpdate(info.public_id, info, CacheTimeout);
+            m_ExperienceInfoCache.AddOrUpdate((service, info.public_id), info, CacheTimeout);
         }
 
         infos.AddRange(retrieved);
@@ -511,24 +651,42 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
     }
 
     public ExperienceInfo UpdateExperienceInfo(ExperienceInfo info)
+        => ((ISceneExperienceModule)this).UpdateExperienceInfo(GetLegacyScene(), info);
+
+    ExperienceInfo ISceneExperienceModule.UpdateExperienceInfo(Scene scene, ExperienceInfo info)
     {
-        ExperienceInfo updated = m_ExperienceService.UpdateExperienceInfo(info);
-        if(updated != null)
-        {
-            m_ExperienceInfoCache.AddOrUpdate(updated.public_id, updated, CacheTimeout);
-        }
+        if (!IsSceneRegistered(scene))
+            return null;
+
+        IExperienceService service = ServiceFor(scene);
+        if (service == null)
+            return null;
+
+        ExperienceInfo updated = service.UpdateExperienceInfo(info);
+        if (updated != null)
+            m_ExperienceInfoCache.AddOrUpdate((service, updated.public_id), updated, CacheTimeout);
         return updated;
     }
 
     public UUID[] GetAdminExperiences(UUID agent_id)
+        => ((ISceneExperienceModule)this).GetAdminExperiences(GetLegacyScene(), agent_id);
+
+    UUID[] ISceneExperienceModule.GetAdminExperiences(Scene scene, UUID agent_id)
     {
+        if (!IsSceneRegistered(scene))
+            return Array.Empty<UUID>();
+
+        IExperienceService service = ServiceFor(scene);
+        if (service == null)
+            return Array.Empty<UUID>();
+
         var experiences = new List<UUID>();
 
-        experiences.AddRange(GetAgentExperiences(agent_id));
+        experiences.AddRange(service.GetAgentExperiences(agent_id));
 
         List<UUID> groups = new List<UUID>();
 
-        var presence = m_scene.GetScenePresence(agent_id);
+        var presence = scene?.GetScenePresence(agent_id);
         if(presence != null)
         {
             var powers = presence.ControllingClient.GetGroupPowers();
@@ -544,19 +702,29 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
         if (groups.Count == 0)
             return experiences.ToArray();
 
-        var fetched_groups = m_ExperienceService.GetExperiencesForGroups(groups.ToArray());
+        var fetched_groups = service.GetExperiencesForGroups(groups.ToArray());
         return experiences.Union(fetched_groups).ToArray();
     }
 
     public UUID[] GetConributorExperiences(UUID agent_id)
+        => ((ISceneExperienceModule)this).GetConributorExperiences(GetLegacyScene(), agent_id);
+
+    UUID[] ISceneExperienceModule.GetConributorExperiences(Scene scene, UUID agent_id)
     {
+        if (!IsSceneRegistered(scene))
+            return Array.Empty<UUID>();
+
+        IExperienceService service = ServiceFor(scene);
+        if (service == null)
+            return Array.Empty<UUID>();
+
         var experiences = new List<UUID>();
 
-        experiences.AddRange(GetAgentExperiences(agent_id));
+        experiences.AddRange(service.GetAgentExperiences(agent_id));
 
         List<UUID> groups = new List<UUID>();
 
-        var presence = m_scene.GetScenePresence(agent_id);
+        var presence = scene?.GetScenePresence(agent_id);
         if (presence != null)
         {
             var powers = presence.ControllingClient.GetGroupPowers();
@@ -572,13 +740,19 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
         if (groups.Count == 0)
             return experiences.ToArray();
 
-        var fetched_groups = m_ExperienceService.GetExperiencesForGroups(groups.ToArray());
+        var fetched_groups = service.GetExperiencesForGroups(groups.ToArray());
         return experiences.Union(fetched_groups).ToArray();
     }
 
     public bool IsExperienceAdmin(UUID agent_id, UUID experience_id)
+        => ((ISceneExperienceModule)this).IsExperienceAdmin(GetLegacyScene(), agent_id, experience_id);
+
+    bool ISceneExperienceModule.IsExperienceAdmin(Scene scene, UUID agent_id, UUID experience_id)
     {
-        ExperienceInfo info = GetExperienceInfo(experience_id, true);
+        if (!IsSceneRegistered(scene))
+            return false;
+
+        ExperienceInfo info = GetExperienceInfo(ServiceFor(scene), experience_id, true);
         // Guard an unresolved experience (unknown id) so the caps that surface this predicate
         // return {status:false} rather than NRE'ing into a 500 the viewer can't parse.
         if (info == null || agent_id == UUID.Zero)
@@ -588,7 +762,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
 
         if(info.group_id != UUID.Zero)
         {
-            var presence = m_scene.GetScenePresence(agent_id);
+            var presence = scene?.GetScenePresence(agent_id);
             if (presence != null)
             {
                 var powers = presence.ControllingClient.GetGroupPowers(info.group_id);
@@ -603,8 +777,14 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
     }
 
     public bool IsExperienceContributor(UUID agent_id, UUID experience_id)
+        => ((ISceneExperienceModule)this).IsExperienceContributor(GetLegacyScene(), agent_id, experience_id);
+
+    bool ISceneExperienceModule.IsExperienceContributor(Scene scene, UUID agent_id, UUID experience_id)
     {
-        ExperienceInfo info = GetExperienceInfo(experience_id, true);
+        if (!IsSceneRegistered(scene))
+            return false;
+
+        ExperienceInfo info = GetExperienceInfo(ServiceFor(scene), experience_id, true);
         // The same unresolved-experience guard as IsExperienceAdmin. The owner ∪ GP_EXPERIENCE_CREATOR
         // predicate below is unchanged, and so is the cap surface ({status:bool}).
         if (info == null || agent_id == UUID.Zero)
@@ -614,7 +794,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
 
         if (info.group_id != UUID.Zero)
         {
-            var presence = m_scene.GetScenePresence(agent_id);
+            var presence = scene?.GetScenePresence(agent_id);
             if (presence != null)
             {
                 var powers = presence.ControllingClient.GetGroupPowers(info.group_id);
@@ -628,19 +808,96 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
         return false;
     }
 
-    public UUID[] GetEstateAllowedExperiences()
+    private IExperienceService ServiceFor(Scene scene)
     {
-        return m_scene.RegionInfo.EstateSettings.AllowedExperiences;
+        if (scene != null)
+        {
+            lock (m_sceneLock)
+            {
+                // An explicitly supplied scene that is not registered must fail closed:
+                // falling back to the last-loaded service would write through another
+                // region's backend. The null-scene legacy path keeps the fallback.
+                return m_services.TryGetValue(scene, out IExperienceService service) ? service : null;
+            }
+        }
+
+        return m_ExperienceService;
     }
+
+    private bool IsSceneRegistered(Scene scene)
+    {
+        if (scene?.RegionInfo == null)
+            return false;
+
+        lock (m_sceneLock)
+            return m_scenes.TryGetValue(scene.RegionInfo.RegionID, out Scene registered)
+                && ReferenceEquals(registered, scene);
+    }
+
+    private Scene GetLegacySceneLocked()
+    {
+        // The parameterless API predates multi-region modules. Preserve its last-scene
+        // behavior only while that scene is still owned by this module.
+        if (m_scene != null && m_scenes.Values.Any(s => ReferenceEquals(s, m_scene)))
+            return m_scene;
+        return m_scenes.Values.FirstOrDefault();
+    }
+
+    private Scene GetLegacyScene()
+    {
+        lock (m_sceneLock)
+            return GetLegacySceneLocked();
+    }
+
+    private UUID[] GetEstateExperiences(UUID? regionId, Func<Scene, UUID[]> selector)
+    {
+        lock (m_sceneLock)
+        {
+            Scene scene;
+            if (regionId.HasValue)
+                m_scenes.TryGetValue(regionId.Value, out scene);
+            else
+                scene = GetLegacySceneLocked();
+
+            // Read the policy while holding the same lock as removal. A call that starts
+            // after removal therefore cannot observe the removed scene's old lists.
+            if (scene?.RegionInfo?.EstateSettings == null)
+                return Array.Empty<UUID>();
+            return selector(scene) ?? Array.Empty<UUID>();
+        }
+    }
+
+    public UUID[] GetEstateAllowedExperiences(UUID regionId)
+        => GetEstateExperiences(regionId, s => s.RegionInfo.EstateSettings.AllowedExperiences);
+
+    public UUID[] GetEstateKeyExperiences(UUID regionId)
+        => GetEstateExperiences(regionId, s => s.RegionInfo.EstateSettings.KeyExperiences);
+
+    public UUID[] GetEstateBlockedExperiences(UUID regionId)
+        => GetEstateExperiences(regionId, s => s.RegionInfo.EstateSettings.BlockedExperiences);
+
+    public UUID[] GetEstateAllowedExperiences()
+        => GetEstateExperiences(null, s => s.RegionInfo.EstateSettings.AllowedExperiences);
 
     public UUID[] GetEstateKeyExperiences()
-    {
-        return m_scene.RegionInfo.EstateSettings.KeyExperiences;
-    }
+        => GetEstateExperiences(null, s => s.RegionInfo.EstateSettings.KeyExperiences);
 
     public UUID[] GetEstateBlockedExperiences()
+        => GetEstateExperiences(null, s => s.RegionInfo.EstateSettings.BlockedExperiences);
+
+    public (UUID[] Allowed, UUID[] Trusted, UUID[] Blocked) GetEstateExperiences(UUID regionId)
     {
-        return m_scene.RegionInfo.EstateSettings.BlockedExperiences;
+        lock (m_sceneLock)
+        {
+            if (!m_scenes.TryGetValue(regionId, out Scene scene)
+                || scene?.RegionInfo?.EstateSettings == null)
+                return (Array.Empty<UUID>(), Array.Empty<UUID>(), Array.Empty<UUID>());
+
+            EstateSettings settings = scene.RegionInfo.EstateSettings;
+            return (settings.AllowedExperiences ?? Array.Empty<UUID>(),
+                    settings.KeyExperiences ?? Array.Empty<UUID>(),
+                    settings.BlockedExperiences ?? Array.Empty<UUID>());
+        }
     }
 
 
@@ -655,16 +912,66 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
     private void UpdateScriptExperiencePerms(ScenePresence avatar, bool via_agent, UUID blockedExperience)
     {
         var scene = avatar.Scene;
-        var engines = scene.RequestModuleInterfaces<IScriptModule>();
-        var land = scene.LandChannel.GetLandObject(avatar.AbsolutePosition);
+
+        // A block ends every grant the avatar gave to a script of the blocked Experience, whatever mask the script
+        // engine recorded for it: the item carries no other mark of an Experience grant. This comes first, as it
+        // needs nothing of the parcel, which can change or go meanwhile.
+        if (via_agent && blockedExperience != UUID.Zero)
+            EndExperienceGrants(avatar, via_agent, item => item.ExperienceID == blockedExperience && item.PermsMask != 0);
+
+        HashSet<UUID> allowed = null;
+        try
+        {
+            allowed = AllowedExperiences(avatar);
+
+            // Todo: fix the enum and make a constant for the perm mask
+            if (allowed != null)
+                EndExperienceGrants(avatar, via_agent, item => item.PermsMask == 408628 && !allowed.Contains(item.ExperienceID));
+        }
+        finally
+        {
+            // Last, as a temporary attachment and its scripts are gone then.
+            // A shared module receives parcel events from every scene in the process.
+            // The presence owns the ordered snapshot, including temporary attachments.
+            foreach (var attachment in avatar.GetAttachments())
+            {
+                UUID experience = attachment.AttachedExperienceID;
+                if (experience != UUID.Zero && (allowed == null ? experience == blockedExperience : !allowed.Contains(experience)))
+                    scene.AttachmentsModule?.DetachSingleAttachmentToInv(avatar, attachment);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The Experiences the avatar allows that the estate or the parcel it is on allows too. Null while its parcel is not
+    /// known: it is crossing a border, or the region's parcels are being loaded.
+    /// </summary>
+    private HashSet<UUID> AllowedExperiences(ScenePresence avatar)
+    {
+        var scene = avatar.Scene;
+        var parcel = scene.LandChannel.GetLandObject(avatar.AbsolutePosition)?.LandData;
+        if (parcel == null)
+            return null;
 
         var estate_experiences = scene.RegionInfo.EstateSettings.AllowedExperiences.Union(scene.RegionInfo.EstateSettings.KeyExperiences);
 
-        var parcel_experiences = land.LandData.ParcelAccessList.Where(x => (int)x.Flags == ACCESS_LIST_ALLOWED).Select(x => x.AgentID);
+        var parcel_experiences = parcel.ParcelAccessList.Where(x => (int)x.Flags == ACCESS_LIST_ALLOWED).Select(x => x.AgentID);
 
-        var agent_allowed = m_ExperiencePermissions.ContainsKey(avatar.UUID) ? m_ExperiencePermissions[avatar.UUID].Where(x => x.Value == true).Select(x => x.Key) : Enumerable.Empty<UUID>();
+        HashSet<UUID> agent_allowed;
+        lock (m_permissionsLock)
+            agent_allowed = m_ExperiencePermissions.TryGetValue(avatar.UUID, out Dictionary<UUID, bool> perms)
+                ? perms.Where(x => x.Value).Select(x => x.Key).ToHashSet()
+                : new HashSet<UUID>();
 
-        var allowed = estate_experiences.Union(parcel_experiences).Where(x => agent_allowed.Contains(x)).ToHashSet();
+        // A block of the estate wins over every allow, as when a script asks for the permission
+        return estate_experiences.Union(parcel_experiences).Except(scene.RegionInfo.EstateSettings.BlockedExperiences)
+            .Where(x => agent_allowed.Contains(x)).ToHashSet();
+    }
+
+    private static void EndExperienceGrants(ScenePresence avatar, bool via_agent, Func<TaskInventoryItem, bool> ends)
+    {
+        var scene = avatar.Scene;
+        var engines = scene.RequestModuleInterfaces<IScriptModule>();
 
         scene.ForEachSOG(sog =>
         {
@@ -672,30 +979,11 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule
             {
                 foreach (TaskInventoryItem item in part.Inventory.GetInventoryItems())
                 {
-                    // Todo: fix the enum and make a constant for the perm mask
-                    if (item.PermsMask == 408628 && item.PermsGranter == avatar.UUID)
-                    {
-                        if (!allowed.Contains(item.ExperienceID))
-                            EndExperienceGrant(scene, engines, part, item, avatar.UUID, via_agent);
-                    }
-                    // A block ends every grant the avatar gave to a script of the blocked Experience, whatever mask
-                    // the script engine recorded for it: the item carries no other mark of an Experience grant.
-                    else if (via_agent && blockedExperience != UUID.Zero && item.ExperienceID == blockedExperience &&
-                        item.PermsGranter == avatar.UUID && item.PermsMask != 0)
-                    {
+                    if (item.PermsGranter == avatar.UUID && ends(item))
                         EndExperienceGrant(scene, engines, part, item, avatar.UUID, via_agent);
-                    }
                 }
             });
         });
-
-        // A shared module receives parcel events from every scene in the process.
-        // The presence owns the ordered snapshot, including temporary attachments.
-        foreach (var attachment in avatar.GetAttachments())
-        {
-            if (attachment.AttachedExperienceID != UUID.Zero && !allowed.Contains(attachment.AttachedExperienceID))
-                scene.AttachmentsModule?.DetachSingleAttachmentToInv(avatar, attachment);
-        }
     }
 
     private static void EndExperienceGrant(Scene scene, IScriptModule[] engines, SceneObjectPart part, TaskInventoryItem item, UUID agent, bool via_agent)
@@ -993,6 +1281,9 @@ public class GetMetadataPostHandler : ReadBaseStreamHandler
         }
 
 
+        if (m_Scene == null)
+            return Encoding.UTF8.GetBytes("<llsd><undef/></llsd>");
+
         SceneObjectPart scene_object = m_Scene.GetSceneObjectPart(object_id);
 
         if(scene_object != null)
@@ -1024,18 +1315,29 @@ public class UpdateExperiencePostHandler : ReadBaseStreamHandler
 
     private UUID m_AgentID = UUID.Zero;
     private IExperienceModule m_ExperienceModule = null;
-    
-    public UpdateExperiencePostHandler(UUID agent_id, IExperienceModule experienceModule)
-        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule)
-    {
+    private Scene m_Scene = null;
 
+    public UpdateExperiencePostHandler(UUID agent_id, IExperienceModule experienceModule)
+        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule, null)
+    {
+    }
+
+    public UpdateExperiencePostHandler(UUID agent_id, IExperienceModule experienceModule, Scene scene)
+        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule, scene)
+    {
     }
 
     public UpdateExperiencePostHandler(string path, UUID agent_id, IExperienceModule experienceModule)
+        : this(path, agent_id, experienceModule, null)
+    {
+    }
+
+    public UpdateExperiencePostHandler(string path, UUID agent_id, IExperienceModule experienceModule, Scene scene)
         : base("POST", path)
     {
         m_AgentID = agent_id;
         m_ExperienceModule = experienceModule;
+        m_Scene = scene;
     }
 
     protected override byte[] ProcessRequest(string path, Stream request, IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
@@ -1064,12 +1366,16 @@ public class UpdateExperiencePostHandler : ReadBaseStreamHandler
         UUID logo = extended["logo"].AsUUID();
         string marketplace = extended["marketplace"].AsString();
 
-        ExperienceInfo currentInfo = m_ExperienceModule.GetExperienceInfo(public_id);
+        ExperienceInfo currentInfo = m_ExperienceModule is ISceneExperienceModule scopedRead && m_Scene != null
+            ? scopedRead.GetExperienceInfo(m_Scene, public_id)
+            : m_ExperienceModule.GetExperienceInfo(public_id);
 
         // GATE: only an experience admin (owner OR group ExperienceAdmin) may edit. When NOT
         // an admin, the update block is skipped and the UNCHANGED experience is echoed back below
         // as the rejection; the viewer parses it and shows no edit.
-        bool is_admin = m_ExperienceModule.IsExperienceAdmin(m_AgentID, public_id);
+        bool is_admin = m_ExperienceModule is ISceneExperienceModule scoped && m_Scene != null
+            ? scoped.IsExperienceAdmin(m_Scene, m_AgentID, public_id)
+            : m_ExperienceModule.IsExperienceAdmin(m_AgentID, public_id);
 
         if(is_admin)
         {
@@ -1102,7 +1408,9 @@ public class UpdateExperiencePostHandler : ReadBaseStreamHandler
                 currentInfo.properties &= ~(int)ExperienceFlags.Disabled;
             }
 
-            var updated_info = m_ExperienceModule.UpdateExperienceInfo(currentInfo);
+            var updated_info = m_ExperienceModule is ISceneExperienceModule scopedWrite && m_Scene != null
+                ? scopedWrite.UpdateExperienceInfo(m_Scene, currentInfo)
+                : m_ExperienceModule.UpdateExperienceInfo(currentInfo);
             if(updated_info != null)
             {
                 currentInfo = updated_info;
@@ -1138,29 +1446,43 @@ public class IsExperienceContributorGetHandler : BaseStreamHandler
 
     private UUID m_AgentID = UUID.Zero;
     private IExperienceModule m_ExperienceModule = null;
-    
+    private Scene m_Scene = null;
+
     public IsExperienceContributorGetHandler(UUID agent_id, IExperienceModule experienceModule)
-        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule)
+        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule, null)
+    {
+    }
+
+    public IsExperienceContributorGetHandler(UUID agent_id, IExperienceModule experienceModule, Scene scene)
+        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule, scene)
     {
     }
 
     public IsExperienceContributorGetHandler(string path, UUID agent_id, IExperienceModule experienceModule)
+        : this(path, agent_id, experienceModule, null)
+    {
+    }
+
+    public IsExperienceContributorGetHandler(string path, UUID agent_id, IExperienceModule experienceModule, Scene scene)
         : base("GET", path, null, null)
     {
         m_AgentID = agent_id;
         m_ExperienceModule = experienceModule;
+        m_Scene = scene;
     }
 
     protected override byte[] ProcessRequest(string path, Stream request, IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
     {
         bool is_contributor = false;
-        
+
         if (httpRequest.Query.ContainsKey("experience_id"))
         {
             UUID experience_id;
             if(UUID.TryParse(httpRequest.Query["experience_id"].ToString(), out experience_id))
             {
-                is_contributor = m_ExperienceModule.IsExperienceContributor(m_AgentID, experience_id);
+                is_contributor = m_ExperienceModule is ISceneExperienceModule scoped && m_Scene != null
+                    ? scoped.IsExperienceContributor(m_Scene, m_AgentID, experience_id)
+                    : m_ExperienceModule.IsExperienceContributor(m_AgentID, experience_id);
             }
         }
 
@@ -1174,17 +1496,29 @@ public class IsExperienceAdminGetHandler : BaseStreamHandler
 {
     private UUID m_AgentID = UUID.Zero;
     private IExperienceModule m_ExperienceModule = null;
+    private Scene m_Scene = null;
 
     public IsExperienceAdminGetHandler(UUID agent_id, IExperienceModule experienceModule)
-        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule)
+        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule, null)
+    {
+    }
+
+    public IsExperienceAdminGetHandler(UUID agent_id, IExperienceModule experienceModule, Scene scene)
+        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule, scene)
     {
     }
 
     public IsExperienceAdminGetHandler(string path, UUID agent_id, IExperienceModule experienceModule)
+        : this(path, agent_id, experienceModule, null)
+    {
+    }
+
+    public IsExperienceAdminGetHandler(string path, UUID agent_id, IExperienceModule experienceModule, Scene scene)
         : base("GET", path, null, null)
     {
         m_AgentID = agent_id;
         m_ExperienceModule = experienceModule;
+        m_Scene = scene;
     }
 
     protected override byte[] ProcessRequest(string path, Stream request, IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
@@ -1196,7 +1530,9 @@ public class IsExperienceAdminGetHandler : BaseStreamHandler
             UUID experience_id;
             if (UUID.TryParse(httpRequest.Query["experience_id"].ToString(), out experience_id))
             {
-                is_admin = m_ExperienceModule.IsExperienceAdmin(m_AgentID, experience_id);
+                is_admin = m_ExperienceModule is ISceneExperienceModule scoped && m_Scene != null
+                    ? scoped.IsExperienceAdmin(m_Scene, m_AgentID, experience_id)
+                    : m_ExperienceModule.IsExperienceAdmin(m_AgentID, experience_id);
             }
         }
 
@@ -1212,26 +1548,70 @@ public class RegionExperiencesGetHandler : BaseStreamHandler
 
     private UUID m_AgentID = UUID.Zero;
     private IExperienceModule m_ExperienceModule = null;
+    private UUID? m_RegionId;
 
     public RegionExperiencesGetHandler(UUID agent_id, IExperienceModule experienceModule)
-        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule)
+        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule, null)
+    {
+    }
+
+    public RegionExperiencesGetHandler(UUID agent_id, IExperienceModule experienceModule, UUID? regionId)
+        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule, regionId)
     {
     }
 
     public RegionExperiencesGetHandler(string path, UUID agent_id, IExperienceModule experienceModule)
+        : this(path, agent_id, experienceModule, null)
+    {
+    }
+
+    public RegionExperiencesGetHandler(string path, UUID agent_id, IExperienceModule experienceModule, UUID? regionId)
         : base("GET", path, null, null)
     {
         m_AgentID = agent_id;
         m_ExperienceModule = experienceModule;
+        m_RegionId = regionId;
+    }
+
+    private UUID[] GetAllowed()
+    {
+        if (m_RegionId.HasValue && m_ExperienceModule is IRegionExperienceModule regional)
+            return regional.GetEstateAllowedExperiences(m_RegionId.Value) ?? Array.Empty<UUID>();
+        return m_ExperienceModule?.GetEstateAllowedExperiences() ?? Array.Empty<UUID>();
+    }
+
+    private UUID[] GetKey()
+    {
+        if (m_RegionId.HasValue && m_ExperienceModule is IRegionExperienceModule regional)
+            return regional.GetEstateKeyExperiences(m_RegionId.Value) ?? Array.Empty<UUID>();
+        return m_ExperienceModule?.GetEstateKeyExperiences() ?? Array.Empty<UUID>();
+    }
+
+    private UUID[] GetBlocked()
+    {
+        if (m_RegionId.HasValue && m_ExperienceModule is IRegionExperienceModule regional)
+            return regional.GetEstateBlockedExperiences(m_RegionId.Value) ?? Array.Empty<UUID>();
+        return m_ExperienceModule?.GetEstateBlockedExperiences() ?? Array.Empty<UUID>();
     }
 
     protected override byte[] ProcessRequest(string path, Stream request, IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
     {
         //m_log.LogInformation("[EXPERIENCE] RegionExperiences request on {0}", path);
 
-        UUID[] allowed = m_ExperienceModule.GetEstateAllowedExperiences();
-        UUID[] key = m_ExperienceModule.GetEstateKeyExperiences();
-        UUID[] blocked = m_ExperienceModule.GetEstateBlockedExperiences();
+        UUID[] allowed, key, blocked;
+        if (m_RegionId.HasValue && m_ExperienceModule is IRegionExperienceModule regional)
+        {
+            var lists = regional.GetEstateExperiences(m_RegionId.Value);
+            allowed = lists.Allowed ?? Array.Empty<UUID>();
+            key = lists.Trusted ?? Array.Empty<UUID>();
+            blocked = lists.Blocked ?? Array.Empty<UUID>();
+        }
+        else
+        {
+            allowed = GetAllowed();
+            key = GetKey();
+            blocked = GetBlocked();
+        }
 
         string response_str = "<llsd><map><key>allowed</key>";
         if (allowed.Length > 0)
@@ -1354,17 +1734,29 @@ public class GetCreatorExperiencesGetHandler : BaseStreamHandler
 
     private UUID m_AgentID = UUID.Zero;
     private IExperienceModule m_ExperienceModule = null;
+    private Scene m_Scene = null;
 
     public GetCreatorExperiencesGetHandler(UUID agent_id, IExperienceModule experienceModule)
-        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule)
+        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule, null)
+    {
+    }
+
+    public GetCreatorExperiencesGetHandler(UUID agent_id, IExperienceModule experienceModule, Scene scene)
+        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule, scene)
     {
     }
 
     public GetCreatorExperiencesGetHandler(string path, UUID agent_id, IExperienceModule experienceModule)
+        : this(path, agent_id, experienceModule, null)
+    {
+    }
+
+    public GetCreatorExperiencesGetHandler(string path, UUID agent_id, IExperienceModule experienceModule, Scene scene)
         : base("GET", path, null, null)
     {
         m_AgentID = agent_id;
         m_ExperienceModule = experienceModule;
+        m_Scene = scene;
     }
 
     protected override byte[] ProcessRequest(string path, Stream request, IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
@@ -1373,7 +1765,9 @@ public class GetCreatorExperiencesGetHandler : BaseStreamHandler
 
         string response_str = "<llsd><map><key>experience_ids</key>";
 
-        UUID[] agent_experiences = m_ExperienceModule.GetConributorExperiences(m_AgentID);
+        UUID[] agent_experiences = m_ExperienceModule is ISceneExperienceModule scoped && m_Scene != null
+            ? scoped.GetConributorExperiences(m_Scene, m_AgentID)
+            : m_ExperienceModule.GetConributorExperiences(m_AgentID);
 
         if (agent_experiences.Length > 0)
         {
@@ -1401,17 +1795,29 @@ public class GetAdminExperiencesGetHandler : BaseStreamHandler
 
     private UUID m_AgentID = UUID.Zero;
     private IExperienceModule m_ExperienceModule = null;
+    private Scene m_Scene = null;
 
     public GetAdminExperiencesGetHandler(UUID agent_id, IExperienceModule experienceModule)
-        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule)
+        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule, null)
+    {
+    }
+
+    public GetAdminExperiencesGetHandler(UUID agent_id, IExperienceModule experienceModule, Scene scene)
+        : this(string.Format("/caps/{0}", UUID.Random()), agent_id, experienceModule, scene)
     {
     }
 
     public GetAdminExperiencesGetHandler(string path, UUID agent_id, IExperienceModule experienceModule)
+        : this(path, agent_id, experienceModule, null)
+    {
+    }
+
+    public GetAdminExperiencesGetHandler(string path, UUID agent_id, IExperienceModule experienceModule, Scene scene)
         : base("GET", path, null, null)
     {
         m_AgentID = agent_id;
         m_ExperienceModule = experienceModule;
+        m_Scene = scene;
     }
 
     protected override byte[] ProcessRequest(string path, Stream request, IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
@@ -1420,7 +1826,9 @@ public class GetAdminExperiencesGetHandler : BaseStreamHandler
 
         string response_str = "<llsd><map><key>experience_ids</key>";
 
-        UUID[] agent_experiences = m_ExperienceModule.GetAdminExperiences(m_AgentID);
+        UUID[] agent_experiences = m_ExperienceModule is ISceneExperienceModule scoped && m_Scene != null
+            ? scoped.GetAdminExperiences(m_Scene, m_AgentID)
+            : m_ExperienceModule.GetAdminExperiences(m_AgentID);
 
         if (agent_experiences.Length > 0)
         {
