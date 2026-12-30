@@ -73,7 +73,7 @@ namespace InWorldz.Phlox.Glue
             else (m_afterAnswer ??= new List<Action<bool>>()).Add(action);
         }
 
-        /// <summary>Whoever runs the call says what answered the script, after the answer was sent.</summary>
+        /// <summary>Whoever runs the call says what answers the script, before the script runs on.</summary>
         public void Answered(bool byThisCall)
         {
             if (m_afterAnswer == null) return;

@@ -1186,13 +1186,15 @@ namespace Phlox.ScriptEngine
             catch (Exception e) { fault = e; }
             finally { SyscallContext.Exit(); }
 
+            // What waited for the answer goes first: once the script runs on, another call of it could overtake its event
             bool answered = call.TryFinish();
+            try { ctx.Answered(answered); }
+            catch (Exception e) { fault ??= e; }
+
             if (answered) PostSyscallReturn(ctx.ItemId, fault == null ? result : null, ctx.DelayMs, ctx.Seq, fault);
             else
                 s_lateAnswerLog.Log(m_log, LogLevel.Information, "[PhloxExe]: {0} for {1} answered after its {2} ms deadline; the late result is dropped",
                     call.FunctionName, ctx.ItemId, ServiceCallTimeoutMs);
-            try { ctx.Answered(answered); }
-            catch (Exception e) { m_log.LogError(e, "[PhloxExe]: {0} for {1} failed after its answer", call.FunctionName, ctx.ItemId); }
         }
 
         /// <summary>Scheduler thread: answer every call past its deadline with its failure value.</summary>
