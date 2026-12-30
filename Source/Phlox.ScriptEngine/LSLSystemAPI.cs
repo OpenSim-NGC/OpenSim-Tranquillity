@@ -1271,11 +1271,13 @@ namespace Phlox.ScriptEngine
         /// A grant that may no longer stand ends with the controls it took, and the state forgets it, so a save (a region
         /// stop's included, which cannot read the item) holds no grant a restart would give back.
         /// </summary>
-        private void EndExperienceGrant()
+        /// <returns>False when the grant had ended already.</returns>
+        private bool EndExperienceGrant()
         {
-            EndPermissions(ALL_PERMISSIONS, releaseControls: true, forgetControls: true);
+            bool ended = EndPermissions(ALL_PERMISSIONS, releaseControls: true, forgetControls: true);
             ForgetExperienceGrant();
             GrantChanged();
+            return ended;
         }
 
         /// <summary>
@@ -1288,7 +1290,7 @@ namespace Phlox.ScriptEngine
             {
                 if (HeldExperienceGrant() != experience || !HoldsExperienceGrantFrom(granter)
                     || GetInventorySelf()?.PermsGranter != granter) return;
-                EndExperienceGrant();
+                if (!EndExperienceGrant()) return;   // the avatar blocked the Experience meanwhile, and the core told the script
                 m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                     "experience_permissions_denied", new object[] { granter.ToString(), code }, new DetectParams[0]));
             }
@@ -3556,7 +3558,8 @@ namespace Phlox.ScriptEngine
         /// which the core does (ScenePresence.StandUp), and neither SL nor Halcyon stops an animation when a grant ends.
         /// The item is persisted only when it changed, so resetting a script with no grant does not mark its object changed.
         /// </remarks>
-        internal void EndPermissions(int revoke, bool releaseControls, bool forgetControls)
+        /// <returns>Whether this ended anything of the grant.</returns>
+        internal bool EndPermissions(int revoke, bool releaseControls, bool forgetControls)
         {
             TaskInventoryItem item = GetInventorySelf();
             if (releaseControls)
@@ -3581,7 +3584,7 @@ namespace Phlox.ScriptEngine
                     m_ScriptEngine?.RequestParcelCheck(m_itemID);   // Without controls a No Scripts parcel pauses it
             }
 
-            if (item == null || revoke == 0) return;
+            if (item == null || revoke == 0) return false;
             int mask = 0;
             bool changed = false;
             // What is left is worked out under the item's lock: the core can end the grant at any moment (the avatar blocks
@@ -3598,6 +3601,7 @@ namespace Phlox.ScriptEngine
             });
             NoteSilentEstateManagement(mask);
             if (ours && changed) GrantWritten(fromExperience: mask != 0);
+            return ours && changed;
         }
 
         /// <summary>
