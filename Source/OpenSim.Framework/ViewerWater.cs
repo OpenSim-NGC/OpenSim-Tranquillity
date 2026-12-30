@@ -32,8 +32,11 @@ namespace OpenSim.Framework;
 
 public class WaterData
 {
-    public UUID normalMap = new("822ded49-9a6c-f61c-cb89-6df54f42cdf4");
-    public UUID transpTexture = new("2bfd3884-7e27-69b9-ba3a-3e673f680004");
+    private static readonly UUID s_defaultNormalMap = new("822ded49-9a6c-f61c-cb89-6df54f42cdf4");
+    private static readonly UUID s_defaultTranspTexture = new("2bfd3884-7e27-69b9-ba3a-3e673f680004");
+
+    public UUID normalMap = s_defaultNormalMap;
+    public UUID transpTexture = s_defaultTranspTexture;
 
     public float blurMultiplier = 0.04f;
     public float fresnelOffset = 0.5f;
@@ -47,6 +50,31 @@ public class WaterData
     public Vector2 wave1Dir = new(1.05f, -0.42f);
     public Vector2 wave2Dir = new(1.11f, -1.16f);
     public string Name;
+
+    // A viewer draws its own texture for one that is not set
+    public bool HasDefaultNormalMap => normalMap.IsZero() || normalMap.Equals(s_defaultNormalMap);
+    public bool HasDefaultTransparentTexture => transpTexture.IsZero() || transpTexture.Equals(s_defaultTranspTexture);
+
+    /// <summary>
+    /// The water between this one (<paramref name="amount"/> 0) and <paramref name="other"/> (1), as a viewer goes
+    /// from one to the next in a day cycle. The textures are this one's.
+    /// </summary>
+    public WaterData Blend(WaterData other, float amount)
+    {
+        WaterData water = (WaterData)MemberwiseClone();
+        water.blurMultiplier = Utils.Lerp(blurMultiplier, other.blurMultiplier, amount);
+        water.fresnelOffset = Utils.Lerp(fresnelOffset, other.fresnelOffset, amount);
+        water.fresnelScale = Utils.Lerp(fresnelScale, other.fresnelScale, amount);
+        water.scaleAbove = Utils.Lerp(scaleAbove, other.scaleAbove, amount);
+        water.scaleBelow = Utils.Lerp(scaleBelow, other.scaleBelow, amount);
+        water.underWaterFogMod = Utils.Lerp(underWaterFogMod, other.underWaterFogMod, amount);
+        water.waterFogDensity = Utils.Lerp(waterFogDensity, other.waterFogDensity, amount);
+        water.normScale = Vector3.Lerp(normScale, other.normScale, amount);
+        water.waterFogColor = Vector3.Lerp(waterFogColor, other.waterFogColor, amount);
+        water.wave1Dir = Vector2.Lerp(wave1Dir, other.wave1Dir, amount);
+        water.wave2Dir = Vector2.Lerp(wave2Dir, other.wave2Dir, amount);
+        return water;
+    }
 
     public void FromWLOSD(string name, OSD osd)
     {

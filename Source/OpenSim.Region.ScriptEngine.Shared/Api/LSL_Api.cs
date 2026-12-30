@@ -20462,6 +20462,66 @@ public void llDetachFromAvatar()
         return update;
     }
 
+    public LSL_List llGetEnvironment(LSL_Vector pos, LSL_List paramList)
+    {
+        LSL_List result = new();
+        foreach (object value in ScriptEnvironment.Get(World, pos, PlainValues(paramList), text => Error("llGetEnvironment", text)))
+        {
+            result.Add(value switch
+            {
+                int n => new LSL_Integer(n),
+                float x => new LSL_Float(x),
+                Vector3 v => new LSL_Vector(v),
+                Quaternion q => new LSL_Rotation(q),
+                _ => value
+            });
+        }
+        return result;
+    }
+
+    public LSL_Integer llSetEnvironment(LSL_Vector pos, LSL_List paramList)
+    {
+        return ScriptEnvironment.Set(m_host, pos, PlainValues(paramList), MayChangeEnvironment,
+            text => Error("llSetEnvironment", text));
+    }
+
+    public LSL_Integer llReplaceEnvironment(LSL_Vector pos, LSL_String environment, LSL_Integer track, LSL_Integer dayLength, LSL_Integer dayOffset)
+    {
+        return ScriptEnvironment.Replace(m_host, pos, environment, track, dayLength, dayOffset, MayChangeEnvironment,
+            text => Error("llReplaceEnvironment", text));
+    }
+
+    private bool MayChangeEnvironment(ILandObject parcel) =>
+        World.Permissions.CanEditParcelProperties(m_host.OwnerID, parcel, GroupPowers.AllowEnvironment, true);
+
+    public LSL_Integer llSetGroundTexture(LSL_List changes)
+    {
+        string notice = ScriptGroundTexture.Apply(m_host, PlainValues(changes));
+        if (notice is not null)
+            Error("llSetGroundTexture", notice);
+        return 0;
+    }
+
+    // A list as int, float, string and Vector3, for the code that every script engine uses
+    private static object[] PlainValues(LSL_List list)
+    {
+        object[] values = new object[list.Length];
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = list.Data[i] switch
+            {
+                LSL_Integer n => n.value,
+                LSL_Float x => (float)x.value,
+                double x => (float)x,
+                LSL_String s => s.m_string,
+                LSL_Vector v => (Vector3)v,
+                object other => other,
+                _ => null
+            };
+        }
+        return values;
+    }
+
     public LSL_Integer llSetAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_List param_list)
     {
         if (m_item.ExperienceID == UUID.Zero)

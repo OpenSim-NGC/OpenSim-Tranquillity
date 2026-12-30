@@ -549,6 +549,10 @@ public interface ILSL_Api
   LSL_Key llDataSizeKeyValue();
   LSL_Integer llSetAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_List param_list);
   LSL_Integer llReplaceAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_String environment);
+  LSL_List llGetEnvironment(LSL_Vector pos, LSL_List paramList);
+  LSL_Integer llSetEnvironment(LSL_Vector pos, LSL_List paramList);
+  LSL_Integer llReplaceEnvironment(LSL_Vector pos, LSL_String environment, LSL_Integer track, LSL_Integer dayLength, LSL_Integer dayOffset);
+  LSL_Integer llSetGroundTexture(LSL_List changes);
 
   LSL_Integer llDerezObject(LSL_Key objectUUID, LSL_Integer flag);
       LSL_Key llRezObjectWithParams(string inventory, LSL_List lparam);
