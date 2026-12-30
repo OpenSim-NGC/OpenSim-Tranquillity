@@ -46,7 +46,7 @@ public class KeyValueSlFormTests
         public ManualResetEventSlim ReadGate;           // a read waits here when set
         public ManualResetEventSlim SizeGate;           // so does a size lookup
         public int Writes;                              // creates and updates begun
-        public readonly ManualResetEventSlim ReadEntered = new(false);
+        public readonly ManualResetEventSlim ReadEntered = new(false);   // a read or size lookup waits at its gate
 
         private SortedDictionary<string, string> Of(UUID e)
         {
@@ -116,7 +116,7 @@ public class KeyValueSlFormTests
         public int GetSize(UUID experience)
         {
             var d = Of(experience);
-            SizeGate?.Wait(TimeSpan.FromSeconds(30));
+            if (SizeGate != null) { ReadEntered.Set(); SizeGate.Wait(TimeSpan.FromSeconds(30)); }
             return Size(d) + ExtraReportedSize;
         }
 
@@ -169,12 +169,12 @@ default
     private static UUID Exp = new("63636363-0000-4000-8000-00000000e001");
 
     /// <summary>Rez, give the script its Experience, touch, and wait for <paramref name="answers"/> answers.</summary>
-    private Run Ask(FakeStore store, string calls, int answers, UUID? experience = null, string deferral = "auto", IExperienceModule module = null, bool serviceOnly = false, int timeoutMs = 35000)
+    /// <param name="timeUp">Once this is true, the time of the call the script is waiting for is up.</param>
+    private Run Ask(FakeStore store, string calls, int answers, UUID? experience = null, string deferral = "auto", IExperienceModule module = null, bool serviceOnly = false, Func<bool> timeUp = null)
     {
         var r = new Run { H = new SchedulerHarness(cfg =>
         {
             cfg.Configs["InWorldz.Phlox"].Set("ServiceCallDeferral", deferral);
-            cfg.Configs["InWorldz.Phlox"].Set("ServiceCallTimeoutMs", timeoutMs);
         }) };
         if (store != null)
         {
@@ -190,12 +190,35 @@ default
         r.H.Prim.Inventory.GetInventoryItem(r.Item).ExperienceID = experience ?? Exp;
         Assert.True(r.H.PumpUntil(() => r.H.InterpreterFor(r.Item) != null), "not loaded: " + r.H.Diagnose(r.Item));
         r.H.PostTouch(r.Item);
-        bool done = r.H.PumpUntil(() => r.H.Said.Contains("asked") && r.H.Said.Count(s => s.Contains('|')) >= answers,
+        bool done = r.H.PumpUntil(() => (timeUp == null || EndTheWait(r.H, timeUp)) && r.H.Said.Contains("asked") && r.H.Said.Count(s => s.Contains('|')) >= answers,
             TimeSpan.FromSeconds(30));
         _out.WriteLine(string.Join("\n", r.H.Said));
         Assert.True(done, "answers missing: " + string.Join(" | ", r.H.Said) + " " + r.H.Diagnose(r.Item));
         Assert.DoesNotContain(r.H.Said, s => s.StartsWith("not-a-key|") || s.StartsWith("unknown|"));
         return r;
+    }
+
+    /// <summary>
+    /// The deadline of the script's outstanding call passes when <paramref name="timeUp"/> says so, however slow the
+    /// machine is. PumpUntil calls this on the thread that runs the scheduler.
+    /// </summary>
+    private static bool EndTheWait(SchedulerHarness h, Func<bool> timeUp)
+    {
+        if (timeUp())
+            foreach (var call in (List<InWorldz.Phlox.Glue.DeferredServiceCall>)SavedStateRig.Field(SavedStateRig.Exe(h), "m_OutstandingServiceCalls"))
+                call.Deadline = 0;
+        return true;
+    }
+
+    /// <summary>Waits until the service threads have finished every call, those the scripts stopped waiting for as well.</summary>
+    private static void FinishCalls(Run r)
+    {
+        object exe = SavedStateRig.Exe(r.H);
+        Assert.True(SpinWait.SpinUntil(() => (int)SavedStateRig.Field(exe, "m_ServiceThreadsIdle") == (int)SavedStateRig.Field(exe, "m_ServiceThreadCount"),
+            TimeSpan.FromSeconds(30)), "a call is still running");
+        r.H.PumpUntilIdle(TimeSpan.FromSeconds(5));
+        // An event posted meanwhile runs after the sleep that the script's last function gave it
+        Assert.True(r.H.PumpUntil(() => ((InWorldz.Phlox.VM.Interpreter)r.H.InterpreterFor(r.Item)).ScriptState.RunState == InWorldz.Phlox.VM.RuntimeState.Status.Waiting), r.H.Diagnose(r.Item));
     }
 
     [Theory]
@@ -698,15 +721,16 @@ default
         var data = store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal));
         for (int i = 0; i < 100; i++) data[$"k{i:D2}"] = "v";
         using var gate = new ManualResetEventSlim();
-        store.BeforeDelete = key => { if (key == "k09") gate.Wait(TimeSpan.FromSeconds(30)); };
+        using var held = new ManualResetEventSlim();
+        store.BeforeDelete = key => { if (key == "k09") { held.Set(); gate.Wait(TimeSpan.FromSeconds(30)); } };
         // The answer is the deadline's: the clear is still held at its tenth key
-        using var r = Ask(store, @"llSay(0, ""clear|"" + (string)llClearKeyValue());", 1, timeoutMs: 1000);
+        using var r = Ask(store, @"llSay(0, ""clear|"" + (string)llClearKeyValue());", 1, timeUp: () => held.IsSet);
         Assert.Equal("-1", r.Answer("clear"));
 
         gate.Set();
-        // On a busy machine the time can be up before the tenth key; it must never get past it
-        Assert.False(SpinWait.SpinUntil(() => Volatile.Read(ref store.Deletes) > 10, 1000), "the clear went on");
-        lock (data) Assert.InRange(data.Count, 90, 100);
+        FinishCalls(r);
+        Assert.Equal(10, store.Deletes);
+        lock (data) Assert.Equal(90, data.Count);
     }
 
     [Theory]
@@ -720,7 +744,7 @@ default
         store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal))["a"] = "old";
         try
         {
-            using var r = Ask(store, @"llSay(0, ""answer|"" + " + call + @");", 1, timeoutMs: 300);
+            using var r = Ask(store, @"llSay(0, ""answer|"" + " + call + @");", 1, timeUp: () => store.ReadEntered.IsSet);
             Assert.Equal("0,13", r.Answer("answer"));
         }
         finally { gate.Set(); }
@@ -744,11 +768,14 @@ default
         if (size) store.SizeGate = gate; else store.ReadGate = gate;
         var data = store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal));
         data["a"] = "old";
-        using var r = Ask(store, @"llSay(0, ""answer|"" + " + call + @");", 1, timeoutMs: 1000);
+        using var r = Ask(store, @"llSay(0, ""answer|"" + " + call + @");", 1, timeUp: () => store.ReadEntered.IsSet);
         Assert.Equal(answer, r.Answer("answer"));
 
         gate.Set();
-        Assert.False(SpinWait.SpinUntil(() => Volatile.Read(ref store.Writes) > 0, 1000), "it was written after all");
+        FinishCalls(r);
+        Assert.Equal(0, store.Writes);
+        // Nor does the script hear of a query it has no id for
+        Assert.DoesNotContain(r.H.Said, said => said.StartsWith("unknown|", StringComparison.Ordinal));
         lock (data) Assert.Equal(new[] { "a=old" }, data.Select(p => p.Key + "=" + p.Value));
     }
 

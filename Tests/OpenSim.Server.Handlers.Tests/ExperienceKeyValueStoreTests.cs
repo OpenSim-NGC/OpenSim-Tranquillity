@@ -64,10 +64,16 @@ public sealed class ExperienceKeyValueStoreTests : IDisposable
     private static void SetMode(string connection, string mode)
     {
         Execute(connection, $"SET SESSION sql_mode = '{mode}'");
+        AssertMode(connection, mode);
+    }
+
+    /// <summary>The next writer on this pool's one session gets this mode.</summary>
+    private static void AssertMode(string connection, string mode)
+    {
         using var c = new MySqlConnection(connection);
         c.Open();
         using var cmd = new MySqlCommand("SELECT @@SESSION.sql_mode", c);
-        Assert.Equal(mode, (string)cmd.ExecuteScalar()!);    // the next connection really is the same session
+        Assert.Equal(mode, (string)cmd.ExecuteScalar()!);
     }
 
     private static void Execute(string connection, string sql)
@@ -85,12 +91,15 @@ public sealed class ExperienceKeyValueStoreTests : IDisposable
         {
             var (store, connection) = StoreWithMode(mode);
             Assert.Throws<MySqlException>(() => store.CreateKeyValueIfAbsent(Experience, "\u732b", "v"));
-            SetMode(connection, mode);
+            AssertMode(connection, mode);
             Assert.Throws<MySqlException>(() => store.SetKeyValue(Experience, "\u732b", "v"));
             Assert.Equal(0, store.GetKeyCount(Experience));
 
-            SetMode(connection, mode);
+            AssertMode(connection, mode);
             Assert.True(store.CreateKeyValueIfAbsent(Experience, "caf\u00e9", "\u732b"));    // latin1 holds this one
+            Assert.False(store.CreateKeyValueIfAbsent(Experience, "caf\u00e9", "again"));
+            Assert.True(store.SetKeyValue(Experience, "caf\u00e9", "\u732b"));
+            AssertMode(connection, mode);
             Assert.Equal("\u732b", store.GetKeyValue(Experience, "caf\u00e9"));
             Assert.Equal(new[] { "caf\u00e9" }, store.GetKeys(Experience, 0, 10));
         }
@@ -105,7 +114,7 @@ public sealed class ExperienceKeyValueStoreTests : IDisposable
         Assert.Null(store.GetKeyValue(Experience, "new"));
 
         Assert.True(store.SetKeyValue(Experience, "old", "kept"));
-        SetMode(connection, "");
+        AssertMode(connection, "");
         Assert.Throws<MySqlException>(() => store.SetKeyValue(Experience, "old", tooLong));
         Assert.Equal("kept", store.GetKeyValue(Experience, "old"));
     }

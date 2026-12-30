@@ -19306,7 +19306,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // unload is not posted to it (Halcyon Dataserver.RemoveEvents).
             // Every other script in the prim gets it all the same (SL: the reply goes to every script in the prim that made
             // the request; the wiki says nothing of a reset, state change or removal in between).
-            bool owed = m_PendingDataserver.TryRemove(queryID, out _);
+            // A call the script stopped waiting for gave it no query id, so it can't tell what such a reply is for.
+            bool owed = m_PendingDataserver.TryRemove(queryID, out _) && SyscallContext.Current?.IsAbandoned != true;
             m_ScriptEngine?.PostDataserverToPrim(m_host, owed ? UUID.Zero : m_itemID, m_itemID, queryID.ToString(), data);
         }
 

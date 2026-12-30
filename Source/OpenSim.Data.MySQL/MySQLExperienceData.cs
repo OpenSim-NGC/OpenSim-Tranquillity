@@ -286,54 +286,58 @@ public class MySqlExperienceData : MySqlFramework, IExperienceData
     // KeyValue
 
     /// <summary>
-    /// Run before a key-value write, in the same command. The key column is latin1: a server without strict mode stores
-    /// a key it can't hold under another name ("?" for each such character) or cuts a value that is too long, and
-    /// answers success. Strict mode makes both an error, whatever the server is set to.
+    /// Runs a key-value write in strict mode. The key column is latin1: a server without strict mode stores a key it
+    /// can't hold under another name ("?" for each such character) or cuts a value that is too long, and answers success.
+    /// Strict mode makes both an error, whatever the server is set to. The session's own mode is put back, as the pool can
+    /// give the connection to another writer without a reset (ConnectionReset=false).
     /// </summary>
-    private const string StrictWrites = "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'STRICT_ALL_TABLES'); ";
-
-    public bool SetKeyValue(UUID experience, string key, string val)
+    private bool WriteKeyValue(string sql, UUID experience, string key, string val)
     {
-        using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
+        using MySqlConnection dbcon = new MySqlConnection(m_connectionString);
+        dbcon.Open();
+
+        string mode;
+        using (MySqlCommand strict = new MySqlCommand("SELECT @@SESSION.sql_mode; " +
+            "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'STRICT_ALL_TABLES')", dbcon))
+            mode = strict.ExecuteScalar().ToString();
+
+        try
         {
-            dbcon.Open();
+            using MySqlCommand cmd = new MySqlCommand(sql, dbcon);
+            cmd.Parameters.AddWithValue("?experience", experience.ToString());
+            cmd.Parameters.AddWithValue("?key", key);
+            cmd.Parameters.AddWithValue("?value", val);
 
-            using (MySqlCommand cmd = new MySqlCommand(StrictWrites + "REPLACE INTO `experience_kv` (`experience`, `key`, `value`) VALUES (?experience, ?key, ?value)", dbcon))
+            return cmd.ExecuteNonQuery() > 0;
+        }
+        finally
+        {
+            // A connection that broke is not used again, and must not hide what the write threw
+            if (dbcon.State == ConnectionState.Open)
             {
-                cmd.Parameters.AddWithValue("?experience", experience.ToString());
-                cmd.Parameters.AddWithValue("?key", key);
-                cmd.Parameters.AddWithValue("?value", val);
-
-                return (cmd.ExecuteNonQuery() > 0);
+                using MySqlCommand restore = new MySqlCommand("SET SESSION sql_mode = ?mode", dbcon);
+                restore.Parameters.AddWithValue("?mode", mode);
+                restore.ExecuteNonQuery();
             }
         }
     }
 
+    public bool SetKeyValue(UUID experience, string key, string val)
+        => WriteKeyValue("REPLACE INTO `experience_kv` (`experience`, `key`, `value`) VALUES (?experience, ?key, ?value)", experience, key, val);
+
     public bool CreateKeyValueIfAbsent(UUID experience, string key, string val)
     {
-        using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
+        // Plain INSERT, not INSERT IGNORE: IGNORE suppresses conversion errors and
+        // can substitute characters the latin1_bin key column cannot hold, reporting
+        // success under a different key. A duplicate (experience, key) is the only
+        // failure mapped to false; other errors propagate.
+        try
         {
-            dbcon.Open();
-
-            // Plain INSERT, not INSERT IGNORE: IGNORE suppresses conversion errors and
-            // can substitute characters the latin1_bin key column cannot hold, reporting
-            // success under a different key. A duplicate (experience, key) is the only
-            // failure mapped to false; other errors propagate.
-            using (MySqlCommand cmd = new MySqlCommand(StrictWrites + "INSERT INTO `experience_kv` (`experience`, `key`, `value`) VALUES (?experience, ?key, ?value)", dbcon))
-            {
-                cmd.Parameters.AddWithValue("?experience", experience.ToString());
-                cmd.Parameters.AddWithValue("?key", key);
-                cmd.Parameters.AddWithValue("?value", val);
-
-                try
-                {
-                    return (cmd.ExecuteNonQuery() > 0);
-                }
-                catch (MySqlException ex) when (ex.ErrorCode == MySqlErrorCode.DuplicateKeyEntry)
-                {
-                    return false;
-                }
-            }
+            return WriteKeyValue("INSERT INTO `experience_kv` (`experience`, `key`, `value`) VALUES (?experience, ?key, ?value)", experience, key, val);
+        }
+        catch (MySqlException ex) when (ex.ErrorCode == MySqlErrorCode.DuplicateKeyEntry)
+        {
+            return false;
         }
     }
 
