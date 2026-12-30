@@ -426,20 +426,37 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Empty(m_revoked);
         }
 
-        /// <summary>A script asks as the avatar walks back in, before its permissions were read again.</summary>
-        [Fact]
-        public void WhatWasAllowedOnAnEarlierVisitIsNotTakenOnArrival()
+        /// <summary>
+        /// The avatar was a child agent here, since it left or from the start. A script sees it walk in, and asks before
+        /// the region has said that it arrived.
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void WhatWasAllowedOnAnEarlierVisitIsNotTakenOnArrival(bool left)
         {
-            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
-            m_service.Fetch = _ => new() { [m_blocked] = false };
-            object store = typeof(ExperienceModule).GetMethod("PermissionsStoreLock", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .Invoke(m_module, new object[] { m_avatar.UUID });
-
-            lock (store)   // the reading waits
+            m_service.Fetch = _ => new() { [m_blocked] = true };
+            if (left)
             {
-                m_scene.EventManager.TriggerOnMakeRootAgent(m_avatar);
-                Assert.Equal(ExperiencePermission.Blocked, Grant(m_blocked, false, () => Assert.Fail("granted")));
+                m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+                m_scene.EventManager.TriggerOnMakeChildAgent(m_avatar);
             }
+            else
+                m_scene.EventManager.TriggerOnNewClient(m_avatar.ControllingClient);
+            Assert.Equal(ExperiencePermission.Allowed, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
+            m_service.Fetch = _ => new() { [m_blocked] = false };
+
+            Assert.Equal(ExperiencePermission.Blocked, Grant(m_blocked, false, () => Assert.Fail("granted")));
+        }
+
+        /// <summary>While the avatar stays, its yes is not read again for every script.</summary>
+        [Fact]
+        public void AnAvatarThatIsHereIsReadOnce()
+        {
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_other, true);
+            int before = m_service.Fetches;
+            Assert.Equal(ExperiencePermission.Allowed, Grant(m_other, false, () => { }));
+            Assert.Equal(before, m_service.Fetches);
         }
 
         [Theory]

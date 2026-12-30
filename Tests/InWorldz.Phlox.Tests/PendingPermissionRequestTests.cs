@@ -304,16 +304,25 @@ public class PendingPermissionRequestTests
         Assert.Equal(UUID.Zero, item.PermsGranter);
     }
 
-    [Fact]
-    public void AGrantEndsWhenTheEstateWithdrewTheExperienceDuringTheSave()
+    /// <param name="lastMoment">The estate does it after the region looked for the last time, just before the grant.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NoGrantStaysWhenTheEstateWithdrewTheExperienceDuringTheSave(bool lastMoment)
     {
         using var r = new Rig(consent: true);
         r.Ask(true);
-        r.Estate.Saved = () => { lock (r.Estate.Allowed) r.Estate.Allowed.Clear(); };
+        void Withdraw()
+        {
+            r.Estate.AllowedRead = null;
+            lock (r.Estate.Allowed) r.Estate.Blocked.Add(r.Exp);
+        }
+        r.Estate.Saved = () => { if (lastMoment) r.Estate.AllowedRead = Withdraw; else Withdraw(); };
         r.Answer(true);
 
         string denied = "xpdenied=" + r.Client.AgentId + " 17";
         Assert.True(r.H.PumpUntil(() => r.H.Said.Contains(denied)), SavedStateRig.SaidText(r.H));
+        Assert.Equal(lastMoment, r.H.Said.Contains("xp=" + r.Client.AgentId));
         Assert.Equal(0, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
     }
 
