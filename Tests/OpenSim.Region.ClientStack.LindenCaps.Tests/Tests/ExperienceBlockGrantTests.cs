@@ -294,15 +294,21 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         }
 
         [Fact]
-        public void ABlockEndsTheGrantOfAnAvatarOutsideEveryParcel()
+        public void ABlockOutsideEveryParcelEndsOnlyTheGrantsOfThatExperience()
         {
             var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
+            var (_, other) = AddScript(m_other, m_avatar.UUID, YEngineExperienceMask);
+            var detached = new List<UUID>();
+            Wear(m_blocked, detached.Add);
+            Wear(m_other, detached.Add);
             m_scene.LandChannel = StubProxy.Create<ILandChannel>((method, _) =>
                 (method.Name == nameof(ILandChannel.GetLandObject), null));
 
             Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
 
             AssertGrant(item, UUID.Zero, 0);
+            AssertGrant(other, m_avatar.UUID, YEngineExperienceMask);
+            Assert.Equal(new[] { m_blocked }, detached);
         }
 
         [Fact]
@@ -310,7 +316,7 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         {
             var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
             int detached = 0;
-            Wear(() => detached++);
+            Wear(m_blocked, _ => detached++);
             ILandObject parcel = m_scene.LandChannel.GetLandObject(m_avatar.AbsolutePosition);
             parcel.LandData.ParcelAccessList = null;    // reading the parcel fails
             m_scene.LandChannel = StubProxy.Create<ILandChannel>((method, _) =>
@@ -328,26 +334,26 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             // The block also ends this one, of another Experience, which no estate or parcel allows
             var (_, other) = AddScript(m_other, m_avatar.UUID, YEngineExperienceMask);
             var masksWhenDetached = new List<int>();
-            Wear(() => masksWhenDetached.Add(other.PermsMask));
+            Wear(m_blocked, _ => masksWhenDetached.Add(other.PermsMask));
 
             Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
 
             Assert.Equal(new[] { 0 }, masksWhenDetached);
         }
 
-        /// <summary>The avatar wears an object that the blocked Experience attached.</summary>
-        private void Wear(Action detached)
+        /// <summary>The avatar wears an object that the Experience attached; detached() gets the Experience when it comes off.</summary>
+        private void Wear(UUID experience, Action<UUID> detached)
         {
             SceneObjectGroup worn = SceneHelpers.AddSceneObject(m_scene, "worn", m_avatar.UUID);
             worn.IsAttachment = true;
             worn.AttachedAvatar = m_avatar.UUID;
             worn.AttachmentPoint = 1;
-            worn.AttachedExperienceID = m_blocked;
+            worn.AttachedExperienceID = experience;
             m_avatar.AddAttachment(worn);
-            m_scene.AttachmentsModule = StubProxy.Create<IAttachmentsModule>((method, _) =>
+            m_scene.AttachmentsModule = StubProxy.Create<IAttachmentsModule>((method, args) =>
             {
                 if (method.Name == nameof(IAttachmentsModule.DetachSingleAttachmentToInv))
-                    detached();
+                    detached(((SceneObjectGroup)args[1]).AttachedExperienceID);
                 return (true, null);
             });
         }

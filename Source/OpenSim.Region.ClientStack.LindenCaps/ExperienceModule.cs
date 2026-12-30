@@ -925,7 +925,8 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             allowed = AllowedExperiences(avatar);
 
             // Todo: fix the enum and make a constant for the perm mask
-            EndExperienceGrants(avatar, via_agent, item => item.PermsMask == 408628 && !allowed.Contains(item.ExperienceID));
+            if (allowed != null)
+                EndExperienceGrants(avatar, via_agent, item => item.PermsMask == 408628 && !allowed.Contains(item.ExperienceID));
         }
         finally
         {
@@ -941,17 +942,20 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         }
     }
 
-    /// <summary>The Experiences the avatar allows that the estate or the parcel it is on allows too.</summary>
+    /// <summary>
+    /// The Experiences the avatar allows that the estate or the parcel it is on allows too. Null while its parcel is not
+    /// known: it is crossing a border, or the region's parcels are being loaded.
+    /// </summary>
     private HashSet<UUID> AllowedExperiences(ScenePresence avatar)
     {
         var scene = avatar.Scene;
-        var land = scene.LandChannel.GetLandObject(avatar.AbsolutePosition);
+        var parcel = scene.LandChannel.GetLandObject(avatar.AbsolutePosition)?.LandData;
+        if (parcel == null)
+            return null;
 
         var estate_experiences = scene.RegionInfo.EstateSettings.AllowedExperiences.Union(scene.RegionInfo.EstateSettings.KeyExperiences);
 
-        // An avatar that is crossing a border can be outside every parcel
-        var parcel_experiences = (land?.LandData?.ParcelAccessList.ToArray() ?? Array.Empty<LandAccessEntry>())
-            .Where(x => (int)x.Flags == ACCESS_LIST_ALLOWED).Select(x => x.AgentID);
+        var parcel_experiences = parcel.ParcelAccessList.Where(x => (int)x.Flags == ACCESS_LIST_ALLOWED).Select(x => x.AgentID);
 
         HashSet<UUID> agent_allowed;
         lock (m_permissionsLock)
