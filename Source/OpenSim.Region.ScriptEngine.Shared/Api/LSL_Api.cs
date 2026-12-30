@@ -4873,9 +4873,12 @@ public void llDetachFromAvatar()
         {
             if (!inventory.TryGetValue(m_item.ItemID, out TaskInventoryItem item))
                 return false;
-            if (granter.HasValue)
-                item.PermsGranter = granter.Value;
-            item.PermsMask = mask;
+            lock (item)   // a grant that ends meanwhile (ExperienceModule) is not this one
+            {
+                if (granter.HasValue)
+                    item.PermsGranter = granter.Value;
+                item.PermsMask = mask;
+            }
             return true;
         }
         finally

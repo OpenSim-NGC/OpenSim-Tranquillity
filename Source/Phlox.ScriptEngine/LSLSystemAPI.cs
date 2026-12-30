@@ -1110,10 +1110,7 @@ namespace Phlox.ScriptEngine
         private void SetRestoredGrant(TaskInventoryItem item, UUID granter, int mask, UUID experience)
         {
             using (InventoryLock.Write(m_host.TaskInventory))
-            {
-                item.PermsGranter = granter;
-                item.PermsMask = mask;
-            }
+                WriteGrant(item, granter, mask);
             if (experience.IsZero()) ForgetExperienceGrant();
             else
             {
@@ -1215,8 +1212,18 @@ namespace Phlox.ScriptEngine
             if (item == null || World == null) return;
             if (item.PermsGranter != UUID.Zero) return;   // The core cleared the grant that ended, so this is a newer one
             CancelPendingExperiencePermFor(agentId, experience);
-            EndExperienceGrant();
+            lock (m_experienceGrantLock)
+            {
+                // Another avatar's yes can have come while this waited
+                if (item.PermsGranter == UUID.Zero) EndExperienceGrant();
+            }
         }
+
+        /// <summary>
+        /// Held while the script gets a grant from an Experience, and while what is left of an ended one goes: a newer grant
+        /// is seen whole or not at all. Never held during a service call.
+        /// </summary>
+        private readonly object m_experienceGrantLock = new();
 
         /// <summary>
         /// A grant that may no longer stand ends with the controls it took, and the state forgets it, so a save (a region
@@ -3210,15 +3217,21 @@ namespace Phlox.ScriptEngine
                 // A grant that came from an Experience stays one while bits of it end (a reset of the controls, a stand);
                 // any other grant, from another granter or with a bit it did not hold, is not that Experience's.
                 bool notThatExperiences = mask == 0 || granter != item.PermsGranter || (mask & ~item.PermsMask) != 0;
-                if (!WhileOurs(() =>
-                {
-                    item.PermsGranter = granter;
-                    item.PermsMask = mask;
-                })) return;
+                if (!WhileOurs(() => WriteGrant(item, granter, mask))) return;
                 if (notThatExperiences) ForgetExperienceGrant();
                 m_host.Inventory.ForceInventoryPersistence();
                 m_host.ParentGroup.HasGroupChanged = true;
                 GrantChanged();
+            }
+        }
+
+        /// <summary>Under the item's lock, so the core (ExperienceModule) does not take this grant for the one it ends.</summary>
+        private static void WriteGrant(TaskInventoryItem item, UUID granter, int mask)
+        {
+            lock (item)
+            {
+                item.PermsGranter = granter;
+                item.PermsMask = mask;
             }
         }
 
@@ -3272,11 +3285,7 @@ namespace Phlox.ScriptEngine
             // The inventory lock first, then the guard's: the region's order when it removes a script.
             bool granted;
             using (InventoryLock.Write(m_host.TaskInventory))
-                granted = WhileOurs(() =>
-                {
-                    item.PermsGranter = agentID;
-                    item.PermsMask = perm;
-                });
+                granted = WhileOurs(() => WriteGrant(item, agentID, perm));
             if (!granted) return true;   // Nothing granted and nothing asked: the instance was let go
             PermsChange(item, item.PermsGranter, item.PermsMask);
             m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
@@ -21856,7 +21865,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 result = expService.GrantUnlessBlocked(experienceId, agentId, save, () =>
                 {
                     if (!IsOurs()) return;   // the script was removed meanwhile
-                    SetExperienceGrant(experienceId, agentId);
+                    lock (m_experienceGrantLock) SetExperienceGrant(experienceId, agentId);
                     m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                         "experience_permissions", new object[] { agent }, new DetectParams[0]));
                 });
@@ -21866,7 +21875,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 m_log.LogWarning("[PhloxAPI]: Could not persist experience permission for agent={0} experience={1}: {2}", agentId, experienceId, ex.Message);
                 result = ExperiencePermission.None;
             }
-            if (result == ExperiencePermission.Allowed) return true;
+            if (result == ExperiencePermission.Allowed)
+            {
+                // The estate can have withdrawn the Experience during the save, and then found no grant to end
+                m_ScriptEngine.RequestExperienceLandCheck(agentId);
+                return true;
+            }
             m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                 "experience_permissions_denied",
                 new object[] { agent, result == ExperiencePermission.Blocked ? XP_ERROR_NOT_PERMITTED : XP_ERROR_STORAGE_EXCEPTION },

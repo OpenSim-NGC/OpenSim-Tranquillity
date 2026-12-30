@@ -255,6 +255,43 @@ public class PendingPermissionRequestTests
         lock (r.Estate.Writes) Assert.Empty(r.Estate.Writes);
     }
 
+    /// <summary>
+    /// The engine handles the news that another avatar's grant ended while this avatar's yes is being saved: the news
+    /// waits for the dialog, and must then see the new grant.
+    /// </summary>
+    [Fact]
+    public void ANewGrantOutlivesTheNewsOfAnotherAvatarsBlock()
+    {
+        using var r = new Rig(consent: true);
+        r.Ask(true);
+        LSLSystemAPI api = r.Api;
+        var news = new Thread(() => api.ExperienceGrantEndedByCore(UUID.Random(), r.Exp)) { IsBackground = true };
+        r.Estate.Saved = () =>
+        {
+            news.Start();
+            SpinWait.SpinUntil(() => (news.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0, 10000);
+            Assert.Equal(ThreadState.WaitSleepJoin, news.ThreadState & ThreadState.WaitSleepJoin);
+        };
+        r.Answer(true);
+        Assert.True(news.Join(10000));
+
+        Assert.Equal(ExperiencePerms, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
+        Assert.True(api.HoldsExperienceGrantFrom(r.Client.AgentId));
+    }
+
+    [Fact]
+    public void AGrantEndsWhenTheEstateWithdrewTheExperienceDuringTheSave()
+    {
+        using var r = new Rig(consent: true);
+        r.Ask(true);
+        r.Estate.Saved = () => { lock (r.Estate.Allowed) r.Estate.Allowed.Clear(); };
+        r.Answer(true);
+
+        string denied = "xpdenied=" + r.Client.AgentId + " 17";
+        Assert.True(r.H.PumpUntil(() => r.H.Said.Contains(denied)), SavedStateRig.SaidText(r.H));
+        Assert.Equal(0, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
+    }
+
     [Theory]
     [InlineData((int)ExperienceFlags.Disabled, 8)]
     [InlineData((int)ExperienceFlags.Suspended, 9)]

@@ -1095,21 +1095,26 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             {
                 foreach (TaskInventoryItem item in part.Inventory.GetInventoryItems())
                 {
-                    if (item.PermsGranter == avatar_id && ends(item))
-                        EndExperienceGrant(scene, engines, part, item, avatar_id, via_agent);
+                    int revokedMask;
+                    // The engines write a script's grant under this lock: another avatar's new one is not taken for this one
+                    lock (item)
+                    {
+                        if (item.PermsGranter != avatar_id || !ends(item))
+                            continue;
+                        revokedMask = item.PermsMask;
+                        item.PermsGranter = UUID.Zero;
+                        item.PermsMask = 0;
+                    }
+                    TellGrantEnded(scene, engines, part, item, avatar_id, revokedMask, via_agent);
                 }
             });
         });
     }
 
-    private static void EndExperienceGrant(Scene scene, IScriptModule[] engines, SceneObjectPart part, TaskInventoryItem item, UUID agent, bool via_agent)
+    private static void TellGrantEnded(Scene scene, IScriptModule[] engines, SceneObjectPart part, TaskInventoryItem item, UUID agent, int revokedMask, bool via_agent)
     {
         // I've decided to just hard code the ints rather than include Shared.Api.Runtime in LindenCaps
         int reason = via_agent ? 4 /*ScriptBaseClass.XP_ERROR_NOT_PERMITTED*/ : 17 /*ScriptBaseClass.XP_ERROR_NOT_PERMITTED_LAND*/;
-        int revokedMask = item.PermsMask;
-
-        item.PermsGranter = UUID.Zero;
-        item.PermsMask = 0;
 
         foreach (var e in engines)
         {
