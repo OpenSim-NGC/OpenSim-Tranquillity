@@ -122,6 +122,20 @@ public class ObjectRegionQueryTests
     }
 
     [Fact]
+    public void RezzerKeyUsesTheRezzingPrimForAChildAndTheAgentForAnAvatar()
+    {
+        using var r = new ApiCallRig();
+        var group = SceneHelpers.AddSceneObject(r.H.Scene, 2, UUID.Random(), "house", 0x30);
+        group.RezzerID = r.H.Prim.UUID;
+        var child = group.Parts.First(part => part != group.RootPart);
+        var avatar = r.AddAvatar();
+        const int rezzerKey = 32;
+
+        Assert.Equal(r.H.Prim.UUID.ToString(), Assert.Single(r.Api.llGetObjectDetails(child.UUID.ToString(), ApiCallRig.L(rezzerKey)).Data));
+        Assert.Equal(avatar.UUID.ToString(), Assert.Single(r.Api.llGetObjectDetails(avatar.UUID.ToString(), ApiCallRig.L(rezzerKey)).Data));
+    }
+
+    [Fact]
     public void ASeatedAvatarsRootIsTheSeat()
     {
         using var r = new ApiCallRig();
