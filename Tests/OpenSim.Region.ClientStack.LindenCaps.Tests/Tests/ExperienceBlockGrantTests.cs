@@ -665,6 +665,24 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Same(mine, Assert.Single(detached));
         }
 
+        /// <summary>The group's power is read from the avatar's presence, which is in one region of the simulator.</summary>
+        [Fact]
+        public void AGroupsExperienceAdminIsLookedUpInTheGivenRegion()
+        {
+            UUID group = UUID.Random();
+            m_service.Infos = new[] { new ExperienceInfo { public_id = m_other, owner_id = UUID.Random(), group_id = group } };
+            ((TestClient)m_avatar.ControllingClient).GroupMemberships[group] = (ulong)GroupPowers.ExperienceAdmin;
+            var second = new SceneHelpers().SetupScene();
+            second.RegisterModuleInterface<IExperienceService>((IExperienceService)(object)m_service);
+            m_module.AddRegion(second);
+            m_module.RegionLoaded(second);
+
+            Assert.True(m_module.IsExperienceAdmin(m_scene.RegionInfo.RegionID, m_avatar.UUID, m_other));
+            Assert.False(m_module.IsExperienceAdmin(second.RegionInfo.RegionID, m_avatar.UUID, m_other));
+            Assert.False(m_module.IsExperienceAdmin(UUID.Random(), m_avatar.UUID, m_other));
+            Assert.False(m_module.IsExperienceAdmin(m_scene.RegionInfo.RegionID, UUID.Random(), m_other));
+        }
+
         private (SceneObjectPart part, TaskInventoryItem item) AddScript(UUID experience, UUID granter, int mask)
             => AddScript(m_scene, experience, granter, mask);
 
@@ -697,6 +715,7 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         {
             public Func<UUID, Dictionary<UUID, bool>> Fetch = _ => new Dictionary<UUID, bool>();
             public Func<UUID, ExperiencePermission, bool> Update = (_, _) => true;
+            public ExperienceInfo[] Infos;
 
             public static IExperienceService Create() => DispatchProxy.Create<IExperienceService, StubExperienceService>();
 
@@ -706,6 +725,7 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
                 {
                     nameof(IExperienceService.FetchExperiencePermissions) => Fetch((UUID)args[0]),
                     nameof(IExperienceService.UpdateExperiencePermissions) => Update((UUID)args[1], (ExperiencePermission)args[2]),
+                    nameof(IExperienceService.GetExperienceInfos) when Infos != null => Infos,
                     _ => throw new NotSupportedException(targetMethod.Name),
                 };
             }

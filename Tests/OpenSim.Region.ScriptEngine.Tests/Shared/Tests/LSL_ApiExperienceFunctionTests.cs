@@ -108,7 +108,7 @@ public class LSL_ApiExperienceFunctionTests
         public ExperienceInfo[] FindExperiencesByName(string query) => Array.Empty<ExperienceInfo>();
         public UUID[] GetGroupExperiences(UUID group_id) => Array.Empty<UUID>();
         public ExperienceInfo UpdateExperienceInfo(ExperienceInfo info) => info;
-        public bool IsExperienceAdmin(UUID agent_id, UUID experience_id) => Admins.Contains((agent_id, experience_id));
+        public virtual bool IsExperienceAdmin(UUID agent_id, UUID experience_id) => Admins.Contains((agent_id, experience_id));
         public bool IsExperienceContributor(UUID agent_id, UUID experience_id) => false;
         public UUID[] GetEstateAllowedExperiences() => Array.Empty<UUID>();
         public UUID[] GetEstateKeyExperiences() => Array.Empty<UUID>();
@@ -124,8 +124,17 @@ public class LSL_ApiExperienceFunctionTests
     }
 
     /// <summary>Checks, saves and grants in one step, as ExperienceModule does.</summary>
-    private sealed class FakeConsentModule : FakeExperienceModule, IExperienceConsentModule
+    private sealed class FakeConsentModule : FakeExperienceModule, IExperienceConsentModule, IRegionExperienceModule
     {
+        /// <summary>The script's owner is in this region, and not in the one that a call without a region looks at.</summary>
+        public UUID Region;
+        public override bool IsExperienceAdmin(UUID agent_id, UUID experience_id) => false;
+        public bool IsExperienceAdmin(UUID regionId, UUID agent_id, UUID experience_id) => regionId == Region && Admins.Contains((agent_id, experience_id));
+        public UUID[] GetEstateAllowedExperiences(UUID regionId) => Array.Empty<UUID>();
+        public UUID[] GetEstateKeyExperiences(UUID regionId) => Array.Empty<UUID>();
+        public UUID[] GetEstateBlockedExperiences(UUID regionId) => Array.Empty<UUID>();
+        public (UUID[] Allowed, UUID[] Trusted, UUID[] Blocked) GetEstateExperiences(UUID regionId) => (Array.Empty<UUID>(), Array.Empty<UUID>(), Array.Empty<UUID>());
+
         public readonly List<(UUID, UUID, UUID)> Cleared = new();
         /// <summary>Runs just before the step.</summary>
         public Action BeforeGrant;
@@ -163,7 +172,7 @@ public class LSL_ApiExperienceFunctionTests
         public Rig(bool consent = true)
         {
             Part = SceneHelpers.AddSceneObject(Scene).RootPart;
-            Module = consent ? new FakeConsentModule() : new FakeExperienceModule();
+            Module = consent ? new FakeConsentModule { Region = Scene.RegionInfo.RegionID } : new FakeExperienceModule();
             Scene.RegisterModuleInterface<IExperienceModule>(Module);
             foreach (UUID id in new[] { Experience, Other })
             {
