@@ -267,7 +267,7 @@ public class ObjectRegionQueryTests
             OBJECT_TEXT, OBJECT_REZ_TIME, OBJECT_LINK_NUMBER, OBJECT_SCALE, OBJECT_TEXT_COLOR, OBJECT_TEXT_ALPHA,
             OBJECT_LOCKED, OBJECT_VOLUME_DETECT));
         Assert.Equal(new object[] { Vector3.Zero, 3, 1, sp.UUID.ToString(), "Officer", 0, Constants.MaxAgentAttachments - 2,
-            "", 0, 0, 1, 1, 1, (int)Material.Flesh, 7000f, "", "", 0, sp.Appearance.AvatarBoxSize, Vector3.Zero, 1f,
+            "", 0, 0, 1, 2, 1, (int)Material.Flesh, 7000f, "", "", 0, sp.Appearance.AvatarBoxSize, Vector3.Zero, 1f,
             0, 0 }, d.Data);
     }
 
@@ -276,10 +276,10 @@ public class ObjectRegionQueryTests
     {
         using var r = new ApiCallRig();
         ScenePresence sp = r.AddAvatar();
-        for (int worn = 0; worn <= 3; worn++)
+        for (int worn = 0; worn <= 4; worn++)
         {
             Assert.Equal(worn, Detail(r, sp.UUID, OBJECT_ANIMATED_COUNT));
-            Assert.Equal(Math.Max(0, 2 - worn), Detail(r, sp.UUID, OBJECT_ANIMATED_SLOTS_AVAILABLE));
+            Assert.Equal(Math.Max(0, 3 - worn), Detail(r, sp.UUID, OBJECT_ANIMATED_SLOTS_AVAILABLE));
             SetAnimatedMesh(Wear(r, sp, 1, UUID.Random()), true);
         }
     }

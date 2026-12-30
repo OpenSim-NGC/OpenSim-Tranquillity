@@ -11421,9 +11421,6 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             IW_OBJECT_SCRIPT_MEMORY_USED = 10001, OBJECT_UNKNOWN_DETAIL = -1, OPT_OTHER = -1, OPT_LEGACY_LINKSET = 0,
             OPT_AVATAR = 1;
 
-        /// <summary>Animated mesh objects an avatar may wear: YEngine's number (LSL_Api.llGetObjectDetails).</summary>
-        private const int MaxAnimatedAttachments = 2;
-
         /// <summary>
         /// OBJECT_MASS of an object, in kilograms as llGetMassMKS. SL: "When targeting an attachment with OBJECT_MASS, the
         /// mass of the avatar (or that of the avatar's sat-upon object) is returned."
@@ -11651,7 +11648,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     case OBJECT_SIT_COUNT:            ret.Add(0); break;
                     case OBJECT_ANIMATED_COUNT:       ret.Add(sp.GetAttachments().Count(IsAnimatedMesh)); break;
                     case OBJECT_ANIMATED_SLOTS_AVAILABLE:
-                        ret.Add(Math.Max(0, MaxAnimatedAttachments - sp.GetAttachments().Count(IsAnimatedMesh))); break;
+                        ret.Add(Math.Max(0, Constants.MaxAgentAnimatedObjectAttachments - sp.GetAttachments().Count(IsAnimatedMesh))); break;
                     case OBJECT_ACCOUNT_LEVEL:        ret.Add(1); break;    // Premium, as YEngine
                     case OBJECT_MATERIAL:             ret.Add((int)Material.Flesh); break;
                     case OBJECT_MASS:                 ret.Add(100f * sp.GetMass()); break;   // kilograms, as an object's
