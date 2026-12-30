@@ -69,4 +69,10 @@ public interface IExperienceConsentModule : IExperienceModule
     /// allowed before counts.</param>
     /// <param name="grant">Gives the script the permissions and tells it. Must not wait for another thread.</param>
     ExperiencePermission GrantUnlessBlocked(UUID regionId, UUID avatar_id, UUID experience_id, bool save, Action grant);
+
+    /// <summary>
+    /// What is stored now, whatever this simulator knows: a block that was set on another one ends the grants here. Null
+    /// when it could not be read.
+    /// </summary>
+    ExperiencePermission? ReadPermission(UUID regionId, UUID avatar_id, UUID experience_id);
 }

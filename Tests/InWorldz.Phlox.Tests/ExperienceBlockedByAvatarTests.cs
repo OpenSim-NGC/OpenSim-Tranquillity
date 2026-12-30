@@ -6,6 +6,7 @@
  */
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -59,17 +60,29 @@ public class ExperienceBlockedByAvatarTests
         }";
 
     /// <summary>
-    /// IExperienceService stand-in: every permission change is stored, no avatar has one at login, and every Experience
-    /// asked about is known and enabled.
+    /// IExperienceService stand-in: every permission change is stored, and every Experience asked about is known and
+    /// enabled.
     /// </summary>
     public class StubExperienceService : DispatchProxy
     {
         public static IExperienceService Create() => DispatchProxy.Create<IExperienceService, StubExperienceService>();
 
+        /// <summary>What each avatar allows (true) or has blocked (false).</summary>
+        public readonly ConcurrentDictionary<(UUID Avatar, UUID Experience), bool> Stored = new();
+        /// <summary>The permissions cannot be read.</summary>
+        public volatile bool Fails;
+
         protected override object Invoke(MethodInfo m, object[] a)
         {
-            if (m.Name == nameof(IExperienceService.FetchExperiencePermissions)) return new Dictionary<UUID, bool>();
-            if (m.Name == nameof(IExperienceService.UpdateExperiencePermissions)) return true;
+            if (m.Name == nameof(IExperienceService.FetchExperiencePermissions))
+                return Fails ? throw new InvalidOperationException("service down")
+                             : Stored.Where(x => x.Key.Avatar == (UUID)a[0]).ToDictionary(x => x.Key.Experience, x => x.Value);
+            if (m.Name == nameof(IExperienceService.UpdateExperiencePermissions))
+            {
+                if ((ExperiencePermission)a[2] == ExperiencePermission.None) Stored.TryRemove(((UUID)a[0], (UUID)a[1]), out _);
+                else Stored[((UUID)a[0], (UUID)a[1])] = (ExperiencePermission)a[2] == ExperiencePermission.Allowed;
+                return true;
+            }
             if (m.Name == nameof(IExperienceService.GetExperienceInfos))
                 return ((UUID[])a[0]).Select(id => new ExperienceInfo { public_id = id, name = "Example Experience" }).ToArray();
             Type rt = m.ReturnType;
@@ -86,6 +99,7 @@ public class ExperienceBlockedByAvatarTests
     {
         public readonly SchedulerHarness H;
         public readonly ExperienceModule Module = new();
+        public readonly StubExperienceService Service;
         public readonly UUID X, Y, A, B;
         public readonly ScenePresence SpA, SpB;
         public readonly Dictionary<string, (UUID Item, UUID Asset, UUID Experience)> Scripts = new();
@@ -101,7 +115,9 @@ public class ExperienceBlockedByAvatarTests
             if (!owner.IsZero())
                 foreach (SceneObjectPart p in H.Prim.ParentGroup.Parts) p.OwnerID = owner;
 
-            H.Scene.RegisterModuleInterface<IExperienceService>(StubExperienceService.Create());
+            IExperienceService service = StubExperienceService.Create();
+            Service = (StubExperienceService)(object)service;
+            H.Scene.RegisterModuleInterface(service);
             H.Scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { X, Y };
             var config = new IniConfigSource();
             config.AddConfig("Experience").Set("Enabled", "true");
@@ -222,6 +238,27 @@ public class ExperienceBlockedByAvatarTests
         Assert.Equal(1, r.Denials("s1"));
         Assert.Equal(0, r.Denials("s2"));
         Assert.Equal(0, r.Denials("s3"));
+    }
+
+    /// <summary>
+    /// The avatar blocked the Experience on another simulator, and its permissions could not be read when it came back. The
+    /// next script that asks finds the block: the grant another script still holds ends with it.
+    /// </summary>
+    [Fact]
+    public void ABlockFoundByARequestEndsTheGrantsGivenBefore()
+    {
+        using var r = new Rig();
+        r.Grant("s1", r.A);
+        r.Service.Stored[(r.A, r.X)] = false;
+        r.Service.Fails = true;
+        r.H.Scene.EventManager.TriggerOnNewClient(r.SpA.ControllingClient);
+        r.Service.Fails = false;
+        Assert.Equal(ExperiencePermission.None, r.Module.GetExperiencePermission(r.A, r.X));
+
+        r.Command("s3 xp " + r.A, "s3 xpdenied=" + r.A + " 4");
+
+        Assert.True(r.H.PumpUntil(() => r.H.Said.Contains("s1 xpdenied=" + r.A + " 4")), SavedStateRig.SaidText(r.H));
+        Assert.Equal(Perms("s1", 0, UUID.Zero), r.Report("s1"));
     }
 
     /// <summary>The engine hears of the block only after the avatar allowed the Experience again and gave a new grant.</summary>
