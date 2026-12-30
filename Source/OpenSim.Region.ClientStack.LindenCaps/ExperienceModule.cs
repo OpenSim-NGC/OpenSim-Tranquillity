@@ -241,7 +241,6 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             return;
 
         ReadPermissions(service, client.AgentId);
-        NoteAway(client.AgentId);   // It can stay a child agent for long, and act in the next region meanwhile
     }
 
     /// <summary>What the service has stored for the avatar replaces what is known here.</summary>
@@ -249,9 +248,12 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     {
         lock (PermissionsStoreLock(avatar_id))
         {
-            // Before the read: if the avatar leaves during it, it is read again
+            // Before the read: if the avatar leaves during it, it is read again. It can have left before, or be a child
+            // agent for long, and act in the next region meanwhile.
             lock (m_permissionsLock)
                 m_away.Remove(avatar_id);
+            if (!RegisteredScenes().Any(s => s.TryGetScenePresence(avatar_id, out ScenePresence avatar) && !avatar.IsChildAgent))
+                NoteAway(avatar_id);
 
             Dictionary<UUID, bool> permissions = null;
             try

@@ -304,6 +304,26 @@ public class PendingPermissionRequestTests
         Assert.Equal(UUID.Zero, item.PermsGranter);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NothingIsGivenWhenTheAvatarLeftDuringTheSave(bool toTheNextRegion)
+    {
+        using var r = new Rig(consent: true);
+        r.Ask(true);
+        UUID agent = r.Client.AgentId;
+        r.Estate.Saved = () =>
+        {
+            if (toTheNextRegion) r.H.Scene.GetScenePresence(agent).IsChildAgent = true;
+            else r.H.Scene.CloseAgent(agent, false);
+        };
+        r.Answer(true);
+
+        Assert.True(r.H.PumpUntil(() => r.H.Said.Contains("xpdenied=" + agent + " 4")), SavedStateRig.SaidText(r.H));
+        Assert.DoesNotContain(r.H.Said, s => s.StartsWith("xp=", StringComparison.Ordinal));
+        Assert.Equal(0, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
+    }
+
     /// <param name="lastMoment">The estate does it after the region looked for the last time, just before the grant.</param>
     [Theory]
     [InlineData(false)]
