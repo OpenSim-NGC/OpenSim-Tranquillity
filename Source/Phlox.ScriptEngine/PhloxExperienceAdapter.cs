@@ -176,6 +176,14 @@ namespace Phlox.ScriptEngine
         }
 
         /// <summary>
+        /// The same from the service, not from the module's cache: that is as old as the avatar's last visit to this
+        /// simulator, and the avatar may have blocked the Experience on another one since.
+        /// </summary>
+        public bool? ReadStoredBlock(UUID experienceId, UUID agentId)
+            => m_service == null ? ReadBlock(experienceId, agentId)
+                : TryReadPermission(experienceId, agentId, out bool? allowed) ? allowed == false : null;
+
+        /// <summary>
         /// Runs <paramref name="grant"/> unless the avatar has blocked the Experience, and with <paramref name="save"/>
         /// saves first that the avatar allows it. Allowed: the grant was made. Blocked: the block stays. None: the
         /// avatar's answer could not be read or saved, or there is none and <paramref name="save"/> is false.

@@ -2612,7 +2612,7 @@ namespace Phlox.ScriptEngine
                     restored[(experience, granter)] = scripts = new HashSet<LSLSystemAPI>();
                 scripts.Add(api);
             }
-            if (held.Count == 0) return;
+            if (held.Count == 0 && restored.Count == 0) return;
 
             var adapter = new PhloxExperienceAdapter(m_Engine?.World, null);
             if (!adapter.IsAvailable) return;
@@ -2656,7 +2656,7 @@ namespace Phlox.ScriptEngine
             foreach (((UUID experience, UUID granter), HashSet<LSLSystemAPI> scripts) in restored)
             {
                 if (m_ExperienceStateReadsStopped) return;
-                if (adapter.ReadBlock(experience, granter) is not bool blocked) continue;
+                if (adapter.ReadStoredBlock(experience, granter) is not bool blocked) continue;
                 lock (m_ExperienceStateAnswers)
                     m_ExperienceStateAnswers.Enqueue(new ExperienceStateAnswer { Experience = experience, Granter = granter, Checked = scripts, Blocked = blocked });
                 m_WorkArrived?.Invoke();
