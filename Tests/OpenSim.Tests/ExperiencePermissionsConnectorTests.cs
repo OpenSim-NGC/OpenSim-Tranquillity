@@ -42,6 +42,8 @@ public class ExperiencePermissionsConnectorTests
     [InlineData(200, "")]
     [InlineData(200, "<html><body>Bad gateway</body></html>")]
     [InlineData(200, "<ServerResponse><uuid_0>" + Blocked + "</uuid_0>")]
+    [InlineData(200, "<ServerResponse><uuid_0>" + Blocked + "</uuid_0></ServerResponse>")]
+    [InlineData(200, "<ServerResponse><uuid_0>no id</uuid_0><perm_0>False</perm_0></ServerResponse>")]
     [InlineData(500, "")]
     public void AFailureIsNotAnAvatarWithoutPermissions(int status, string reply)
     {

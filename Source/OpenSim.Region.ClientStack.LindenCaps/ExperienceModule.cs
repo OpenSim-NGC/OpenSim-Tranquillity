@@ -917,9 +917,34 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         // engine recorded for it: the item carries no other mark of an Experience grant. This comes first, as it
         // needs nothing of the parcel, which can change or go meanwhile.
         if (via_agent && blockedExperience != UUID.Zero)
-            EndExperienceGrants(avatar, via_agent,
-                item => item.ExperienceID == blockedExperience && item.PermsMask != 0, worn => worn == blockedExperience);
+            EndExperienceGrants(avatar, via_agent, item => item.ExperienceID == blockedExperience && item.PermsMask != 0);
 
+        HashSet<UUID> allowed = null;
+        try
+        {
+            allowed = AllowedExperiences(avatar);
+
+            // Todo: fix the enum and make a constant for the perm mask
+            EndExperienceGrants(avatar, via_agent, item => item.PermsMask == 408628 && !allowed.Contains(item.ExperienceID));
+        }
+        finally
+        {
+            // Last, as a temporary attachment and its scripts are gone then.
+            // A shared module receives parcel events from every scene in the process.
+            // The presence owns the ordered snapshot, including temporary attachments.
+            foreach (var attachment in avatar.GetAttachments())
+            {
+                UUID experience = attachment.AttachedExperienceID;
+                if (experience != UUID.Zero && (allowed == null ? experience == blockedExperience : !allowed.Contains(experience)))
+                    scene.AttachmentsModule?.DetachSingleAttachmentToInv(avatar, attachment);
+            }
+        }
+    }
+
+    /// <summary>The Experiences the avatar allows that the estate or the parcel it is on allows too.</summary>
+    private HashSet<UUID> AllowedExperiences(ScenePresence avatar)
+    {
+        var scene = avatar.Scene;
         var land = scene.LandChannel.GetLandObject(avatar.AbsolutePosition);
 
         var estate_experiences = scene.RegionInfo.EstateSettings.AllowedExperiences.Union(scene.RegionInfo.EstateSettings.KeyExperiences);
@@ -935,16 +960,11 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                 : new HashSet<UUID>();
 
         // A block of the estate wins over every allow, as when a script asks for the permission
-        var allowed = estate_experiences.Union(parcel_experiences).Except(scene.RegionInfo.EstateSettings.BlockedExperiences)
+        return estate_experiences.Union(parcel_experiences).Except(scene.RegionInfo.EstateSettings.BlockedExperiences)
             .Where(x => agent_allowed.Contains(x)).ToHashSet();
-
-        // Todo: fix the enum and make a constant for the perm mask
-        EndExperienceGrants(avatar, via_agent,
-            item => item.PermsMask == 408628 && !allowed.Contains(item.ExperienceID), worn => !allowed.Contains(worn));
     }
 
-    /// <summary>Ends the grants of the avatar that ends() picks, and detaches what an Experience that detaches() picks attached.</summary>
-    private static void EndExperienceGrants(ScenePresence avatar, bool via_agent, Func<TaskInventoryItem, bool> ends, Func<UUID, bool> detaches)
+    private static void EndExperienceGrants(ScenePresence avatar, bool via_agent, Func<TaskInventoryItem, bool> ends)
     {
         var scene = avatar.Scene;
         var engines = scene.RequestModuleInterfaces<IScriptModule>();
@@ -960,14 +980,6 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                 }
             });
         });
-
-        // A shared module receives parcel events from every scene in the process.
-        // The presence owns the ordered snapshot, including temporary attachments.
-        foreach (var attachment in avatar.GetAttachments())
-        {
-            if (attachment.AttachedExperienceID != UUID.Zero && detaches(attachment.AttachedExperienceID))
-                scene.AttachmentsModule?.DetachSingleAttachmentToInv(avatar, attachment);
-        }
     }
 
     private static void EndExperienceGrant(Scene scene, IScriptModule[] engines, SceneObjectPart part, TaskInventoryItem item, UUID agent, bool via_agent)

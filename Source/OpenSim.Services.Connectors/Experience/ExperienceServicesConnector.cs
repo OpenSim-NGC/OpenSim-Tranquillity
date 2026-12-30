@@ -100,6 +100,9 @@ public class ExperienceServicesConnector : BaseServiceConnector, IExperienceServ
             iter++;
         }
 
+        if (replyData.Count != 2 * experiences.Count)
+            throw new InvalidOperationException("The experience service sent an incomplete list of permissions");
+
         return experiences;
     }
 

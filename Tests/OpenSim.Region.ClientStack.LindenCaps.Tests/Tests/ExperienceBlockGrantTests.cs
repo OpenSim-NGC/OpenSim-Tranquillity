@@ -309,6 +309,8 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         public void ABlockEndsTheGrantWhenTheParcelIsGone()
         {
             var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
+            int detached = 0;
+            Wear(() => detached++);
             ILandObject parcel = m_scene.LandChannel.GetLandObject(m_avatar.AbsolutePosition);
             parcel.LandData.ParcelAccessList = null;    // reading the parcel fails
             m_scene.LandChannel = StubProxy.Create<ILandChannel>((method, _) =>
@@ -317,6 +319,37 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Record.Exception(() => m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
 
             AssertGrant(item, UUID.Zero, 0);
+            Assert.Equal(1, detached);
+        }
+
+        [Fact]
+        public void ABlockDetachesAfterEveryGrantHasEnded()
+        {
+            // The block also ends this one, of another Experience, which no estate or parcel allows
+            var (_, other) = AddScript(m_other, m_avatar.UUID, YEngineExperienceMask);
+            var masksWhenDetached = new List<int>();
+            Wear(() => masksWhenDetached.Add(other.PermsMask));
+
+            Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
+
+            Assert.Equal(new[] { 0 }, masksWhenDetached);
+        }
+
+        /// <summary>The avatar wears an object that the blocked Experience attached.</summary>
+        private void Wear(Action detached)
+        {
+            SceneObjectGroup worn = SceneHelpers.AddSceneObject(m_scene, "worn", m_avatar.UUID);
+            worn.IsAttachment = true;
+            worn.AttachedAvatar = m_avatar.UUID;
+            worn.AttachmentPoint = 1;
+            worn.AttachedExperienceID = m_blocked;
+            m_avatar.AddAttachment(worn);
+            m_scene.AttachmentsModule = StubProxy.Create<IAttachmentsModule>((method, _) =>
+            {
+                if (method.Name == nameof(IAttachmentsModule.DetachSingleAttachmentToInv))
+                    detached();
+                return (true, null);
+            });
         }
 
         private void Connect(UUID avatar) =>
