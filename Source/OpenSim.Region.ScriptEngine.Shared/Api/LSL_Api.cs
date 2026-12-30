@@ -77,7 +77,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api;
 /// <summary>
 /// Contains all LSL ll-functions. This class will be in Default AppDomain.
 /// </summary>
-public class LSL_Api : ILSL_Api, IScriptApi
+public class LSL_Api : ILSL_Api, IScriptApi, IExperienceDialogOwner
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
@@ -118,8 +118,6 @@ public class LSL_Api : ILSL_Api, IScriptApi
     protected double m_timer = Util.GetTimeStamp();
     
     protected bool m_waitingForScriptAnswer = false;
-    /// <summary>The Experience named in the dialog that each client has not answered yet. Under m_experienceLock.</summary>
-    private readonly Dictionary<IClientAPI, UUID> m_experienceDialogs = new();
     /// <summary>Held while the script gets a grant from its Experience, and while its Experience changes.</summary>
     private readonly object m_experienceLock = new();
     protected bool m_automaticLinkPermission = false;
@@ -4168,8 +4166,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
                 {
                     // Unregister controls from Presence
                     presence.UnRegisterControlEventsToScript(m_host.LocalId, m_item.ItemID);
-                 // Remove Take Control permission.
-                    m_item.PermsMask &= ~ScriptBaseClass.PERMISSION_TAKE_CONTROLS;
+                    // Remove Take Control permission. Under the lock a grant that just ended (ExperienceModule) isn't written back.
+                    lock (m_item)
+                        m_item.PermsMask &= ~ScriptBaseClass.PERMISSION_TAKE_CONTROLS;
                 }
             }
         }
@@ -4853,6 +4852,7 @@ public void llDetachFromAvatar()
                 m_waitingForScriptAnswer=true;
             }
 
+            ExperienceDialogs.NoteOrdinary(presence.ControllingClient, m_host.UUID, m_item.ItemID, perm, ExperiencePermissionMask);
             presence.ControllingClient.SendScriptQuestion(
                 m_host.UUID, m_host.ParentGroup.RootPart.Name, ownerName, m_item.ItemID, perm, UUID.Zero);
 
@@ -19119,19 +19119,9 @@ public void llDetachFromAvatar()
     /// <summary>Shows the avatar the dialog, or says why not.</summary>
     private int AskForExperience(UUID experience, IClientAPI client)
     {
-        lock (m_experienceLock)
-        {
-            if (!m_experienceDialogs.TryGetValue(client, out UUID asked))
-            {
-                m_experienceDialogs[client] = experience;
-                client.OnScriptAnswer += handleScriptExperienceAnswer;
-                client.OnConnectionClosed += handleExperienceConnectionClosed;
-            }
-            // The viewer's answer names only the script, so with two Experiences asked for, a yes to the one could be
-            // taken for a yes to the other. The avatar has to answer the first dialog before the script can ask again.
-            else if (asked != experience)
-                return ScriptBaseClass.XP_ERROR_REQUEST_PERM_TIMEOUT;
-        }
+        // The avatar has to answer a dialog for the script's old Experience before the script can ask for the new one.
+        if (!ExperienceDialogs.TryOpen(client, m_host.UUID, m_item.ItemID, experience, ExperiencePermissionMask, this))
+            return ScriptBaseClass.XP_ERROR_REQUEST_PERM_TIMEOUT;
 
         string ownerName = resolveName(m_host.ParentGroup.RootPart.OwnerID);
         if (ownerName == String.Empty)
@@ -19144,47 +19134,21 @@ public void llDetachFromAvatar()
         return ScriptBaseClass.XP_ERROR_NONE;
     }
 
-    private void handleExperienceConnectionClosed(IClientAPI client)
+    void IExperienceDialogOwner.ExperienceDialogAnswered(IClientAPI client, UUID experience, bool accepted)
     {
-        if (EndExperienceDialog(client, out UUID experience) && m_item.ExperienceID == experience)
-            DenyExperience(client.AgentId, ScriptBaseClass.XP_ERROR_NOT_PERMITTED);
-    }
-
-    /// <summary>The client's dialog is answered or gone. False when it had none.</summary>
-    private bool EndExperienceDialog(IClientAPI client, out UUID experience)
-    {
-        lock (m_experienceLock)
-        {
-            if (!m_experienceDialogs.Remove(client, out experience))
-                return false;
-        }
-
-        client.OnScriptAnswer -= handleScriptExperienceAnswer;
-        client.OnConnectionClosed -= handleExperienceConnectionClosed;
-        return true;
-    }
-
-    void handleScriptExperienceAnswer(IClientAPI client, UUID taskID, UUID itemID, int answer)
-    {
-        if (taskID != m_host.UUID || itemID != m_item.ItemID)
-            return;
-
-        // A yes to this script's llRequestPermissions dialog, which is open as well
-        if (m_waitingForScriptAnswer && answer != 0 && answer != ExperiencePermissionMask)
-            return;
-
-        if (!EndExperienceDialog(client, out UUID experience))
+        // The script was recompiled or stopped since: the request is lost, as SL says of a derez, a reset or a crossing
+        if (!ReferenceEquals(m_ScriptEngine.GetApi(m_item.ItemID, "LSL"), this))
             return;
 
         // The script was removed meanwhile, or put into another Experience: its request ended with that
         if (m_host.Inventory.GetInventoryItem(m_item.ItemID) == null || m_item.ExperienceID != experience)
             return;
 
-        m_log.LogInformation("[EXPERIENCE] Script answer from {0} is {1}", client.AgentId, answer);
+        m_log.LogInformation("[EXPERIENCE] Script answer from {0} is {1}", client.AgentId, accepted);
 
         // The Experience service and the script engine are called with the inventory lock released.
         int denial = ScriptBaseClass.XP_ERROR_NOT_PERMITTED;
-        if (answer != 0)
+        if (accepted)
         {
             // While the dialog was open the avatar may have left or blocked the Experience, its owner disabled it, or the
             // land withdrawn it: an old dialog must not undo that.
@@ -19200,9 +19164,16 @@ public void llDetachFromAvatar()
             }
         }
 
-        llReleaseControls();
-        if (!SetOwnPermissions(UUID.Zero, 0))
-            return;   // the script was removed meanwhile
+        // What this avatar granted before ends. A grant of another avatar stays.
+        if (m_item.PermsGranter == client.AgentId)
+        {
+            llReleaseControls();
+            lock (m_experienceLock)
+            {
+                if (m_item.PermsGranter == client.AgentId && !SetOwnPermissions(UUID.Zero, 0))
+                    return;   // the script was removed meanwhile
+            }
+        }
 
         DenyExperience(client.AgentId, denial);
     }
@@ -19347,11 +19318,17 @@ public void llDetachFromAvatar()
             return;
 
         // Only an experience admin may clear an experience for an agent.
-        if (!World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, experienceID))
+        if (!IsOwnExperienceAdmin(experienceID))
             return;
 
         ClearExperience(agentID, experienceID);
     }
+
+    /// <summary>The script's owner administers the Experience. A group's power is read from the owner's presence, so in this region.</summary>
+    private bool IsOwnExperienceAdmin(UUID experienceID)
+        => World.ExperienceModule is IRegionExperienceModule regional
+            ? regional.IsExperienceAdmin(World.RegionInfo.RegionID, m_host.OwnerID, experienceID)
+            : World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, experienceID);
 
     /// <summary>The avatar's yes to the Experience is forgotten, and the grants it gave through it end. Its block is its own, and stays.</summary>
     private void ClearExperience(UUID agentID, UUID experienceID)
@@ -19385,7 +19362,7 @@ public void llDetachFromAvatar()
         // permission rows, not the experiences it owns.
         foreach ((UUID experienceID, bool allowed) in ReadExperiencePermissions(agentID))
         {
-            if (allowed && World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, experienceID))
+            if (allowed && IsOwnExperienceAdmin(experienceID))
                 ClearExperience(agentID, experienceID);
         }
     }
@@ -19404,7 +19381,7 @@ public void llDetachFromAvatar()
             .Where(pair => pair.Value).Select(pair => pair.Key).ToList();
         if (agentID != m_host.OwnerID)
             experienceIDs = experienceIDs
-                .Where(id => World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, id)).ToList();
+                .Where(IsOwnExperienceAdmin).ToList();
         if (experienceIDs.Count == 0)
             return result;
 
@@ -19423,7 +19400,7 @@ public void llDetachFromAvatar()
         if (World.ExperienceModule is null || !UUID.TryParse(experienceid, out UUID experienceID) || experienceID.IsZero())
             return 0;
 
-        if (!World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, experienceID)
+        if (!IsOwnExperienceAdmin(experienceID)
             || !World.ExperienceModule.IsExperienceEnabled(experienceID))
             return 0;
 

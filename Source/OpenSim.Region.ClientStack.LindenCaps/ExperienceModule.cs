@@ -850,6 +850,9 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     public bool IsExperienceAdmin(UUID agent_id, UUID experience_id)
         => ((ISceneExperienceModule)this).IsExperienceAdmin(GetLegacyScene(), agent_id, experience_id);
 
+    public bool IsExperienceAdmin(UUID regionId, UUID agent_id, UUID experience_id)
+        => SceneOf(regionId) is Scene scene && ((ISceneExperienceModule)this).IsExperienceAdmin(scene, agent_id, experience_id);
+
     bool ISceneExperienceModule.IsExperienceAdmin(Scene scene, UUID agent_id, UUID experience_id)
     {
         if (!IsSceneRegistered(scene))
@@ -948,11 +951,12 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
     /// <summary>The service of a region that this module serves, else null.</summary>
     private IExperienceService ServiceFor(UUID regionId)
+        => SceneOf(regionId) is Scene scene ? ServiceFor(scene) : null;
+
+    private Scene SceneOf(UUID regionId)
     {
-        Scene scene;
         lock (m_sceneLock)
-            m_scenes.TryGetValue(regionId, out scene);
-        return scene == null ? null : ServiceFor(scene);
+            return m_scenes.TryGetValue(regionId, out Scene scene) ? scene : null;
     }
 
     private Scene GetLegacyScene()
