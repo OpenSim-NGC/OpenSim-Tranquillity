@@ -52,6 +52,13 @@ namespace InWorldz.Phlox.Glue
         public int DelayMs;
         public object Result;
         public bool HasResult;
+        internal DeferredServiceCall Call;
+
+        /// <summary>
+        /// True once the deadline has answered the script in this call's place. The script runs on, so a call that works
+        /// in many steps must stop: what it does from here on would hit what the script does next.
+        /// </summary>
+        public bool IsAbandoned => Call != null && Call.IsFinished;
 
         public SyscallContext(UUID itemId, int seq)
         {
@@ -95,6 +102,7 @@ namespace InWorldz.Phlox.Glue
         public DeferredServiceCall(SyscallContext context, string functionName, object failureValue, Func<object> body)
         {
             Context = context;
+            context.Call = this;
             FunctionName = functionName;
             FailureValue = failureValue;
             Body = body;

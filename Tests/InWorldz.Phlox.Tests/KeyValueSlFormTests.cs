@@ -162,9 +162,13 @@ default
     private static UUID Exp = new("63636363-0000-4000-8000-00000000e001");
 
     /// <summary>Rez, give the script its Experience, touch, and wait for <paramref name="answers"/> answers.</summary>
-    private Run Ask(FakeStore store, string calls, int answers, UUID? experience = null, string deferral = "auto", IExperienceModule module = null, bool serviceOnly = false)
+    private Run Ask(FakeStore store, string calls, int answers, UUID? experience = null, string deferral = "auto", IExperienceModule module = null, bool serviceOnly = false, int timeoutMs = 35000)
     {
-        var r = new Run { H = new SchedulerHarness(cfg => cfg.Configs["InWorldz.Phlox"].Set("ServiceCallDeferral", deferral)) };
+        var r = new Run { H = new SchedulerHarness(cfg =>
+        {
+            cfg.Configs["InWorldz.Phlox"].Set("ServiceCallDeferral", deferral);
+            cfg.Configs["InWorldz.Phlox"].Set("ServiceCallTimeoutMs", timeoutMs);
+        }) };
         if (store != null)
         {
             r.H.Scene.RegisterModuleInterface<IExperienceService>(store);
@@ -678,6 +682,41 @@ default
         Assert.Equal("-1", r.Answer("clear"));
         Assert.Equal(new[] { "k1200" }, data.Keys);
         Assert.Equal(1500, store.Deletes);
+    }
+
+    [Fact]
+    public void ClearKeyValueStopsWhenTheScriptStoppedWaiting()
+    {
+        var store = new FakeStore();
+        var data = store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal));
+        for (int i = 0; i < 100; i++) data[$"k{i:D2}"] = "v";
+        using var gate = new ManualResetEventSlim();
+        store.BeforeDelete = key => { if (key == "k09") gate.Wait(TimeSpan.FromSeconds(30)); };
+        // The answer is the deadline's: the clear is still held at its tenth key
+        using var r = Ask(store, @"llSay(0, ""clear|"" + (string)llClearKeyValue());", 1, timeoutMs: 300);
+        Assert.Equal("-1", r.Answer("clear"));
+
+        gate.Set();
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref store.Deletes) >= 10, 10000));
+        Assert.False(SpinWait.SpinUntil(() => Volatile.Read(ref store.Deletes) > 10, 1000), "the clear went on");
+        lock (data) Assert.Equal(90, data.Count);
+    }
+
+    [Theory]
+    [InlineData(@"llReadKeyValueSL(""a"")")]
+    [InlineData(@"llUpdateKeyValueSL(""a"", ""new"", """")")]
+    [InlineData(@"llUpdateKeyValueSL(""a"", ""new"", ""old"")")]
+    public void AStoreThatDoesNotAnswerInTimeIsAStorageFailure(string call)
+    {
+        using var gate = new ManualResetEventSlim();
+        var store = new FakeStore { ReadGate = gate };
+        store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal))["a"] = "old";
+        try
+        {
+            using var r = Ask(store, @"llSay(0, ""answer|"" + " + call + @");", 1, timeoutMs: 300);
+            Assert.Equal("0,13", r.Answer("answer"));
+        }
+        finally { gate.Set(); }
     }
 
     [Fact]

@@ -20533,6 +20533,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
                     foreach (string key in keys)
                     {
+                        if (SyscallContext.Current?.IsAbandoned == true)
+                            return -1;  // the script was told so at the deadline, and may be writing new keys
                         string status = expService.DeleteKeyValueStatus(expId, key);
                         if (status == "missing")
                             gone.Add(key);

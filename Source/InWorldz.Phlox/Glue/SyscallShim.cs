@@ -6964,7 +6964,7 @@ private static string ConvToString(object o)
         static private void Shim_llReadKeyValueSL(SyscallShim self)
         {
             string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
-            Defer(self, "llReadKeyValueSL", new object[] { p0 }, () => ConvToLSLType(self._systemAPI.llReadKeyValueSL(p0)), "0,14", false);
+            Defer(self, "llReadKeyValueSL", new object[] { p0 }, () => ConvToLSLType(self._systemAPI.llReadKeyValueSL(p0)), "0,13", false);
         }
 
         static private void Shim_llUpdateKeyValueSL(SyscallShim self)
@@ -6972,7 +6972,7 @@ private static string ConvToString(object o)
             string p2 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
             string p1 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
             string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
-            Defer(self, "llUpdateKeyValueSL", new object[] { p0, p1, p2 }, () => ConvToLSLType(self._systemAPI.llUpdateKeyValueSL(p0, p1, p2)), "0,15", false);
+            Defer(self, "llUpdateKeyValueSL", new object[] { p0, p1, p2 }, () => ConvToLSLType(self._systemAPI.llUpdateKeyValueSL(p0, p1, p2)), "0,13", false);
         }
 		static private void Shim_llSignRSA(SyscallShim self)
         {
