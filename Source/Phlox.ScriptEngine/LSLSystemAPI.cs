@@ -1092,7 +1092,8 @@ namespace Phlox.ScriptEngine
         /// Experience, what llRequestExperiencePermissions would grant with no dialog; otherwise what llRequestPermissions
         /// would.
         /// </summary>
-        private void GrantSilently(TaskInventoryItem item, UUID granter, int mask, UUID experience)
+        /// <param name="again">The avatar's yes that was known here is not stored any more: decided once more without it.</param>
+        private void GrantSilently(TaskInventoryItem item, UUID granter, int mask, UUID experience, bool again = false)
         {
             if (!experience.IsZero())
             {
@@ -1116,6 +1117,8 @@ namespace Phlox.ScriptEngine
                     // The estate can have withdrawn it just before the grant was set, and then found none to end
                     else if (result == ExperiencePermission.Allowed)
                         m_ScriptEngine?.RequestExperienceLandCheck(granter);
+                    else if (result == ExperiencePermission.None && answer == ExperienceAnswer.Granted && !again)
+                        GrantSilently(item, granter, mask, experience, again: true);
                 }
                 return;
             }
@@ -21820,19 +21823,20 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (string.IsNullOrEmpty(ownerName)) ownerName = "(unknown)";
 
             ScenePresence sp = World.GetScenePresence(agentId);
-            if (sp == null || sp.IsChildAgent)   // it left during the lookups
+            IClientAPI client = sp?.ControllingClient;   // null once the presence has gone
+            if (client == null || sp.IsChildAgent)   // it left during the lookups
             {
                 m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                     "experience_permissions_denied", new object[] { agent, XP_ERROR_NOT_PERMITTED }, new DetectParams[0]));
                 return;
             }
-            RegisterPendingExperiencePerm(sp.ControllingClient, experienceId, agentId);
-            if (!sp.ControllingClient.IsActive)   // its connection was already closing, perhaps too soon to tell the request
+            RegisterPendingExperiencePerm(client, experienceId, agentId);
+            if (!client.IsActive)   // its connection was already closing, perhaps too soon to tell the request
             {
-                HandleExperienceConnectionClosed(sp.ControllingClient);
+                HandleExperienceConnectionClosed(client);
                 return;
             }
-            sp.ControllingClient.SendScriptQuestion(
+            client.SendScriptQuestion(
                 m_host.UUID, m_host.ParentGroup.RootPart.Name, ownerName, m_itemID,
                 PERMISSION_EXPERIENCE, experienceId);
         }

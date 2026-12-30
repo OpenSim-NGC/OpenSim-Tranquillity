@@ -341,6 +341,37 @@ public class ExperienceGrantRestoreTests
         Assert.Equal(ExperiencePerms, MaskOf(copy, item));
     }
 
+    /// <summary>
+    /// The region knows a yes from the granter's last visit, which was forgotten elsewhere since. A trusted Experience gives
+    /// its grant without one.
+    /// </summary>
+    [Fact]
+    public void AForgottenYesDoesNotEndATrustedExperiencesGrant()
+    {
+        using var h = new SchedulerHarness();
+        UUID owner = h.Prim.OwnerID, visitor = UUID.Random(), experience = UUID.Random();
+        var module = new OpenSim.Region.ClientStack.LindenCaps.ExperienceModule();
+        IExperienceService service = ExperienceBlockedByAvatarTests.StubExperienceService.Create();
+        var stub = (ExperienceBlockedByAvatarTests.StubExperienceService)(object)service;
+        h.Scene.RegisterModuleInterface(service);
+        h.Scene.RegionInfo.EstateSettings.KeyExperiences = new[] { experience };
+        var config = new IniConfigSource();
+        config.AddConfig("Experience").Set("Enabled", "true");
+        SceneHelpers.SetupSceneModules(h.Scene, config, module);
+        ScenePresence sp = SceneHelpers.AddScenePresence(h.Scene, visitor);
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref stub.Fetches) == 2, 10000));   // as a new client, and as it arrived
+        Assert.True(module.SetExperiencePermissions(visitor, experience, true));
+        sp.IsChildAgent = true;
+        h.Scene.EventManager.TriggerOnMakeChildAgent(sp);
+        Assert.True(stub.Stored.TryRemove((visitor, experience), out _));
+        sp.IsChildAgent = false;   // back, and not read again yet
+
+        var item = RezWithCarried(h, owner, experience, st => Forge(st, visitor, ExperiencePerms, owner, experience), out var copy);
+
+        Assert.True(h.PumpUntil(() => MaskOf(copy, item) == ExperiencePerms), "the grant is gone");
+        Assert.True(stub.Stored[(visitor, experience)]);
+    }
+
     [Fact]
     public void CarriedExperienceGrantWaitsForItsGranterAndTheirArrivalAnywhereDecidesIt()
     {
