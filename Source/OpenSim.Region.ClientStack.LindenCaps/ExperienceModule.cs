@@ -30,7 +30,7 @@ internal interface ISceneExperienceModule
     ExperienceInfo UpdateExperienceInfo(Scene scene, ExperienceInfo info);
 }
 
-public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionExperienceModule, ISceneExperienceModule
+public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionExperienceModule, ISceneExperienceModule, IExperienceConsentModule
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
@@ -520,6 +520,41 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         if (updated && !allow && scene.TryGetScenePresence(avatar_id, out ScenePresence scenePresence))
             UpdateScriptExperiencePerms(scenePresence, true, experience_id);
         return updated;
+    }
+
+    public ExperiencePermission AllowUnlessBlocked(UUID avatar_id, UUID experience_id)
+    {
+        IExperienceService service = ServiceFor(GetLegacyScene());
+        if (service == null)
+            return ExperiencePermission.None;
+
+        // A block set meanwhile waits for the lock, and then wins
+        lock (PermissionsStoreLock(avatar_id))
+        {
+            try
+            {
+                Dictionary<UUID, bool> stored = service.FetchExperiencePermissions(avatar_id);
+                if (stored == null)
+                    return ExperiencePermission.None;
+
+                bool blocked = stored.TryGetValue(experience_id, out bool allowed) && !allowed;
+                if (!blocked && !service.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.Allowed))
+                    return ExperiencePermission.None;
+
+                lock (m_permissionsLock)
+                {
+                    if (!m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                        m_ExperiencePermissions[avatar_id] = perms = new Dictionary<UUID, bool>();
+                    perms[experience_id] = !blocked;
+                }
+                return blocked ? ExperiencePermission.Blocked : ExperiencePermission.Allowed;
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[EXPERIENCE]: Could not save that {Agent} allows experience {Experience}: {Error}", avatar_id, experience_id, e.Message);
+                return ExperiencePermission.None;
+            }
+        }
     }
 
     public bool ForgetExperiencePermissions(UUID avatar_id, UUID experience_id)

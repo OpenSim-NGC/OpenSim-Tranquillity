@@ -15,6 +15,7 @@ using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Services.Interfaces;
 using OpenSim.Tests.Common;
 using Phlox.ScriptEngine;
 using Xunit;
@@ -62,10 +63,14 @@ public class PendingPermissionRequestTests
         public bool FailWrites { get; set; }
         /// <summary>The module method that throws from now on.</summary>
         public volatile string Throws;
+        public volatile int Properties;
+        /// <summary>Runs right after a permission was saved.</summary>
+        public Action Saved;
 
-        public static RecordingEstate Create(UUID experience, out IExperienceModule module)
+        /// <param name="consent">The module saves an answer in one step with the check for a block, as ExperienceModule does.</param>
+        public static RecordingEstate Create(UUID experience, out IExperienceModule module, bool consent = false)
         {
-            module = Create<IExperienceModule, RecordingEstate>();
+            module = consent ? Create<IExperienceConsentModule, RecordingEstate>() : Create<IExperienceModule, RecordingEstate>();
             var stub = (RecordingEstate)(object)module;
             stub.Experience = experience;
             stub.Visitor = UUID.Random();   // nobody this test asks
@@ -75,8 +80,20 @@ public class PendingPermissionRequestTests
 
         protected override object Invoke(MethodInfo m, object[] a)
         {
-            if (m.Name.StartsWith("Set", StringComparison.Ordinal))
+            if (m.Name == nameof(IExperienceConsentModule.AllowUnlessBlocked) && VisitorBlocked) return ExperiencePermission.Blocked;
+            bool allows = m.Name == nameof(IExperienceConsentModule.AllowUnlessBlocked);
+            if (allows || m.Name.StartsWith("Set", StringComparison.Ordinal))
+            {
                 lock (Writes) Writes.Add(m.Name);
+                if (!FailWrites) Saved?.Invoke();
+            }
+            if (allows) return FailWrites ? ExperiencePermission.None : ExperiencePermission.Allowed;
+            if (m.Name == nameof(IExperienceModule.GetExperienceInfo) && Throws != m.Name)
+            {
+                var info = (ExperienceInfo)base.Invoke(m, a);
+                if (info != null) info.properties = Properties;
+                return info;
+            }
             if (m.Name == Throws) throw new InvalidOperationException("no answer from " + m.Name);
             if (m.Name == nameof(IExperienceModule.SetExperiencePermissions) ||
                 m.Name == nameof(IExperienceModule.SetExperiencePermission))
@@ -92,9 +109,9 @@ public class PendingPermissionRequestTests
         public readonly RecordingEstate Estate;
         public readonly TestClient Client;
 
-        public Rig()
+        public Rig(bool consent = false)
         {
-            Estate = RecordingEstate.Create(Exp, out IExperienceModule module);
+            Estate = RecordingEstate.Create(Exp, out IExperienceModule module, consent);
             H.Scene.RegisterModuleInterface(module);
             Client = (TestClient)SceneHelpers.AddScenePresence(H.Scene, UUID.Random()).ControllingClient;
             var inv = TaskInventoryHelpers.AddScript(H.Scene.AssetService, H.Prim, Item, UUID.Random(), "asker", Asker);
@@ -166,10 +183,12 @@ public class PendingPermissionRequestTests
         Assert.False(Waiting(r.Api));
     }
 
-    [Fact]
-    public void AFailedExperienceGrantIsDeniedAndNotInstalled()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFailedExperienceGrantIsDeniedAndNotInstalled(bool consent)
     {
-        using var r = new Rig();
+        using var r = new Rig(consent);
         r.Estate.FailWrites = true;
         r.Ask(true);
         r.Answer(true);
@@ -188,15 +207,51 @@ public class PendingPermissionRequestTests
         => (SavedStateRig.Field(r.Client, nameof(r.Client.OnScriptAnswer)) as Delegate)?.GetInvocationList().Any(d => d.Target == r.Api) != true;
 
     /// <summary>The dialog is answered with yes; the script must hear this denial and get nothing.</summary>
-    private static void YesIsDenied(Rig r, int error)
+    private static void YesIsDenied(Rig r, int error, int writes = 0)
     {
         r.Answer(true);
         Assert.True(r.H.PumpUntil(() => ExperienceAnswered(r.H.Said)), SavedStateRig.SaidText(r.H));
         Assert.Equal(new[] { "xpdenied=" + r.Client.AgentId + " " + error }, r.H.Said.Where(s => ExperienceAnswered(new[] { s })));
         Assert.Equal(0, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
-        lock (r.Estate.Writes) Assert.Empty(r.Estate.Writes);
+        lock (r.Estate.Writes) Assert.Equal(writes, r.Estate.Writes.Count);
         Assert.False(Waiting(r.Api));
         Assert.True(Unhooked(r));
+    }
+
+    /// <summary>The block comes after the check of the old dialog's answer, and before the answer is saved.</summary>
+    [Fact]
+    public void ABlockSetBetweenTheCheckAndTheSaveStays()
+    {
+        using var r = new Rig(consent: true);
+        r.Ask(true);
+        r.Estate.VisitorBlocked = true;   // only the saving step sees it: the avatar isn't the Visitor
+        YesIsDenied(r, 4);
+    }
+
+    /// <summary>The block comes after the save, and looks for grants to end before the script has its own.</summary>
+    [Fact]
+    public void ABlockSetBetweenTheSaveAndTheGrantEndsTheGrant()
+    {
+        using var r = new Rig(consent: true);
+        r.Ask(true);
+        r.Estate.Saved = () =>
+        {
+            r.Estate.VisitorBlocked = true;
+            r.Estate.Visitor = r.Client.AgentId;
+        };
+        YesIsDenied(r, 4, writes: 1);
+        Assert.Equal(UUID.Zero, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsGranter);
+    }
+
+    [Theory]
+    [InlineData((int)ExperienceFlags.Disabled, 8)]
+    [InlineData((int)ExperienceFlags.Suspended, 9)]
+    public void AYesToAnOldDialogIsDeniedWhenTheExperienceWasSwitchedOff(int properties, int error)
+    {
+        using var r = new Rig();
+        r.Ask(true);
+        r.Estate.Properties = properties;
+        YesIsDenied(r, error);
     }
 
     [Fact]
@@ -225,12 +280,24 @@ public class PendingPermissionRequestTests
         YesIsDenied(r, 17);
     }
 
-    [Fact]
-    public void AYesThatCannotBeCheckedIsDenied()
+    [Theory]
+    [InlineData(nameof(IExperienceModule.GetEstateBlockedExperiences), 13)]
+    [InlineData(nameof(IExperienceModule.GetExperienceInfo), 6)]
+    public void AYesThatCannotBeCheckedIsDenied(string throws, int error)
     {
         using var r = new Rig();
         r.Ask(true);
-        r.Estate.Throws = nameof(IExperienceModule.GetEstateBlockedExperiences);
+        r.Estate.Throws = throws;
+        YesIsDenied(r, error);
+    }
+
+    [Fact]
+    public void AYesIsAStorageFailureWhenTheAvatarsBlocksCannotBeRead()
+    {
+        using var r = new Rig();
+        r.Ask(true);
+        r.H.Scene.RegisterModuleInterface(StubProxy.Create<IExperienceService>((method, args) =>
+            method.Name == nameof(IExperienceService.FetchExperiencePermissions) ? throw new InvalidOperationException("service down") : (false, null)));
         YesIsDenied(r, 13);
     }
 
@@ -239,7 +306,7 @@ public class PendingPermissionRequestTests
     {
         using var r = new Rig();
         r.Ask(true);
-        r.Estate.Throws = nameof(IExperienceModule.GetExperienceInfo);
+        r.Estate.Saved = () => r.Estate.Throws = nameof(IExperienceModule.GetExperienceInfo);
         r.Answer(true);
 
         Assert.True(r.H.PumpUntil(() => ExperienceAnswered(r.H.Said)), SavedStateRig.SaidText(r.H));

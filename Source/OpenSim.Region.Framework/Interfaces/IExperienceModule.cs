@@ -53,3 +53,13 @@ public interface IRegionExperienceModule : IExperienceModule
     /// <summary>All three estate lists for one region, read as one snapshot.</summary>
     (UUID[] Allowed, UUID[] Trusted, UUID[] Blocked) GetEstateExperiences(UUID regionId);
 }
+
+/// <summary>An avatar's answer to an Experience, checked and saved in one step.</summary>
+public interface IExperienceConsentModule : IExperienceModule
+{
+    /// <summary>
+    /// Saves that the avatar allows the Experience, unless it has blocked it. Allowed: it is saved. Blocked: the avatar
+    /// has blocked it, and that stays. None: it could not be read or saved.
+    /// </summary>
+    ExperiencePermission AllowUnlessBlocked(UUID avatar_id, UUID experience_id);
+}

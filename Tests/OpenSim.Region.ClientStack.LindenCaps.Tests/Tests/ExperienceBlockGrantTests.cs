@@ -176,6 +176,67 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Empty(m_revoked);
         }
 
+        // ── the answer to a script's dialog ──
+
+        [Fact]
+        public void AnAnswerIsSavedAndKnownHere()
+        {
+            var saved = new List<ExperiencePermission>();
+            m_service.Update = (_, permission) => { saved.Add(permission); return true; };
+
+            Assert.Equal(ExperiencePermission.Allowed, m_module.AllowUnlessBlocked(m_avatar.UUID, m_other));
+
+            Assert.Equal(new[] { ExperiencePermission.Allowed }, saved);
+            Assert.Equal(ExperiencePermission.Allowed, m_module.GetExperiencePermission(m_avatar.UUID, m_other));
+        }
+
+        [Fact]
+        public void AnAnswerDoesNotReplaceAStoredBlock()
+        {
+            // Set in another simulator: the module here doesn't know it yet
+            m_service.Fetch = _ => new Dictionary<UUID, bool> { [m_blocked] = false };
+            m_service.Update = (_, _) => throw new InvalidOperationException("nothing may be saved");
+
+            Assert.Equal(ExperiencePermission.Blocked, m_module.AllowUnlessBlocked(m_avatar.UUID, m_blocked));
+            Assert.Equal(ExperiencePermission.Blocked, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
+        }
+
+        [Fact]
+        public void AnAnswerThatCannotBeCheckedOrSavedChangesNothing()
+        {
+            m_service.Update = (_, _) => false;
+            Assert.Equal(ExperiencePermission.None, m_module.AllowUnlessBlocked(m_avatar.UUID, m_other));
+            m_service.Update = (_, _) => throw new InvalidOperationException("service down");
+            Assert.Equal(ExperiencePermission.None, m_module.AllowUnlessBlocked(m_avatar.UUID, m_other));
+            m_service.Update = (_, _) => true;
+            m_service.Fetch = _ => null;
+            Assert.Equal(ExperiencePermission.None, m_module.AllowUnlessBlocked(m_avatar.UUID, m_other));
+            m_service.Fetch = _ => throw new InvalidOperationException("service down");
+            Assert.Equal(ExperiencePermission.None, m_module.AllowUnlessBlocked(m_avatar.UUID, m_other));
+
+            Assert.Equal(ExperiencePermission.None, m_module.GetExperiencePermission(m_avatar.UUID, m_other));
+        }
+
+        [Fact]
+        public void ABlockSetWhileAnAnswerIsBeingSavedWins()
+        {
+            ExperiencePermission stored = ExperiencePermission.None;
+            m_service.Update = (_, permission) => { stored = permission; return true; };
+            Task<bool> block = null;
+            m_service.Fetch = _ =>
+            {
+                block = Task.Run(() => m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
+                Assert.False(block.Wait(300));   // it waits for the answer to be saved
+                return new Dictionary<UUID, bool>();
+            };
+
+            Assert.Equal(ExperiencePermission.Allowed, m_module.AllowUnlessBlocked(m_avatar.UUID, m_blocked));
+
+            Assert.True(block.Wait(10000));
+            Assert.Equal(ExperiencePermission.Blocked, stored);
+            Assert.Equal(ExperiencePermission.Blocked, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
+        }
+
         [Fact]
         public void AllowingAnExperienceEndsNoGrant()
         {
@@ -440,6 +501,7 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         public class StubExperienceService : DispatchProxy
         {
             public Func<UUID, Dictionary<UUID, bool>> Fetch = _ => new Dictionary<UUID, bool>();
+            public Func<UUID, ExperiencePermission, bool> Update = (_, _) => true;
 
             public static IExperienceService Create() => DispatchProxy.Create<IExperienceService, StubExperienceService>();
 
@@ -448,7 +510,7 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
                 return targetMethod.Name switch
                 {
                     nameof(IExperienceService.FetchExperiencePermissions) => Fetch((UUID)args[0]),
-                    nameof(IExperienceService.UpdateExperiencePermissions) => true,
+                    nameof(IExperienceService.UpdateExperiencePermissions) => Update((UUID)args[1], (ExperiencePermission)args[2]),
                     _ => throw new NotSupportedException(targetMethod.Name),
                 };
             }

@@ -21693,9 +21693,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // Already granted -> the grant, notified at once, no dialog.
             if (answer == ExperienceAnswer.Granted)
             {
-                SetExperienceGrant(experienceId, agentId);
-                m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                    "experience_permissions", new object[] { agent }, new DetectParams[0]));
+                TakeExperienceGrant(expService, experienceId, agentId, agent);
                 return;
             }
 
@@ -21805,9 +21803,10 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // Gate order (as the port source): the agent's PERSONAL block wins over everything below and is
             // checked BEFORE the already-granted short-circuit, so a resident who blocked this experience
             // is never re-granted (SL code 4).
-            if (expService.IsAgentBlocked(experienceId, agentId))
+            bool? blocked = expService.ReadBlock(experienceId, agentId);
+            if (blocked != false)
             {
-                denial = XP_ERROR_NOT_PERMITTED; // 4 — agent's personal block
+                denial = blocked == true ? XP_ERROR_NOT_PERMITTED : XP_ERROR_STORAGE_EXCEPTION;
                 return ExperienceAnswer.Denied;
             }
 
@@ -21841,34 +21840,51 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             GrantChanged();
         }
 
+        /// <summary>
+        /// Gives the script the grant and tells it, unless the avatar blocks the Experience right now. A block saves
+        /// itself first and then ends the grants it finds, so one that came too early to find this grant is seen here.
+        /// </summary>
+        private bool TakeExperienceGrant(PhloxExperienceAdapter expService, UUID experienceId, UUID agentId, string agent)
+        {
+            SetExperienceGrant(experienceId, agentId);
+            if (expService.IsKnownBlocked(experienceId, agentId))
+            {
+                if (GetInventorySelf()?.PermsGranter != agentId) return false;   // the block ended it, and told the script
+                EndPermissions(ALL_PERMISSIONS, releaseControls: true, forgetControls: true);
+                m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                    "experience_permissions_denied", new object[] { agent, XP_ERROR_NOT_PERMITTED }, new DetectParams[0]));
+                return false;
+            }
+            m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                "experience_permissions", new object[] { agent }, new DetectParams[0]));
+            return true;
+        }
+
         // Grant + persist an experience permission and post experience_permissions. Shared by the
         // trusted-bypass path and the accepted-answer path.
         private void GrantExperienceAndNotify(PhloxExperienceAdapter expService, UUID experienceId, UUID agentId, string agent)
         {
-            bool persisted;
+            ExperiencePermission saved;
             try
             {
-                persisted = expService.GrantPermission(experienceId, agentId);
+                saved = expService.GrantPermission(experienceId, agentId);
             }
             catch (Exception ex)
             {
-                // A store exception (e.g. DB down) must not escape: the pending request is
-                // already resolved, and ResolveExperiencePerm still has to unhook the client.
-                // Report it the same way as a false return - denial 13.
                 m_log.LogWarning("[PhloxAPI]: Could not persist experience permission for agent={0} experience={1}: {2}", agentId, experienceId, ex.Message);
-                persisted = false;
+                saved = ExperiencePermission.None;
             }
-            if (!persisted)
+            if (saved != ExperiencePermission.Allowed)
             {
                 m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                    "experience_permissions_denied", new object[] { agent, XP_ERROR_STORAGE_EXCEPTION }, new DetectParams[0]));
+                    "experience_permissions_denied",
+                    new object[] { agent, saved == ExperiencePermission.Blocked ? XP_ERROR_NOT_PERMITTED : XP_ERROR_STORAGE_EXCEPTION },
+                    new DetectParams[0]));
                 return;
             }
 
             expService.InvalidatePermission(experienceId, agentId);
-            SetExperienceGrant(experienceId, agentId);
-            m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                "experience_permissions", new object[] { agent }, new DetectParams[0]));
+            if (!TakeExperienceGrant(expService, experienceId, agentId, agent)) return;
             PhloxExperienceAdapter.PhloxExperienceInfo expInfo = null;
             try
             {
@@ -22013,8 +22029,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         /// <summary>
         /// Applies the answer to <paramref name="pending"/>. A yes is held to the decision a new request would get: while
-        /// the dialog was open the avatar may have blocked the Experience or left, or the estate withdrawn it, and an old
-        /// dialog must not undo that.
+        /// the dialog was open the avatar may have blocked the Experience or left, its owner disabled it, or the estate
+        /// withdrawn it, and an old dialog must not undo that.
         /// </summary>
         private void AnswerExperienceRequest(PendingExperiencePerm pending, bool granted, int errorCode)
         {
@@ -22038,7 +22054,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             try
             {
-                return DecideExperienceRequest(expService, pending.ExperienceId, pending.AgentId, out denial) != ExperienceAnswer.Denied;
+                denial = ExperienceStateDenial(expService, pending.ExperienceId);
+                return denial == XP_ERROR_NONE
+                    && DecideExperienceRequest(expService, pending.ExperienceId, pending.AgentId, out denial) != ExperienceAnswer.Denied;
             }
             catch (Exception ex)
             {
