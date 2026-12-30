@@ -34,7 +34,10 @@ public class RegionInfoCacheTests
     public void ACacheThatWasEmptyAtAPurgeStillDropsExpiredRegionsLater()
     {
         using RegionInfoCache cache = new(PurgeTime);
-        Thread.Sleep(10 * PurgeTime);
+        // A later timer of the same process, so a slow computer delays both
+        using ManualResetEventSlim purged = new();
+        using Timer later = new(_ => purged.Set(), null, 10 * PurgeTime, Timeout.Infinite);
+        Assert.True(purged.Wait(10_000));
 
         GridRegion region = ExpiredRegion(cache);
 

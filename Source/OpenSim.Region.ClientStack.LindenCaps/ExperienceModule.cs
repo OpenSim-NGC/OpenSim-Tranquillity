@@ -1,4 +1,5 @@
-﻿using System.Reflection;
+﻿using System.Collections.Concurrent;
+using System.Reflection;
 using Nini.Config;
 using OpenMetaverse;
 using OpenMetaverse.StructuredData;
@@ -40,11 +41,11 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     private Dictionary<UUID, Dictionary<UUID, bool>> m_ExperiencePermissions = new Dictionary<UUID, Dictionary<UUID, bool>>();
 
     // Held from the store's read or write until m_ExperiencePermissions has its result, so what an avatar just
-    // blocked is not overwritten by a slower read that began before. A few avatars share each lock.
-    private readonly object[] m_permissionsStoreLocks = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
+    // blocked is not overwritten by a slower read that began before. One per avatar, as the store can be slow.
+    private readonly ConcurrentDictionary<UUID, object> m_permissionsStoreLocks = new();
 
     private object PermissionsStoreLock(UUID avatar_id)
-        => m_permissionsStoreLocks[(uint)avatar_id.GetHashCode() % (uint)m_permissionsStoreLocks.Length];
+        => m_permissionsStoreLocks.GetOrAdd(avatar_id, _ => new object());
 
     // Keyed by service as well as experience: distinct regions can run distinct
     // services, and a UUID cached from one must never be served to another.
@@ -210,11 +211,26 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
         lock (PermissionsStoreLock(client.AgentId))
         {
-            Dictionary<UUID, bool> permissions = service.FetchExperiencePermissions(client.AgentId);
-            if (permissions != null)
+            Dictionary<UUID, bool> permissions = null;
+            try
             {
-                lock (m_permissionsLock)
+                permissions = service.FetchExperiencePermissions(client.AgentId);
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[EXPERIENCE]: Could not read the experience permissions of {Agent}: {Error}", client.AgentId, e.Message);
+            }
+
+            lock (m_permissionsLock)
+            {
+                if (permissions != null)
                     m_ExperiencePermissions[client.AgentId] = permissions;
+                else if (m_ExperiencePermissions.TryGetValue(client.AgentId, out Dictionary<UUID, bool> old))
+                {
+                    // What the avatar allowed on an earlier visit can be blocked by now; what it blocked stays blocked
+                    foreach (UUID experience in old.Where(x => x.Value).Select(x => x.Key).ToArray())
+                        old.Remove(experience);
+                }
             }
         }
     }
@@ -901,7 +917,9 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
         var estate_experiences = scene.RegionInfo.EstateSettings.AllowedExperiences.Union(scene.RegionInfo.EstateSettings.KeyExperiences);
 
-        var parcel_experiences = land.LandData.ParcelAccessList.Where(x => (int)x.Flags == ACCESS_LIST_ALLOWED).Select(x => x.AgentID);
+        // An avatar that is crossing a border can be outside every parcel
+        var parcel_experiences = land == null ? Enumerable.Empty<UUID>()
+            : land.LandData.ParcelAccessList.Where(x => (int)x.Flags == ACCESS_LIST_ALLOWED).Select(x => x.AgentID);
 
         HashSet<UUID> agent_allowed;
         lock (m_permissionsLock)

@@ -261,21 +261,51 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         [Fact]
         public void ABlockSetWhileTheAvatarsPermissionsAreReadIsKept()
         {
-            Task<bool> block = null;
+            Thread block = null;
             m_service.Fetch = avatar =>
             {
-                // The store read its rows before the block; the block may be done before they arrive
-                block = Task.Run(() => m_module.SetExperiencePermissions(avatar, m_blocked, false));
-                block.Wait(500);
+                // The store read its rows before the block. The block is either done before they arrive, or waits
+                block = new Thread(() => m_module.SetExperiencePermissions(avatar, m_blocked, false));
+                block.Start();
+                Assert.True(SpinWait.SpinUntil(() => (block.ThreadState & (ThreadState.Stopped | ThreadState.WaitSleepJoin)) != 0, 10_000));
                 return new Dictionary<UUID, bool> { [m_blocked] = true };
             };
 
-            m_scene.EventManager.TriggerOnNewClient(StubProxy.Create<IClientAPI>((method, _) =>
-                method.Name == "get_AgentId" ? (true, (object)m_avatar.UUID) : (false, null)));
+            Connect(m_avatar.UUID);
 
-            Assert.True(block.Result);
+            Assert.True(block.Join(10_000));
             Assert.Equal(ExperiencePermission.Blocked, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
         }
+
+        [Fact]
+        public void AnAvatarWhosePermissionsCannotBeReadKeepsOnlyItsBlocks()
+        {
+            m_service.Fetch = _ => new Dictionary<UUID, bool> { [m_blocked] = false, [m_other] = true };
+            Connect(m_avatar.UUID);
+            Assert.Equal(ExperiencePermission.Allowed, m_module.GetExperiencePermission(m_avatar.UUID, m_other));
+
+            m_service.Fetch = _ => throw new InvalidOperationException("no database");
+            Connect(m_avatar.UUID);
+
+            Assert.Equal(ExperiencePermission.None, m_module.GetExperiencePermission(m_avatar.UUID, m_other));
+            Assert.Equal(ExperiencePermission.Blocked, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
+        }
+
+        [Fact]
+        public void ABlockEndsTheGrantOfAnAvatarOutsideEveryParcel()
+        {
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
+            m_scene.LandChannel = StubProxy.Create<ILandChannel>((method, _) =>
+                (method.Name == nameof(ILandChannel.GetLandObject), null));
+
+            Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
+
+            AssertGrant(item, UUID.Zero, 0);
+        }
+
+        private void Connect(UUID avatar) =>
+            m_scene.EventManager.TriggerOnNewClient(StubProxy.Create<IClientAPI>((method, _) =>
+                method.Name == "get_AgentId" ? (true, (object)avatar) : (false, null)));
 
         public class RecordingAttachments : DispatchProxy
         {
