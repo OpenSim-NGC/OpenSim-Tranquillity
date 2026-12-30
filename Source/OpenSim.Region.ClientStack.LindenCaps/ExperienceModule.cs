@@ -669,7 +669,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         if (stored == null)
             return null;
         if (!stored.TryGetValue(experience_id, out bool allowed))
+        {
+            UncachePermission(avatar_id, experience_id);
             return ExperiencePermission.None;
+        }
         CachePermission(avatar_id, experience_id, allowed);
         if (allowed)
             return ExperiencePermission.Allowed;
@@ -687,6 +690,15 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         }
     }
 
+    private void UncachePermission(UUID avatar_id, UUID experience_id)
+    {
+        lock (m_permissionsLock)
+        {
+            if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                perms.Remove(experience_id);
+        }
+    }
+
     public bool ForgetExperiencePermissions(UUID avatar_id, UUID experience_id)
     {
         // The store is authoritative: forgetting must reach it even when this avatar is not in
@@ -699,13 +711,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         {
             bool updated = service.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.None);
             if (updated)
-            {
-                lock (m_permissionsLock)
-                {
-                    if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
-                        perms.Remove(experience_id);
-                }
-            }
+                UncachePermission(avatar_id, experience_id);
             return updated;
         }
     }
