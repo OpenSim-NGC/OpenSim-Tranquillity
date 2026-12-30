@@ -44,6 +44,8 @@ public class TestScene : Scene
     {
     }
 
+    public void SetInventoryService(IInventoryService service) => m_InventoryService = service;
+
     ~TestScene()
     {
         //Console.WriteLine("TestScene destructor called for {0}", RegionInfo.RegionName);

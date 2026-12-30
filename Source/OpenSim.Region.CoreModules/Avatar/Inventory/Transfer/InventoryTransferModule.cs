@@ -35,6 +35,8 @@ using OpenSim.Services.Interfaces;
 
 using Microsoft.Extensions.Logging;
 
+using OpenSim.Region.CoreModules.Avatar.InstantMessage;
+
 namespace OpenSim.Region.CoreModules.Avatar.Inventory.Transfer;
 
 public class InventoryTransferModule : ISharedRegionModule
@@ -164,8 +166,7 @@ public class InventoryTransferModule : ISharedRegionModule
                     return;
 
                 UUID recipientID = new UUID(im.toAgentID);
-                ScenePresence recipientAgent = scene.GetScenePresence(recipientID);
-                UUID copyID;
+                InventoryNodeBase copy;
 
                 // First byte is the asset type
                 AssetType assetType = (AssetType)im.binaryBucket[0];
@@ -205,13 +206,7 @@ public class InventoryTransferModule : ISharedRegionModule
                         return;
                     }
 
-                    copyID = folderCopy.ID;
-                    im.imSessionID = copyID.Guid;
-
-                    if (recipientAgent != null)
-                    {
-                        recipientAgent.ControllingClient.SendBulkUpdateInventory(folderCopy);
-                    }
+                    copy = folderCopy;
                 }
                 else
                 {
@@ -235,39 +230,32 @@ public class InventoryTransferModule : ISharedRegionModule
                         return;
                     }
 
-                    copyID = itemCopy.ID;
-
-                    if (recipientAgent != null)
-                        recipientAgent.ControllingClient.SendBulkUpdateInventory(itemCopy);
-
-                    im.imSessionID = copyID.Guid;
+                    copy = itemCopy;
                 }
 
-                // Send the IM to the recipient. The item is already
-                // in their inventory, so it will not be lost if
-                // they are offline.
-
+                im.imSessionID = copy.ID.Guid;
                 im.binaryBucket = new byte[17];
                 im.binaryBucket[0] = (byte)assetType;
-                copyID.ToBytes(im.binaryBucket, 1);
+                copy.ID.ToBytes(im.binaryBucket, 1);
+                im.offline = 0;
 
-                if (recipientAgent != null)
+                // Hypergrid asset copying can outlive a session. Resolve the current
+                // viewer only after the give and route just the offer if it has left.
+                ScenePresence recipient = scene.GetScenePresence(recipientID);
+                if (MessageTransferModule.CanReceiveMessages(recipient, out IClientAPI viewer))
                 {
-                    im.offline = 0;
-                    recipientAgent.ControllingClient.SendInstantMessage(im);
+                    viewer.SendBulkUpdateInventory(copy);
+                    viewer.SendInstantMessage(im);
                     return;
                 }
-                else
+
+                if (m_TransferModule != null)
                 {
-                    im.offline = 0;
-                    if (m_TransferModule != null)
+                    m_TransferModule.SendInstantMessage(im, delegate(bool success)
                     {
-                        m_TransferModule.SendInstantMessage(im, delegate(bool success)
-                        {
-                            if (!success)
-                                client.SendAlertMessage("User not online. Inventory has been saved");
-                        });
-                    }
+                        if (!success && client.IsActive && !client.IsLoggingOut)
+                            client.SendAlertMessage("User not online. Inventory has been saved");
+                    });
                 }
                 break;
             }
