@@ -350,6 +350,49 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         }
 
         [Fact]
+        public void ForgettingWhatWasAllowedEndsTheGrantsAndLeavesTheRest()
+        {
+            var saved = new List<ExperiencePermission>();
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+            m_service.Update = (_, permission) => { saved.Add(permission); return true; };
+            m_service.Fetch = _ => new Dictionary<UUID, bool> { [m_blocked] = true };
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
+            var (_, other) = AddScript(m_other, m_avatar.UUID, SLExperienceMask);
+
+            Assert.True(m_module.ForgetUnlessBlocked(m_scene.RegionInfo.RegionID, m_avatar.UUID, m_blocked));
+
+            Assert.Equal(new[] { ExperiencePermission.None }, saved);
+            Assert.Equal(ExperiencePermission.None, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
+            AssertGrant(item, UUID.Zero, 0);
+            AssertGrant(other, m_avatar.UUID, SLExperienceMask);
+        }
+
+        [Theory]
+        [InlineData("blocked", ExperiencePermission.Blocked)]
+        [InlineData("not read", ExperiencePermission.Allowed)]
+        [InlineData("read fails", ExperiencePermission.Allowed)]
+        [InlineData("not saved", ExperiencePermission.Allowed)]
+        [InlineData("another region", ExperiencePermission.Allowed)]
+        public void WhatCannotBeForgottenStays(string why, ExperiencePermission known)
+        {
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
+            m_service.Fetch = _ => why switch
+            {
+                "not read" => null,
+                "read fails" => throw new InvalidOperationException("service down"),
+                // A block set in another simulator, which this one doesn't know yet
+                _ => new Dictionary<UUID, bool> { [m_blocked] = why != "blocked" },
+            };
+            m_service.Update = (_, _) => why == "not saved" ? false : throw new InvalidOperationException("nothing may be saved");
+
+            Assert.False(m_module.ForgetUnlessBlocked(why == "another region" ? UUID.Random() : m_scene.RegionInfo.RegionID, m_avatar.UUID, m_blocked));
+
+            Assert.Equal(known, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
+            AssertGrant(item, m_avatar.UUID, SLExperienceMask);
+        }
+
+        [Fact]
         public void AllowingAnExperienceEndsNoGrant()
         {
             var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);

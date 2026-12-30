@@ -514,10 +514,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             // avatar has left. This needs nothing of the parcel, which can change or go meanwhile, and is under the lock
             // so that it never ends a grant made after the avatar allowed the Experience again.
             if (!allow)
-            {
-                foreach (Scene region in RegisteredScenes())
-                    EndExperienceGrants(region, avatar_id, true, item => item.ExperienceID == experience_id && item.PermsMask != 0);
-            }
+                EndExperienceGrants(avatar_id, experience_id);
         }
 
         if (!allow && scene.TryGetScenePresence(avatar_id, out ScenePresence blocking))
@@ -527,10 +524,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
 
     public ExperiencePermission GrantUnlessBlocked(UUID regionId, UUID avatar_id, UUID experience_id, bool save, Action grant)
     {
-        Scene scene;
-        lock (m_sceneLock)
-            m_scenes.TryGetValue(regionId, out scene);
-        IExperienceService service = scene == null ? null : ServiceFor(scene);
+        IExperienceService service = ServiceFor(regionId);
         if (service == null)
             return ExperiencePermission.None;
 
@@ -579,6 +573,51 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         }
     }
 
+    public bool ForgetUnlessBlocked(UUID regionId, UUID avatar_id, UUID experience_id)
+    {
+        IExperienceService service = ServiceFor(regionId);
+        if (service == null)
+            return false;
+
+        lock (PermissionsStoreLock(avatar_id))
+        {
+            try
+            {
+                Dictionary<UUID, bool> stored = service.FetchExperiencePermissions(avatar_id);
+                if (stored == null)
+                    return false;
+                if (stored.TryGetValue(experience_id, out bool allowed))
+                {
+                    if (!allowed)
+                    {
+                        CachePermission(avatar_id, experience_id, false);
+                        return false;
+                    }
+                    if (!service.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.None))
+                        return false;
+                }
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[EXPERIENCE]: Could not forget that {Agent} allows experience {Experience}: {Error}", avatar_id, experience_id, e.Message);
+                return false;
+            }
+
+            UncachePermission(avatar_id, experience_id);
+            EndExperienceGrants(avatar_id, experience_id);
+            return true;
+        }
+    }
+
+    private void UncachePermission(UUID avatar_id, UUID experience_id)
+    {
+        lock (m_permissionsLock)
+        {
+            if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                perms.Remove(experience_id);
+        }
+    }
+
     private void CachePermission(UUID avatar_id, UUID experience_id, bool allow)
     {
         lock (m_permissionsLock)
@@ -601,13 +640,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         {
             bool updated = service.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.None);
             if (updated)
-            {
-                lock (m_permissionsLock)
-                {
-                    if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
-                        perms.Remove(experience_id);
-                }
-            }
+                UncachePermission(avatar_id, experience_id);
             return updated;
         }
     }
@@ -913,6 +946,15 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         return m_scenes.Values.FirstOrDefault();
     }
 
+    /// <summary>The service of a region that this module serves, else null.</summary>
+    private IExperienceService ServiceFor(UUID regionId)
+    {
+        Scene scene;
+        lock (m_sceneLock)
+            m_scenes.TryGetValue(regionId, out scene);
+        return scene == null ? null : ServiceFor(scene);
+    }
+
     private Scene GetLegacyScene()
     {
         lock (m_sceneLock)
@@ -1033,10 +1075,14 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             .Where(x => agent_allowed.Contains(x)).ToHashSet();
     }
 
-    private Scene[] RegisteredScenes()
+    /// <summary>Ends every grant the avatar gave to a script of this Experience, in all regions of the simulator.</summary>
+    private void EndExperienceGrants(UUID avatar_id, UUID experience_id)
     {
+        Scene[] scenes;
         lock (m_sceneLock)
-            return m_scenes.Values.ToArray();
+            scenes = m_scenes.Values.ToArray();
+        foreach (Scene scene in scenes)
+            EndExperienceGrants(scene, avatar_id, true, item => item.ExperienceID == experience_id && item.PermsMask != 0);
     }
 
     private static void EndExperienceGrants(Scene scene, UUID avatar_id, bool via_agent, Func<TaskInventoryItem, bool> ends)

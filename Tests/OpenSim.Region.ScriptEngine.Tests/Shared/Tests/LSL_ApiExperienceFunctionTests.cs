@@ -46,7 +46,12 @@ public class LSL_ApiExperienceFunctionTests
         public ParameterInfo[] ScriptBaseClassParameters => null;
         public IScriptWorkItem QueueEventHandler(object parms) => null;
         public void CancelScriptEvent(UUID itemID, string eventName) { }
-        public bool PostScriptEvent(UUID itemID, EventParams parms) => false;
+        public readonly List<string> Events = new();
+        public bool PostScriptEvent(UUID itemID, EventParams parms)
+        {
+            Events.Add(parms.EventName + " " + string.Join(" ", parms.Params));
+            return true;
+        }
         public bool PostObjectEvent(uint localID, EventParams parms) => false;
         public bool PostObjectLinksetDataEvent(uint localID, int action, ReadOnlySpan<char> name, ReadOnlySpan<char> value) => false;
         public DetectParams GetDetectParams(UUID item, int number) => null;
@@ -61,15 +66,26 @@ public class LSL_ApiExperienceFunctionTests
         public void SleepScript(UUID itemID, int delay) { }
     }
 
-    private sealed class FakeExperienceModule : IExperienceModule
+    private class FakeExperienceModule : IExperienceModule
     {
         public readonly HashSet<(UUID, UUID)> Admins = new();
         public readonly List<(UUID, UUID)> Forgotten = new();
         public readonly Dictionary<UUID, Dictionary<UUID, bool>> Permissions = new();
         public readonly Dictionary<UUID, ExperienceInfo> Infos = new();
+        public bool FailReads, FailWrites;
 
-        public ExperiencePermission GetExperiencePermission(UUID avatar_id, UUID experience_id) => ExperiencePermission.None;
-        public bool SetExperiencePermission(UUID avatar_id, UUID experience_id, ExperiencePermission perm) => true;
+        public ExperiencePermission GetExperiencePermission(UUID avatar_id, UUID experience_id)
+            => !Permissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> rows) || !rows.TryGetValue(experience_id, out bool allowed) ? ExperiencePermission.None
+                : allowed ? ExperiencePermission.Allowed : ExperiencePermission.Blocked;
+        public bool SetExperiencePermission(UUID avatar_id, UUID experience_id, ExperiencePermission perm)
+        {
+            if (FailWrites)
+                return false;
+            if (!Permissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> rows))
+                Permissions[avatar_id] = rows = new Dictionary<UUID, bool>();
+            rows[experience_id] = perm == ExperiencePermission.Allowed;
+            return true;
+        }
         public bool SetExperiencePermissions(UUID avatar_id, UUID experience_id, bool allow) => true;
         public bool ForgetExperiencePermissions(UUID avatar_id, UUID experience_id)
         {
@@ -80,10 +96,11 @@ public class LSL_ApiExperienceFunctionTests
         public UUID[] GetBlockedExperiences(UUID avatar_id) => Array.Empty<UUID>();
         public UUID[] GetAgentExperiences(UUID agent_id) => Array.Empty<UUID>();
         public Dictionary<UUID, bool> FetchExperiencePermissions(UUID agent_id)
-            => Permissions.TryGetValue(agent_id, out Dictionary<UUID, bool> rows) ? rows : new Dictionary<UUID, bool>();
+            => FailReads ? throw new InvalidOperationException("no answer") : Permissions.TryGetValue(agent_id, out Dictionary<UUID, bool> rows) ? rows : new Dictionary<UUID, bool>();
         public UUID[] GetAdminExperiences(UUID agent_id) => Array.Empty<UUID>();
         public UUID[] GetConributorExperiences(UUID agent_id) => Array.Empty<UUID>();
-        public ExperienceInfo GetExperienceInfo(UUID experience_id, bool fetch = false) => null;
+        public ExperienceInfo GetExperienceInfo(UUID experience_id, bool fetch = false)
+            => FailReads ? throw new InvalidOperationException("no answer") : Infos.TryGetValue(experience_id, out ExperienceInfo info) ? info : null;
         public ExperienceInfo[] GetExperienceInfos(UUID[] experience_ids, bool fetch = false)
             => Array.ConvertAll(experience_ids, id => Infos.TryGetValue(id, out ExperienceInfo info) ? info : null);
         public ExperienceInfo[] FindExperiencesByName(string query) => Array.Empty<ExperienceInfo>();
@@ -102,6 +119,290 @@ public class LSL_ApiExperienceFunctionTests
         public int GetKeyCount(UUID experience) => 0;
         public string[] GetKeys(UUID experience, int start, int count) => Array.Empty<string>();
         public int GetSize(UUID experience) => 0;
+    }
+
+    /// <summary>Checks, saves and grants in one step, as ExperienceModule does.</summary>
+    private sealed class FakeConsentModule : FakeExperienceModule, IExperienceConsentModule
+    {
+        public readonly List<(UUID, UUID, UUID)> Cleared = new();
+        /// <summary>Runs just before the step.</summary>
+        public Action BeforeGrant;
+
+        public ExperiencePermission GrantUnlessBlocked(UUID regionId, UUID avatar_id, UUID experience_id, bool save, Action grant)
+        {
+            BeforeGrant?.Invoke();
+            ExperiencePermission known = GetExperiencePermission(avatar_id, experience_id);
+            if (known != ExperiencePermission.Blocked && save)
+                known = SetExperiencePermission(avatar_id, experience_id, ExperiencePermission.Allowed) ? ExperiencePermission.Allowed : ExperiencePermission.None;
+            if (known == ExperiencePermission.Allowed)
+                grant();
+            return known;
+        }
+
+        public bool ForgetUnlessBlocked(UUID regionId, UUID avatar_id, UUID experience_id)
+        {
+            Cleared.Add((regionId, avatar_id, experience_id));
+            return true;
+        }
+    }
+
+    /// <summary>A script in an Experience that the estate allows, and an avatar it can ask.</summary>
+    private sealed class Rig
+    {
+        public readonly Scene Scene = new SceneHelpers().SetupScene();
+        public readonly SceneObjectPart Part;
+        public readonly TaskInventoryItem Item;
+        public readonly StubEngine Engine;
+        public readonly FakeExperienceModule Module;
+        public readonly LSL_Api Api = new();
+        public readonly TestClient Client;
+        public readonly UUID Experience = UUID.Random(), Other = UUID.Random();
+
+        public Rig(bool consent = true)
+        {
+            Part = SceneHelpers.AddSceneObject(Scene).RootPart;
+            Module = consent ? new FakeConsentModule() : new FakeExperienceModule();
+            Scene.RegisterModuleInterface<IExperienceModule>(Module);
+            foreach (UUID id in new[] { Experience, Other })
+            {
+                Module.Infos[id] = new ExperienceInfo { public_id = id, name = "Example" };
+                Module.Admins.Add((Part.OwnerID, id));
+            }
+            Scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { Experience, Other };
+            Engine = new StubEngine(Scene);
+            var item = new TaskInventoryItem { ItemID = UUID.Random(), Name = "script", InvType = (int)InventoryType.LSL, Type = (int)AssetType.LSLText, ExperienceID = Experience };
+            Part.Inventory.AddInventoryItem(item, false);
+            Item = Part.Inventory.GetInventoryItem(item.ItemID);
+            Api.Initialize(Engine, Part, Item);
+            Client = AddAvatar();
+        }
+
+        public TestClient AddAvatar() => (TestClient)SceneHelpers.AddScenePresence(Scene, UUID.Random()).ControllingClient;
+
+        public void Ask(TestClient client = null) => Api.llRequestExperiencePermissions((client ?? Client).AgentId.ToString(), "");
+
+        public void Answer(bool yes, TestClient client = null) => (client ?? Client).FireScriptAnswer(Part.UUID, Item.ItemID, yes ? Mask : 0);
+
+        public bool Listens => new[] { nameof(Client.OnScriptAnswer), nameof(Client.OnConnectionClosed) }.Any(name =>
+            ((Delegate)typeof(TestClient).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(Client))?
+                .GetInvocationList().Any(d => d.Target == Api) == true);
+
+        public void AssertGranted(TestClient client = null)
+        {
+            Assert.Equal((client ?? Client).AgentId, Item.PermsGranter);
+            Assert.Equal(Mask, Item.PermsMask);
+            Assert.Equal("experience_permissions " + (client ?? Client).AgentId, Engine.Events.Last());
+        }
+
+        public void AssertDenied(int error)
+        {
+            Assert.Equal(new[] { "experience_permissions_denied " + Client.AgentId + " " + error }, Engine.Events);
+            Assert.Equal(UUID.Zero, Item.PermsGranter);
+            Assert.Equal(0, Item.PermsMask);
+        }
+    }
+
+    /// <summary>What an Experience gives in this engine (llRequestExperiencePermissions).</summary>
+    private const int Mask = 408628;
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AYesIsSavedAndGivesTheScriptItsPermissions(bool consent)
+    {
+        var r = new Rig(consent);
+        r.Ask();
+        Assert.True(r.Listens);
+        r.Answer(true);
+
+        r.AssertGranted();
+        Assert.True(r.Module.Permissions[r.Client.AgentId][r.Experience]);
+        Assert.False(r.Listens);
+        r.Answer(true);   // a second click
+        Assert.Single(r.Engine.Events);
+    }
+
+    [Theory]
+    [InlineData("said no", 4)]
+    [InlineData("blocked", 4)]
+    [InlineData("left", 4)]
+    [InlineData("disabled", 8)]
+    [InlineData("suspended", 9)]
+    [InlineData("withdrawn", 17)]
+    [InlineData("unknown", 7)]
+    [InlineData("lookup fails", 6)]
+    [InlineData("save fails", 13)]
+    public void AnOldDialogsAnswerCountsOnlyWhileTheExperienceIsStillAllowed(string why, int error)
+    {
+        foreach (bool consent in new[] { true, false })
+        {
+            var r = new Rig(consent);
+            r.Ask();
+            switch (why)
+            {
+                case "blocked": r.Module.Permissions[r.Client.AgentId] = new Dictionary<UUID, bool> { [r.Experience] = false }; break;
+                case "left": r.Scene.CloseAgent(r.Client.AgentId, false); break;
+                case "disabled": r.Module.Infos[r.Experience].properties = (int)ExperienceFlags.Disabled; break;
+                case "suspended": r.Module.Infos[r.Experience].properties = (int)ExperienceFlags.Suspended; break;
+                case "withdrawn": r.Scene.RegionInfo.EstateSettings.AllowedExperiences = Array.Empty<UUID>(); break;
+                case "unknown": r.Module.Infos.Clear(); break;
+                case "lookup fails": r.Module.FailReads = true; break;
+                case "save fails": r.Module.FailWrites = true; break;
+            }
+            r.Answer(why != "said no");
+
+            r.AssertDenied(error);
+            Assert.False(r.Module.Permissions.TryGetValue(r.Client.AgentId, out Dictionary<UUID, bool> rows) && rows[r.Experience]);
+            Assert.False(r.Listens);
+        }
+    }
+
+    [Fact]
+    public void AnExperienceAllowedBeforeGrantsWithNoDialogUnlessItIsBlockedMeanwhile()
+    {
+        var r = new Rig();
+        r.Module.Permissions[r.Client.AgentId] = new Dictionary<UUID, bool> { [r.Experience] = true };
+        r.Ask();
+        r.AssertGranted();
+        Assert.Empty(r.Client.ScriptQuestions);
+
+        r = new Rig();
+        var rows = r.Module.Permissions[r.Client.AgentId] = new Dictionary<UUID, bool> { [r.Experience] = true };
+        ((FakeConsentModule)r.Module).BeforeGrant = () => rows[r.Experience] = false;
+        r.Ask();
+        r.AssertDenied(4);
+    }
+
+    [Fact]
+    public void EveryAvatarAskedCanAnswer()
+    {
+        var r = new Rig();
+        TestClient second = r.AddAvatar();
+        r.Ask();
+        r.Ask(second);
+        r.Answer(true, second);
+        r.AssertGranted(second);
+        r.Answer(true);
+        r.AssertGranted();
+    }
+
+    [Fact]
+    public void AnAnswerToAnotherDialogOfTheSameAvatarIsNotTaken()
+    {
+        var r = new Rig();
+        r.Ask();
+        r.Client.FireScriptAnswer(r.Part.UUID, UUID.Random(), Mask);          // another script in the prim
+        r.Api.llRequestPermissions(r.Client.AgentId.ToString(), 0x2);         // PERMISSION_DEBIT
+        r.Client.FireScriptAnswer(r.Part.UUID, r.Item.ItemID, 0x2);
+
+        Assert.DoesNotContain(r.Engine.Events, e => e.StartsWith("experience_", StringComparison.Ordinal));
+        Assert.False(r.Module.Permissions.ContainsKey(r.Client.AgentId));
+        r.Answer(true);
+        r.AssertGranted();
+    }
+
+    [Fact]
+    public void AYesToTheOldExperienceIsNotOneToTheNew()
+    {
+        var r = new Rig();
+        r.Ask();
+        Assert.Equal(1, r.Api.llSetExperienceKey(new LSL_String(r.Other.ToString())).value);
+        // The old dialog is still open, and its answer would look the same as one to a new dialog
+        int asked = r.Client.ScriptQuestions.Count;
+        r.Ask();
+        Assert.Equal(asked, r.Client.ScriptQuestions.Count);
+        r.AssertDenied(18);
+        r.Engine.Events.Clear();
+
+        r.Answer(true);
+        Assert.Empty(r.Engine.Events);
+        Assert.Equal(0, r.Item.PermsMask);
+        Assert.False(r.Module.Permissions.ContainsKey(r.Client.AgentId));
+
+        r.Ask();
+        r.Answer(true);
+        r.AssertGranted();
+        Assert.Equal(new[] { r.Other }, r.Module.Permissions[r.Client.AgentId].Keys);
+    }
+
+    [Fact]
+    public void AnExperienceSetWhileTheYesIsTakenGetsNoGrant()
+    {
+        var r = new Rig();
+        r.Ask();
+        ((FakeConsentModule)r.Module).BeforeGrant = () => r.Api.llSetExperienceKey(new LSL_String(r.Other.ToString()));
+        r.Answer(true);
+
+        Assert.Empty(r.Engine.Events);
+        Assert.Equal(0, r.Item.PermsMask);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LlSetExperienceKeyEndsTheOldExperiencesGrantAndIsSaved(bool released)
+    {
+        var r = new Rig();
+        r.Ask();
+        r.Answer(true);
+        r.Api.llTakeControls(1, 1, 0);
+        ScenePresence presence = r.Scene.GetScenePresence(r.Client.AgentId);
+        Assert.True(presence.HasScriptControls(r.Item.ItemID));
+        r.Part.ParentGroup.HasGroupChanged = false;
+        r.Part.Inventory.ForceInventoryPersistence(false);
+
+        Assert.Equal(1, r.Api.llSetExperienceKey(new LSL_String(r.Experience.ToString())).value);   // the one it is in
+        r.AssertGranted();
+        Assert.False(r.Part.ParentGroup.HasGroupChanged);
+
+        if (released) r.Api.llReleaseControls();
+        Assert.Equal(1, r.Api.llSetExperienceKey(new LSL_String(r.Other.ToString())).value);
+        Assert.Equal(r.Other, r.Item.ExperienceID);
+        Assert.Equal(UUID.Zero, r.Item.PermsGranter);
+        Assert.Equal(0, r.Item.PermsMask);
+        Assert.False(presence.HasScriptControls(r.Item.ItemID));
+        Assert.True(r.Part.ParentGroup.HasGroupChanged);
+    }
+
+    [Fact]
+    public void LlSetExperienceKeyLeavesAnOrdinaryGrant()
+    {
+        var r = new Rig();
+        r.Item.PermsGranter = r.Client.AgentId;
+        r.Item.PermsMask = 0x14;   // PERMISSION_TAKE_CONTROLS | PERMISSION_TRIGGER_ANIMATION
+        r.Api.llSetExperienceKey(new LSL_String(r.Other.ToString()));
+        Assert.Equal(r.Client.AgentId, r.Item.PermsGranter);
+        Assert.Equal(0x14, r.Item.PermsMask);
+    }
+
+    [Fact]
+    public void ClearingAnExperienceLeavesTheAvatarsOwnBlock()
+    {
+        var agent = new LSL_String(UUID.Random().ToString());
+        var plain = new Rig(consent: false);
+        plain.Module.Permissions[new UUID(agent.m_string)] = new Dictionary<UUID, bool> { [plain.Experience] = false, [plain.Other] = true };
+        plain.Api.llClearExperience(agent, new LSL_String(plain.Experience.ToString()));
+        Assert.Empty(plain.Module.Forgotten);
+        plain.Api.llClearExperiencePermissions(agent);
+        Assert.Equal(new[] { (new UUID(agent.m_string), plain.Other) }, plain.Module.Forgotten);
+
+        // ExperienceModule looks and forgets in one step
+        var r = new Rig();
+        r.Api.llClearExperience(agent, new LSL_String(r.Experience.ToString()));
+        Assert.Equal(new[] { (r.Scene.RegionInfo.RegionID, new UUID(agent.m_string), r.Experience) }, ((FakeConsentModule)r.Module).Cleared);
+        Assert.Empty(r.Module.Forgotten);
+    }
+
+    [Fact]
+    public void PermissionsThatCannotBeReadAreNone()
+    {
+        var r = new Rig(consent: false);
+        r.Module.FailReads = true;
+        var agent = new LSL_String(r.Client.AgentId.ToString());
+        Assert.Equal(0, r.Api.llGetExperienceList(agent).Length);
+        r.Api.llClearExperiencePermissions(agent);
+        r.Api.llClearExperience(agent, new LSL_String(r.Experience.ToString()));
+        Assert.Empty(r.Module.Forgotten);
     }
 
     private static LSL_Api MakeApi()

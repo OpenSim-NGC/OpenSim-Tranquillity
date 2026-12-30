@@ -1530,7 +1530,6 @@ public class TestClient : IClientAPI, IClientCore
 
     public void SendGenericMessageForExperience(UUID experience_id, UUID avatar_id, int action, string obj_name, string parcel, bool is_attachment = false)
     {
-        throw new NotImplementedException();
     }
 
     /// <summary>Every permission question sent to this client, so a test can assert one was (or was not) asked.</summary>

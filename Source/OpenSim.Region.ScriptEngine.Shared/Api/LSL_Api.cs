@@ -118,7 +118,10 @@ public class LSL_Api : ILSL_Api, IScriptApi
     protected double m_timer = Util.GetTimeStamp();
     
     protected bool m_waitingForScriptAnswer = false;
-    protected bool m_waitingForScriptExperienceAnswer = false;
+    /// <summary>The Experience named in the dialog that each client has not answered yet. Under m_experienceLock.</summary>
+    private readonly Dictionary<IClientAPI, UUID> m_experienceDialogs = new();
+    /// <summary>Held while the script gets a grant from its Experience, and while its Experience changes.</summary>
+    private readonly object m_experienceLock = new();
     protected bool m_automaticLinkPermission = false;
     protected int m_notecardLineReadCharsMax = 255;
     protected int m_scriptConsoleChannel = 0;
@@ -426,10 +429,13 @@ public class LSL_Api : ILSL_Api, IScriptApi
         }
     }
 
+    /// <summary>What a script gets from its Experience. The item has no other mark of such a grant.</summary>
+    private const int ExperiencePermissionMask = 408628;
+
     bool CheckExperiencePermissions()
     {
         int perms = m_item.PermsMask;
-        if (perms == 408628)
+        if (perms == ExperiencePermissionMask)
         {
             ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
             if (presence != null && World.ExperienceModule != null)
@@ -19025,165 +19031,220 @@ public void llDetachFromAvatar()
 
         if (World.ExperienceModule == null)
         {
-            m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
-                    "experience_permissions_denied", new Object[] {
-                            new LSL_Key(agentID.ToString()),
-                            new LSL_Integer(ScriptBaseClass.XP_ERROR_EXPERIENCES_DISABLED)},
-                                    new DetectParams[0]));
+            DenyExperience(agentID, ScriptBaseClass.XP_ERROR_EXPERIENCES_DISABLED);
             return;
         }
 
         ScenePresence presence = World.GetScenePresence(agentID);
-
-        if (presence != null)
+        if (presence == null)
         {
-            UUID experience_key = m_item.ExperienceID;
-            if (experience_key == UUID.Zero || World.ExperienceModule == null)
+            Error("llRequestExperiencePermissions", "Unable to find specified agent to request experience permissions.");
+            return;
+        }
+
+        UUID experience = m_item.ExperienceID;
+        int denial = ExperienceDenial(experience, presence);
+        if (denial == ScriptBaseClass.XP_ERROR_NONE)
+        {
+            switch (World.ExperienceModule.GetExperiencePermission(agentID, experience))
             {
-                m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
-                        "experience_permissions_denied", new Object[] {
-                                new LSL_Key(agentID.ToString()),
-                                new LSL_Integer(ScriptBaseClass.XP_ERROR_NO_EXPERIENCE)},
-                                        new DetectParams[0]));
+                case ExperiencePermission.Allowed:
+                    denial = TakeExperienceGrant(experience, agentID, false);
+                    break;
+                case ExperiencePermission.Blocked:
+                    denial = ScriptBaseClass.XP_ERROR_NOT_PERMITTED;
+                    break;
+                default:
+                    denial = AskForExperience(experience, presence.ControllingClient);
+                    break;
+            }
+        }
+        if (denial != ScriptBaseClass.XP_ERROR_NONE)
+            DenyExperience(agentID, denial);
+    }
+
+    private void DenyExperience(UUID agentID, int error)
+    {
+        m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
+                "experience_permissions_denied", new Object[] {
+                        new LSL_Key(agentID.ToString()),
+                        new LSL_Integer(error)},
+                                new DetectParams[0]));
+    }
+
+    /// <summary>
+    /// Why the Experience can't run here for this avatar now, or XP_ERROR_NONE. What the avatar itself has answered is
+    /// not looked at.
+    /// </summary>
+    private int ExperienceDenial(UUID experience, ScenePresence presence)
+    {
+        if (experience == UUID.Zero)
+            return ScriptBaseClass.XP_ERROR_NO_EXPERIENCE;
+
+        ExperienceInfo info;
+        try
+        {
+            info = World.ExperienceModule.GetExperienceInfo(experience);
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning("[EXPERIENCE] Could not look up experience {0}: {1}", experience, e.Message);
+            return ScriptBaseClass.XP_ERROR_NOT_FOUND;
+        }
+
+        if (info == null)
+            return ScriptBaseClass.XP_ERROR_INVALID_EXPERIENCE;
+        if ((info.properties & (int)ExperienceFlags.Disabled) != 0)
+            return ScriptBaseClass.XP_ERROR_EXPERIENCE_DISABLED;
+        if ((info.properties & (int)ExperienceFlags.Suspended) != 0)
+            return ScriptBaseClass.XP_ERROR_EXPERIENCE_SUSPENDED;
+
+        if (!CheckExperienceAccessAtPos(presence.AbsolutePosition, experience)
+            || !CheckExperienceAccessAtPos(m_host.AbsolutePosition, experience))
+            return ScriptBaseClass.XP_ERROR_NOT_PERMITTED_LAND;
+
+        return ScriptBaseClass.XP_ERROR_NONE;
+    }
+
+    /// <summary>Shows the avatar the dialog, or says why not.</summary>
+    private int AskForExperience(UUID experience, IClientAPI client)
+    {
+        lock (m_experienceLock)
+        {
+            if (!m_experienceDialogs.TryGetValue(client, out UUID asked))
+            {
+                m_experienceDialogs[client] = experience;
+                client.OnScriptAnswer += handleScriptExperienceAnswer;
+                client.OnConnectionClosed += handleExperienceConnectionClosed;
+            }
+            // The viewer's answer names only the script, so with two Experiences asked for, a yes to the one could be
+            // taken for a yes to the other. The avatar has to answer the first dialog before the script can ask again.
+            else if (asked != experience)
+                return ScriptBaseClass.XP_ERROR_REQUEST_PERM_TIMEOUT;
+        }
+
+        string ownerName = resolveName(m_host.ParentGroup.RootPart.OwnerID);
+        if (ownerName == String.Empty)
+            ownerName = "(hippos)";
+
+        // todo: decode: 408628
+
+        client.SendScriptQuestion(
+            m_host.UUID, m_host.ParentGroup.RootPart.Name, ownerName, m_item.ItemID, ExperiencePermissionMask, experience);
+        return ScriptBaseClass.XP_ERROR_NONE;
+    }
+
+    private void handleExperienceConnectionClosed(IClientAPI client)
+    {
+        if (EndExperienceDialog(client, out UUID experience) && m_item.ExperienceID == experience)
+            DenyExperience(client.AgentId, ScriptBaseClass.XP_ERROR_NOT_PERMITTED);
+    }
+
+    /// <summary>The client's dialog is answered or gone. False when it had none.</summary>
+    private bool EndExperienceDialog(IClientAPI client, out UUID experience)
+    {
+        lock (m_experienceLock)
+        {
+            if (!m_experienceDialogs.Remove(client, out experience))
+                return false;
+        }
+
+        client.OnScriptAnswer -= handleScriptExperienceAnswer;
+        client.OnConnectionClosed -= handleExperienceConnectionClosed;
+        return true;
+    }
+
+    void handleScriptExperienceAnswer(IClientAPI client, UUID taskID, UUID itemID, int answer)
+    {
+        if (taskID != m_host.UUID || itemID != m_item.ItemID)
+            return;
+
+        // A yes to this script's llRequestPermissions dialog, which is open as well
+        if (m_waitingForScriptAnswer && answer != 0 && answer != ExperiencePermissionMask)
+            return;
+
+        if (!EndExperienceDialog(client, out UUID experience))
+            return;
+
+        // The script was removed meanwhile, or put into another Experience: its request ended with that
+        if (m_host.Inventory.GetInventoryItem(m_item.ItemID) == null || m_item.ExperienceID != experience)
+            return;
+
+        m_log.LogInformation("[EXPERIENCE] Script answer from {0} is {1}", client.AgentId, answer);
+
+        // The Experience service and the script engine are called with the inventory lock released.
+        int denial = ScriptBaseClass.XP_ERROR_NOT_PERMITTED;
+        if (answer != 0)
+        {
+            // While the dialog was open the avatar may have left or blocked the Experience, its owner disabled it, or the
+            // land withdrawn it: an old dialog must not undo that.
+            ScenePresence presence = World.GetScenePresence(client.AgentId);
+            if (presence != null && !presence.IsChildAgent)
+                denial = ExperienceDenial(experience, presence);
+            if (presence != null && denial == ScriptBaseClass.XP_ERROR_NONE)
+                denial = TakeExperienceGrant(experience, client.AgentId, true);
+            if (denial == ScriptBaseClass.XP_ERROR_NONE)
+            {
+                m_log.LogInformation("[EXPERIENCE] Permissions granted by {0} to {1}", client.AgentId, experience);
                 return;
             }
+        }
 
-            ExperienceInfo experienceInfo = World.ExperienceModule.GetExperienceInfo(experience_key);
+        llReleaseControls();
+        if (!SetOwnPermissions(UUID.Zero, 0))
+            return;   // the script was removed meanwhile
 
-            if ((experienceInfo.properties & (int)ExperienceFlags.Disabled) != 0)
+        DenyExperience(client.AgentId, denial);
+    }
+
+    /// <summary>
+    /// Gives the script the Experience's permissions and tells it, unless the avatar has blocked the Experience by now.
+    /// Returns XP_ERROR_NONE, or why it got nothing.
+    /// </summary>
+    /// <param name="save">The avatar has just said yes: that is saved first. False: it must have allowed it before.</param>
+    private int TakeExperienceGrant(UUID experience, UUID agentID, bool save)
+    {
+        if (m_item.PermsGranter != agentID)
+            llReleaseControls();
+
+        void Grant()
+        {
+            lock (m_experienceLock)
             {
-                m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
-                        "experience_permissions_denied", new Object[] {
-                                new LSL_Key(agentID.ToString()),
-                                new LSL_Integer(ScriptBaseClass.XP_ERROR_EXPERIENCE_DISABLED)},
-                                        new DetectParams[0]));
-                return;
-            }
-            else if ((experienceInfo.properties & (int)ExperienceFlags.Suspended) != 0)
-            {
-                m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
-                        "experience_permissions_denied", new Object[] {
-                                new LSL_Key(agentID.ToString()),
-                                new LSL_Integer(ScriptBaseClass.XP_ERROR_EXPERIENCE_SUSPENDED)},
-                                        new DetectParams[0]));
-                return;
-            }
+                if (m_item.ExperienceID != experience)
+                    return;   // llSetExperienceKey came first, and ended the request
 
-            bool agent_in_experience = CheckExperienceAccessAtPos(presence.AbsolutePosition, m_item.ExperienceID);
-            bool experience_allowed_here = CheckExperienceAccessAtPos(m_host.AbsolutePosition, m_item.ExperienceID);
-
-            if (!agent_in_experience || !experience_allowed_here)
-            {
-                m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
-                        "experience_permissions_denied", new Object[] {
-                                new LSL_Key(agentID.ToString()),
-                                new LSL_Integer(ScriptBaseClass.XP_ERROR_NOT_PERMITTED_LAND)},
-                                        new DetectParams[0]));
-                return;
-            }
-
-            ExperiencePermission experiencePermission = World.ExperienceModule.GetExperiencePermission(agentID, experience_key);
-            if (experiencePermission == ExperiencePermission.Allowed)
-            {
                 SendExperienceEvent(ExperienceEvent.Permissions);
 
-                if (!SetOwnPermissions(agentID, 408628))
+                if (!SetOwnPermissions(agentID, ExperiencePermissionMask))
                     return;   // the script was removed meanwhile
 
                 m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                         "experience_permissions", new Object[] {
                         new LSL_Key(agentID.ToString()) },
                                         new DetectParams[0]));
-                return;
-            }
-            else if (experiencePermission == ExperiencePermission.Blocked)
-            {
-                m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
-                        "experience_permissions_denied", new Object[] {
-                        new LSL_Key(agentID.ToString()),
-                        new LSL_Integer(ScriptBaseClass.XP_ERROR_NOT_PERMITTED)},
-                                        new DetectParams[0]));
-                return;
-            }
-            else
-            {
-                string ownerName = resolveName(m_host.ParentGroup.RootPart.OwnerID);
-                if (ownerName == String.Empty)
-                    ownerName = "(hippos)";
-
-                if (!m_waitingForScriptExperienceAnswer)
-                {
-                    presence.ControllingClient.OnScriptAnswer += handleScriptExperienceAnswer;
-                    m_waitingForScriptExperienceAnswer = true;
-                }
-
-                // todo: decode: 408628
-
-                presence.ControllingClient.SendScriptQuestion(
-                    m_host.UUID, m_host.ParentGroup.RootPart.Name, ownerName, m_item.ItemID, 408628, m_item.ExperienceID);
             }
         }
-        else Error("llRequestExperiencePermissions", "Unable to find specified agent to request experience permissions.");
-    }
 
-    void handleScriptExperienceAnswer(IClientAPI client, UUID taskID, UUID itemID, int answer)
-    {
-        if (taskID != m_host.UUID)
-            return;
-
-        client.OnScriptAnswer -= handleScriptExperienceAnswer;
-        m_waitingForScriptExperienceAnswer = false;
-
-        m_log.LogInformation("[EXPERIENCE] Script answer from {0} is {1}", client.AgentId, answer);
-
-        if ((answer & ScriptBaseClass.PERMISSION_TAKE_CONTROLS) == 0)
-            llReleaseControls();
-
-        // The Experience service and the script engine are called with the inventory lock released.
-        if (answer != 0)
-        {
-            // Recheck admission at acceptance time: a parcel block applied after the
-            // prompt but before the answer must not install a grant.
-            ScenePresence answering = World.GetScenePresence(client.AgentId);
-            if (answering == null
-                || !CheckExperienceAccessAtPos(m_host.AbsolutePosition, m_item.ExperienceID)
-                || !CheckExperienceAccessAtPos(answering.AbsolutePosition, m_item.ExperienceID))
-            {
-                if (!SetOwnPermissions(UUID.Zero, 0))
-                    return;   // the script was removed meanwhile
-
-                m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
-                    "experience_permissions_denied", new Object[] {
-                        new LSL_Key(client.AgentId.ToString()),
-                        new LSL_Integer(ScriptBaseClass.XP_ERROR_NOT_PERMITTED_LAND)},
-                    new DetectParams[0]));
-                return;
-            }
-
-            m_log.LogInformation("[EXPERIENCE] Permissions granted by {0} to {1}", client.AgentId, m_item.ExperienceID);
-
-            World.ExperienceModule.SetExperiencePermission(client.AgentId, m_item.ExperienceID, ExperiencePermission.Allowed);
-            SendExperienceEvent(ExperienceEvent.Permissions);
-
-            if (!SetOwnPermissions(client.AgentId, 408628))
-                return;   // the script was removed meanwhile
-
-            m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
-                "experience_permissions", new Object[] {
-                    new LSL_Key(client.AgentId.ToString()) },
-                    new DetectParams[0]));
-        }
+        ExperiencePermission result;
+        if (World.ExperienceModule is IExperienceConsentModule consent)
+            result = consent.GrantUnlessBlocked(World.RegionInfo.RegionID, agentID, experience, save, Grant);
         else
         {
-            if (!SetOwnPermissions(UUID.Zero, 0))
-                return;   // the script was removed meanwhile
-
-            m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
-                "experience_permissions_denied", new Object[] {
-                    new LSL_Key(client.AgentId.ToString()),
-                    new LSL_Integer(ScriptBaseClass.XP_ERROR_NOT_PERMITTED)},
-                    new DetectParams[0]));
+            result = World.ExperienceModule.GetExperiencePermission(agentID, experience);
+            if (save && result != ExperiencePermission.Blocked)
+                result = World.ExperienceModule.SetExperiencePermission(agentID, experience, ExperiencePermission.Allowed)
+                    ? ExperiencePermission.Allowed : ExperiencePermission.None;
+            if (result == ExperiencePermission.Allowed)
+                Grant();
         }
+
+        return result switch
+        {
+            ExperiencePermission.Allowed => ScriptBaseClass.XP_ERROR_NONE,
+            ExperiencePermission.Blocked => ScriptBaseClass.XP_ERROR_NOT_PERMITTED,
+            _ => ScriptBaseClass.XP_ERROR_STORAGE_EXCEPTION,   // it could not be read or saved
+        };
     }
 
     public LSL_Integer llAgentInExperience(string agent)
@@ -19279,7 +19340,30 @@ public void llDetachFromAvatar()
         if (!World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, experienceID))
             return;
 
-        World.ExperienceModule.ForgetExperiencePermissions(agentID, experienceID);
+        ClearExperience(agentID, experienceID);
+    }
+
+    /// <summary>The avatar's yes to the Experience is forgotten, and the grants it gave through it end. Its block is its own, and stays.</summary>
+    private void ClearExperience(UUID agentID, UUID experienceID)
+    {
+        if (World.ExperienceModule is IExperienceConsentModule consent)
+            consent.ForgetUnlessBlocked(World.RegionInfo.RegionID, agentID, experienceID);
+        else if (ReadExperiencePermissions(agentID).TryGetValue(experienceID, out bool allowed) && allowed)
+            World.ExperienceModule.ForgetExperiencePermissions(agentID, experienceID);
+    }
+
+    /// <summary>What the avatar has allowed (true) and blocked (false); nothing when it can't be read.</summary>
+    private Dictionary<UUID, bool> ReadExperiencePermissions(UUID agentID)
+    {
+        try
+        {
+            return World.ExperienceModule.FetchExperiencePermissions(agentID) ?? new Dictionary<UUID, bool>();
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning("[EXPERIENCE] Could not read the experience permissions of {0}: {1}", agentID, e.Message);
+            return new Dictionary<UUID, bool>();
+        }
     }
 
     public void llClearExperiencePermissions(LSL_String agentid)
@@ -19289,10 +19373,10 @@ public void llDetachFromAvatar()
 
         // Clear only the experiences this script's owner administers, walking the avatar's
         // permission rows, not the experiences it owns.
-        foreach (UUID experienceID in World.ExperienceModule.FetchExperiencePermissions(agentID).Keys)
+        foreach ((UUID experienceID, bool allowed) in ReadExperiencePermissions(agentID))
         {
-            if (World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, experienceID))
-                World.ExperienceModule.ForgetExperiencePermissions(agentID, experienceID);
+            if (allowed && World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, experienceID))
+                ClearExperience(agentID, experienceID);
         }
     }
 
@@ -19306,7 +19390,7 @@ public void llDetachFromAvatar()
         // itself may list all of them, but a third party sees only the experiences
         // the script's owner administers.
         // The experiences the agent has allowed, from its permission rows (not the ones it owns).
-        List<UUID> experienceIDs = World.ExperienceModule.FetchExperiencePermissions(agentID)
+        List<UUID> experienceIDs = ReadExperiencePermissions(agentID)
             .Where(pair => pair.Value).Select(pair => pair.Key).ToList();
         if (agentID != m_host.OwnerID)
             experienceIDs = experienceIDs
@@ -19333,9 +19417,50 @@ public void llDetachFromAvatar()
             || !World.ExperienceModule.IsExperienceEnabled(experienceID))
             return 0;
 
-        m_item.ExperienceID = experienceID;
-        return 1;
+        return SetOwnExperience(experienceID) ? 1 : 0;
     }
+
+    /// <summary>
+    /// Puts the script into another Experience. What the avatar allowed was the old one, so the grant from it ends, and
+    /// an answer to a dialog that is still open no longer counts. False when the script is gone.
+    /// </summary>
+    private bool SetOwnExperience(UUID experienceID)
+    {
+        if (m_item.ExperienceID == experienceID)
+            return true;
+
+        if (HasExperienceGrant(m_item))
+            llReleaseControls();
+
+        lock (m_experienceLock)
+        {
+            TaskInventoryDictionary inventory = m_host.TaskInventory;
+            inventory.LockItemsForWrite(true);
+            try
+            {
+                if (!inventory.TryGetValue(m_item.ItemID, out TaskInventoryItem item))
+                    return false;
+                item.ExperienceID = experienceID;
+                if (HasExperienceGrant(item))
+                {
+                    item.PermsGranter = UUID.Zero;
+                    item.PermsMask = 0;
+                }
+            }
+            finally
+            {
+                inventory.LockItemsForWrite(false);
+            }
+        }
+
+        m_host.Inventory.ForceInventoryPersistence();
+        m_host.ParentGroup.HasGroupChanged = true;
+        return true;
+    }
+
+    /// <summary>The script holds a grant from its Experience, also after it released the controls.</summary>
+    private static bool HasExperienceGrant(TaskInventoryItem item)
+        => (item.PermsMask | ScriptBaseClass.PERMISSION_TAKE_CONTROLS) == ExperiencePermissionMask;
 
     public LSL_String llGetExperienceErrorMessage(LSL_Integer error)
     {
