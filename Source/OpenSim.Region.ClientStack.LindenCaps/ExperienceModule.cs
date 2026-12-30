@@ -39,6 +39,13 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     private readonly object m_permissionsLock = new();
     private Dictionary<UUID, Dictionary<UUID, bool>> m_ExperiencePermissions = new Dictionary<UUID, Dictionary<UUID, bool>>();
 
+    // Held from the store's read or write until m_ExperiencePermissions has its result, so what an avatar just
+    // blocked is not overwritten by a slower read that began before. A few avatars share each lock.
+    private readonly object[] m_permissionsStoreLocks = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
+
+    private object PermissionsStoreLock(UUID avatar_id)
+        => m_permissionsStoreLocks[(uint)avatar_id.GetHashCode() % (uint)m_permissionsStoreLocks.Length];
+
     // Keyed by service as well as experience: distinct regions can run distinct
     // services, and a UUID cached from one must never be served to another.
     private ExpiringCache<(IExperienceService, UUID), ExperienceInfo> m_ExperienceInfoCache = new();
@@ -201,11 +208,14 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         if (service == null || client == null)
             return;
 
-        Dictionary<UUID, bool> permissions = service.FetchExperiencePermissions(client.AgentId);
-        if (permissions != null)
+        lock (PermissionsStoreLock(client.AgentId))
         {
-            lock (m_permissionsLock)
-                m_ExperiencePermissions[client.AgentId] = permissions;
+            Dictionary<UUID, bool> permissions = service.FetchExperiencePermissions(client.AgentId);
+            if (permissions != null)
+            {
+                lock (m_permissionsLock)
+                    m_ExperiencePermissions[client.AgentId] = permissions;
+            }
         }
     }
 
@@ -476,25 +486,23 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         if (service == null)
             return false;
 
-        bool updated = service.UpdateExperiencePermissions(avatar_id, experience_id, allow ? ExperiencePermission.Allowed : ExperiencePermission.Blocked);
-        if(updated)
+        bool updated;
+        lock (PermissionsStoreLock(avatar_id))
         {
-            lock (m_permissionsLock)
+            updated = service.UpdateExperiencePermissions(avatar_id, experience_id, allow ? ExperiencePermission.Allowed : ExperiencePermission.Blocked);
+            if (updated)
             {
-                if (!m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
-                    m_ExperiencePermissions[avatar_id] = perms = new Dictionary<UUID, bool>();
-                perms[experience_id] = allow;
-            }
-
-            if (!allow && scene != null)
-            {
-                ScenePresence scenePresence;
-                if (scene.TryGetScenePresence(avatar_id, out scenePresence))
+                lock (m_permissionsLock)
                 {
-                    UpdateScriptExperiencePerms(scenePresence, true, experience_id);
+                    if (!m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                        m_ExperiencePermissions[avatar_id] = perms = new Dictionary<UUID, bool>();
+                    perms[experience_id] = allow;
                 }
             }
         }
+
+        if (updated && !allow && scene.TryGetScenePresence(avatar_id, out ScenePresence scenePresence))
+            UpdateScriptExperiencePerms(scenePresence, true, experience_id);
         return updated;
     }
 
@@ -506,16 +514,19 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         if (service == null)
             return false;
 
-        bool updated = service.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.None);
-        if (updated)
+        lock (PermissionsStoreLock(avatar_id))
         {
-            lock (m_permissionsLock)
+            bool updated = service.UpdateExperiencePermissions(avatar_id, experience_id, ExperiencePermission.None);
+            if (updated)
             {
-                if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
-                    perms.Remove(experience_id);
+                lock (m_permissionsLock)
+                {
+                    if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> perms))
+                        perms.Remove(experience_id);
+                }
             }
+            return updated;
         }
-        return updated;
     }
 
     public UUID[] GetAllowedExperiences(UUID avatar_id)
@@ -898,7 +909,9 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                 ? perms.Where(x => x.Value).Select(x => x.Key).ToHashSet()
                 : new HashSet<UUID>();
 
-        var allowed = estate_experiences.Union(parcel_experiences).Where(x => agent_allowed.Contains(x)).ToHashSet();
+        // A block of the estate wins over every allow, as when a script asks for the permission
+        var allowed = estate_experiences.Union(parcel_experiences).Except(scene.RegionInfo.EstateSettings.BlockedExperiences)
+            .Where(x => agent_allowed.Contains(x)).ToHashSet();
 
         scene.ForEachSOG(sog =>
         {

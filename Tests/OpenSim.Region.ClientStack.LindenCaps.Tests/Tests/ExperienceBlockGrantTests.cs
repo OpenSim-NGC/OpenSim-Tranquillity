@@ -68,6 +68,7 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         private readonly UUID m_other = UUID.Random();
 
         private readonly TestScene m_scene;
+        private readonly StubExperienceService m_service;
         private readonly ExperienceModule m_module;
         private readonly ScenePresence m_avatar;
         private readonly RecordingEngine m_engineA;
@@ -78,7 +79,9 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         {
             m_scene = new SceneHelpers().SetupScene();
 
-            m_scene.RegisterModuleInterface<IExperienceService>(StubExperienceService.Create());
+            IExperienceService service = StubExperienceService.Create();
+            m_service = (StubExperienceService)(object)service;
+            m_scene.RegisterModuleInterface(service);
             m_engineA = RecordingEngine.Create("EngineA");
             m_engineB = RecordingEngine.Create("EngineB");
             m_scene.StackModuleInterface<IScriptModule>((IScriptModule)(object)m_engineA);
@@ -232,6 +235,48 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Equal((part.UUID, yengine.ItemID, m_avatar.UUID, m_blocked, YEngineExperienceMask, XP_ERROR_NOT_PERMITTED_LAND), revoked);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void EnteringAParcelThatAllowsWhatTheEstateBlocksEndsTheGrant(bool estateBlocks)
+        {
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, YEngineExperienceMask);
+            Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true));
+            ILandObject parcel = m_scene.LandChannel.GetLandObject(m_avatar.AbsolutePosition);
+            m_scene.LandChannel = StubProxy.Create<ILandChannel>((method, _) =>
+                method.Name == nameof(ILandChannel.GetLandObject) ? (true, (object)parcel) : (false, null));
+            parcel.LandData.ParcelAccessList.Add(
+                new LandAccessEntry { AgentID = m_blocked, Flags = (AccessList)ExperienceModule.ACCESS_LIST_ALLOWED });
+            if (estateBlocks)
+                m_scene.RegionInfo.EstateSettings.BlockedExperiences = new[] { m_blocked };
+
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(m_avatar, 1, m_scene.RegionInfo.RegionID);
+
+            if (estateBlocks)
+                AssertGrant(item, UUID.Zero, 0);
+            else
+                AssertGrant(item, m_avatar.UUID, YEngineExperienceMask);
+        }
+
+        [Fact]
+        public void ABlockSetWhileTheAvatarsPermissionsAreReadIsKept()
+        {
+            Task<bool> block = null;
+            m_service.Fetch = avatar =>
+            {
+                // The store read its rows before the block; the block may be done before they arrive
+                block = Task.Run(() => m_module.SetExperiencePermissions(avatar, m_blocked, false));
+                block.Wait(500);
+                return new Dictionary<UUID, bool> { [m_blocked] = true };
+            };
+
+            m_scene.EventManager.TriggerOnNewClient(StubProxy.Create<IClientAPI>((method, _) =>
+                method.Name == "get_AgentId" ? (true, (object)m_avatar.UUID) : (false, null)));
+
+            Assert.True(block.Result);
+            Assert.Equal(ExperiencePermission.Blocked, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
+        }
+
         public class RecordingAttachments : DispatchProxy
         {
             public readonly List<SceneObjectGroup> Detached = new();
@@ -309,13 +354,15 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         /// <summary>IExperienceService stand-in: stores every permission change, knows no Experience.</summary>
         public class StubExperienceService : DispatchProxy
         {
+            public Func<UUID, Dictionary<UUID, bool>> Fetch = _ => new Dictionary<UUID, bool>();
+
             public static IExperienceService Create() => DispatchProxy.Create<IExperienceService, StubExperienceService>();
 
             protected override object Invoke(MethodInfo targetMethod, object[] args)
             {
                 return targetMethod.Name switch
                 {
-                    nameof(IExperienceService.FetchExperiencePermissions) => new Dictionary<UUID, bool>(),
+                    nameof(IExperienceService.FetchExperiencePermissions) => Fetch((UUID)args[0]),
                     nameof(IExperienceService.UpdateExperiencePermissions) => true,
                     _ => throw new NotSupportedException(targetMethod.Name),
                 };
