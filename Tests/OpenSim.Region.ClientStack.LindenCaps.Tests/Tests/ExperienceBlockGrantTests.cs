@@ -95,6 +95,8 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             SceneHelpers.SetupSceneModules(m_scene, config, m_module);
 
             m_avatar = SceneHelpers.AddScenePresence(m_scene, UUID.Random());
+            // Once for the new client, and once on another thread as it became a root agent
+            Assert.True(SpinWait.SpinUntil(() => m_service.Fetches == 2, 10000));
 
             m_scene.EventManager.OnExperiencePermissionsRevoked +=
                 (partId, itemId, granter, experience, mask, reason) => m_revoked.Add((partId, itemId, granter, experience, mask, reason));
@@ -269,16 +271,25 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             AssertGrant(earlier, UUID.Zero, 0);
         }
 
-        /// <summary>The avatar was away, blocked the Experience there, and comes back.</summary>
-        [Fact]
-        public void ABlockSetInAnotherSimulatorEndsTheGrantsHereWhenTheAvatarReturns()
+        /// <summary>
+        /// The avatar was away, blocked the Experience there, and comes back: as a new client, or over a border while its
+        /// child agent was still here.
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ABlockSetInAnotherSimulatorEndsTheGrantsHereWhenTheAvatarReturns(bool newClient)
         {
             var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
             var (_, other) = AddScript(m_other, m_avatar.UUID, SLExperienceMask);
             m_service.Fetch = _ => new Dictionary<UUID, bool> { [m_blocked] = false, [m_other] = true };
 
-            m_scene.EventManager.TriggerOnNewClient(m_avatar.ControllingClient);
+            if (newClient)
+                m_scene.EventManager.TriggerOnNewClient(m_avatar.ControllingClient);
+            else
+                m_scene.EventManager.TriggerOnMakeRootAgent(m_avatar);
 
+            Assert.True(SpinWait.SpinUntil(() => m_revoked.Count != 0, 10000), "the grant stays");
             AssertGrant(item, UUID.Zero, 0);
             AssertGrant(other, m_avatar.UUID, SLExperienceMask);
             Assert.Equal(new object[] { m_avatar.UUID.ToString(), XP_ERROR_NOT_PERMITTED }, Assert.Single(m_engineA.Posts).args);
@@ -459,6 +470,72 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             AssertGrant(item, m_avatar.UUID, SLExperienceMask);
             Assert.Empty(m_engineA.Posts);
             Assert.Empty(m_revoked);
+        }
+
+        /// <summary>What a script asks the service itself: a block found there ends the grants, no answer changes nothing.</summary>
+        [Theory]
+        [InlineData(false, ExperiencePermission.Blocked)]
+        [InlineData(true, ExperiencePermission.Allowed)]
+        [InlineData(null, ExperiencePermission.None)]
+        public void WhatIsStoredIsReadWhateverIsKnownHere(bool? stored, ExperiencePermission expected)
+        {
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
+            m_service.Fetch = _ => stored == null ? new() : new() { [m_blocked] = stored.Value };
+
+            Assert.Equal(expected, m_module.ReadPermission(m_scene.RegionInfo.RegionID, m_avatar.UUID, m_blocked));
+
+            bool blocked = stored == false;
+            Assert.Equal(blocked ? ExperiencePermission.Blocked : ExperiencePermission.Allowed, m_module.GetExperiencePermission(m_avatar.UUID, m_blocked));
+            AssertGrant(item, blocked ? UUID.Zero : m_avatar.UUID, blocked ? 0 : SLExperienceMask);
+        }
+
+        [Theory]
+        [InlineData("not read")]
+        [InlineData("read fails")]
+        [InlineData("another region")]
+        public void WhatCannotBeReadIsNoAnswer(string why)
+        {
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, SLExperienceMask);
+            m_service.Fetch = _ => why switch
+            {
+                "not read" => null,
+                "read fails" => throw new InvalidOperationException("service down"),
+                _ => new() { [m_blocked] = false },
+            };
+
+            Assert.Null(m_module.ReadPermission(why == "another region" ? UUID.Random() : m_scene.RegionInfo.RegionID, m_avatar.UUID, m_blocked));
+
+            AssertGrant(item, m_avatar.UUID, SLExperienceMask);
+        }
+
+        /// <summary>
+        /// After a block the avatar's other YEngine grants are looked at too. While that goes on, the avatar allows the
+        /// Experience again and a script gets a new grant.
+        /// </summary>
+        [Fact]
+        public void AGrantMadeWhileTheOthersAreLookedAtStays()
+        {
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            var (_, before) = AddScript(m_blocked, UUID.Zero, 0);
+            var (_, notAllowed) = AddScript(m_other, m_avatar.UUID, YEngineExperienceMask);
+            var (_, after) = AddScript(m_blocked, UUID.Zero, 0);
+            m_scene.EventManager.OnExperiencePermissionsRevoked += (_, _, _, experience, _, _) =>
+            {
+                Assert.Equal(m_other, experience);
+                m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+                foreach (TaskInventoryItem item in new[] { before, after })   // whichever comes later in the scan counts
+                {
+                    item.PermsGranter = m_avatar.UUID;
+                    item.PermsMask = YEngineExperienceMask;
+                }
+            };
+
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false);
+
+            AssertGrant(notAllowed, UUID.Zero, 0);
+            AssertGrant(before, m_avatar.UUID, YEngineExperienceMask);
+            AssertGrant(after, m_avatar.UUID, YEngineExperienceMask);
         }
 
         [Fact]
@@ -736,11 +813,14 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             public Func<UUID, Dictionary<UUID, bool>> Fetch = _ => new Dictionary<UUID, bool>();
             public Func<UUID, ExperiencePermission, bool> Update = (_, _) => true;
             public ExperienceInfo[] Infos;
+            public volatile int Fetches;
 
             public static IExperienceService Create() => DispatchProxy.Create<IExperienceService, StubExperienceService>();
 
             protected override object Invoke(MethodInfo targetMethod, object[] args)
             {
+                if (targetMethod.Name == nameof(IExperienceService.FetchExperiencePermissions))
+                    Interlocked.Increment(ref Fetches);
                 return targetMethod.Name switch
                 {
                     nameof(IExperienceService.FetchExperiencePermissions) => Fetch((UUID)args[0]),

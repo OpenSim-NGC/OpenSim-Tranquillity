@@ -290,7 +290,11 @@ public class ExperienceModuleRegionTests
         ((ServiceStub)(object)service).Fails = fails;
         scene.RegisterModuleInterface(service);
         if (withModule)
-            scene.RegisterModuleInterface<IExperienceModule>(EnabledModule());
+        {
+            ExperienceModule module = EnabledModule();
+            module.AddRegion(scene);
+            module.RegionLoaded(scene);
+        }
         PhloxExperienceAdapter adapter = Adapter(scene);
 
         Assert.Equal(fails, adapter.IsAgentBlocked(UUID.Random(), UUID.Random()));
