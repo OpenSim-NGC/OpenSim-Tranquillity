@@ -4852,7 +4852,7 @@ public void llDetachFromAvatar()
                 m_waitingForScriptAnswer=true;
             }
 
-            ExperienceDialogs.NoteOrdinary(presence.ControllingClient, m_host.UUID, m_item.ItemID, perm, ExperiencePermissionMask);
+            ExperienceDialogs.NoteOrdinary(presence.ControllingClient, m_host.UUID, m_item.ItemID, perm);
             presence.ControllingClient.SendScriptQuestion(
                 m_host.UUID, m_host.ParentGroup.RootPart.Name, ownerName, m_item.ItemID, perm, UUID.Zero);
 
