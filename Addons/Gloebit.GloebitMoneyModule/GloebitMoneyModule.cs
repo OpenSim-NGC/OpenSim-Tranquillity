@@ -393,7 +393,8 @@ public class GloebitMoneyModule : IMoneyModule, ISharedRegionModule, GloebitTran
             m_dbConnectionString = config.GetString("GLBSpecificConnectionString");
             
             /*** Get Gloebit API configuration details ***/
-            string envString = config.GetString("GLBEnvironment", "sandbox");
+            // The sandbox environment has been decommissioned, so default to production.
+            string envString = config.GetString("GLBEnvironment", "production");
             switch(envString) 
             {
                 case "sandbox":
