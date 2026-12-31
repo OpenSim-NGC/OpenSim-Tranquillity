@@ -34,6 +34,8 @@ namespace Phlox.ScriptEngine
         ServiceCallDeferralMode ServiceCallDeferral { get; }
         bool AllowGodFunctions { get; }
         bool AutomaticLinkPermission { get; }
+        /// <summary>[LL-Functions] SecondLifeHmac: llHMAC takes (private_key, message) as Second Life does.</summary>
+        bool SecondLifeHmac => false;
         float MinTimerInterval { get; }
 
         // Halcyon's anti-abuse slowdowns, each on or off.
