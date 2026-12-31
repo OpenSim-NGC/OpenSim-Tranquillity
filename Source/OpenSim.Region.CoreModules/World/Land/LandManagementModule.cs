@@ -128,8 +128,11 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
         get { return null; }
     }
 
+    private int minimumParcelPrims;
+
     public void Initialise(IConfigSource source)
     {
+        minimumParcelPrims = Math.Max(0, source.Configs["PrimLimitsModule"]?.GetInt("MinimumParcelPrims", 0) ?? 0);
         shouldLimitParcelLayerInfoToViewDistance = true;
         parcelLayerViewDistance = 128;
         IConfig landManagementConfig = source.Configs["LandManagement"];
@@ -745,6 +748,9 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
     /// let go (see <see cref="EventManagerOnIncomingLandDataFromStorage"/>).</param>
     private ILandObject AddLandObject(ILandObject new_land, bool fireAdded)
     {
+        if (new_land is LandObject parcel)
+            parcel.MinimumParcelPrims = minimumParcelPrims;
+
         // Only now can we add the prim counts to the land object - we rely on the global ID which is generated
         // as a random UUID inside LandData initialization
         if (m_primCountModule is not null)

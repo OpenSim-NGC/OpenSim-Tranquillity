@@ -50,6 +50,54 @@ public sealed class OutboundUrlFilterRefusedException : HttpRequestException
         => e.InnerException as OutboundUrlFilterRefusedException ?? e;
 }
 
+/// <summary>
+/// The script HTTP-in endpoints the simulator actually registered, by listener port, scheme and URL code.
+/// <see cref="OutboundUrlFilter"/> allows a loopback request to /lslhttp or /lslhttps only when an entry here
+/// matches the request's port, scheme and code, so a bare /lslhttp path on an arbitrary port or code cannot
+/// bypass the outbound restrictions. UrlModule registers an endpoint when it adds the HTTP handler and
+/// unregisters it when the handler is removed.
+/// </summary>
+public static class RegisteredScriptEndpoints
+{
+    private static readonly object m_lock = new();
+    private static readonly HashSet<(int Port, bool IsSecure, string UrlCode)> m_endpoints = new();
+
+    public static void Register(int port, bool isSecure, string urlCode)
+    {
+        lock (m_lock)
+            m_endpoints.Add((port, isSecure, urlCode.ToLowerInvariant()));
+    }
+
+    public static void Unregister(int port, bool isSecure, string urlCode)
+    {
+        lock (m_lock)
+            m_endpoints.Remove((port, isSecure, urlCode.ToLowerInvariant()));
+    }
+
+    /// <summary>
+    /// True when <paramref name="url"/> is exactly /lslhttp/&lt;code&gt; or /lslhttps/&lt;code&gt; (optionally with a
+    /// trailing slash) on the listener port and scheme a registered endpoint was created for.
+    /// </summary>
+    public static bool IsRegistered(Uri url)
+    {
+        if (url is null || !url.IsAbsoluteUri)
+            return false;
+
+        bool isSecure = string.Equals(url.Scheme, "https", StringComparison.OrdinalIgnoreCase);
+        if (!isSecure && !string.Equals(url.Scheme, "http", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        string[] segments = url.AbsolutePath.TrimEnd('/').Split('/');
+        if (segments.Length != 3 || segments[0].Length != 0
+            || !string.Equals(segments[1], isSecure ? "lslhttps" : "lslhttp", StringComparison.OrdinalIgnoreCase)
+            || !Guid.TryParse(segments[2], out Guid urlCode))
+            return false;
+
+        lock (m_lock)
+            return m_endpoints.Contains((url.Port, isSecure, urlCode.ToString()));
+    }
+}
+
 public class OutboundUrlFilter
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
@@ -344,6 +392,26 @@ public class OutboundUrlFilter
         return false;
     }
 
+    /// <summary>
+    /// A request to a script's own HTTP endpoint (/lslhttp or /lslhttps) to a
+    /// local address is script-to-script traffic, not an outbound request to
+    /// the network. The filter has no path in IsAddressAllowed, so the
+    /// exception is applied by the callers that have the URL, and only for an
+    /// endpoint UrlModule actually registered on that port and scheme.
+    /// </summary>
+    private static bool IsScriptEndpoint(Uri url) => RegisteredScriptEndpoints.IsRegistered(url);
+
+    private static bool IsLocalAddress(IPAddress addr)
+    {
+        // Loopback only. The blacklist networks are private ranges on other hosts too;
+        // treating them as local would let any /lslhttp URL to any internal address
+        // bypass the outbound restrictions.
+        if (IPAddress.IsLoopback(addr))
+            return true;
+        IPAddress v4 = AsIPv4(addr);
+        return v4 is not null && IPAddress.IsLoopback(v4);
+    }
+
     private static string Describe(IPAddress[] addresses)
         => string.Join(", ", addresses.Select(a => a.ToString()).OrderBy(a => a, StringComparer.Ordinal));
 
@@ -456,7 +524,8 @@ public class OutboundUrlFilter
             foundIpv4Address = true;
 
             // Found at least one address in a blacklist and not a blacklist exception
-            if (!IsAddressAllowed(addr, url.Port))
+            if (!IsAddressAllowed(addr, url.Port)
+                && !(IsScriptEndpoint(url) && IsLocalAddress(addr)))
                 return false;
         }
 
@@ -585,9 +654,11 @@ public class OutboundUrlFilter
 
         Exception lastError = null;
         bool anyAllowed = false;
+        Uri requestUri = context.InitialRequestMessage?.RequestUri;
         foreach (IPAddress addr in addresses)
         {
-            if (!IsAddressAllowed(addr, endPoint.Port))
+            if (!IsAddressAllowed(addr, endPoint.Port)
+                && !(IsScriptEndpoint(requestUri) && IsLocalAddress(addr)))
                 continue;
 
             anyAllowed = true;

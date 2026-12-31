@@ -196,6 +196,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
     protected int m_sleepMsOnGetNotecardLine = 100;
     protected string m_internalObjectHost = "lsl.opensim.local";
     protected bool m_restrictEmail = false;
+    protected bool m_secondLifeHmac = false;
     protected ISoundModule m_SoundModule = null;
 
     protected float m_avatarHeightCorrection = 0.2f;
@@ -552,6 +553,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
             if (lslConfig != null)
             {
                 m_restrictEmail = lslConfig.GetBoolean("RestrictEmail", m_restrictEmail);
+                m_secondLifeHmac = lslConfig.GetBoolean("SecondLifeHmac", m_secondLifeHmac);
                 m_avatarHeightCorrection = lslConfig.GetFloat("AvatarHeightCorrection", m_avatarHeightCorrection);
                 m_useSimpleBoxesInGetBoundingBox = lslConfig.GetBoolean("UseSimpleBoxesInGetBoundingBox", m_useSimpleBoxesInGetBoundingBox);
                 m_addStatsInGetBoundingBox = lslConfig.GetBoolean("AddStatsInGetBoundingBox", m_addStatsInGetBoundingBox);
@@ -7594,6 +7596,91 @@ public void llDetachFromAvatar()
         return AttachmentsList;
     }
 
+    // Null when the options do not set a speed
+    private static float? CharacterSpeed(LSL_List options)
+    {
+        float? speed = null;
+        for (int i = 0; i + 1 < options.Length; i += 2)
+        {
+            if (options.Data[i] is LSL_Integer option && option.value == ScriptBaseClass.CHARACTER_DESIRED_SPEED)
+            {
+                speed = options.Data[i + 1] switch
+                {
+                    LSL_Float number => (float)number.value,
+                    LSL_Integer number => number.value,
+                    _ => speed
+                };
+            }
+        }
+        return speed;
+    }
+
+    public void llCreateCharacter(LSL_List options)
+    {
+        ScriptCharacters.Create(m_host, m_item.ItemID, CharacterSpeed(options) ?? 1f);
+    }
+
+    public void llDeleteCharacter()
+    {
+        ScriptCharacters.Delete(m_host);
+    }
+
+    public void llNavigateTo(LSL_Vector pos, LSL_List options)
+    {
+        ScriptCharacters.NavigateTo(m_host, pos);
+    }
+
+    public void llUpdateCharacter(LSL_List options)
+    {
+        if (CharacterSpeed(options) is float speed)
+            ScriptCharacters.SetSpeed(m_host, speed);
+    }
+
+    public void llPursue(LSL_Key targetID, LSL_List options)
+    {
+        if (UUID.TryParse(targetID, out UUID target))
+            ScriptCharacters.Pursue(m_host, target);
+    }
+
+    public void llEvade(LSL_Key targetID, LSL_List options)
+    {
+        if (UUID.TryParse(targetID, out UUID target))
+            ScriptCharacters.Evade(m_host, target);
+    }
+
+    public void llFleeFrom(LSL_Vector source, LSL_Float distance, LSL_List options)
+    {
+        ScriptCharacters.FleeFrom(m_host, source, (float)distance);
+    }
+
+    public void llWanderWithin(LSL_Vector origin, LSL_Vector distances, LSL_List options)
+    {
+        ScriptCharacters.WanderWithin(m_host, origin, distances);
+    }
+
+    public void llPatrolPoints(LSL_List points, LSL_List options)
+    {
+        List<Vector3> positions = [];
+        foreach (object item in points.Data)
+        {
+            if (item is LSL_Vector v)
+                positions.Add(v);
+        }
+        if (!ScriptCharacters.Patrol(m_host, positions))
+            Error("llPatrolPoints", "needs at least two points");
+    }
+
+    public void llExecCharacterCmd(LSL_Integer command, LSL_List parameters)
+    {
+        if (command == ScriptBaseClass.CHARACTER_CMD_STOP || command == ScriptBaseClass.CHARACTER_CMD_SMOOTH_STOP)
+            ScriptCharacters.Stop(m_host);
+    }
+
+    public LSL_List llGetClosestNavPoint(LSL_Vector point, LSL_List options)
+    {
+        return ScriptCharacters.IsNavigable(World, point) ? new LSL_List(new LSL_Vector(point)) : new LSL_List();
+    }
+
     public LSL_List llGetAttachedListFiltered(LSL_Key id, LSL_List options)
     {
         if (!UUID.TryParse(id, out UUID avatarID) || !World.TryGetScenePresence(avatarID, out ScenePresence avatar) || avatar.IsDeleted)
@@ -13955,6 +14042,41 @@ public void llDetachFromAvatar()
         ScriptSleep(m_sleepMsOnLoadURL);
     }
 
+    public LSL_List llGetStaticPath(LSL_Vector startPos, LSL_Vector endPos, LSL_Float radius, LSL_List parameters)
+    {
+        // No navmesh in this tree: report a straight-line path, as Phlox
+        // does, with status 0 (success).
+        return new LSL_List(new object[] { startPos, endPos, new LSL_Integer(0) });
+    }
+
+    public LSL_Integer llOpenFloater(LSL_String floaterName, LSL_String url, LSL_List paramList)
+    {
+        // Viewer floaters are viewer-side. Web floaters are opened through
+        // the load-URL message to the permission granter, as Phlox does;
+        // other floater types have no server-side equivalent. Like llLoadURL,
+        // only http/https URLs are sent and group-owned scripts send nothing;
+        // 0 on success, -1 when nothing was sent.
+        if (string.IsNullOrEmpty(url) || m_item.PermsGranter.IsZero()
+            || m_host.OwnerID.Equals(m_host.GroupID))
+            return -1;
+        try
+        {
+            Uri check = new(url);
+            if (check.Scheme != Uri.UriSchemeHttp && check.Scheme != Uri.UriSchemeHttps)
+                return -1;
+        }
+        catch
+        {
+            return -1;
+        }
+        ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
+        if (presence is null || presence.IsChildAgent)
+            return -1;
+        presence.ControllingClient.SendLoadURL(floaterName, m_host.UUID, m_host.OwnerID,
+            false, floaterName, url);
+        return 0;
+    }
+
     public void llParcelMediaCommandList(LSL_List commandList)
     {
         // according to the docs, this command only works if script owner and land owner are the same
@@ -19080,6 +19202,25 @@ public void llDetachFromAvatar()
         return m_envModule.GetRegionSunDir(z);
     }
 
+    public LSL_Vector llGetRegionLightDir()
+    {
+        if (m_envModule is null)
+            return new LSL_Vector(0f, 0.7071068f, 0.7071068f);
+
+        float z = m_host.GetWorldPosition().Z;
+        return new LSL_Vector(m_envModule.GetRegionSunDir(z));
+    }
+
+    // No viewer sends game-control state to this region, so every call is
+    // the case the SL wiki documents as -1: no game-control data for the
+    // avatar. The other two read as the same "no data": empty axes, no
+    // buttons.
+    public LSL_Integer llGetGameControlMode(LSL_String id) => -1;
+
+    public LSL_List llGetGameControlModeAxes(LSL_String id) => new();
+
+    public LSL_Integer llGetGameControlModeButtons(LSL_String id) => 0;
+
     public LSL_Vector llGetMoonDirection()
     {
 
@@ -19654,6 +19795,102 @@ public void llDetachFromAvatar()
 
         UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
         return rq.ToString();
+    }
+
+    // The ...SL wrappers answer synchronously with SL's CSV shape
+    // "1,<value>" on success and "0,<XP_ERROR>" on failure, unlike the
+    // async dataserver forms above.
+    private bool KeyValueSLAllowed()
+    {
+        return m_item.ExperienceID != UUID.Zero
+            && CheckExperienceAccessAtPos(m_host.AbsolutePosition, m_item.ExperienceID);
+    }
+
+    // A store that fails is an answer to the script too, not a script error
+    private static LSL_String AnsweredNow(string function, Func<LSL_String> keyValueAction)
+    {
+        try
+        {
+            return keyValueAction();
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning("[LSL_Api]: {Function} failed: {Error}", function, e.Message);
+            return new LSL_String($"0,{ScriptBaseClass.XP_ERROR_STORAGE_EXCEPTION}");
+        }
+    }
+
+    public LSL_String llCreateKeyValueSL(LSL_String key, LSL_String value)
+    {
+        if (!KeyValueSLAllowed())
+            return new LSL_String($"0,{ScriptBaseClass.XP_ERROR_NO_EXPERIENCE}");
+
+        return AnsweredNow(nameof(llCreateKeyValueSL), () => World.ExperienceModule.CreateKeyValue(m_item.ExperienceID, key, value) switch
+        {
+            "success" => new LSL_String("1," + (string)value),
+            "exists" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_STORAGE_EXCEPTION}"),
+            "full" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_QUOTA_EXCEEDED}"),
+            _ => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_UNKNOWN_ERROR}"),
+        });
+    }
+
+    public LSL_String llReadKeyValueSL(LSL_String key)
+    {
+        if (!KeyValueSLAllowed())
+            return new LSL_String($"0,{ScriptBaseClass.XP_ERROR_NO_EXPERIENCE}");
+
+        return AnsweredNow(nameof(llReadKeyValueSL), () => World.ExperienceModule.GetKeyValue(m_item.ExperienceID, key) is string get
+            ? new LSL_String("1," + get)
+            : new LSL_String($"0,{ScriptBaseClass.XP_ERROR_KEY_NOT_FOUND}"));
+    }
+
+    public LSL_String llUpdateKeyValueSL(LSL_String key, LSL_String value, LSL_String check)
+    {
+        if (!KeyValueSLAllowed())
+            return new LSL_String($"0,{ScriptBaseClass.XP_ERROR_NO_EXPERIENCE}");
+
+        // A check that is not empty is the value the key must still have
+        string original = check;
+        return AnsweredNow(nameof(llUpdateKeyValueSL), () => World.ExperienceModule.UpdateKeyValue(m_item.ExperienceID, key, value, !string.IsNullOrEmpty(original), original ?? string.Empty) switch
+        {
+            "success" => new LSL_String("1," + (string)value),
+            "mismatch" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_RETRY_UPDATE}"),
+            "missing" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_KEY_NOT_FOUND}"),
+            "full" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_QUOTA_EXCEEDED}"),
+            _ => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_UNKNOWN_ERROR}"),
+        });
+    }
+
+    public LSL_Integer llClearKeyValue()
+    {
+        if (!KeyValueSLAllowed())
+            return -1;
+
+        try
+        {
+            // The keys that are left move up, so every batch is the first one
+            while (World.ExperienceModule.GetKeys(m_item.ExperienceID, 0, 1000) is { Length: > 0 } keys)
+            {
+                bool deleted = false;
+                foreach (string key in keys)
+                {
+                    string result = World.ExperienceModule.DeleteKey(m_item.ExperienceID, key);
+                    if (result == "success")
+                        deleted = true;
+                    else if (result != "missing")
+                        return -1;
+                }
+                if (!deleted)
+                    return -1;
+            }
+            // No keys is also what a remote store that could not list them answers
+            return World.ExperienceModule.GetKeyCount(m_item.ExperienceID) == 0 ? 0 : -1;
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning("[LSL_Api]: llClearKeyValue failed: {0}", e.Message);
+            return -1;
+        }
     }
 
     public LSL_Key llKeysKeyValue(LSL_Integer first, LSL_Integer count)
@@ -21576,6 +21813,11 @@ public void llDetachFromAvatar()
         return new LSL_Vector(Util.sRGBtoLinear((float)src.x), Util.sRGBtoLinear((float)src.y), Util.sRGBtoLinear((float)src.z));
     }
 
+    // SL's spelling of the same conversion; the wiki notes the name is a
+    // misnomer (LSL colour is Rec.709) but both spellings implement the
+    // sRGB formula.
+    public LSL_Vector llSRGB2Linear(LSL_Vector src) => llsRGB2Linear(src);
+
     public void llLinksetDataReset()
     {
         var rootPrim = m_host.ParentGroup.RootPart;
@@ -22135,6 +22377,74 @@ public void llDetachFromAvatar()
             GltfMaterialOverride.Edit(part, face, o => { foreach (var edit in edits) edit(o); });
     }
 
+    private static bool IsFaceOf(SceneObjectPart part, int face) =>
+        face == ScriptBaseClass.ALL_SIDES || (face >= 0 && face < part.GetNumberOfSides());
+
+    public LSL_String llGetMaterialOverride(LSL_Integer face, LSL_List paramList)
+    {
+        if (m_host.Shape?.RenderMaterials?.overrides is null || !IsFaceOf(m_host, face))
+            return LSL_String.Empty;
+
+        foreach (var ovr in m_host.Shape.RenderMaterials.overrides)
+        {
+            if (face == ScriptBaseClass.ALL_SIDES || ovr.te_index == (byte)(int)face)
+            {
+                if (!string.IsNullOrEmpty(ovr.data))
+                    return ovr.data;
+            }
+        }
+        return LSL_String.Empty;
+    }
+
+    public LSL_List llGetLinkGLTFOverrides(LSL_Integer link, LSL_Integer face)
+    {
+        LSL_List result = new();
+        foreach (SceneObjectPart part in GetLinkParts(link))
+        {
+            if (part.Shape?.RenderMaterials?.overrides is null || !IsFaceOf(part, face))
+                continue;
+
+            foreach (var ovr in part.Shape.RenderMaterials.overrides)
+            {
+                if (face != ScriptBaseClass.ALL_SIDES && ovr.te_index != (byte)(int)face)
+                    continue;
+
+                if (string.IsNullOrEmpty(ovr.data))
+                    continue;
+
+                try
+                {
+                    if (OSDParser.DeserializeLLSDNotation(ovr.data) is OSDMap map)
+                    {
+                        foreach (string key in map.Keys)
+                        {
+                            string readableKey = key switch
+                            {
+                                "bc" => "base_color",
+                                "mf" => "metallic_factor",
+                                "rf" => "roughness_factor",
+                                "ec" => "emissive_factor",
+                                "am" => "alpha_mode",
+                                "ac" => "alpha_cutoff",
+                                "ds" => "double_sided",
+                                _ => key,
+                            };
+                            result.Add(new LSL_String(readableKey));
+                            result.Add(new LSL_String(map[key].ToString()));
+                        }
+                    }
+                }
+                catch
+                {
+                    result.Add(new LSL_String("raw"));
+                    result.Add(new LSL_String(ovr.data));
+                }
+            }
+            break; // only first matching link part
+        }
+        return result;
+    }
+
     /// <summary>
     /// A render material as llSetRenderMaterial and PRIM_RENDER_MATERIAL name it: a material item in the script's
     /// prim, else a key (NULL_KEY: none). Anything else is an error.
@@ -22522,7 +22832,7 @@ public void llDetachFromAvatar()
         return new(at > 0 ? 1 : -1, left, up);
     }
 
-    static string HMAC_SHA224(string key, string message)
+    static byte[] HMAC_SHA224(string key, string message)
     {
         const int blockSize = 64;
         byte[] keyBytes = Encoding.UTF8.GetBytes(key);
@@ -22531,7 +22841,7 @@ public void llDetachFromAvatar()
         {
             using (SHA224 sha224 = SHA224.Create())
             {
-                byte[] hashedBytes = sha224.ComputeHash(keyBytes);
+                keyBytes = sha224.ComputeHash(keyBytes);
             }
         }
 
@@ -22570,9 +22880,14 @@ public void llDetachFromAvatar()
 
         using (SHA224 sha224 = SHA224.Create())
         {
-            return Util.bytesToLowcaseHexString(sha224.ComputeHash(outer));
+            return sha224.ComputeHash(outer);
         }
     }
+
+    // Second Life returns llHMAC Base64-encoded (wiki llHMAC). YEngine has always returned lowercase hex, and
+    // OpenSim content relies on that, so the Second Life encoding is opt-in: [LL-Functions] SecondLifeHmac.
+    private string EncodeHmac(byte[] hash)
+        => m_secondLifeHmac ? Convert.ToBase64String(hash) : Util.bytesToLowcaseHexString(hash);
 
     public LSL_String llHMAC(LSL_String private_key, LSL_String message, LSL_String algo)
     {
@@ -22591,7 +22906,7 @@ public void llDetachFromAvatar()
                     hasher = new HMACSHA1(Encoding.UTF8.GetBytes(private_key));
                     break;
                 case "sha224":
-                    return HMAC_SHA224(private_key, message);
+                    return new LSL_String(EncodeHmac(HMAC_SHA224(private_key, message)));
 
                 case "sha256":
                     hasher = new HMACSHA256(Encoding.UTF8.GetBytes(private_key));
@@ -22619,7 +22934,7 @@ public void llDetachFromAvatar()
             {
                 hasher.Dispose();
             }
-            return new LSL_String(Util.bytesToLowcaseHexString(hashBytes));
+            return new LSL_String(EncodeHmac(hashBytes));
         }
         catch { }
         return new LSL_String();
