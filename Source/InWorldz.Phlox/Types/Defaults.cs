@@ -3995,7 +3995,7 @@ namespace InWorldz.Phlox.Types
                 FunctionName = "llHMAC",
                 ReturnType = VarType.String,
                 ParamTypes = new VarType[] {VarType.String, VarType.String, VarType.String},
-                ParamNames = new string[] {"msg", "privateKey", "algorithm"},
+                ParamNames = new string[] {"privateKey", "msg", "algorithm"},
                 TableIndex = 566
             }},
             {"llSHA256String", new FunctionSig {
