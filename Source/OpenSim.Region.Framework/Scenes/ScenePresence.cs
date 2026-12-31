@@ -392,6 +392,10 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     private float m_healRate = 1f;
     private float m_healRatePerFrame = 0.05f;
 
+    // Serializes health read-modify-write so concurrent damage batches
+    // cannot lose updates. Script events are raised outside this lock.
+    private readonly object m_healthLock = new();
+
     private static readonly Vector3[] Dir_Vectors = new Vector3[6] {
             new Vector3(1.0f, 0, 0), //FORWARD
             new Vector3(-1.0f,0,0), //BACK
@@ -601,9 +605,12 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     {
         set
         {
-            m_invulnerable = value;
-            if(value && Health != 100.0f)
-                Health = 100.0f;
+            lock (m_healthLock)
+            {
+                m_invulnerable = value;
+                if(value && Health != 100.0f)
+                    Health = 100.0f;
+            }
         }
         get { return m_invulnerable; }
     }
@@ -1029,7 +1036,13 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     public float Health
     {
         get { return m_health; }
-        set { m_health = value; }
+        set
+        {
+            if (!float.IsFinite(value))
+                return;
+            lock (m_healthLock)
+                m_health = value;
+        }
     }
 
     public float HealRate
@@ -1037,17 +1050,22 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         get { return m_healRate; }
         set
         {
-            if(value > 100.0f)
-                m_healRate = 100.0f;
-            else if (value <= 0.0)
-                m_healRate = 0.0f;
-            else
-                m_healRate = value;
+            if (!float.IsFinite(value))
+                return;
+            lock (m_healthLock)
+            {
+                if(value > 100.0f)
+                    m_healRate = 100.0f;
+                else if (value <= 0.0)
+                    m_healRate = 0.0f;
+                else
+                    m_healRate = value;
 
-            if(Scene != null)
-                m_healRatePerFrame = m_healRate * Scene.FrameTime;
-            else
-                m_healRatePerFrame = 0.05f;
+                if(Scene != null)
+                    m_healRatePerFrame = m_healRate * Scene.FrameTime;
+                else
+                    m_healRatePerFrame = 0.05f;
+            }
         }
     }
 
@@ -1341,19 +1359,22 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             }
         }
 
-        if(m_healRatePerFrame != 0f && Health != 100.0f)
+        lock (m_healthLock)
         {
-            Health += m_healRatePerFrame;
-            if(Health > 100.0f)
+            if (float.IsFinite(m_healRatePerFrame) && m_healRatePerFrame != 0f && Health != 100.0f)
             {
-                Health = 100.0f;
-                lastHealthSent = Health;
-                ControllingClient.SendHealth(Health);
-            }
-            else if(Math.Abs(Health - lastHealthSent) > 1.0)
-            {
-                lastHealthSent = Health;
-                ControllingClient.SendHealth(Health);
+                Health += m_healRatePerFrame;
+                if(Health > 100.0f)
+                {
+                    Health = 100.0f;
+                    lastHealthSent = Health;
+                    ControllingClient.SendHealth(Health);
+                }
+                else if(Math.Abs(Health - lastHealthSent) > 1.0)
+                {
+                    lastHealthSent = Health;
+                    ControllingClient.SendHealth(Health);
+                }
             }
         }
     }
@@ -5860,8 +5881,13 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     public void setHealthWithUpdate(float health)
     {
-        Health = health;
-        ControllingClient.SendHealth(Health);
+        if (!float.IsFinite(health))
+            return;
+        lock (m_healthLock)
+        {
+            Health = health;
+            ControllingClient.SendHealth(Health);
+        }
     }
 
     /// <summary>
@@ -5888,32 +5914,57 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         // 2. the adjusted amounts land; 3. final_damage sees what landed; 4. death, if Health hit 0.
         m_scene.EventManager.TriggerAvatarDamage(this, batch);
 
-        float startHealth = Health;
+        float startHealth;
+        float finalHealth;
         uint killerObj = 0;
-        foreach (DamageEntry d in batch)
+        bool dead;
+        // final_damage must see only what landed: nonfinite entries are skipped here
+        // and must not be reported as applied amounts.
+        List<DamageEntry> landed = new();
+        lock (m_healthLock)
         {
-            Health -= d.Amount;
-            if (Health <= 0.0f && d.SourceLocalId != 0)
-                killerObj = d.SourceLocalId;
+            if (Invulnerable)
+                return;
+            startHealth = Health;
+            foreach (DamageEntry d in batch)
+            {
+                // Invalid amounts are ignored so they cannot invalidate Health.
+                if (!float.IsFinite(d.Amount))
+                    continue;
+                landed.Add(d);
+                Health -= d.Amount;
+                if (Health <= 0.0f && d.SourceLocalId != 0)
+                    killerObj = d.SourceLocalId;
+            }
+
+            if (Health > 100.0f)
+                Health = 100.0f;
+            // Death fires only on a live-to-dead transition, not on every
+            // hit against an already-dead avatar.
+            dead = startHealth > 0.0f && Health <= 0.0f;
+            if (Health <= 0.0f)
+                Health = 0.0f;
+            finalHealth = Health;
         }
 
-        if (Health > 100.0f)
-            Health = 100.0f;
-        bool dead = Health <= 0.0f;
-        if (dead)
-            Health = 0.0f;
-
-        m_scene.EventManager.TriggerAvatarDamageApplied(this, batch);
+        m_scene.EventManager.TriggerAvatarDamageApplied(this, landed);
 
         if (dead)
         {
-            ControllingClient.SendHealth(Health);
+            lock (m_healthLock)
+            {
+                if (Health == finalHealth)
+                    ControllingClient.SendHealth(finalHealth);
+            }
             m_scene.EventManager.TriggerAvatarKill(killerObj, this);
             return;
         }
 
-        if (announce || Math.Abs(Health - startHealth) > 1.0)
-            ControllingClient.SendHealth(Health);
+        lock (m_healthLock)
+        {
+            if (Health == finalHealth && (announce || Math.Abs(finalHealth - startHealth) > 1.0))
+                ControllingClient.SendHealth(finalHealth);
+        }
     }
 
 

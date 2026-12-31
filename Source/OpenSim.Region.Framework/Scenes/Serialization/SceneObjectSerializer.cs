@@ -171,14 +171,15 @@ public class SceneObjectSerializer
     /// </summary>
     /// <param name="sceneObject"></param>
     /// <param name="doScriptStates">Control whether script states are also serialized.</para>
+    /// <param name="withForces">If false, the constant force and torque of llSetForce and llSetTorque are written as zero.</param>
     /// <returns></returns>
-    public static string ToOriginalXmlFormat(SceneObjectGroup sceneObject, bool doScriptStates)
+    public static string ToOriginalXmlFormat(SceneObjectGroup sceneObject, bool doScriptStates, bool withForces = true)
     {
         using (StringWriter sw = new())
         {
             using (XmlTextWriter writer = new(sw))
             {
-                ToOriginalXmlFormat(sceneObject, writer, doScriptStates);
+                ToOriginalXmlFormat(sceneObject, writer, doScriptStates, false, withForces);
             }
 
             return sw.ToString();
@@ -219,9 +220,10 @@ public class SceneObjectSerializer
     /// <param name="sceneObject"></param>
     /// <param name="writer"></param>
     /// <param name="noRootElement">If false, don't write the enclosing SceneObjectGroup element</param>
+    /// <param name="withForces">If false, the constant force and torque of llSetForce and llSetTorque are written as zero.</param>
     /// <returns></returns>
     public static void ToOriginalXmlFormat(
-        SceneObjectGroup sceneObject, XmlTextWriter writer, bool doScriptStates, bool noRootElement)
+        SceneObjectGroup sceneObject, XmlTextWriter writer, bool doScriptStates, bool noRootElement, bool withForces = true)
     {
 //            m_log.LogDebug("[SERIALIZER]: Starting serialization of {0}", sceneObject.Name);
 //            int time = System.Environment.TickCount;
@@ -230,7 +232,7 @@ public class SceneObjectSerializer
             writer.WriteStartElement(string.Empty, "SceneObjectGroup", string.Empty);
 
         writer.WriteStartElement(string.Empty, "RootPart", string.Empty);
-        ToXmlFormat(sceneObject.RootPart, writer);
+        ToXmlFormat(sceneObject.RootPart, writer, withForces);
         writer.WriteEndElement();
         writer.WriteStartElement(string.Empty, "OtherParts", string.Empty);
 
@@ -241,7 +243,7 @@ public class SceneObjectSerializer
             if (part.UUID != sceneObject.RootPart.UUID)
             {
                 writer.WriteStartElement(string.Empty, "Part", string.Empty);
-                ToXmlFormat(part, writer);
+                ToXmlFormat(part, writer, withForces);
                 writer.WriteEndElement();
             }
         }
@@ -269,9 +271,14 @@ public class SceneObjectSerializer
 //            m_log.LogDebug("[SERIALIZER]: Finished serialization of SOG {0}, {1}ms", sceneObject.Name, System.Environment.TickCount - time);
     }
 
-    protected static void ToXmlFormat(SceneObjectPart part, XmlTextWriter writer)
+    private const string NoForcesOption = "no-forces";
+
+    protected static void ToXmlFormat(SceneObjectPart part, XmlTextWriter writer, bool withForces)
     {
-        SOPToXml2(writer, part, new Dictionary<string, object>());
+        Dictionary<string, object> options = new();
+        if (!withForces)
+            options[NoForcesOption] = true;
+        SOPToXml2(writer, part, options);
     }
 
     public static SceneObjectGroup FromXml2Format(string xmlData)
@@ -1757,8 +1764,9 @@ public class SceneObjectSerializer
 
         writer.WriteElementString("Buoyancy", sop.Buoyancy.ToString(Culture.FormatProvider));
 
-        WriteVector(writer, "Force", sop.Force);
-        WriteVector(writer, "Torque", sop.Torque);
+        bool withForces = !options.ContainsKey(NoForcesOption);
+        WriteVector(writer, "Force", withForces ? sop.Force : Vector3.Zero);
+        WriteVector(writer, "Torque", withForces ? sop.Torque : Vector3.Zero);
 
         writer.WriteElementString("VolumeDetectActive", sop.VolumeDetectActive.ToString().ToLower());
 
