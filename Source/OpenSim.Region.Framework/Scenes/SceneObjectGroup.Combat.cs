@@ -7,7 +7,6 @@
 
 using System;
 using System.Collections.Generic;
-using Microsoft.Extensions.Logging;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.PhysicsModules.SharedBase;
@@ -42,6 +41,8 @@ public partial class SceneObjectGroup
     private bool PassesDamageTo(ScenePresence sp)
         => sp.ParentPart is { IsSeatWithoutDamage: false } seat && seat.ParentGroup == this;
 
+    private List<(ScenePresence, int)> WhoIsAboard() => GetSittingAvatars().ConvertAll(sp => (sp, sp.Life));
+
     private bool HasVulnerableSitter => GetSittingAvatars().Exists(sp => sp.CanTakeDamage && PassesDamageTo(sp));
 
     /// <summary>
@@ -75,7 +76,7 @@ public partial class SceneObjectGroup
 
         batch.RemoveAll(d => d.Amount > 0f && scene.IsFromRecovering(d));
         CombatSettings combat = scene.CombatSettings;
-        List<ScenePresence> aboard = GetSittingAvatars();
+        List<(ScenePresence, int)> aboard = WhoIsAboard();
         foreach (DamageEntry d in batch)
         {
             d.CaptureSource(scene);
@@ -111,7 +112,7 @@ public partial class SceneObjectGroup
         foreach (ScenePresence sitter in GetSittingAvatars())
         {
             if (PassesDamageTo(sitter))   // asked for each in turn, as the one before may have taken a while
-                sitter.ApplyDamage(batch.FindAll(d => d.Aboard.Contains(sitter)).ConvertAll(d => d.ForSitter()), true);
+                sitter.ApplyDamage(batch.FindAll(d => d.Aboard.Exists(a => a.Avatar == sitter)).ConvertAll(d => d.ForSitter(sitter)), true);
         }
 
         if (damageable)
@@ -119,56 +120,12 @@ public partial class SceneObjectGroup
     }
 
     // Bullets that hit this object and wait for ApplyDamage. Not shared with a copy (Copy).
-    private Queue<(SceneObjectPart Hit, DamageEntry Damage)> m_bulletDamage = new();
-    private bool m_applyingBullets;   // under m_bulletDamage's lock
-    private const int MaxBulletsWaiting = 256;
-    private const int MaxBulletsAtOnce = 32;
+    private DamageQueue m_bulletDamage = new();
 
-    /// <summary>
-    /// Applies a bullet's damage outside the physics step, which must not wait for the on_damage handlers of the object
-    /// and of everyone aboard. One thread at a time for each object; what comes meanwhile goes as one batch.
-    /// </summary>
-    private void QueueBulletDamage(SceneObjectPart hit, DamageEntry damage)
+    private void ApplyBulletDamage(SceneObjectPart hit, List<DamageEntry> batch)
     {
-        lock (m_bulletDamage)
-        {
-            if (m_bulletDamage.Count >= MaxBulletsWaiting)
-                return;
-            m_bulletDamage.Enqueue((hit, damage));
-            if (m_applyingBullets)
-                return;
-            m_applyingBullets = true;
-        }
-        Util.FireAndForget(_ => ApplyBulletDamage(), null, "SceneObjectGroup.ApplyBulletDamage");
-    }
-
-    private void ApplyBulletDamage()
-    {
-        while (true)
-        {
-            SceneObjectPart hit;
-            List<DamageEntry> batch = new();
-            lock (m_bulletDamage)
-            {
-                if (m_bulletDamage.Count == 0)
-                {
-                    m_applyingBullets = false;
-                    return;
-                }
-                hit = m_bulletDamage.Peek().Hit;
-                while (batch.Count < MaxBulletsAtOnce && m_bulletDamage.Count > 0 && m_bulletDamage.Peek().Hit == hit)
-                    batch.Add(m_bulletDamage.Dequeue().Damage);
-            }
-            try
-            {
-                if (hit.ParentGroup == this)   // it may have been unlinked meanwhile
-                    ApplyDamage(hit, batch);
-            }
-            catch (Exception e)
-            {
-                m_log.LogError(e, "[SCENE OBJECT GROUP]: could not apply collision damage to {Name}", Name);
-            }
-        }
+        if (hit.ParentGroup == this)   // it may have been unlinked meanwhile
+            ApplyDamage(hit, batch);
     }
 
     /// <summary>
@@ -194,9 +151,9 @@ public partial class SceneObjectGroup
             if (!scene.AllowsDamageAt(hit.GetWorldPosition()))
                 continue;
 
-            DamageEntry damage = new(part.UUID, part.OwnerID, part.LocalId, Damage, m_rootPart.DamageType) { IsBullet = true, Aboard = target.GetSittingAvatars() };
+            DamageEntry damage = new(part.UUID, part.OwnerID, part.LocalId, Damage, m_rootPart.DamageType) { IsBullet = true, Aboard = target.WhoIsAboard() };
             damage.CaptureSource(scene);   // while the bullet is still there
-            target.QueueBulletDamage(hit, damage);
+            target.m_bulletDamage.Add(hit, new[] { damage }, target.ApplyBulletDamage);
             scene.DeleteSceneObject(this, false);
             return true;
         }

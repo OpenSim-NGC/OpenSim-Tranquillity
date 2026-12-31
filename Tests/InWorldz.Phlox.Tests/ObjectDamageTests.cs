@@ -784,4 +784,22 @@ public class ObjectDamageTests : IDisposable
         var again = SceneObjectSerializer.FromXml2Format(SceneObjectSerializer.ToXml2Format(sog));
         Assert.Equal((-7.5f, 3, 42f), (again.Damage, again.RootPart.DamageType, again.GetLinkNumPart(2).Health));
     }
+
+    /// <summary>Someone aboard who dies, and lives again in the seat, while the object handles a hit is not hurt by it.</summary>
+    [Fact]
+    public void AHitOnTheSeatDoesNotHurtTheNextLifeOfWhoSitsThere()
+    {
+        Assert.True(h.Scene.CombatSettings.TrySet("invulnerability_time", "0", out _));
+        ScenePresence driver = Avatar();
+        var car = Object("car");
+        Start(false, car.RootPart, Reporter);
+        Sit(driver, car.RootPart);
+        h.Scene.EventManager.OnAvatarKilled += (_, dead) => dead.setHealthWithUpdate(100f);
+        h.Scene.EventManager.OnObjectDamage += (_, _) => driver.ApplyDamage(UUID.Random(), UUID.Random(), 0, 200f, 0, true);
+
+        Damage(Object("gun").RootPart, car.UUID, 10f);
+
+        Assert.Same(car.RootPart, driver.ParentPart);
+        Assert.Equal(100f, driver.Health);
+    }
 }

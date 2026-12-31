@@ -105,6 +105,15 @@ public sealed class DamageEntry
     /// </summary>
     public bool IsWeapon = true;
 
+    /// <summary>The health to set, for llSetHealth: the amount follows from it when the damage lands. Null for any other damage.</summary>
+    public float? TargetHealth;
+
+    /// <summary>How often the avatar that was hit had died by then; damage from before a death does not hurt after it.</summary>
+    public int? Life;
+
+    /// <summary>Hits that waited together may be from several physics frames; each frame's count together.</summary>
+    internal int Frame;
+
     /// <summary>
     /// Who damage_throttle counts this against: a bullet is a new object each time, so it counts against what
     /// fired it; anything else is its own source.
@@ -121,8 +130,8 @@ public sealed class DamageEntry
     /// <summary>The script that called llDamage; it cannot run its own on_damage before that returns.</summary>
     public UUID SourceScript;
 
-    /// <summary>Who sat on the object when it was hit; null until then, and for an avatar.</summary>
-    internal List<ScenePresence> Aboard;
+    /// <summary>Who sat on the object when it was hit, and in which life; null until then, and for an avatar.</summary>
+    internal List<(ScenePresence Avatar, int Life)> Aboard;
 
     /// <summary>damage_limit; 0 for none.</summary>
     public void Limit(float limit)
@@ -132,9 +141,10 @@ public sealed class DamageEntry
     }
 
     /// <summary>The same damage, passed on to an avatar that sits on the object it hit.</summary>
-    public DamageEntry ForSitter()
+    internal DamageEntry ForSitter(ScenePresence sitter)
     {
         DamageEntry copy = (DamageEntry)MemberwiseClone();
+        copy.Life = Aboard.Find(a => a.Avatar == sitter).Life;
         copy.TargetLink = 0;
         copy.Aboard = null;
         copy.Modifications = Modifications is null ? null : new List<Modification>(Modifications);

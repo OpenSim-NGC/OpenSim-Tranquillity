@@ -184,24 +184,24 @@ public class LSL_ApiDamageTests
         Assert.Equal(100f, avatar.Health);
     }
 
-    /// <summary>A heal between reading the health and applying the difference would leave another value than asked for.</summary>
+    /// <summary>A heal while on_damage runs does not have to wait, and does not leave another value than asked for.</summary>
     [Fact]
-    public void llSetHealth_NothingElseChangesTheHealthMeanwhile()
+    public void llSetHealth_AHealMeanwhileDoesNotChangeTheResult()
     {
         LSL_Api api = MakeHealthApi(true, true, out ScenePresence avatar);
-        System.Threading.Tasks.Task heal = null;
+        avatar.setHealthWithUpdate(70f);
         bool healedMeanwhile = false;
+        float health = 0f;
         avatar.Scene.EventManager.OnAvatarDamage += (_, _) =>
         {
-            heal = System.Threading.Tasks.Task.Run(() => avatar.Heal(5f));
-            healedMeanwhile = heal.Wait(300);
+            healedMeanwhile = System.Threading.Tasks.Task.Run(() => avatar.Heal(5f)).Wait(10000);
+            health = avatar.Health;
         };
 
         api.llSetHealth(avatar.UUID.ToString(), new LSL_Float(40.0));
 
-        Assert.NotNull(heal);
-        Assert.False(healedMeanwhile);
-        Assert.True(heal.Wait(10000));
-        Assert.Equal(45f, avatar.Health);
+        Assert.True(healedMeanwhile);
+        Assert.Equal(75f, health);
+        Assert.Equal(40f, avatar.Health);
     }
 }

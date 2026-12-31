@@ -605,9 +605,13 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     {
         set
         {
-            m_invulnerable = value;
-            if(value && Health != 100.0f)
-                Health = 100.0f;
+            // Damage that lands now is either done before the health is restored, or is not done
+            lock (m_healthLock)
+            {
+                m_invulnerable = value;
+                if(value && Health != 100.0f)
+                    Health = 100.0f;
+            }
         }
         get { return m_invulnerable; }
     }
@@ -5878,11 +5882,11 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             try
             {
                 if (batch != null)
-                    ApplyDamage(batch, false);
+                    ApplyCollisionDamage(batch);
             }
             finally
             {
-                // Deleted only now, so on_damage and the kill message can still find what hit the avatar.
+                // Deleted only now: when the damage landed at once, its events could still find what hit the avatar.
                 if (spent != null)
                 {
                     foreach (SceneObjectGroup bullet in spent)
@@ -5894,6 +5898,28 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                 }
             }
         }
+    }
+
+    // Collision damage that waits for the scripts this avatar wears
+    private readonly DamageQueue m_collisionDamage = new();
+
+    // At once when no script can hold it up. Otherwise outside the physics step, which must not wait for on_damage.
+    private void ApplyCollisionDamage(List<DamageEntry> batch)
+    {
+        int life = Life;
+        foreach (DamageEntry d in batch)
+            d.Life = life;
+
+        if (m_collisionDamage.IsIdle && !(m_scene.CombatSettings.AllowDamageAdjust && GetAttachments().Exists(a => a.ContainsScripts())))
+        {
+            ApplyDamage(batch, false, askScripts: false);   // also when a script is put on just now
+            return;
+        }
+
+        batch.RemoveAll(IsHeldOffByRecovery);
+        foreach (DamageEntry d in batch)
+            d.CaptureSource(m_scene);   // while a bullet is still there
+        m_collisionDamage.Add(null, batch, (_, waiting) => ApplyDamage(waiting, false));
     }
 
     // The contacts without the objects that do no damage to their owner (REZ_FLAG_NO_COLLIDE_OWNER)
@@ -5953,18 +5979,20 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
     /// <summary>
     /// Sets Health to an absolute value as a damage of (current - target) through
-    /// <see cref="ApplyDamage"/>. <see cref="m_healthLock"/> is held across the
-    /// call (reentrant, so the nested <see cref="ApplyDamage"/> landing is safe),
-    /// so no damage batch or heal can land between computing the delta and its
-    /// application. Healing computes under the same lock (<see cref="Heal"/>), so
-    /// it waits for the on_damage wait and then reads the landed value - only the
-    /// heartbeat heal stalls, for at most the bounded wait.
+    /// <see cref="ApplyDamage"/>. Other damage or healing may land while the
+    /// on_damage handlers run, so the difference is computed again when this one
+    /// lands (<see cref="DamageEntry.TargetHealth"/>). <see cref="m_healthLock"/> is
+    /// not held meanwhile: the region's heartbeat takes it too.
     /// </summary>
     public void SetHealthAbsolute(UUID sourceObject, UUID sourceOwner, uint sourceLocalId, float targetHealth)
+        => ApplyDamage(new List<DamageEntry> { DamageToHealth(sourceObject, sourceOwner, sourceLocalId, targetHealth) }, true);
+
+    /// <summary>The damage for <see cref="SetHealthAbsolute"/>, from the health and life as they are now, to apply later.</summary>
+    public DamageEntry DamageToHealth(UUID sourceObject, UUID sourceOwner, uint sourceLocalId, float targetHealth)
     {
         lock (m_healthLock)
-            ApplyDamage(new List<DamageEntry> { new DamageEntry(sourceObject, sourceOwner, sourceLocalId,
-                Health - targetHealth, DamageEntry.TYPE_GENERIC) { IsWeapon = false } }, true);
+            return new DamageEntry(sourceObject, sourceOwner, sourceLocalId, Health - targetHealth, DamageEntry.TYPE_GENERIC)
+                { IsWeapon = false, TargetHealth = targetHealth, Life = Life };
     }
 
     /// <summary>The source is an attachment this avatar wears, or the object it sits on.</summary>
@@ -5999,17 +6027,33 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     private bool IsHeldOffByRecovery(DamageEntry entry)
         => entry.Amount > 0f && (IsRecovering || m_scene.IsFromRecovering(entry));
 
+    private int m_deaths;   // written under m_healthLock
+
+    /// <summary>Counts this avatar's lives in the region.</summary>
+    public int Life => Volatile.Read(ref m_deaths);
+
+    // The avatar died after the hit, and maybe lives again. Also a hit that a script made into healing; what was meant
+    // to heal still does.
+    private bool IsFromEarlierLife(DamageEntry entry) => (entry.Amount > 0f || entry.OriginalDamage > 0f) && entry.Life != Life;
+
     private readonly DamageThrottle m_damageThrottle = new();   // under m_healthLock
 
-    public void ApplyDamage(List<DamageEntry> batch, bool announce)
+    public void ApplyDamage(List<DamageEntry> batch, bool announce) => ApplyDamage(batch, announce, askScripts: true);
+
+    // askScripts false: without on_damage, so without a wait
+    private void ApplyDamage(List<DamageEntry> batch, bool announce, bool askScripts)
     {
         if (batch == null || batch.Count == 0)
             return;
         if (Invulnerable || IsViewerUIGod)
             return;
 
+        foreach (DamageEntry d in batch)
+            d.Life ??= Life;
+
         // For a while after a death the avatar takes no damage, and neither does anyone from it; healing still works.
-        batch.RemoveAll(IsHeldOffByRecovery);
+        // Scripts are not asked about a hit that does nothing.
+        batch.RemoveAll(d => IsHeldOffByRecovery(d) || IsFromEarlierLife(d));
         if (batch.Count == 0)
             return;
 
@@ -6025,46 +6069,68 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         // on_damage is not raised for damage from the avatar's own attachment or its seat (wiki, llDamage);
         // the script that dealt it could otherwise be waiting for its own handler. Nor is it where the region
         // does not let scripts adjust damage (wiki, on_damage).
-        if (combat.AllowDamageAdjust && !batch.TrueForAll(IsOwnDamage))
+        if (askScripts && combat.AllowDamageAdjust && !batch.TrueForAll(IsOwnDamage))
             m_scene.EventManager.TriggerAvatarDamage(this, batch);
 
         float startHealth;
         DamageEntry fatal = null;
-        bool dead;
+        List<DamageEntry> later = null;
+        bool dead = false;
         lock (m_healthLock)
         {
+            // While on_damage ran, the avatar may have left or come to where nothing hurts it
+            if (IsDeleted || IsInTransit || !CanTakeDamage)
+                return;
+
+            foreach (DamageEntry d in batch)
+            {
+                // What a script made of it in on_damage counts instead
+                if (d.TargetHealth.HasValue && d.Modifications is null)
+                    d.Amount = Health - d.TargetHealth.Value;
+            }
+
             // Again: while on_damage ran, another hit may have killed the avatar, or a script turned healing into
             // damage. A new list, as a script that overran its time may still be reading the old one.
-            if (batch.Exists(IsHeldOffByRecovery))
-                batch = batch.FindAll(d => !IsHeldOffByRecovery(d));
+            if (batch.Exists(d => IsHeldOffByRecovery(d) || IsFromEarlierLife(d)))
+                batch = batch.FindAll(d => !IsHeldOffByRecovery(d) && !IsFromEarlierLife(d));
             if (batch.Count == 0)
                 return;
 
             startHealth = Health;
-            foreach (DamageEntry d in batch)
+            float frameStart = Health;
+            for (int i = 0; i < batch.Count && !dead; i++)
             {
+                DamageEntry d = batch[i];
                 // A non-finite amount (NaN, infinity) must never reach Health:
                 // it would corrupt every comparison that follows.
-                if (!float.IsFinite(d.Amount))
+                if (float.IsFinite(d.Amount))
+                {
+                    d.Limit(combat.DamageLimit);   // again: llAdjustDamage may have raised it
+                    m_damageThrottle.Apply(d, combat.DamageThrottle);
+                    bool alive = Health > 0.0f;
+                    Health -= d.Amount;
+                    if (alive && Health <= 0.0f)
+                        fatal = d;   // the last time, as healing in the same frame may have undone an earlier one
+                }
+                if (i + 1 < batch.Count && batch[i + 1].Frame == d.Frame)
                     continue;
-                d.Limit(combat.DamageLimit);   // again: llAdjustDamage may have raised it
-                m_damageThrottle.Apply(d, combat.DamageThrottle);
-                bool alive = Health > 0.0f;
-                Health -= d.Amount;
-                if (alive && Health <= 0.0f)
-                    fatal = d;   // the last time, as healing in the same batch may have undone an earlier one
+
+                Health = Math.Clamp(Health, 0.0f, 100.0f);
+                // Death fires only on a live-to-dead transition, not on every
+                // hit against an already-dead avatar.
+                dead = frameStart > 0.0f && Health <= 0.0f;
+                frameStart = Health;
+                if (dead && i + 1 < batch.Count)
+                {
+                    later = batch.GetRange(i + 1, batch.Count - i - 1);
+                    batch = batch.GetRange(0, i + 1);
+                }
             }
 
-            if (Health > 100.0f)
-                Health = 100.0f;
-            // Death fires only on a live-to-dead transition, not on every
-            // hit against an already-dead avatar.
-            dead = startHealth > 0.0f && Health <= 0.0f;
-            if (Health <= 0.0f)
-                Health = 0.0f;
             if (dead)
             {
                 m_diedAt = System.Environment.TickCount64;
+                m_deaths++;
                 KilledBy = fatal;
             }
         }
@@ -6080,6 +6146,9 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         {
             ControllingClient.SendHealth(Health);
             m_scene.EventManager.TriggerAvatarKill(fatal.SourceLocalId, this);
+            // The frames after the death: their damage does nothing now, but their healing does. Scripts had their say.
+            if (later is not null)
+                ApplyDamage(later, announce, askScripts: false);
             return;
         }
 

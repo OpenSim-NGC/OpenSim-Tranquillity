@@ -3486,8 +3486,7 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
         dupe.ForgetParcel();
 
         dupe.m_damageThrottle = new DamageThrottle();
-        dupe.m_bulletDamage = new Queue<(SceneObjectPart, DamageEntry)>();
-        dupe.m_applyingBullets = false;
+        dupe.m_bulletDamage = new DamageQueue();
 
         dupe.ForgetRezFlags();
 
