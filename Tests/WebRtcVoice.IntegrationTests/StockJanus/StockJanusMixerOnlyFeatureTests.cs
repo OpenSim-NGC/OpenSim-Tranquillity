@@ -161,7 +161,7 @@ namespace osWebRtcVoice.Tests
             Assert.True(await _janus.WaitForParticipantsAsync(a.Answer.Room, 2, Settle));
             await Task.Delay(1500, TestContext.Current.CancellationToken);   // let the first frames flow
             List<Measurement> before = await a.Peer.MeasureWindowsAsync(4, 0.5, 440, 880);
-            Assert.True(Measurement.MedianShare(before, 880) > 0.8, "precondition: Alice hears Bob");
+            a.AssertHears(before, 880, 0.8, "precondition: Alice hears Bob", b);
 
             CapAnswer muted = await region.ModerateAsync(Alice, new OpenMetaverse.StructuredData.OSDMap
             {
@@ -173,7 +173,7 @@ namespace osWebRtcVoice.Tests
             TestContext.Current.TestOutputHelper.WriteLine($"moderation answered HTTP {muted.Status}; Alice then heard: " + Measurement.Describe(heard, 440, 880));
 
             Assert.Equal(200, muted.Status);
-            Assert.True(Measurement.MedianRms(heard) < 0.005, "the muted avatar's tone is no longer heard");
+            a.AssertHearsNobody(heard, "the muted avatar's tone is no longer heard", b);
 
             CapAnswer unmuted = await region.ModerateAsync(Alice, new OpenMetaverse.StructuredData.OSDMap
             {
@@ -183,7 +183,7 @@ namespace osWebRtcVoice.Tests
             await Task.Delay(1000, TestContext.Current.CancellationToken);
             List<Measurement> after = await a.Peer.MeasureWindowsAsync(4, 0.5, 440, 880);
             Assert.Equal(200, unmuted.Status);
-            Assert.True(Measurement.MedianShare(after, 880) > 0.8, "and after the unmute Bob is heard again");
+            a.AssertHears(after, 880, 0.8, "and after the unmute Bob is heard again", b);
             await region.LogoutAsync(a);
             await region.LogoutAsync(b);
         }
@@ -210,7 +210,7 @@ namespace osWebRtcVoice.Tests
             List<Measurement> heard = await a.Peer.MeasureWindowsAsync(4, 0.5, 440, 880);
             TestContext.Current.TestOutputHelper.WriteLine("Alice heard: " + Measurement.Describe(heard, 440, 880));
 
-            Assert.True(Measurement.MedianRms(heard) < 0.005, "Bob joined after mute_all and is not heard");
+            a.AssertHearsNobody(heard, "Bob joined after mute_all and is not heard", b);
             await region.LogoutAsync(a);
             await region.LogoutAsync(b);
         }

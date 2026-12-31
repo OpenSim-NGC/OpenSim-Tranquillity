@@ -26,6 +26,8 @@
  */
 
 using SkiaSharp;
+using OpenSimNGC.J2k;
+using OpenSim.Region.CoreModules.Scripting.VectorRender;
 using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Framework;
@@ -548,70 +550,36 @@ public class DynamicTextureModule : ISharedRegionModule, IDynamicTextureManager
             return asset.FullID;
         }
 
+        private static SKBitmap DecodeTexture(byte[] data)
+        {
+            // A viewer texture may be a raw J2C codestream or a JP2 container from older regions.
+            bool jpeg2000 = data.Length >= 2 && data[0] == 0xff && data[1] == 0x4f
+                || data.Length >= 12 && data[4] == 'j' && data[5] == 'P' && data[6] == ' ' && data[7] == ' ';
+            if (!jpeg2000)
+                return SKBitmap.Decode(data);
+            return Jpeg2000.DecodeBitmap(data);
+        }
+
         private byte[] BlendTextures(byte[] frontImage, byte[] backImage, byte newAlpha)
         {
-            // Decode only real image data: SKBitmap.Decode throws on a
-            // null or empty buffer instead of returning null.
-            if (frontImage == null || frontImage.Length == 0)
+            if (frontImage is null || frontImage.Length == 0)
                 return null;
 
-            SKBitmap image1 = SKBitmap.Decode(frontImage);
-            if (image1 == null)
-                return null;
-
-            if(backImage == null || backImage.Length == 0)
+            // An old texture without data is no old texture: there is nothing to blend with, but the alpha still counts
+            bool hasBack = backImage is not null && backImage.Length > 0;
+            try
             {
-                SKBitmap resultBmp = SetAlpha(image1, newAlpha);
-                byte[] result = Array.Empty<byte>();
-
-                try
-                {
-                    using (var encoded = resultBmp.Encode(SKEncodedImageFormat.Jpeg, 100))
-                    {
-                        result = encoded.ToArray();
-                    }
-                }
-                catch (Exception e)
-                {
-                    m_log.LogError(
-                    "[DYNAMICTEXTUREMODULE]: SkiaSharp Encode Failed.  Exception {0}{1}",
-                        e.Message, e.StackTrace);
-                }
-                image1.Dispose();
-                resultBmp?.Dispose();
-                return result;
+                using var front = DecodeTexture(frontImage);
+                using var back = hasBack ? DecodeTexture(backImage) : null;
+                if (front is null || (hasBack && back is null))
+                    return null;
+                using var result = back is null ? SetAlpha(front, newAlpha) : MergeBitMaps(front, back, newAlpha);
+                return Jpeg2000.EncodeBitmap(result, VectorRenderModule.TextureEncoding);
             }
-
-            // Decode back image using SkiaSharp
-            SKBitmap image2 = SKBitmap.Decode(backImage);
-            if (image2 == null)
+            catch (Exception e)
             {
-                image1.Dispose();
+                m_log.LogWarning(e, "[DYNAMIC TEXTURE MODULE]: Could not blend the texture");
                 return null;
-            }
-
-            using(SKBitmap joint = MergeBitMaps(image1, image2, newAlpha))
-            {
-                image1.Dispose();
-                image2.Dispose();
-
-                byte[] result = Array.Empty<byte>();
-
-                try
-                {
-                    using (var encoded = joint.Encode(SKEncodedImageFormat.Jpeg, 100))
-                    {
-                        result = encoded.ToArray();
-                    }
-                }
-                catch (Exception e)
-                {
-                    m_log.LogError(
-                    "[DYNAMICTEXTUREMODULE]: SkiaSharp Encode Failed.  Exception {0}{1}",
-                        e.Message, e.StackTrace);
-                }
-
-                return result;
             }
         }
 
@@ -631,7 +599,7 @@ public class DynamicTextureModule : ISharedRegionModule, IDynamicTextureManager
                 // Draw foreground with alpha blending
                 if (alpha >= 255)
                 {
-                    canvas.DrawBitmap(front, 0, 0, SKSamplingOptions.Default);
+                    canvas.DrawBitmap(front, new SKRect(0, 0, Width, Height), SKSamplingOptions.Default);
                 }
                 else if (alpha > 0)
                 {
@@ -639,7 +607,7 @@ public class DynamicTextureModule : ISharedRegionModule, IDynamicTextureManager
                     {
                         paint.Color = new SKColor(255, 255, 255, alpha);
                         paint.BlendMode = SKBlendMode.SrcOver;
-                        canvas.DrawBitmap(front, 0, 0, SKSamplingOptions.Default, paint);
+                        canvas.DrawBitmap(front, new SKRect(0, 0, Width, Height), SKSamplingOptions.Default, paint);
                     }
                 }
             }
@@ -666,7 +634,6 @@ public class DynamicTextureModule : ISharedRegionModule, IDynamicTextureManager
                 }
             }
             
-            b.Dispose();
             return joint;
         }
     }

@@ -123,11 +123,16 @@ public class SkyData
     //mCoefData(float w, float expt, float exps, float lin, float cons, float ani)
     public mCoefData mieconf = new(0, 1f, -8.333333e-4f, 0, 0, 0.8f);
 
-    UUID bloom_id = new("3c59f7fe-9dc8-47f9-8aaf-a9dd1fbc3bef");
-    UUID cloud_id = new("1dc1368f-e8fe-f02d-a08d-9d9f11c1af6b");
-    UUID halo_id = new("12149143-f599-91a7-77ac-b52a3c0f59cd");
-    UUID moon_id = new("ec4b9f0b-d008-45c6-96a4-01dd947ac621");
-    UUID rainbow_id = new("11b4c57c-56b3-04ed-1f82-2004363882e4");
+    private static readonly UUID s_defaultBloom = new("3c59f7fe-9dc8-47f9-8aaf-a9dd1fbc3bef");
+    private static readonly UUID s_defaultCloud = new("1dc1368f-e8fe-f02d-a08d-9d9f11c1af6b");
+    private static readonly UUID s_defaultHalo = new("12149143-f599-91a7-77ac-b52a3c0f59cd");
+    private static readonly UUID s_defaultMoon = new("ec4b9f0b-d008-45c6-96a4-01dd947ac621");
+    private static readonly UUID s_defaultRainbow = new("11b4c57c-56b3-04ed-1f82-2004363882e4");
+    UUID bloom_id = s_defaultBloom;
+    UUID cloud_id = s_defaultCloud;
+    UUID halo_id = s_defaultHalo;
+    UUID moon_id = s_defaultMoon;
+    UUID rainbow_id = s_defaultRainbow;
     UUID sun_id = UUID.Zero;
 
     public Vector3 ambient = new(1.047f, 1.047f, 1.047f); //?
@@ -173,6 +178,58 @@ public class SkyData
     public Quaternion moon_rotation = new(0, 0.9239557f, 0, 0.3824995f);
     public float moon_scale = 1;
     public float planet_radius = 6360f;
+
+    // A viewer draws its own texture for one that is not set
+    public bool HasDefaultBloom => bloom_id.IsZero() || bloom_id.Equals(s_defaultBloom);
+    public bool HasDefaultCloud => cloud_id.IsZero() || cloud_id.Equals(s_defaultCloud);
+    public bool HasDefaultHalo => halo_id.IsZero() || halo_id.Equals(s_defaultHalo);
+    public bool HasDefaultMoon => moon_id.IsZero() || moon_id.Equals(s_defaultMoon);
+    public bool HasDefaultRainbow => rainbow_id.IsZero() || rainbow_id.Equals(s_defaultRainbow);
+    public bool HasDefaultSun => sun_id.IsZero();
+
+    /// <summary>
+    /// The sky between this one (<paramref name="amount"/> 0) and <paramref name="other"/> (1), as a viewer goes from
+    /// one to the next in a day cycle. The textures are this one's.
+    /// </summary>
+    public SkyData Blend(SkyData other, float amount)
+    {
+        SkyData sky = (SkyData)MemberwiseClone();
+        sky.ambient = Vector3.Lerp(ambient, other.ambient, amount);
+        sky.blue_density = Vector3.Lerp(blue_density, other.blue_density, amount);
+        sky.blue_horizon = Vector3.Lerp(blue_horizon, other.blue_horizon, amount);
+        sky.cloud_color = Vector3.Lerp(cloud_color, other.cloud_color, amount);
+        sky.cloud_pos_density1 = Vector3.Lerp(cloud_pos_density1, other.cloud_pos_density1, amount);
+        sky.cloud_pos_density2 = Vector3.Lerp(cloud_pos_density2, other.cloud_pos_density2, amount);
+        sky.glow = Vector3.Lerp(glow, other.glow, amount);
+        sky.cloud_scroll_rate = Vector2.Lerp(cloud_scroll_rate, other.cloud_scroll_rate, amount);
+        sky.sunlight_color = Vector4.Lerp(sunlight_color, other.sunlight_color, amount);
+        sky.sun_rotation = Quaternion.Slerp(sun_rotation, other.sun_rotation, amount);
+        sky.moon_rotation = Quaternion.Slerp(moon_rotation, other.moon_rotation, amount);
+        sky.cloud_scale = Utils.Lerp(cloud_scale, other.cloud_scale, amount);
+        sky.cloud_shadow = Utils.Lerp(cloud_shadow, other.cloud_shadow, amount);
+        sky.density_multiplier = Utils.Lerp(density_multiplier, other.density_multiplier, amount);
+        sky.distance_multiplier = Utils.Lerp(distance_multiplier, other.distance_multiplier, amount);
+        sky.gamma = Utils.Lerp(gamma, other.gamma, amount);
+        sky.haze_density = Utils.Lerp(haze_density, other.haze_density, amount);
+        sky.haze_horizon = Utils.Lerp(haze_horizon, other.haze_horizon, amount);
+        sky.max_y = Utils.Lerp(max_y, other.max_y, amount);
+        sky.star_brightness = Utils.Lerp(star_brightness, other.star_brightness, amount);
+        sky.cloud_variance = Utils.Lerp(cloud_variance, other.cloud_variance, amount);
+        sky.dome_offset = Utils.Lerp(dome_offset, other.dome_offset, amount);
+        sky.dome_radius = Utils.Lerp(dome_radius, other.dome_radius, amount);
+        sky.droplet_radius = Utils.Lerp(droplet_radius, other.droplet_radius, amount);
+        sky.ice_level = Utils.Lerp(ice_level, other.ice_level, amount);
+        sky.reflectionProbeAmbiance = Utils.Lerp(reflectionProbeAmbiance, other.reflectionProbeAmbiance, amount);
+        sky.moisture_level = Utils.Lerp(moisture_level, other.moisture_level, amount);
+        sky.sky_bottom_radius = Utils.Lerp(sky_bottom_radius, other.sky_bottom_radius, amount);
+        sky.sky_top_radius = Utils.Lerp(sky_top_radius, other.sky_top_radius, amount);
+        sky.sun_arc_radians = Utils.Lerp(sun_arc_radians, other.sun_arc_radians, amount);
+        sky.sun_scale = Utils.Lerp(sun_scale, other.sun_scale, amount);
+        sky.moon_brightness = Utils.Lerp(moon_brightness, other.moon_brightness, amount);
+        sky.moon_scale = Utils.Lerp(moon_scale, other.moon_scale, amount);
+        sky.planet_radius = Utils.Lerp(planet_radius, other.planet_radius, amount);
+        return sky;
+    }
 
     public void FromWLOSD(string name, OSD osd)
     {

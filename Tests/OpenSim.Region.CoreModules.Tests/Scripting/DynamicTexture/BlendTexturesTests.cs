@@ -8,66 +8,47 @@
 #nullable disable
 
 using System.Reflection;
+using OpenSimNGC.J2k;
 using SkiaSharp;
 using Xunit;
 
 namespace OpenSim.Region.CoreModules.Scripting.DynamicTexture.Tests;
 
 /// <summary>
-/// Blending with an empty back image must not throw: an asset without
-/// data used to reach SKBitmap.Decode(null) and kill the script.
+/// An old texture without data is no old texture: the new one still gets the alpha the script asked for.
 /// </summary>
 public class BlendTexturesTests
 {
     private static readonly MethodInfo Blend = typeof(DynamicTextureModule.DynamicTextureUpdater).GetMethod(
         "BlendTextures", BindingFlags.Instance | BindingFlags.NonPublic);
 
-    private static byte[] Png()
+    private static byte[] RedPng()
     {
-        using var bitmap = new SKBitmap(1, 1);
-        using var image = SKImage.FromBitmap(bitmap);
-        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        using var bitmap = new SKBitmap(64, 64, SKColorType.Rgba8888, SKAlphaType.Premul);
+        bitmap.Erase(SKColors.Red);
+        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
         return data.ToArray();
     }
 
-    private static byte[] InvokeBlend(DynamicTextureModule.DynamicTextureUpdater updater, byte[] front, byte[] back)
-        => (byte[])Blend.Invoke(updater, new object[] { front, back, (byte)128 });
+    private static byte[] InvokeBlend(byte[] front, byte[] back)
+        => (byte[])Blend.Invoke(new DynamicTextureModule.DynamicTextureUpdater(), new object[] { front, back, (byte)128 });
 
-    [Fact]
-    public void BlendTextures_NullBackImage_ReturnsEncodedImage()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnOldTextureWithoutDataLeavesTheNewOneWithItsAlpha(bool empty)
     {
-        var module = new DynamicTextureModule.DynamicTextureUpdater();
-
-        byte[] result = InvokeBlend(module, Png(), null);
+        byte[] result = InvokeBlend(RedPng(), empty ? Array.Empty<byte>() : null);
 
         Assert.NotNull(result);
-        Assert.NotEmpty(result);
+        var image = Jpeg2000.DecodePlanes(result);
+        Assert.InRange((int)image.Components[0][0], 245, 255);
+        Assert.InRange((int)image.Components[3][0], 120, 136);
     }
 
-    [Fact]
-    public void BlendTextures_EmptyBackImage_ReturnsEncodedImage()
-    {
-        var module = new DynamicTextureModule.DynamicTextureUpdater();
-
-        byte[] result = InvokeBlend(module, Png(), Array.Empty<byte>());
-
-        Assert.NotNull(result);
-        Assert.NotEmpty(result);
-    }
-
-    [Fact]
-    public void BlendTextures_NullFrontImage_ReturnsNull()
-    {
-        var module = new DynamicTextureModule.DynamicTextureUpdater();
-
-        Assert.Null(InvokeBlend(module, null, Png()));
-    }
-
-    [Fact]
-    public void BlendTextures_EmptyFrontImage_ReturnsNull()
-    {
-        var module = new DynamicTextureModule.DynamicTextureUpdater();
-
-        Assert.Null(InvokeBlend(module, Array.Empty<byte>(), Png()));
-    }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ANewTextureWithoutDataGivesNothing(bool empty)
+        => Assert.Null(InvokeBlend(empty ? Array.Empty<byte>() : null, RedPng()));
 }

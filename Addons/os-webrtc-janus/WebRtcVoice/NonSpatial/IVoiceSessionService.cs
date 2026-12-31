@@ -24,6 +24,8 @@ namespace osWebRtcVoice.NonSpatial
 
     public interface IVoiceSessionService
     {
+        SessionReply Redial(UUID sessionId, UUID caller, UUID peer, UUID originRegion);
+
         SessionReply Start(int type, UUID creator, UUID otherOrOwner, UUID tempSessionId, UUID originRegion, int requestedCap);
         SessionReply StartAdhoc(UUID creator, UUID tempSessionId, UUID originRegion, IReadOnlyList<UUID> invitees, int requestedCap);
         SessionReply CheckInviteCount(UUID sessionId, UUID inviter, IReadOnlyList<UUID> asked);

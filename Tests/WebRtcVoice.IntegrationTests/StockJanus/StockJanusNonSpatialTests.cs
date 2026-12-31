@@ -24,9 +24,10 @@ namespace osWebRtcVoice.Tests
     // The assembly-wide 10 s backstop is too short for a session with a real gateway and a real peer.
     public class StockJanusNonSpatialTests(RawJanus janus) : IAsyncLifetime, IClassFixture<RawJanus>
         {
-        private static readonly UUID Alice = new UUID("a11ce000-0000-4000-8000-000000000001");
-        private static readonly UUID Bob = new UUID("b0b00000-0000-4000-8000-000000000002");
-        private static readonly UUID Group = new UUID("9a0a0000-0000-4000-8000-0000000000aa");
+        // Others for each test, as they give the call its room: who is left there by a test that failed is in nobody's way
+        private readonly UUID Alice = UUID.Random();
+        private readonly UUID Bob = UUID.Random();
+        private readonly UUID Group = UUID.Random();
         private static readonly TimeSpan Settle = TimeSpan.FromSeconds(10);
 
         private readonly RawJanus _janus = janus;
@@ -248,7 +249,7 @@ namespace osWebRtcVoice.Tests
 
         // ---- group ------------------------------------------------------------------------------
 
-        private static (GroupVoicePolicy, NonSpatialVoiceSessionEngine) GroupFixture(StockRegion region)
+        private (GroupVoicePolicy, NonSpatialVoiceSessionEngine) GroupFixture(StockRegion region)
         {
             // Membership answers come from the test, as in the module's own group tests: a scene has no groups service here.
             var policy = new GroupVoicePolicy
@@ -306,7 +307,7 @@ namespace osWebRtcVoice.Tests
                 TestAssert.WithMessage(() => Assert.Equal(0, assertedValue), "the seats are released");
             }
 
-            static CapAnswer Credentials(UUID agent, GroupVoicePolicy p, NonSpatialVoiceSessionEngine e, UUID r)
+            CapAnswer Credentials(UUID agent, GroupVoicePolicy p, NonSpatialVoiceSessionEngine e, UUID r)
             {
                 var call = new OSDMap { ["method"] = OSD.FromString("call"), ["session-id"] = OSD.FromUUID(Group) };
                 Assert.True(GroupVoiceChatSession.TryHandleCall(call, agent, p, e, r, out ChatSessionOutcome o));
