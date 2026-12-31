@@ -949,3 +949,4 @@ llGetGameControlModeButtons 980
 osSetScriptEngine 984
 iwSetWeather 985
 iwGetWeather 986
+osGetEconomyModule 987

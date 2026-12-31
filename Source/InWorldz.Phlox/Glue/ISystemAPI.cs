@@ -804,6 +804,8 @@ namespace InWorldz.Phlox.Glue
         int iwSetWeather(string state, float intensity, float transition);
         /// <summary>The region's weather: [state, intensity, since, serial, target, remaining], or an empty list when weather is off.</summary>
         LSLList iwGetWeather();
+        /// <summary>The name of the money module the region loaded, or an empty string when it has none.</summary>
+        string osGetEconomyModule();
         // Functions with Second Life's signatures (the five whose names an older entry already holds are overloads),
         // and functions OpenSim's own LSL does not have.
         LSLList llGetAttachedListFiltered(string avatar, LSLList options);

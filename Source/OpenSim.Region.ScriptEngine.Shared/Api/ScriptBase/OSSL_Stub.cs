@@ -603,6 +603,12 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public string osGetEconomyModule()
+    {
+        return m_OSSL_Functions.osGetEconomyModule();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public string osGetSimulatorVersion()
     {
        return m_OSSL_Functions.osGetSimulatorVersion();

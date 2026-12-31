@@ -2183,6 +2183,18 @@ public class OSSL_Api : IOSSL_Api, IScriptApi
         return ret;
     }
 
+    /// <summary>
+    /// The name of the money module the region loaded (the Name of its IMoneyModule, such as "DTLNSLMoneyModule"), or an
+    /// empty string when it has none. A region loads one money module at start-up and money() events and transfers go to
+    /// it, so this tells a script which currency it is paid in; the module can only change across a region restart.
+    /// Threat level None: the module's name says nothing about anyone.
+    /// </summary>
+    public string osGetEconomyModule()
+    {
+        CheckThreatLevel(ThreatLevel.None, "osGetEconomyModule");
+        return EconomyModuleName.Of(World.RequestModuleInterface<IMoneyModule>());
+    }
+
     public string osGetSimulatorVersion()
     {
         // High because it can be used to target attacks to known weaknesses
