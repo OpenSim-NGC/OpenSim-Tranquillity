@@ -78,6 +78,22 @@ public sealed class DamageEntry
         SourceCaptured = true;
     }
 
+    /// <summary>
+    /// A bullet or a scripted hit, which damage_limit and damage_throttle hold down. False for falls, bumps into
+    /// ordinary prims and a script setting health outright.
+    /// </summary>
+    public bool IsWeapon = true;
+
+    /// <summary>
+    /// Who damage_throttle counts this against: a bullet is a new object each time, so it counts against what
+    /// fired it; anything else is its own source.
+    /// </summary>
+    public UUID ThrottleKey => IsBullet && !SourceRezzer.IsZero() ? SourceRezzer
+        : SourceCaptured ? SourceRoot : SourceObject;
+
+    /// <summary>The source is a damage-bearing object that hit the target (llSetDamage).</summary>
+    public bool IsBullet;
+
     public DamageEntry(UUID sourceObject, UUID sourceOwner, uint sourceLocalId, float amount, int damageType)
     {
         SourceObject = sourceObject;
