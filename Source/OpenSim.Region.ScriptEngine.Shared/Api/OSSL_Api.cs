@@ -893,6 +893,15 @@ public class OSSL_Api : IOSSL_Api, IScriptApi
         m_host.ParentGroup.RootPart.SetFloatOnWater(floatYN);
     }
 
+    /// <summary>Ends a permission of the script's Experience if it may not run here any more, as the LSL functions do.</summary>
+    private void CheckExperiencePermissions()
+    {
+        if (!LSL_Api.HasExperienceGrant(m_item))
+            return;
+        InitLSL();
+        m_LSL_Api.CheckExperiencePermissions();
+    }
+
     private bool checkAllowAgentTPbyLandOwner(UUID agentId, Vector3 pos)
     {
         if(m_host.OwnerID.Equals(agentId))
@@ -900,6 +909,7 @@ public class OSSL_Api : IOSSL_Api, IScriptApi
 
         if (m_item.PermsGranter.Equals(agentId))
         {
+            CheckExperiencePermissions();
             if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_TELEPORT) != 0)
                 return true;
         }
@@ -4614,6 +4624,7 @@ public class OSSL_Api : IOSSL_Api, IScriptApi
     /// <returns>boolean indicating whether an error was shouted.</returns>
     protected bool ShoutErrorOnLackingOwnerPerms(int perms, string errorPrefix)
     {
+        CheckExperiencePermissions();
         if ((m_item.PermsMask & perms) == 0)
         {
             OSSLShoutError($"{errorPrefix}. Permissions not granted.");

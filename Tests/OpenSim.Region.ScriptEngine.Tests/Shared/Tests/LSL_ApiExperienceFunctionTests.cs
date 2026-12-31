@@ -1097,6 +1097,9 @@ public class LSL_ApiExperienceFunctionTests
     [InlineData("llGetCameraFOV")]
     [InlineData("llGetCameraAspect")]
     [InlineData("llWorldPosToHUD")]
+    [InlineData("osLocalTeleportAgent")]
+    [InlineData("DropAttachment")]
+    [InlineData("DropAttachmentAt")]
     public void APermissionEndsWhenItIsUsedWhereTheExperienceMayNotRun(string function)
     {
         var r = new Rig();
@@ -1115,13 +1118,23 @@ public class LSL_ApiExperienceFunctionTests
         r.Scene.LandChannel = land;
         var turned = new LSL_Types.Quaternion(0, 0, 1, 0);
 
-        MethodInfo method = typeof(LSL_Api).GetMethod(function);
-        method.Invoke(r.Api, Array.ConvertAll(method.GetParameters(), x => x.ParameterType == typeof(LSL_Types.Quaternion) ? turned
-            : Activator.CreateInstance(x.ParameterType)));
+        object api = r.Api;
+        if (!function.StartsWith("ll"))
+        {
+            var ossl = new OSSL_Api();
+            ossl.Initialize(r.Engine, r.Part, r.Item);
+            api = ossl;
+        }
+        MethodInfo method = api.GetType().GetMethod(function, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        method.Invoke(api, Array.ConvertAll(method.GetParameters(), x => x.ParameterType == typeof(LSL_Types.Quaternion) ? turned
+            : x.ParameterType == typeof(LSL_String) ? new LSL_String(avatar.UUID.ToString())
+            : x.ParameterType == typeof(LSL_Types.Vector3) ? new LSL_Types.Vector3(50, 50, 30)
+            : x.ParameterType == typeof(bool) ? true : Activator.CreateInstance(x.ParameterType)));
 
         Assert.Equal(UUID.Zero, r.Item.PermsGranter);
         Assert.Equal(0, r.Item.PermsMask);
         Assert.Equal(facing, avatar.Rotation);
+        Assert.Equal(new Vector3(10, 10, 30), avatar.AbsolutePosition);
     }
 
     public class TwoParcels : DispatchProxy

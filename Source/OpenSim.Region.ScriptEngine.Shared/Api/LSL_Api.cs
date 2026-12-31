@@ -433,7 +433,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
     /// <summary>What a script gets from its Experience. The item has no other mark of such a grant.</summary>
     private const int ExperiencePermissionMask = 408628;
 
-    bool CheckExperiencePermissions()
+    internal bool CheckExperiencePermissions()
     {
         if (HasExperienceGrant(m_item))
         {
@@ -19994,7 +19994,7 @@ public void llDetachFromAvatar()
     /// The script holds a grant from its Experience. The controls and the camera go from it when the script releases them,
     /// the avatar stands up or the object is detached.
     /// </summary>
-    private static bool HasExperienceGrant(TaskInventoryItem item)
+    internal static bool HasExperienceGrant(TaskInventoryItem item)
         => (item.PermsMask | ScriptBaseClass.PERMISSION_TAKE_CONTROLS | ScriptBaseClass.PERMISSION_CONTROL_CAMERA) == ExperiencePermissionMask;
 
     public LSL_String llGetExperienceErrorMessage(LSL_Integer error)
