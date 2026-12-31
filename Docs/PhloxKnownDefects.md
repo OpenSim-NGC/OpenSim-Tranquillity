@@ -180,8 +180,14 @@ when it fails early, as SL documents; InWorldz returned at once from an early fa
 - `llGetEnv` ([LlGetEnv](https://wiki.secondlife.com/wiki/LlGetEnv)):
   - `dynamic_pathfinding` is always `"disabled"`;
   - `region_cpu_ratio` is always `"1"`.
-  - These keys return `""`: `agent_limit_max`, `agent_reserved`, `agent_unreserved`,
-    `region_rating`, and the damage-system keys.
+  - These keys return `""`: `agent_limit_max`, `agent_reserved`, `agent_unreserved` and
+    `region_rating`.
+  - The combat settings (`allow_damage_adjust`, `restrict_combat_log`, `restore_health`,
+    `invulnerability_time`, `damage_throttle`, `damage_limit`, `health_regen_rate`, `death_action`)
+    are the region's, kept in its database. Switches read `"1"` or `"0"`; SL does not document the
+    form. `health_regen_rate` is `0.5` unless set, OpenSim's rate; SL's default is 1/6. They are changed
+    with `set`, `get` and `unset` in the viewer's Region Debug Console, or `combat show`,
+    `combat set` and `combat unset` in the simulator console. They are not saved in an OAR.
 - `llSetRegionPos` follows SL ([LlSetRegionPos](https://wiki.secondlife.com/wiki/LlSetRegionPos)), with one
   difference: up to 10 m past the region edge the object crosses into the region there only if there is one;
   where there is none the call returns FALSE and the object stays. Halcyon kept every request inside the region
@@ -899,8 +905,8 @@ such list.
     SL's LSL does ([LlRezObjectWithParams](https://wiki.secondlife.com/wiki/LlRezObjectWithParams)).
     SLua's `ll.RezObjectWithParams` also returns `""` on failure, where SL's Lua returns
     `NULL_KEY`. YEngine returns `NULL_KEY` on failure.
-  - `REZ_FLAGS`, `REZ_ACCEL`, `REZ_OMEGA`, `REZ_DAMAGE`, `REZ_SOUND`, `REZ_SOUND_COLLIDE`,
-    `REZ_LOCK_AXES` and `REZ_DAMAGE_TYPE` are read and ignored; `REZ_VEL`'s `inherit` is ignored.
+  - `REZ_FLAGS`, `REZ_ACCEL`, `REZ_OMEGA`, `REZ_SOUND`, `REZ_SOUND_COLLIDE` and `REZ_LOCK_AXES`
+    are read and ignored; `REZ_VEL`'s `inherit` is ignored.
   - `REZ_TORQUE`, which SL does not document, is an unknown rule: like any unknown rule, a rule
     short of values or a value of the wrong type, it shouts an error and rezzes nothing, as
     YEngine does.
@@ -956,15 +962,12 @@ such list.
   positions.
 
 ### Prim-params rules
-- `PRIM_HEALTH` and the damage type in `PRIM_DAMAGE` are accepted and dropped. Reading them
-  back gives 0.0 and `DAMAGE_TYPE_GENERIC`.
 - `PRIM_PHYSICS_MATERIAL` can be set, but reading it returns nothing.
 - `PRIM_GLTF_*` and `llSetLinkGLTFOverrides`: SL lets a script change only the texture
   transforms of a face whose glTF material is no-modify
   ([GLTF Overrides](https://wiki.secondlife.com/wiki/GLTF_Overrides)). The material asset's
   permissions are not checked here, on Phlox or YEngine, so every override can be changed.
-- `PRIM_SIT_FLAGS`: `SIT_FLAG_NO_COLLIDE` and `SIT_FLAG_NO_DAMAGE` are stored for read-back
-  only.
+- `PRIM_SIT_FLAGS`: `SIT_FLAG_NO_COLLIDE` is stored for read-back only.
 - `PRIM_SIT_TARGET` with a nonzero active value sets a target at `ZERO_VECTOR` with
   `ZERO_ROTATION`, as SL documents, and it reads back exactly. The region database does not
   save the target's on/off state, so after a region restart such a target is off (a take and

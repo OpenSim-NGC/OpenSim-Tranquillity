@@ -460,6 +460,8 @@ namespace Phlox.ScriptEngine
             m_Scene.EventManager.OnAvatarKilled += OnAvatarKilled;   // on_death
             m_Scene.EventManager.OnAvatarDamage += OnAvatarDamage;   // on_damage (synchronous)
             m_Scene.EventManager.OnAvatarDamageApplied += OnAvatarDamageApplied;   // final_damage
+            m_Scene.EventManager.OnObjectDamage += OnObjectDamage;
+            m_Scene.EventManager.OnObjectDamageApplied += OnObjectDamageApplied;
             m_Scene.EventManager.OnScriptControlEvent += OnScriptControlEvent;
 			m_Scene.EventManager.OnShutdown += OnShutdown;
             m_Scene.EventManager.OnScriptColliderStart     += OnScriptColliderStart;
@@ -730,6 +732,8 @@ namespace Phlox.ScriptEngine
             m_Scene.EventManager.OnAvatarKilled -= OnAvatarKilled;
             m_Scene.EventManager.OnAvatarDamage -= OnAvatarDamage;
             m_Scene.EventManager.OnAvatarDamageApplied -= OnAvatarDamageApplied;
+            m_Scene.EventManager.OnObjectDamage -= OnObjectDamage;
+            m_Scene.EventManager.OnObjectDamageApplied -= OnObjectDamageApplied;
             m_Scene.EventManager.OnObjectGrab -= OnObjectGrab;
             m_Scene.EventManager.OnObjectGrabbing -= OnObjectGrabbing;
             m_Scene.EventManager.OnObjectDeGrab -= OnObjectDeGrab;
@@ -1873,9 +1877,14 @@ namespace Phlox.ScriptEngine
         /// posted, when the caller IS the script thread (a synchronous syscall could never be waited on
         /// from itself); llDamage and llSetHealth are async syscalls for exactly this reason.
         /// </summary>
-        private void OnAvatarDamage(ScenePresence presence, List<DamageEntry> batch)
+        private void OnAvatarDamage(ScenePresence presence, List<DamageEntry> batch) => PostOnDamage(presence.UUID, presence.GetAttachments(), batch);
+
+        /// <summary>on_damage for an object: to every script in it.</summary>
+        private void OnObjectDamage(SceneObjectGroup target, List<DamageEntry> batch) => PostOnDamage(target.UUID, new[] { target }, batch);
+
+        private void PostOnDamage(UUID target, IEnumerable<SceneObjectGroup> groups, List<DamageEntry> batch)
         {
-            if (presence == null || batch == null || batch.Count == 0 || m_ExeScheduler == null) return;
+            if (m_ExeScheduler == null) return;
             // The freeze flag is checked and the entry write performed under the same
             // lock, so a handler cannot slip an adjustment in between the check and
             // the write once the wait has expired.
@@ -1884,7 +1893,7 @@ namespace Phlox.ScriptEngine
             DetectParams[] det = null;
             try
             {
-                det = DamageDetectParams(batch, (entry, value) =>
+                det = DamageDetectParams(batch, (entry, value, prim, script) =>
                 {
                     // Check and write under one lock: no adjustment can slip in
                     // between the freeze check and the write.
@@ -1892,7 +1901,7 @@ namespace Phlox.ScriptEngine
                     {
                         if (frozenFlag != 0)
                             return false;
-                        entry.Amount = value;
+                        entry.Adjust(value, prim, script);
                         return true;
                     }
                 });
@@ -1912,8 +1921,14 @@ namespace Phlox.ScriptEngine
                     if (System.Threading.Interlocked.Decrement(ref remaining) == 0)
                         allDone.TrySetResult(true);
                 }
-                foreach (UUID itemId in AttachmentScripts(presence))
+                foreach (UUID itemId in ScriptItemsOf(groups))
                 {
+                    // The script whose llDamage this is runs no handler until the call returns: not waited for
+                    if (batch.Exists(d => d.SourceScript == itemId))
+                    {
+                        PostScriptEvent(itemId, new EventParams("on_damage", new object[] { batch.Count }, det));
+                        continue;
+                    }
                     System.Threading.Interlocked.Increment(ref remaining);
                     posted++;
                     if (!PostScriptEvent(itemId, new EventParams("on_damage", new object[] { batch.Count }, det), SignalOne))
@@ -1922,11 +1937,11 @@ namespace Phlox.ScriptEngine
                 SignalOne();
                 if (posted > 0 && canWait && !allDone.Task.Wait(OnDamageWaitMs))
                     m_log.LogWarning("[PhloxEngine]: on_damage for {0}: {1} handler(s) still running after {2} ms; applying the batch as adjusted so far",
-                        presence.UUID, System.Threading.Volatile.Read(ref remaining), OnDamageWaitMs);
+                        target, System.Threading.Volatile.Read(ref remaining), OnDamageWaitMs);
             }
             catch (Exception e)
             {
-                m_log.LogWarning("[PhloxEngine]: on_damage delivery for {0} failed: {1}", presence.UUID, e.Message);
+                m_log.LogWarning("[PhloxEngine]: on_damage delivery for {0} failed: {1}", target, e.Message);
             }
             finally
             {
@@ -1942,22 +1957,24 @@ namespace Phlox.ScriptEngine
         }
 
         /// <summary>final_damage - what landed, to the same scripts, not waited on.</summary>
-        private void OnAvatarDamageApplied(ScenePresence presence, List<DamageEntry> batch)
+        private void OnAvatarDamageApplied(ScenePresence presence, List<DamageEntry> batch) => PostFinalDamage(presence.UUID, presence.GetAttachments(), batch);
+        private void OnObjectDamageApplied(SceneObjectGroup target, List<DamageEntry> batch) => PostFinalDamage(target.UUID, new[] { target }, batch);
+
+        private void PostFinalDamage(UUID target, IEnumerable<SceneObjectGroup> groups, List<DamageEntry> batch)
         {
-            if (presence == null || batch == null || batch.Count == 0) return;
             try
             {
                 var det = DamageDetectParams(batch, null);
-                foreach (UUID itemId in AttachmentScripts(presence))
+                foreach (UUID itemId in ScriptItemsOf(groups))
                     PostScriptEvent(itemId, new EventParams("final_damage", new object[] { batch.Count }, det));
             }
             catch (Exception e)
             {
-                m_log.LogWarning("[PhloxEngine]: final_damage delivery for {0} failed: {1}", presence.UUID, e.Message);
+                m_log.LogWarning("[PhloxEngine]: final_damage delivery for {0} failed: {1}", target, e.Message);
             }
         }
 
-        private static DetectParams[] DamageDetectParams(List<DamageEntry> batch, Func<DamageEntry, float, bool> adjust)
+        private static DetectParams[] DamageDetectParams(List<DamageEntry> batch, DetectParams.DamageAdjuster adjust)
         {
             var det = new DetectParams[batch.Count];
             for (int i = 0; i < batch.Count; i++)
@@ -1965,14 +1982,14 @@ namespace Phlox.ScriptEngine
             return det;
         }
 
-        /// <summary>Every script item on every part of every attachment the presence wears - the on_death set.</summary>
-        private List<UUID> AttachmentScripts(ScenePresence presence)
+        /// <summary>Every script item on every part: of an avatar's attachments, or of a damaged object.</summary>
+        private static List<UUID> ScriptItemsOf(IEnumerable<SceneObjectGroup> groups)
         {
             var items = new List<UUID>();
-            foreach (SceneObjectGroup attachment in presence.GetAttachments())
+            foreach (SceneObjectGroup group in groups)
             {
-                if (attachment == null || attachment.IsDeleted) continue;
-                foreach (SceneObjectPart part in attachment.Parts)
+                if (group == null || group.IsDeleted) continue;
+                foreach (SceneObjectPart part in group.Parts)
                 {
                     TaskInventoryDictionary scripts;
                     // Clone takes the inventory's read lock itself.

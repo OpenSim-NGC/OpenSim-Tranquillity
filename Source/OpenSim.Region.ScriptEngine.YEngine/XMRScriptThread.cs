@@ -105,6 +105,7 @@ public partial class Yengine
      */
     private void RunScriptThread()
     {
+        t_WorkerOf = this;
         int tid = System.Threading.Thread.CurrentThread.ManagedThreadId;
         ThreadStart thunk;
         XMRInstance inst;
