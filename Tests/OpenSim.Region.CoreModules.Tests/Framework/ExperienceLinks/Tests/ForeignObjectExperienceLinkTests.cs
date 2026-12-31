@@ -259,6 +259,7 @@ public class ForeignObjectExperienceLinkTests : OpenSimTestCase
             "HandleIncomingAttachments" => true,
             _ => null
         }));
+        scene.RegisterModuleInterface<IInventoryAccessModule>(Stand<IInventoryAccessModule>.Create((_, _) => null));
         arrival.Attachments = new AttachmentsModule();
         SceneHelpers.SetupSceneModules(scene, config, arrival.Attachments);
 
@@ -290,6 +291,27 @@ public class ForeignObjectExperienceLinkTests : OpenSimTestCase
         };
         arrival.Attachments.CopyAttachments(ad, arrival.Presence);
         return (sog, script);
+    }
+
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public void OnlyLocallyWornObjectsNeedAStorageDelete(bool arriving, int expected)
+    {
+        Arrival arrival = ArriveWith(false);
+        SceneObjectGroup group = SceneHelpers.AddSceneObject(arrival.Scene, "attachment", s_owner);
+        int deletes = 0;
+        var storage = Stand<ISimulationDataService>.Create((name, args) =>
+        {
+            if (name == nameof(ISimulationDataService.RemoveObject) && Argument<UUID>(args, 0) == group.UUID)
+                deletes++;
+            return null;
+        });
+        typeof(Scene).GetField("m_SimulationDataService", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(arrival.Scene, storage);
+        Assert.True(arrival.Attachments.AttachObject(arrival.Presence, group, (uint)AttachmentPoint.Chest,
+            false, false, true, UUID.Zero, arriving));
+        Assert.Equal(expected, deletes);
     }
 
     [Fact]

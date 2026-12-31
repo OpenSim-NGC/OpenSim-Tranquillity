@@ -3257,6 +3257,21 @@ public partial class Scene : SceneBase
     /// <returns>True if the SceneObjectGroup was added, False if it was not</returns>
     public bool AddSceneObject(SceneObjectGroup sceneObject)
     {
+        return AddSceneObject(sceneObject, false);
+    }
+
+    /// <summary>
+    /// As AddSceneObject above.  arrivingAttachment is set only by
+    /// EntityTransferModule.HandleIncomingAttachments, for an attachment arriving with its
+    /// avatar; it skips a region-store delete that cannot match anything here.
+    /// </summary>
+    /// <remarks>
+    /// A separate overload rather than an optional parameter, for the same reason as
+    /// IAttachmentsModule.AttachObject: UploadObjectAssetModule, EntityTransferModule and
+    /// HGEntityTransferModule all call the one-argument form from other assemblies.
+    /// </remarks>
+    public bool AddSceneObject(SceneObjectGroup sceneObject, bool arrivingAttachment)
+    {
         if (sceneObject.OwnerID.IsZero())
         {
             m_log.LogError("[SCENE]: Owner ID for {0} was zero", sceneObject.UUID);
@@ -3311,7 +3326,8 @@ public partial class Scene : SceneBase
                 // looked at when the avatar's arrival is complete: here its position is not final yet.
                 UUID experience = grp.AttachedExperienceID;
                 if (AttachmentsModule is not null)
-                    attached = AttachmentsModule.AttachObject(sp, grp, 0, false, false, true, UUID.Zero);
+                    attached = AttachmentsModule.AttachObject(sp, grp, 0, false, false, true, UUID.Zero,
+                            arrivingAttachment);
                 grp.AttachedExperienceID = experience;
 
                 if (attached)
@@ -6937,9 +6953,10 @@ Environment.Exit(1);
                 return;
         }
 
-        m_extraSettings[name] = val;
-
+        // The store first: if it throws, the setting keeps its old value and the same call writes again.
         m_SimulationDataService.SaveExtra(RegionInfo.RegionID, name, val);
+
+        m_extraSettings[name] = val;
 
         m_eventManager.TriggerExtraSettingChanged(this, name, val);
     }
@@ -6952,9 +6969,9 @@ Environment.Exit(1);
         if (!m_extraSettings.ContainsKey(name))
             return;
 
-        m_extraSettings.Remove(name);
-
         m_SimulationDataService.RemoveExtra(RegionInfo.RegionID, name);
+
+        m_extraSettings.Remove(name);
 
         m_eventManager.TriggerExtraSettingChanged(this, name, String.Empty);
     }

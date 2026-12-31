@@ -44,6 +44,8 @@ namespace osWebRtcVoice.NonSpatial
             return GetByRoomKey(roomKey, agent);
         }
 
+        SessionOutcome Redial(UUID sessionId, UUID caller, UUID peer, UUID originRegion);
+
         SessionOutcome Start(NonSpatialSessionType type, UUID creator, UUID otherOrOwner,
                              UUID tempSessionId, UUID originRegion, int requestedCap = 0);
 

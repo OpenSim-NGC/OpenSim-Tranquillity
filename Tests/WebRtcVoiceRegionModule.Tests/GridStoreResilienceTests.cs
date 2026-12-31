@@ -51,6 +51,7 @@ namespace osWebRtcVoice.Tests
                 return call();
             }
 
+            public SessionReply Redial(UUID sessionId, UUID caller, UUID peer, UUID originRegion) => Pass("redial", () => Inner.Redial(sessionId, caller, peer, originRegion));
             public SessionReply Start(int type, UUID creator, UUID otherOrOwner, UUID tempSessionId, UUID originRegion, int requestedCap) => Pass("start", () => Inner.Start(type, creator, otherOrOwner, tempSessionId, originRegion, requestedCap));
             public SessionReply StartAdhoc(UUID creator, UUID tempSessionId, UUID originRegion, IReadOnlyList<UUID> invitees, int requestedCap) => Pass("startadhoc", () => Inner.StartAdhoc(creator, tempSessionId, originRegion, invitees, requestedCap));
             public SessionReply CheckInviteCount(UUID sessionId, UUID inviter, IReadOnlyList<UUID> asked) => Pass("checkinvitecount", () => Inner.CheckInviteCount(sessionId, inviter, asked));
