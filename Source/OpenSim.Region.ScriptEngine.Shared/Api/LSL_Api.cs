@@ -19394,6 +19394,25 @@ public void llDetachFromAvatar()
         return m_envModule.GetRegionSunDir(z);
     }
 
+    public LSL_Vector llGetRegionLightDir()
+    {
+        if (m_envModule is null)
+            return new LSL_Vector(0f, 0.7071068f, 0.7071068f);
+
+        float z = m_host.GetWorldPosition().Z;
+        return new LSL_Vector(m_envModule.GetRegionSunDir(z));
+    }
+
+    // No viewer sends game-control state to this region, so every call is
+    // the case the SL wiki documents as -1: no game-control data for the
+    // avatar. The other two read as the same "no data": empty axes, no
+    // buttons.
+    public LSL_Integer llGetGameControlMode(LSL_String id) => -1;
+
+    public LSL_List llGetGameControlModeAxes(LSL_String id) => new();
+
+    public LSL_Integer llGetGameControlModeButtons(LSL_String id) => 0;
+
     public LSL_Vector llGetMoonDirection()
     {
 
@@ -19968,6 +19987,102 @@ public void llDetachFromAvatar()
 
         UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
         return rq.ToString();
+    }
+
+    // The ...SL wrappers answer synchronously with SL's CSV shape
+    // "1,<value>" on success and "0,<XP_ERROR>" on failure, unlike the
+    // async dataserver forms above.
+    private bool KeyValueSLAllowed()
+    {
+        return m_item.ExperienceID != UUID.Zero
+            && CheckExperienceAccessAtPos(m_host.AbsolutePosition, m_item.ExperienceID);
+    }
+
+    // A store that fails is an answer to the script too, not a script error
+    private static LSL_String AnsweredNow(string function, Func<LSL_String> keyValueAction)
+    {
+        try
+        {
+            return keyValueAction();
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning("[LSL_Api]: {Function} failed: {Error}", function, e.Message);
+            return new LSL_String($"0,{ScriptBaseClass.XP_ERROR_STORAGE_EXCEPTION}");
+        }
+    }
+
+    public LSL_String llCreateKeyValueSL(LSL_String key, LSL_String value)
+    {
+        if (!KeyValueSLAllowed())
+            return new LSL_String($"0,{ScriptBaseClass.XP_ERROR_NO_EXPERIENCE}");
+
+        return AnsweredNow(nameof(llCreateKeyValueSL), () => World.ExperienceModule.CreateKeyValue(m_item.ExperienceID, key, value) switch
+        {
+            "success" => new LSL_String("1," + (string)value),
+            "exists" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_STORAGE_EXCEPTION}"),
+            "full" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_QUOTA_EXCEEDED}"),
+            _ => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_UNKNOWN_ERROR}"),
+        });
+    }
+
+    public LSL_String llReadKeyValueSL(LSL_String key)
+    {
+        if (!KeyValueSLAllowed())
+            return new LSL_String($"0,{ScriptBaseClass.XP_ERROR_NO_EXPERIENCE}");
+
+        return AnsweredNow(nameof(llReadKeyValueSL), () => World.ExperienceModule.GetKeyValue(m_item.ExperienceID, key) is string get
+            ? new LSL_String("1," + get)
+            : new LSL_String($"0,{ScriptBaseClass.XP_ERROR_KEY_NOT_FOUND}"));
+    }
+
+    public LSL_String llUpdateKeyValueSL(LSL_String key, LSL_String value, LSL_String check)
+    {
+        if (!KeyValueSLAllowed())
+            return new LSL_String($"0,{ScriptBaseClass.XP_ERROR_NO_EXPERIENCE}");
+
+        // A check that is not empty is the value the key must still have
+        string original = check;
+        return AnsweredNow(nameof(llUpdateKeyValueSL), () => World.ExperienceModule.UpdateKeyValue(m_item.ExperienceID, key, value, !string.IsNullOrEmpty(original), original ?? string.Empty) switch
+        {
+            "success" => new LSL_String("1," + (string)value),
+            "mismatch" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_RETRY_UPDATE}"),
+            "missing" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_KEY_NOT_FOUND}"),
+            "full" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_QUOTA_EXCEEDED}"),
+            _ => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_UNKNOWN_ERROR}"),
+        });
+    }
+
+    public LSL_Integer llClearKeyValue()
+    {
+        if (!KeyValueSLAllowed())
+            return -1;
+
+        try
+        {
+            // The keys that are left move up, so every batch is the first one
+            while (World.ExperienceModule.GetKeys(m_item.ExperienceID, 0, 1000) is { Length: > 0 } keys)
+            {
+                bool deleted = false;
+                foreach (string key in keys)
+                {
+                    string result = World.ExperienceModule.DeleteKey(m_item.ExperienceID, key);
+                    if (result == "success")
+                        deleted = true;
+                    else if (result != "missing")
+                        return -1;
+                }
+                if (!deleted)
+                    return -1;
+            }
+            // No keys is also what a remote store that could not list them answers
+            return World.ExperienceModule.GetKeyCount(m_item.ExperienceID) == 0 ? 0 : -1;
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning("[LSL_Api]: llClearKeyValue failed: {0}", e.Message);
+            return -1;
+        }
     }
 
     public LSL_Key llKeysKeyValue(LSL_Integer first, LSL_Integer count)
@@ -22457,6 +22572,74 @@ public void llDetachFromAvatar()
             return;
         foreach (SceneObjectPart part in GetLinkParts(link.value))
             GltfMaterialOverride.Edit(part, face, o => { foreach (var edit in edits) edit(o); });
+    }
+
+    private static bool IsFaceOf(SceneObjectPart part, int face) =>
+        face == ScriptBaseClass.ALL_SIDES || (face >= 0 && face < part.GetNumberOfSides());
+
+    public LSL_String llGetMaterialOverride(LSL_Integer face, LSL_List paramList)
+    {
+        if (m_host.Shape?.RenderMaterials?.overrides is null || !IsFaceOf(m_host, face))
+            return LSL_String.Empty;
+
+        foreach (var ovr in m_host.Shape.RenderMaterials.overrides)
+        {
+            if (face == ScriptBaseClass.ALL_SIDES || ovr.te_index == (byte)(int)face)
+            {
+                if (!string.IsNullOrEmpty(ovr.data))
+                    return ovr.data;
+            }
+        }
+        return LSL_String.Empty;
+    }
+
+    public LSL_List llGetLinkGLTFOverrides(LSL_Integer link, LSL_Integer face)
+    {
+        LSL_List result = new();
+        foreach (SceneObjectPart part in GetLinkParts(link))
+        {
+            if (part.Shape?.RenderMaterials?.overrides is null || !IsFaceOf(part, face))
+                continue;
+
+            foreach (var ovr in part.Shape.RenderMaterials.overrides)
+            {
+                if (face != ScriptBaseClass.ALL_SIDES && ovr.te_index != (byte)(int)face)
+                    continue;
+
+                if (string.IsNullOrEmpty(ovr.data))
+                    continue;
+
+                try
+                {
+                    if (OSDParser.DeserializeLLSDNotation(ovr.data) is OSDMap map)
+                    {
+                        foreach (string key in map.Keys)
+                        {
+                            string readableKey = key switch
+                            {
+                                "bc" => "base_color",
+                                "mf" => "metallic_factor",
+                                "rf" => "roughness_factor",
+                                "ec" => "emissive_factor",
+                                "am" => "alpha_mode",
+                                "ac" => "alpha_cutoff",
+                                "ds" => "double_sided",
+                                _ => key,
+                            };
+                            result.Add(new LSL_String(readableKey));
+                            result.Add(new LSL_String(map[key].ToString()));
+                        }
+                    }
+                }
+                catch
+                {
+                    result.Add(new LSL_String("raw"));
+                    result.Add(new LSL_String(ovr.data));
+                }
+            }
+            break; // only first matching link part
+        }
+        return result;
     }
 
     /// <summary>
