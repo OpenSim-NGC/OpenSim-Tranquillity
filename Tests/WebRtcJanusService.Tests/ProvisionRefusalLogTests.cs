@@ -82,18 +82,21 @@ namespace osWebRtcVoice.Tests
         {
             TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
             WebRtcVoiceServiceModule module = NewModule(1);
-            int fresh = 0;
+            int asked = 0, fresh = 0;
 
-            // Retry until the one-second window has passed twice, so the refusal has been evaluated afresh at least three times.
+            // Retry until the one-second window has passed twice, so the refusal has been evaluated afresh three times,
+            // and some request in between was answered from the cache.
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (clock.ElapsedMilliseconds < 2300)
+            while ((fresh < 3 || asked == fresh) && clock.ElapsedMilliseconds < 30000)
             {
                 module.ProvisionVoiceAccountRequest(LocalFirstProvision(), Alice, Region);
+                asked++;
                 lock (FakeVoiceService.Created) fresh = FakeVoiceService.Created.Count;
                 Thread.Sleep(20);
             }
 
             Assert.True(fresh >= 3, "precondition: the refusal was re-evaluated in later windows");
+            Assert.True(asked > fresh, "precondition: and not for each request");
             Assert.Single(RefusalLines());
         }
 

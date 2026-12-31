@@ -25,6 +25,7 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
 using OpenMetaverse;
@@ -153,13 +154,16 @@ public class FetchInvDescHandler
                     LLSDxmlEncode2.AddEmptyArray("categories", lastresponse);
                 else
                 {
+                    var folderThumbnails = InventoryThumbnails.ForFolders(thiscoll.Folders);
+
                     LLSDxmlEncode2.AddArray("categories", lastresponse);
                     foreach (InventoryFolderBase invFolder in thiscoll.Folders)
                     {
                         LLSDxmlEncode2.AddMap(lastresponse);
 
                         LLSDxmlEncode2.AddElem_category_id(invFolder.ID, lastresponse);
-                        InventoryMetadata.WriteViewerXml(invFolder, lastresponse);
+                        InventoryMetadata.WriteViewerXml(invFolder, lastresponse,
+                            folderThumbnails?.GetValueOrDefault(invFolder.ID) ?? UUID.Zero);
                         LLSDxmlEncode2.AddElem_parent_id(invFolder.ParentID, lastresponse);
                         LLSDxmlEncode2.AddElem_name(invFolder.Name, lastresponse);
                         LLSDxmlEncode2.AddElem("type_default", invFolder.Type, lastresponse);
@@ -174,10 +178,13 @@ public class FetchInvDescHandler
                     LLSDxmlEncode2.AddEmptyArray("items", lastresponse);
                 else
                 {
+                    var itemThumbnails = InventoryThumbnails.ForItems(thiscoll.Items);
+
                     LLSDxmlEncode2.AddArray("items", lastresponse);
                     foreach (InventoryItemBase invItem in thiscoll.Items)
                     {
-                        invItem.ToLLSDxml(lastresponse);
+                        invItem.ToLLSDxml(lastresponse, ~ScriptCompileTargets.LslOnLuauFlag,
+                            itemThumbnails?.GetValueOrDefault(invItem.ID) ?? UUID.Zero);
                     }
 
                     LLSDxmlEncode2.AddEndArray(lastresponse);

@@ -10,7 +10,8 @@
  * driven through aiortc_peer.py) and a small Janus API client that checks what the gateway itself holds.
  *
  * The integration tests run only when WEBRTC_JANUS_TEST_URL names a Janus endpoint; without it every one of
- * them is skipped, so a normal test run is unchanged. Point them at a scratch gateway, never a grid's.
+ * them is skipped, so a normal test run is unchanged. When it names one that does not answer, lacks the plugin or
+ * refuses the API secret, they fail and say so. Point them at a scratch gateway, never a grid's.
  *
  *   WEBRTC_JANUS_TEST_URL           the gateway API, e.g. http://localhost:8088/janus   (required)
  *   WEBRTC_JANUS_TEST_API_SECRET    its api_secret
@@ -28,10 +29,12 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Nini.Config;
@@ -93,9 +96,10 @@ namespace osWebRtcVoice.Tests.StockJanus
 
         public static bool Configured => !string.IsNullOrEmpty(Get(UrlVariable));
 
-        public static string Url => Get(UrlVariable);
+        // Without a slash at the end: the service puts one between this and the session id
+        public static string Url => Get(UrlVariable)?.TrimEnd('/');
         public static string ApiSecret => Get("WEBRTC_JANUS_TEST_API_SECRET") ?? string.Empty;
-        public static string AdminUrl => Get("WEBRTC_JANUS_TEST_ADMIN_URL") ?? string.Empty;
+        public static string AdminUrl => Get("WEBRTC_JANUS_TEST_ADMIN_URL")?.TrimEnd('/') ?? string.Empty;
         public static string AdminSecret => Get("WEBRTC_JANUS_TEST_ADMIN_SECRET") ?? string.Empty;
         public static string PluginName => Get("WEBRTC_JANUS_TEST_PLUGIN") ?? "janus.plugin.audiobridge";
         /// <summary>True when the run drives Janus's stock AudioBridge plugin.</summary>
@@ -110,11 +114,144 @@ namespace osWebRtcVoice.Tests.StockJanus
         public static int GraceSeconds =>
             int.TryParse(Get("WEBRTC_JANUS_TEST_GRACE_SECONDS"), out int g) && g > 0 ? g : 70;
 
-        /// <summary>Skips the calling fixture unless a Janus endpoint is named.</summary>
+        /// <summary>Skips the calling fixture unless a Janus endpoint is named. One that is named but cannot be used
+        /// fails the fixture: the run asked for these tests, so a skip would hide that they did not run.</summary>
         public static void IgnoreUnlessConfigured(JanusPluginKind needs = JanusPluginKind.Any)
         {
             if (GetConfigurationSkipReason(needs) is { } reason)
                 Assert.Skip(reason);
+            if (s_gatewayProblem.Value is { } problem)
+                Assert.Fail(problem);
+        }
+
+        // Asked once for the whole run, so a gateway that is down costs one timeout and not one for each test.
+        private static readonly Lazy<string> s_gatewayProblem =
+            new(() => FindGatewayProblem(Url, ApiSecret, PluginName, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(15)));
+
+        /// <summary>Why the tests cannot use the gateway at <paramref name="url"/>, or null when they can: as the voice
+        /// service does, this opens a session with the API secret and attaches the plugin. It then closes the session.</summary>
+        /// <param name="timeout">For each request.</param>
+        /// <param name="startup">How long to keep trying while nothing accepts a connection: the gateway may have been
+        /// started a moment ago. The same while a proxy in front of it says so (502, 503, 504).</param>
+        /// <param name="onRetry">Called after each such attempt.</param>
+        public static string FindGatewayProblem(string url, string apiSecret, string plugin, TimeSpan timeout, TimeSpan startup,
+            Action onRetry = null)
+        {
+            string advice = $" Start the gateway or correct the WEBRTC_JANUS_TEST_* variables; unset {UrlVariable} to skip these tests.";
+            string api = url.TrimEnd('/');
+            var waited = Stopwatch.StartNew();
+            while (true)
+            {
+                try
+                {
+                    return TryGateway(url, api, apiSecret, plugin, timeout) is { } problem ? problem + advice : null;
+                }
+                catch (GatewayNotUpException) when (waited.Elapsed < startup)
+                {
+                    onRetry?.Invoke();
+                    Thread.Sleep(250);
+                }
+                catch (Exception e) when (e is HttpRequestException or OperationCanceledException or UriFormatException or InvalidOperationException)
+                {
+                    return $"{UrlVariable} is {url}, but no Janus gateway answers there ({e.Message}).{advice}";
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    return $"{UrlVariable} is {url}, but what answers there is not a Janus gateway's API.{advice}";
+                }
+            }
+        }
+
+        /// <summary>Nothing accepted the first request, so there is no session yet and it can be sent again.</summary>
+        private sealed class GatewayNotUpException(HttpRequestException e) : HttpRequestException(e.Message, e);
+
+        private static bool SaysNotUp(HttpRequestException e) => e.HttpRequestError == HttpRequestError.ConnectionError
+            || e.StatusCode is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
+
+        private static string TryGateway(string url, string api, string apiSecret, string plugin, TimeSpan timeout)
+        {
+            // A connection for each request: the session has to be closed also when the gateway dropped the one before
+            using var http = new HttpClient { Timeout = timeout };
+            http.DefaultRequestHeaders.ConnectionClose = true;
+            JsonObject Ask(string where, string command, string pluginName = null)
+            {
+                var body = new JsonObject { ["janus"] = command };
+                if (pluginName is not null) body["plugin"] = pluginName;
+                return ReadJson(http, Command(where, body, apiSecret));
+            }
+            static bool Succeeded(JsonObject answer) => answer["janus"]?.ToString() == "success";
+            static string Reason(JsonObject answer) => (answer["error"]?["reason"] ?? answer["janus"])?.ToString() ?? answer.ToJsonString();
+            // Session and handle are numbers, which the service reads as such
+            static bool HasId(JsonObject answer, out long id)
+            {
+                id = 0;
+                return (answer["data"] as JsonObject)?["id"] is JsonValue v && v.TryGetValue(out id) && id > 0;
+            }
+
+            JsonObject created;
+            try { created = Ask(api, "create"); }
+            catch (HttpRequestException e) when (SaysNotUp(e)) { throw new GatewayNotUpException(e); }
+            if (created["janus"] is null)
+                return $"{UrlVariable} is {url}, but what answers there is not a Janus gateway's API.";
+            if (!Succeeded(created))
+                return $"The Janus gateway at {url} refused a session: {Reason(created)}.";
+            if (!HasId(created, out long id))
+                return $"The Janus gateway at {url} opened a session but gave no number for it.";
+
+            // From here on the session is closed whatever happens
+            string session = $"{api}/{id}";
+            string problem = null;
+            try
+            {
+                JsonObject attached = Ask(session, "attach", plugin);
+                if (!Succeeded(attached))
+                    problem = $"The Janus gateway at {url} did not attach {plugin}: {Reason(attached)}.";
+                else if (!HasId(attached, out _))
+                    problem = $"The Janus gateway at {url} attached {plugin} but gave no handle.";
+            }
+            catch (Exception e) when (IsBadAnswer(e))
+            {
+                problem = $"The Janus gateway at {url} did not answer when {plugin} was attached ({e.Message}).";
+            }
+            string unclosed = null;
+            try
+            {
+                JsonObject destroyed = Ask(session, "destroy");
+                if (!Succeeded(destroyed))
+                    unclosed = Reason(destroyed);
+            }
+            catch (Exception e) when (IsBadAnswer(e))
+            {
+                unclosed = e.Message;
+            }
+            if (unclosed is not null)
+                problem = (problem is null ? "" : problem + " ") + $"The Janus gateway at {url} did not close a session: {unclosed}.";
+            return problem;
+        }
+
+        private static bool IsBadAnswer(Exception e)
+            => e is HttpRequestException or OperationCanceledException or IOException or InvalidOperationException or System.Text.Json.JsonException;
+
+        private static HttpRequestMessage Command(string url, JsonObject body, string apiSecret)
+        {
+            body["transaction"] = Guid.NewGuid().ToString("N");
+            if (apiSecret.Length > 0) body["apisecret"] = apiSecret;
+            return new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
+            };
+        }
+
+        private static JsonObject ReadJson(HttpClient http, HttpRequestMessage request)
+        {
+            using (request)
+            using (HttpResponseMessage response = http.Send(request))
+            using (var reader = new StreamReader(response.Content.ReadAsStream()))
+            {
+                if ((int)response.StatusCode >= 500)
+                    response.EnsureSuccessStatusCode();
+                return JsonNode.Parse(reader.ReadToEnd()) as JsonObject ?? new JsonObject();
+            }
         }
 
         public static string GetConfigurationSkipReason(JanusPluginKind needs) =>
@@ -204,7 +341,10 @@ namespace osWebRtcVoice.Tests.StockJanus
         private readonly StringBuilder _stderr = new();
 
         public string Offer { get; private set; }
-        public string ConnectionState { get; private set; } = "new";
+        private volatile string _connectionState = "new";
+        /// <summary>As the peer last reported it, or <see cref="Ended"/> when its process can report no more.</summary>
+        public string ConnectionState => _connectionState;
+        public const string Ended = "ended";
 
         private AiortcPeer(Process p) { _process = p; }
 
@@ -241,12 +381,16 @@ namespace osWebRtcVoice.Tests.StockJanus
                     JsonObject o = JsonNode.Parse(line) as JsonObject;
                     if (o is null) continue;
                     if (o["event"]?.GetValue<string>() == "state")
-                        ConnectionState = o["connection"].GetValue<string>();
+                        _connectionState = o["connection"].GetValue<string>();
                     await _events.Writer.WriteAsync(o);
                 }
             }
             catch (Exception) { }
-            finally { _events.Writer.TryComplete(); }
+            finally
+            {
+                _connectionState = Ended;
+                _events.Writer.TryComplete();
+            }
         }
 
         private async Task<JsonObject> NextAsync(string name, TimeSpan timeout)
@@ -283,8 +427,8 @@ namespace osWebRtcVoice.Tests.StockJanus
             DateTime until = DateTime.UtcNow + timeout;
             while (ConnectionState != "connected")
             {
-                if (DateTime.UtcNow > until)
-                    throw new TimeoutException($"peer connection state '{ConnectionState}' after {timeout.TotalSeconds:F0}s");
+                if (DateTime.UtcNow > until || ConnectionState == Ended)
+                    throw new TimeoutException($"peer connection state '{ConnectionState}' within {timeout.TotalSeconds:F0}s");
                 try { await NextAsync("state", TimeSpan.FromSeconds(1)); } catch (TimeoutException) { }
             }
         }
@@ -318,6 +462,9 @@ namespace osWebRtcVoice.Tests.StockJanus
                 list.Add(await MeasureAsync(secondsEach, freqs));
             return list;
         }
+
+        /// <summary>Ends the process as a crash would: it says nothing about its connection.</summary>
+        public void Crash() => _process.Kill();
 
         public void Dispose()
         {

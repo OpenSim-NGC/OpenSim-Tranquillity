@@ -89,6 +89,18 @@ public partial class ScriptBaseClass
     public const int PERMISSION_SILENT_ESTATE_MANAGEMENT = 0x4000;
     public const int PERMISSION_OVERRIDE_ANIMATIONS = 0x8000;
     public const int PERMISSION_RETURN_OBJECTS = 0x10000;
+    public const int PERMISSION_PRIVILEGED_LAND_ACCESS = 0x80000;
+
+    // llSetParcelForSale option keys and return codes
+    public const int PARCEL_SALE_PRICE = 1;
+    public const int PARCEL_SALE_AGENT = 2;
+    public const int PARCEL_SALE_OBJECTS = 3;
+    public const int PARCEL_SALE_OK = 0;
+    public const int PARCEL_SALE_ERROR_NO_PARCEL = 1;
+    public const int PARCEL_SALE_ERROR_NO_PERMISSIONS = 2;
+    public const int PARCEL_SALE_ERROR_IN_ESCROW = 3;
+    public const int PARCEL_SALE_ERROR_INVALID_PRICE = 4;
+    public const int PARCEL_SALE_ERROR_BAD_PARAMS = 5;
 
     public const int AGENT_FLYING = 0x1;
     //ApiDesc The agent has attachments
@@ -1126,6 +1138,10 @@ public partial class ScriptBaseClass
     public const int ENV_VALIDATION_FAIL = -6;
     public const int ENV_NO_EXPERIENCE_LAND = -7;
     public const int ENV_THROTTLE = -8;
+    public const int ENV_OK = 1;
+    public const int ENV_NO_PERMISSIONS = -9;
+
+    public const int SKY_TRACKS = 15;
 
     public const int SKY_CLOUDS = 2;
     public const int SKY_CLOUD_TEXTURE = 19;
@@ -1150,6 +1166,34 @@ public partial class ScriptBaseClass
     public const int SKY_BLUE = 22;
     public const int SKY_HAZE = 23;
     public const int SKY_REFLECTION_PROBE_AMBIANCE = 24;
+
+    // llGetEnvironment
+    public const int SKY_TEXTURE_DEFAULTS = 1;
+    public const int SKY_LIGHT = 8;
+    public const int WATER_TEXTURE_DEFAULTS = 103;
+    public const int ENVIRONMENT_DAYINFO = 200;
+
+    // llSetGroundTexture
+    public const int TERRAIN_DETAIL_1 = 0;
+    public const int TERRAIN_DETAIL_2 = 1;
+    public const int TERRAIN_DETAIL_3 = 2;
+    public const int TERRAIN_DETAIL_4 = 3;
+    public const int TERRAIN_HEIGHT_RANGE_SW = 4;
+    public const int TERRAIN_HEIGHT_RANGE_SE = 5;
+    public const int TERRAIN_HEIGHT_RANGE_NW = 6;
+    public const int TERRAIN_HEIGHT_RANGE_NE = 7;
+    public const int TERRAIN_PBR_SCALE_1 = 8;
+    public const int TERRAIN_PBR_SCALE_2 = 9;
+    public const int TERRAIN_PBR_SCALE_3 = 10;
+    public const int TERRAIN_PBR_SCALE_4 = 11;
+    public const int TERRAIN_PBR_ROTATION_1 = 12;
+    public const int TERRAIN_PBR_ROTATION_2 = 13;
+    public const int TERRAIN_PBR_ROTATION_3 = 14;
+    public const int TERRAIN_PBR_ROTATION_4 = 15;
+    public const int TERRAIN_PBR_OFFSET_1 = 16;
+    public const int TERRAIN_PBR_OFFSET_2 = 17;
+    public const int TERRAIN_PBR_OFFSET_3 = 18;
+    public const int TERRAIN_PBR_OFFSET_4 = 19;
 
     public const int NPCLOOKAT_NONE = 0;
     public const int NPCLOOKAT_IDLE = 1;
@@ -1269,6 +1313,10 @@ public partial class ScriptBaseClass
     public const int TRANSFER_BAD_ROOT = -5;
     public const int TRANSFER_NO_PERMS = -6;
     public const int TRANSFER_NO_ATTACHMENT = -7;
+
+    // llGiveAgentInventory options
+    public const int TRANSFER_DEST = 0;
+    public const int TRANSFER_FLAGS = 1;
 
     // SL constants (secondlife/lsl-definitions) for functions and rules this engine has, so SL scripts using them
     // compile. Pathfinding, game controls, combat 2.0, environment and the functions not implemented here are left out.
