@@ -910,8 +910,12 @@ public class OSSL_Api : IOSSL_Api, IScriptApi
         if (m_item.PermsGranter.Equals(agentId))
         {
             CheckExperiencePermissions();
-            if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_TELEPORT) != 0)
-                return true;
+            // Another avatar may have answered a dialog meanwhile: who gave the permission and what it is, together
+            lock (m_item)
+            {
+                if (m_item.PermsGranter.Equals(agentId) && (m_item.PermsMask & ScriptBaseClass.PERMISSION_TELEPORT) != 0)
+                    return true;
+            }
         }
 
         ILandObject land = World.LandChannel.GetLandObject(pos);

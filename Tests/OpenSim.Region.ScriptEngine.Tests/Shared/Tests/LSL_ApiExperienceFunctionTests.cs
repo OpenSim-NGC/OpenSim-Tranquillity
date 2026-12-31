@@ -38,7 +38,19 @@ public class LSL_ApiExperienceFunctionTests
         public Scene World { get; }
         public IScriptModule ScriptModule => null;
         public IConfig Config => new IniConfigSource().AddConfig("XEngine");
-        public IConfigSource ConfigSource => new IniConfigSource();
+        /// <summary>OSSL_Api reads this once for all tests of the process, so it has to be what the others set.</summary>
+        public IConfigSource ConfigSource
+        {
+            get
+            {
+                var source = new IniConfigSource();
+                IConfig ossl = source.AddConfig("OSSL");
+                ossl.Set("DebuggerSafe", false);
+                ossl.Set("AllowOSFunctions", "true");
+                ossl.Set("OSFunctionThreatLevel", "Severe");
+                return source;
+            }
+        }
         public string ScriptEngineName => "Stub";
         public string ScriptEnginePath => "";
         public string ScriptClassName => typeof(LSL_Api).AssemblyQualifiedName;
@@ -77,6 +89,8 @@ public class LSL_ApiExperienceFunctionTests
         public readonly Dictionary<UUID, Dictionary<UUID, bool>> Permissions = new();
         public readonly Dictionary<UUID, ExperienceInfo> Infos = new();
         public bool FailReads, FailWrites;
+        /// <summary>Runs while a function asks whether the Experience still counts.</summary>
+        public Action DuringCheck;
 
         public ExperiencePermission GetExperiencePermission(UUID avatar_id, UUID experience_id)
             => !Permissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> rows) || !rows.TryGetValue(experience_id, out bool allowed) ? ExperiencePermission.None
@@ -104,6 +118,11 @@ public class LSL_ApiExperienceFunctionTests
         public UUID[] GetAdminExperiences(UUID agent_id) => Array.Empty<UUID>();
         public UUID[] GetConributorExperiences(UUID agent_id) => Array.Empty<UUID>();
         public ExperienceInfo GetExperienceInfo(UUID experience_id, bool fetch = false)
+        {
+            DuringCheck?.Invoke();
+            return Info(experience_id);
+        }
+        private ExperienceInfo Info(UUID experience_id)
             => FailReads ? throw new InvalidOperationException("no answer") : Infos.TryGetValue(experience_id, out ExperienceInfo info) ? info : null;
         public ExperienceInfo[] GetExperienceInfos(UUID[] experience_ids, bool fetch = false)
             => Array.ConvertAll(experience_ids, id => Infos.TryGetValue(id, out ExperienceInfo info) ? info : null);
@@ -1135,6 +1154,32 @@ public class LSL_ApiExperienceFunctionTests
         Assert.Equal(0, r.Item.PermsMask);
         Assert.Equal(facing, avatar.Rotation);
         Assert.Equal(new Vector3(10, 10, 30), avatar.AbsolutePosition);
+    }
+
+    /// <summary>The Experience's permission ends, and another avatar allows the script to teleport it, during one call.</summary>
+    [Fact]
+    public void AnotherAvatarsPermissionDoesNotTeleportThisOne()
+    {
+        var r = new Rig();
+        r.Ask();
+        r.Answer(true);
+        TestClient other = r.AddAvatar();
+        ScenePresence avatar = r.Scene.GetScenePresence(r.Client.AgentId);
+        Vector3 before = avatar.AbsolutePosition;
+        r.Scene.RegionInfo.EstateSettings.BlockedExperiences = new[] { r.Experience };
+        r.Module.DuringCheck = () =>
+        {
+            r.Item.PermsGranter = other.AgentId;
+            r.Item.PermsMask = 0x1000;   // PERMISSION_TELEPORT
+        };
+        var ossl = new OSSL_Api();
+        ossl.Initialize(r.Engine, r.Part, r.Item);
+
+        ossl.osLocalTeleportAgent(new LSL_String(avatar.UUID.ToString()), new LSL_Types.Vector3(50, 50, 30), new LSL_Types.Vector3(),
+            new LSL_Types.Vector3(1, 0, 0), 0);
+
+        Assert.Equal(other.AgentId, r.Item.PermsGranter);
+        Assert.Equal(before, avatar.AbsolutePosition);
     }
 
     public class TwoParcels : DispatchProxy
