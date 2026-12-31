@@ -48,7 +48,7 @@ public class YEngineScriptEventsStatTests
             Assert.True(h.YEngine.PostScriptEvent(item, "touch_start", new object[] { 1 }));
         Assert.True(h.YEngine.ResumeScript(item));
         Assert.True(h.PumpUntil(() => h.Said.Contains("touch 5")), "the five touches never ran");
-        h.PumpUntil(() => Events(h.Scene) >= 5, TimeSpan.FromSeconds(2));
+        h.PumpUntil(() => Events(h.Scene) >= 5);
 
         Assert.Equal(5, h.Said.Count(s => s.StartsWith("touch ")));
         Assert.Equal(5, Events(h.Scene));

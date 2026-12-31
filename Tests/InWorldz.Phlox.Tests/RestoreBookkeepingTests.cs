@@ -205,9 +205,10 @@ public class RestoreBookkeepingTests
         }
         using var h2 = new SchedulerHarness();
         h2.RezScript(src, asset, item);
+        Assert.True(h2.PumpUntil(() => h2.Engine.ListenManager.ListenCount >= 1), "the restored script has no listen: " + SavedStateRig.SaidText(h2));
         h2.PumpUntilIdle(TimeSpan.FromSeconds(10));
         h2.Engine.ListenManager.DeliverChat(5, "Test User", UUID.Random(), "hello");
-        Assert.True(h2.PumpUntil(() => h2.Said.Contains("heard hello"), TimeSpan.FromSeconds(5)), SavedStateRig.SaidText(h2));
+        Assert.True(h2.PumpUntil(() => h2.Said.Contains("heard hello")), SavedStateRig.SaidText(h2));
 
         h2.PostTouch(item);
         Assert.True(h2.PumpUntil(() => h2.Said.Contains("removed")), SavedStateRig.SaidText(h2));
@@ -266,7 +267,7 @@ public class RestoreBookkeepingTests
     {
         using var h = new SchedulerHarness();
         h.RezScript(OrderSrc, UUID.Random(), UUID.Random());
-        Assert.True(h.PumpUntil(() => h.Said.Contains("region_start"), TimeSpan.FromSeconds(5)), SavedStateRig.SaidText(h));
+        Assert.True(h.PumpUntil(() => h.Said.Contains("region_start")), SavedStateRig.SaidText(h));
         Assert.Equal(new[] { "state_entry", "region_start" }, h.Said.Where(s => s is "state_entry" or "region_start").ToArray());
     }
 

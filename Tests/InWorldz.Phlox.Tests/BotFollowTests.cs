@@ -126,7 +126,7 @@ public class BotFollowTests
         Follow(s, new() { { BOT_ALLOW_FLYING, allowed ? 1 : 0 } });
 
         Assert.True(s.H.PumpUntil(() => HeadingFor(s.Bot, at), TestWait.Default), "not heading for the avatar");
-        s.H.PumpUntil(() => s.Bot.Flying == allowed, TimeSpan.FromSeconds(5));
+        s.H.PumpUntil(() => s.Bot.Flying == allowed);
         Log(s);
         Assert.Equal(allowed, s.Bot.Flying);
     }

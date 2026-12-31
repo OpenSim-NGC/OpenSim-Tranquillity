@@ -79,8 +79,7 @@ public class CompileErrorsToEditorTests : IDisposable
         var item = AddScriptItem(h, "default { state_entry() { llSay(0, \"saved and running\"); } }");
         var (errors, _) = Save(h, item);
         Assert.Empty(errors);
-        var until = DateTime.UtcNow.AddSeconds(5);
-        while (DateTime.UtcNow < until && !h.Said.Contains("saved and running")) h.PumpOnce();
+        h.PumpUntil(() => h.Said.Contains("saved and running"));
         Assert.Contains("saved and running", h.Said);
     }
 
@@ -91,8 +90,7 @@ public class CompileErrorsToEditorTests : IDisposable
         var alerts = RecordingDialogs.Create(out var rec);
         h.Scene.RegisterModuleInterface<IDialogModule>(alerts);
         h.RezScript("default { state_entry() { llSay(0, \"x\") } }");   // a rez, not a Save
-        var until = DateTime.UtcNow.AddSeconds(5);
-        while (DateTime.UtcNow < until && rec.Alerts.Count == 0) h.PumpOnce();
+        h.PumpUntil(() => rec.Alerts.Count > 0);
         Assert.Single(rec.Alerts);
         Assert.Contains("failed to compile", rec.Alerts[0]);
     }

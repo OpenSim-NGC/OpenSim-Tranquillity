@@ -229,11 +229,11 @@ public class AnimationAttachRulesTests
         return npc;
     }
 
-    private static string AskAnimation(SchedulerHarness h, UUID who)
+    private static string AskAnimation(SchedulerHarness h, UUID who, TimeSpan? wait = null)
     {
         h.RezScript("default { state_entry() { llRequestPermissions(\"" + who + "\", PERMISSION_TRIGGER_ANIMATION); }"
             + " run_time_permissions(integer p) { llSay(0, \"perms=\" + (string)p); } }");
-        h.PumpUntil(() => h.Said.Any(s => s.StartsWith("perms=")), TimeSpan.FromSeconds(10));
+        h.PumpUntil(() => h.Said.Any(s => s.StartsWith("perms=")), wait);
         return h.Said.FirstOrDefault(s => s.StartsWith("perms="));
     }
 
@@ -250,7 +250,7 @@ public class AnimationAttachRulesTests
     {
         using var r = new ApiCallRig();
         ScenePresence npc = Npc(r, UUID.Random());
-        Assert.Null(AskAnimation(r.H, npc.UUID));
+        Assert.Null(AskAnimation(r.H, npc.UUID, TimeSpan.FromSeconds(10)));   // a window in which no answer may come
     }
 
     // ---------------------------------------------------------------- llDetachFromAvatar, llAttachToAvatar

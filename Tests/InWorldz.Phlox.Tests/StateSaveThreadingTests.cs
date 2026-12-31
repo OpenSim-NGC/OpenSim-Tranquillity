@@ -73,7 +73,7 @@ public class StateSaveThreadingTests
         }
         using var h2 = new SchedulerHarness();
         h2.RezScript(src, asset, item);
-        Assert.True(h2.PumpUntil(() => h2.Said.Contains("done g=5"), TimeSpan.FromSeconds(8)), SavedStateRig.SaidText(h2) + " " + h2.StatusOf(item));
+        Assert.True(h2.PumpUntil(() => h2.Said.Contains("done g=5")), SavedStateRig.SaidText(h2) + " " + h2.StatusOf(item));
     }
 
     /// <summary>
