@@ -73,6 +73,90 @@ public partial class ScriptBaseClass
     public const int CONTROL_LBUTTON = 268435456;
     public const int CONTROL_ML_LBUTTON = 1073741824;
 
+    // llGetGameControlMode
+    public const int GAME_CONTROL_MODE_AVATAR = 0;
+    public const int GAME_CONTROL_MODE_MOUSELOOK = 1;
+    public const int GAME_CONTROL_MODE_FLYCAM = 2;
+    public const int GAME_CONTROL_MODE_CAPTIVE = 3;
+    public const int GAME_CONTROL_MODE_CURSOR = 4;
+
+    // Indexes into the axes list of game_control and llGetGameControlModeAxes
+    public const int GAME_CONTROL_AXIS_LEFTX = 0;
+    public const int GAME_CONTROL_AXIS_STRAFE = 0;
+    public const int GAME_CONTROL_AXIS_TRUCK = 0;
+    public const int GAME_CONTROL_AXIS_ADVANCE = 1;
+    public const int GAME_CONTROL_AXIS_DOLLY = 1;
+    public const int GAME_CONTROL_AXIS_LEFTY = 1;
+    public const int GAME_CONTROL_AXIS_PAN = 2;
+    public const int GAME_CONTROL_AXIS_RIGHTX = 2;
+    public const int GAME_CONTROL_AXIS_TURN = 2;
+    public const int GAME_CONTROL_AXIS_LOOK = 3;
+    public const int GAME_CONTROL_AXIS_RIGHTY = 3;
+    public const int GAME_CONTROL_AXIS_TILT = 3;
+    public const int GAME_CONTROL_AXIS_BOOM = 4;
+    public const int GAME_CONTROL_AXIS_LEFT_TRIGGER = 4;
+    public const int GAME_CONTROL_AXIS_RISE = 4;
+    public const int GAME_CONTROL_AXIS_TRIGGERLEFT = 4;
+    public const int GAME_CONTROL_AXIS_RIGHT_TRIGGER = 5;
+    public const int GAME_CONTROL_AXIS_ROLL = 5;
+    public const int GAME_CONTROL_AXIS_TRIGGERRIGHT = 5;
+    public const int GAME_CONTROL_AXIS_ZOOM = 6;
+
+    // Bits of the buttons of game_control and llGetGameControlModeButtons
+    public const int GAME_CONTROL_BUTTON_A = 0x1;
+    public const int GAME_CONTROL_BUTTON_JUMP = 0x1;
+    public const int GAME_CONTROL_BUTTON_SOUTH = 0x1;
+    public const int GAME_CONTROL_BUTTON_ZOOM_OUT = 0x1;
+    public const int GAME_CONTROL_BUTTON_B = 0x2;
+    public const int GAME_CONTROL_BUTTON_CROUCH = 0x2;
+    public const int GAME_CONTROL_BUTTON_EAST = 0x2;
+    public const int GAME_CONTROL_BUTTON_PAN_RIGHT = 0x2;
+    public const int GAME_CONTROL_BUTTON_PAN_LEFT = 0x4;
+    public const int GAME_CONTROL_BUTTON_SIT = 0x4;
+    public const int GAME_CONTROL_BUTTON_WEST = 0x4;
+    public const int GAME_CONTROL_BUTTON_X = 0x4;
+    public const int GAME_CONTROL_BUTTON_NORTH = 0x8;
+    public const int GAME_CONTROL_BUTTON_Y = 0x8;
+    public const int GAME_CONTROL_BUTTON_ZOOM_IN = 0x8;
+    public const int GAME_CONTROL_BUTTON_BACK = 0x10;
+    public const int GAME_CONTROL_BUTTON_SELECT = 0x10;
+    public const int GAME_CONTROL_BUTTON_TOGGLE_ALT_ZOOM = 0x10;
+    public const int GAME_CONTROL_BUTTON_TOGGLE_CURSOR = 0x10;
+    public const int GAME_CONTROL_BUTTON_GUIDE = 0x20;
+    public const int GAME_CONTROL_BUTTON_HOME = 0x20;
+    public const int GAME_CONTROL_BUTTON_TOGGLE_SPEAK = 0x20;
+    public const int GAME_CONTROL_BUTTON_START = 0x40;
+    public const int GAME_CONTROL_BUTTON_TOGGLE_FOLLOW = 0x40;
+    public const int GAME_CONTROL_BUTTON_TOGGLE_MOUSELOOK = 0x40;
+    public const int GAME_CONTROL_BUTTON_LEFTSTICK = 0x80;
+    public const int GAME_CONTROL_BUTTON_RESET = 0x80;
+    public const int GAME_CONTROL_BUTTON_RIGHTSTICK = 0x100;
+    public const int GAME_CONTROL_BUTTON_TOGGLE_FLYCAM = 0x100;
+    public const int GAME_CONTROL_BUTTON_CURSOR_BUTTON_LEFT = 0x200;
+    public const int GAME_CONTROL_BUTTON_LEFTSHOULDER = 0x200;
+    public const int GAME_CONTROL_BUTTON_ROLL_CCW = 0x200;
+    public const int GAME_CONTROL_BUTTON_CURSOR_BUTTON_RIGHT = 0x400;
+    public const int GAME_CONTROL_BUTTON_RIGHTSHOULDER = 0x400;
+    public const int GAME_CONTROL_BUTTON_ROLL_CW = 0x400;
+    public const int GAME_CONTROL_BUTTON_ADVANCE_FORWARD = 0x800;
+    public const int GAME_CONTROL_BUTTON_DOLLY_FORWARD = 0x800;
+    public const int GAME_CONTROL_BUTTON_DPAD_UP = 0x800;
+    public const int GAME_CONTROL_BUTTON_ADVANCE_BACK = 0x1000;
+    public const int GAME_CONTROL_BUTTON_DOLLY_BACK = 0x1000;
+    public const int GAME_CONTROL_BUTTON_DPAD_DOWN = 0x1000;
+    public const int GAME_CONTROL_BUTTON_DPAD_LEFT = 0x2000;
+    public const int GAME_CONTROL_BUTTON_STRAFE_LEFT = 0x2000;
+    public const int GAME_CONTROL_BUTTON_TRUCK_LEFT = 0x2000;
+    public const int GAME_CONTROL_BUTTON_DPAD_RIGHT = 0x4000;
+    public const int GAME_CONTROL_BUTTON_STRAFE_RIGHT = 0x4000;
+    public const int GAME_CONTROL_BUTTON_TRUCK_RIGHT = 0x4000;
+    public const int GAME_CONTROL_BUTTON_MISC1 = 0x8000;
+    public const int GAME_CONTROL_BUTTON_PADDLE1 = 0x10000;
+    public const int GAME_CONTROL_BUTTON_PADDLE2 = 0x20000;
+    public const int GAME_CONTROL_BUTTON_PADDLE3 = 0x40000;
+    public const int GAME_CONTROL_BUTTON_PADDLE4 = 0x80000;
+    public const int GAME_CONTROL_BUTTON_TOUCHPAD = 0x100000;
+
     //Permissions
     public const int PERMISSION_DEBIT = 0x02;
     public const int PERMISSION_TAKE_CONTROLS = 0x04;
@@ -101,6 +185,9 @@ public partial class ScriptBaseClass
     public const int PARCEL_SALE_ERROR_IN_ESCROW = 3;
     public const int PARCEL_SALE_ERROR_INVALID_PRICE = 4;
     public const int PARCEL_SALE_ERROR_BAD_PARAMS = 5;
+
+    // Lets a script read the avatar's game controller (game_control)
+    public const int PERMISSION_GAME_CONTROL = 0x100000;
 
     public const int AGENT_FLYING = 0x1;
     //ApiDesc The agent has attachments
@@ -710,6 +797,74 @@ public partial class ScriptBaseClass
     public const int OBJECT_STREAMING_COST = 15;
     public const int OBJECT_PHYSICS_COST = 16;
     public const int OBJECT_CHARACTER_TIME = 17;
+
+    // Character (navmesh) option constants
+    public const int CHARACTER_DESIRED_SPEED = 1;
+    public const int CHARACTER_RADIUS = 2;
+    public const int CHARACTER_LENGTH = 3;
+    public const int CHARACTER_ORIENTATION = 4;
+    public const int CHARACTER_AVOIDANCE_MODE = 5;
+    public const int CHARACTER_TYPE = 6;
+    public const int CHARACTER_TYPE_A = 0;
+    public const int CHARACTER_TYPE_B = 1;
+    public const int CHARACTER_TYPE_C = 2;
+    public const int CHARACTER_TYPE_D = 3;
+    public const int CHARACTER_TYPE_NONE = 4;
+    public const int CHARACTER_MAX_ACCEL = 8;
+    public const int CHARACTER_MAX_DECEL = 9;
+    public const int CHARACTER_MAX_TURN_RADIUS = 10;
+    public const int CHARACTER_DESIRED_TURN_SPEED = 12;
+    public const int CHARACTER_MAX_SPEED = 13;
+    public const int CHARACTER_ACCOUNT_FOR_SKIPPED_FRAMES = 14;
+    public const int CHARACTER_STAY_WITHIN_PARCEL = 15;
+    public const int CHARACTER_CMD_STOP = 0;
+    public const int CHARACTER_CMD_JUMP = 1;
+    public const int CHARACTER_CMD_SMOOTH_STOP = 2;
+    public const int AVOID_NONE = 0;
+    public const int AVOID_CHARACTERS = 1;
+    public const int AVOID_DYNAMIC_OBSTACLES = 2;
+
+    // path_update event types
+    public const int PU_SLOWDOWN_DISTANCE_REACHED = 0x00;
+    public const int PU_GOAL_REACHED = 0x01;
+    public const int PU_FAILURE_INVALID_START = 0x02;
+    public const int PU_FAILURE_INVALID_GOAL = 0x03;
+    public const int PU_FAILURE_UNREACHABLE = 0x04;
+    public const int PU_FAILURE_TARGET_GONE = 0x05;
+    public const int PU_FAILURE_NO_VALID_DESTINATION = 0x06;
+    public const int PU_EVADE_HIDDEN = 0x07;
+    public const int PU_EVADE_SPOTTED = 0x08;
+    public const int PU_FAILURE_NO_NAVMESH = 0x09;
+    public const int PU_FAILURE_DYNAMIC_PATHFINDING_DISABLED = 10;
+    public const int PU_FAILURE_PARCEL_UNREACHABLE = 11;
+    public const int PU_FAILURE_OTHER = 1000000;
+
+    // llPursue options
+    public const int PURSUIT_OFFSET = 1;
+    public const int PURSUIT_FUZZ_FACTOR = 3;
+    public const int PURSUIT_INTERCEPT = 4;
+    public const int PURSUIT_GOAL_TOLERANCE = 5;
+
+    // llEvade, llFleeFrom, llNavigateTo, llPatrolPoints and llWanderWithin options
+    public const int PATROL_PAUSE_AT_WAYPOINTS = 0;
+    public const int WANDER_PAUSE_AT_WAYPOINTS = 0;
+    public const int FORCE_DIRECT_PATH = 1;
+    public const int REQUIRE_LINE_OF_SIGHT = 2;
+
+    // CHARACTER_ORIENTATION values
+    public const int VERTICAL = 0;
+    public const int HORIZONTAL = 1;
+
+    // Traversal types
+    public const int TRAVERSAL_TYPE_SLOW = 0;
+    public const int TRAVERSAL_TYPE_FAST = 1;
+    public const int TRAVERSAL_TYPE_NONE = 2;
+    public const int TRAVERSAL_TYPE = 7;
+
+    // llGetClosestNavPoint options
+    public const int GCNP_RADIUS = 0;
+    public const int GCNP_STATIC = 1;
+
     public const int OBJECT_ROOT = 18;
     public const int OBJECT_ATTACHED_POINT = 19;
     public const int OBJECT_PATHFINDING_TYPE = 20;

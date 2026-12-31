@@ -171,6 +171,10 @@ namespace Phlox.ScriptEngine
         /// </summary>
         public bool AutomaticLinkPermission { get; private set; }
 
+        /// <summary>[LL-Functions] SecondLifeHmac: llHMAC takes (private_key, message) as Second Life does. Off by
+        /// default, because Phlox has always taken them the other way round and existing content relies on it.</summary>
+        public bool SecondLifeHmac { get; private set; }
+
         /// <summary>
         /// Halcyon's reset throttle (LSLSystemAPI.ThrottleScriptResets): more than 5 resets of one script in one
         /// second puts it to sleep for 5 s, with a warning once an hour. [InWorldz.Phlox] ResetThrottle, default true: one of
@@ -297,6 +301,7 @@ namespace Phlox.ScriptEngine
             AllowGodFunctions = m_Config.GetBoolean("AllowGodFunctions",
                 config.Configs["YEngine"]?.GetBoolean("AllowGodFunctions", false) ?? false);
             AutomaticLinkPermission = config.Configs["YEngine"]?.GetBoolean("AutomaticLinkPermission", false) ?? false;
+            SecondLifeHmac = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeHmac", false) ?? false;
             if (MinTimerInterval < 0f) MinTimerInterval = 0f;
             m_log.LogInformation("[PhloxEngine]: MinTimerInterval = {0}s", MinTimerInterval);
             ResetThrottle = m_Config.GetBoolean("ResetThrottle", true);

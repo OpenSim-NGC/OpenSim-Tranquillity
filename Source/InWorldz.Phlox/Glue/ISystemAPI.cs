@@ -971,7 +971,7 @@ namespace InWorldz.Phlox.Glue
         LSLList llList2ListSlice(LSLList src, int start, int end, int stride, int slice_index);
         LSLList llSortListStrided(LSLList src, int stride, int stride_index, int ascending);
         int llListFindListNext(LSLList src, LSLList test, int ofs);
-        string llHMAC(string msg, string privateKey, string algorithm);
+        string llHMAC(string privateKey, string msg, string algorithm);
         string llSHA256String(string src, int nonce);
         void llLinkPlaySound(int link, string sound, float volume, int flags);
 
@@ -1067,7 +1067,7 @@ namespace InWorldz.Phlox.Glue
         // ── Tier 8: Remaining SL Gaps ──
         string llGetExperienceErrorMessage(int error);
         void llSetAgentRot(Quaternion rot, int relative);
-        void llOpenFloater(string name, string url, LSLList paramList);
+        int llOpenFloater(string name, string url, LSLList paramList);
         void llCloseFloater(string name);
         int llSitOnLink(string agentID, int link);
         string llRezObjectWithParams(string inventory, LSLList paramList);

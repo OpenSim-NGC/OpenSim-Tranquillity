@@ -230,7 +230,7 @@ public sealed class ScriptedObjectReturn(Scene scene, SceneObjectPart host, UUID
             var toReturn = new List<SceneObjectGroup>();
             foreach (EntityBase ent in scene.GetEntities())
             {
-                if (ent is not SceneObjectGroup sog || sog.IsDeleted || sog.IsAttachment) continue;
+                if (ent is not SceneObjectGroup sog || sog.IsDeleted || sog.IsDeletePending || sog.IsAttachment) continue;
                 if (sog.OwnerID != targetAgentID) continue;
 
                 Vector3 objPos = sog.AbsolutePosition;
@@ -286,7 +286,7 @@ public sealed class ScriptedObjectReturn(Scene scene, SceneObjectPart host, UUID
                 if (targetId.IsZero()) continue;
                 SceneObjectPart part = scene.GetSceneObjectPart(targetId);
                 SceneObjectGroup sog = part?.ParentGroup;
-                if (sog == null || sog.IsDeleted || sog.IsAttachment) continue;
+                if (sog == null || sog.IsDeleted || sog.IsDeletePending || sog.IsAttachment) continue;
                 if (!visited.Add(sog.UUID)) continue;   // a linkset once, whichever of its keys is given
 
                 Vector3 pos = sog.AbsolutePosition;
