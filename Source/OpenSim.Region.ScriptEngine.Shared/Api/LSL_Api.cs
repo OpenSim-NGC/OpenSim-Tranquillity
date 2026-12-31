@@ -2715,6 +2715,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llSetAgentRot(LSL_Rotation rot, LSL_Integer flags)
     {
+        CheckExperiencePermissions();
+
         if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_TRIGGER_ANIMATION) == 0)
         {
             Error("llSetAgentRot", "Script lacks PERMISSION_TRIGGER_ANIMATION");
@@ -5726,6 +5728,8 @@ public void llDetachFromAvatar()
 
     public LSL_Rotation llGetAgentRot()
     {
+        CheckExperiencePermissions();
+
         if (m_item.PermsGranter.IsZero())
             return LSL_Rotation.Identity;
 
@@ -14801,6 +14805,8 @@ public void llDetachFromAvatar()
 
     public LSL_Float llGetCameraFOV()
     {
+        CheckExperiencePermissions();
+
         if (m_item.PermsGranter.IsZero())
             return LSL_Float.Zero;
 
@@ -14820,6 +14826,8 @@ public void llDetachFromAvatar()
 
     public LSL_Float llGetCameraAspect()
     {
+        CheckExperiencePermissions();
+
         if (m_item.PermsGranter.IsZero())
             return 1f;
 
@@ -23082,6 +23090,8 @@ public void llDetachFromAvatar()
 
     public LSL_Vector llWorldPosToHUD(LSL_Vector wp)
     {
+        CheckExperiencePermissions();
+
         if(!m_host.ParentGroup.IsAttachment)
             return LSL_Vector.Zero;
 

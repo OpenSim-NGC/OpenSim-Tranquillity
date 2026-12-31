@@ -1090,6 +1090,40 @@ public class LSL_ApiExperienceFunctionTests
         Assert.Equal(environment == 1 ? 2 : 0, ((SentEnvironments)(object)sent).Count);
     }
 
+    /// <summary>The object with the script is moved onto land that blocks the Experience. The avatar stays where it was.</summary>
+    [Theory]
+    [InlineData("llSetAgentRot")]
+    [InlineData("llGetAgentRot")]
+    [InlineData("llGetCameraFOV")]
+    [InlineData("llGetCameraAspect")]
+    [InlineData("llWorldPosToHUD")]
+    public void APermissionEndsWhenItIsUsedWhereTheExperienceMayNotRun(string function)
+    {
+        var r = new Rig();
+        r.Ask();
+        r.Answer(true);
+        r.AssertGranted();
+        ScenePresence avatar = r.Scene.GetScenePresence(r.Client.AgentId);
+        avatar.AbsolutePosition = new Vector3(10, 10, 30);
+        Quaternion facing = avatar.Rotation;
+        r.Part.ParentGroup.AbsolutePosition = new Vector3(200, 10, 30);
+        var land = DispatchProxy.Create<ILandChannel, TwoParcels>();
+        ((TwoParcels)(object)land).Parcels.Add(new LandObject(UUID.Zero, false, r.Scene));
+        var blocked = new LandObject(UUID.Zero, false, r.Scene);
+        blocked.LandData.BlockedExperiences = new[] { r.Experience };
+        ((TwoParcels)(object)land).Parcels.Add(blocked);
+        r.Scene.LandChannel = land;
+        var turned = new LSL_Types.Quaternion(0, 0, 1, 0);
+
+        MethodInfo method = typeof(LSL_Api).GetMethod(function);
+        method.Invoke(r.Api, Array.ConvertAll(method.GetParameters(), x => x.ParameterType == typeof(LSL_Types.Quaternion) ? turned
+            : Activator.CreateInstance(x.ParameterType)));
+
+        Assert.Equal(UUID.Zero, r.Item.PermsGranter);
+        Assert.Equal(0, r.Item.PermsMask);
+        Assert.Equal(facing, avatar.Rotation);
+    }
+
     public class TwoParcels : DispatchProxy
     {
         public readonly List<ILandObject> Parcels = new();
