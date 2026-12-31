@@ -1116,6 +1116,7 @@ public class LSL_ApiExperienceFunctionTests
     [InlineData("llGetCameraFOV")]
     [InlineData("llGetCameraAspect")]
     [InlineData("llWorldPosToHUD")]
+    [InlineData("llOpenFloater")]
     [InlineData("osLocalTeleportAgent")]
     [InlineData("DropAttachment")]
     [InlineData("DropAttachmentAt")]
@@ -1148,6 +1149,7 @@ public class LSL_ApiExperienceFunctionTests
         method.Invoke(api, Array.ConvertAll(method.GetParameters(), x => x.ParameterType == typeof(LSL_Types.Quaternion) ? turned
             : x.ParameterType == typeof(LSL_String) ? new LSL_String(avatar.UUID.ToString())
             : x.ParameterType == typeof(LSL_Types.Vector3) ? new LSL_Types.Vector3(50, 50, 30)
+            : x.ParameterType == typeof(LSL_List) ? new LSL_List()
             : x.ParameterType == typeof(bool) ? true : Activator.CreateInstance(x.ParameterType)));
 
         Assert.Equal(UUID.Zero, r.Item.PermsGranter);

@@ -14467,6 +14467,8 @@ public void llDetachFromAvatar()
         // other floater types have no server-side equivalent. Like llLoadURL,
         // only http/https URLs are sent and group-owned scripts send nothing;
         // 0 on success, -1 when nothing was sent.
+        CheckExperiencePermissions();
+
         if (string.IsNullOrEmpty(url) || m_item.PermsGranter.IsZero()
             || m_host.OwnerID.Equals(m_host.GroupID))
             return -1;
