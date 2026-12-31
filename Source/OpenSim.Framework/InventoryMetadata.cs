@@ -14,9 +14,12 @@ namespace OpenSim.Framework;
 public static class InventoryMetadata
 {
     public static void WriteViewerXml(InventoryNodeBase node, osUTF8 xml)
+        => WriteViewerXml(node, xml, UUID.Zero);
+
+    public static void WriteViewerXml(InventoryNodeBase node, osUTF8 xml, UUID fallbackThumbnail)
     {
         LLSDxmlEncode2.AddMap("thumbnail", xml);
-        LLSDxmlEncode2.AddElem_asset_id(node.ThumbnailID.GetValueOrDefault(), xml);
+        LLSDxmlEncode2.AddElem_asset_id(node.ThumbnailID ?? fallbackThumbnail, xml);
         LLSDxmlEncode2.AddEndMap(xml);
         LLSDxmlEncode2.AddMap("favorite", xml);
         LLSDxmlEncode2.AddElem("toggled", node.IsFavorite.GetValueOrDefault(), xml);

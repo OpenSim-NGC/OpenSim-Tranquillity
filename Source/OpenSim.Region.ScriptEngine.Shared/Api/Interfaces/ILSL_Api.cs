@@ -70,6 +70,7 @@ public interface ILSL_Api
           void llBreakAllLinks();
           void llBreakLink(int linknum);
       LSL_List llCastRay(LSL_Vector start, LSL_Vector end, LSL_List options);
+      LSL_List llCastRayV3(LSL_Vector start, LSL_Vector end, LSL_List options);
    LSL_Integer llCeil(double f);
           void llClearCameraParams();
    LSL_Integer llClearLinkMedia(LSL_Integer link, LSL_Integer face);
@@ -175,8 +176,10 @@ public interface ILSL_Api
    LSL_Integer llGetMemoryLimit();
           void llGetNextEmail(string address, string subject);
        LSL_Key llGetNotecardLine(string name, int line);
+       LSL_Key llFindNotecardTextCount(string name, string pattern, LSL_List options);
        LSL_Key llGetNumberOfNotecardLines(string name);
     LSL_String llGetNotecardLineSync(string name, int line);
+    LSL_List llFindNotecardTextSync(string name, string pattern, int start, int count, LSL_List options);
    LSL_Integer llGetNumberOfPrims();
    LSL_Integer llGetNumberOfSides();
     LSL_String llGetObjectDesc();
@@ -190,6 +193,7 @@ public interface ILSL_Api
        LSL_Key llGetOwnerKey(string id);
       LSL_List llGetParcelDetails(LSL_Vector pos, LSL_List param);
    LSL_Integer llGetParcelFlags(LSL_Vector pos);
+   LSL_Integer llSetParcelForSale(LSL_Integer forSale, LSL_List options);
    LSL_Integer llGetParcelMaxPrims(LSL_Vector pos, int sim_wide);
     LSL_String llGetParcelMusicURL();
    LSL_Integer llGetParcelPrimCount(LSL_Vector pos, int category, int sim_wide);
@@ -222,13 +226,17 @@ public interface ILSL_Api
     LSL_Vector llGetTextureScale(int side);
      LSL_Float llGetTime();
      LSL_Float llGetTimeOfDay();
+     LSL_Float llGetRegionTimeOfDay();
     LSL_String llGetTimestamp();
     LSL_Vector llGetTorque();
    LSL_Integer llGetUnixTime();
+   LSL_Integer llGetLocalTime();
+   LSL_String llGetGroundTexture(LSL_Integer corner);
     LSL_Vector llGetVel();
      LSL_Float llGetWallclock();
           void llGiveInventory(LSL_Key destination, LSL_String inventory);
           void llGiveInventoryList(LSL_Key destination, LSL_String folderName, LSL_List inventory);
+    LSL_Integer llGiveAgentInventory(LSL_Key agent, LSL_String folder, LSL_List inventory, LSL_List options);
    LSL_Integer llGiveMoney(LSL_Key destination, LSL_Integer amount);
        LSL_Key llTransferLindenDollars(LSL_Key destination, LSL_Integer amount);
           void llGodLikeRezObject(string inventory, LSL_Vector pos);
@@ -382,6 +390,8 @@ public interface ILSL_Api
     void llAdjustDamage(LSL_Integer number, LSL_Float newDamage);
     LSL_List llDetectedDamage(LSL_Integer number);
     LSL_Key llDetectedRezzer(LSL_Integer number);
+    void llSetHealth(LSL_String id, LSL_Float health);
+    LSL_Rotation llGetAgentRot();
           void llSetForce(LSL_Vector force, int local);
           void llSetForceAndTorque(LSL_Vector force, LSL_Vector torque, int local);
           void llSetVelocity(LSL_Vector vel, int local);
@@ -395,12 +405,14 @@ public interface ILSL_Api
           void llSetLinkTexture(int linknumber, string texture, int face);
           void llSetLinkTextureAnim(int linknum, int mode, int face, int sizex, int sizey, double start, double length, double rate);
           void llSetLocalRot(LSL_Rotation rot);
+          void llSetAgentRot(LSL_Rotation rot, LSL_Integer flags);
    LSL_Integer llSetMemoryLimit(LSL_Integer limit);
           void llSetObjectDesc(string desc);
           void llSetObjectName(string name);
           void llSetObjectPermMask(int mask, int value);
           void llSetParcelMusicURL(string url);
           void llSetPayPrice(int price, LSL_List quick_pay_buttons);
+    LSL_List llGetPayPrice();
           void llSetPos(LSL_Vector pos);
    LSL_Integer llSetRegionPos(LSL_Vector pos);
    LSL_Integer llSetPrimMediaParams(LSL_Integer face, LSL_List rules);
@@ -422,6 +434,7 @@ public interface ILSL_Api
           void llSetTorque(LSL_Vector torque, int local);
           void llSetTouchText(string text);
           void llSetVehicleFlags(int flags);
+    LSL_Integer llGetVehicleFlags();
           void llSetVehicleFloatParam(int param, LSL_Float value);
           void llSetVehicleRotationParam(int param, LSL_Rotation rot);
           void llSetVehicleType(int type);
@@ -547,6 +560,10 @@ public interface ILSL_Api
   LSL_Key llDataSizeKeyValue();
   LSL_Integer llSetAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_List param_list);
   LSL_Integer llReplaceAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_String environment);
+  LSL_List llGetEnvironment(LSL_Vector pos, LSL_List paramList);
+  LSL_Integer llSetEnvironment(LSL_Vector pos, LSL_List paramList);
+  LSL_Integer llReplaceEnvironment(LSL_Vector pos, LSL_String environment, LSL_Integer track, LSL_Integer dayLength, LSL_Integer dayOffset);
+  LSL_Integer llSetGroundTexture(LSL_List changes);
 
   LSL_Integer llDerezObject(LSL_Key objectUUID, LSL_Integer flag);
       LSL_Key llRezObjectWithParams(string inventory, LSL_List lparam);
@@ -554,6 +571,8 @@ public interface ILSL_Api
   LSL_Integer llGetLinkSitFlags(LSL_Integer linknum);
          void llSetLinkSitFlags(LSL_Integer linknum, LSL_Integer flags);
    LSL_String llHMAC(LSL_String private_key, LSL_String message, LSL_String algo);
+   LSL_String llSignRSA(LSL_String private_key, LSL_String msg, LSL_String algorithm);
+   LSL_Integer llVerifyRSA(LSL_String public_key, LSL_String msg, LSL_String signature, LSL_String algorithm);
    LSL_String llComputeHash(LSL_String message, LSL_String algo);
    LSL_String llGetRenderMaterial(LSL_Integer face);
   LSL_Integer llIsLinkGLTFMaterial(LSL_Integer linknum, LSL_Integer face);

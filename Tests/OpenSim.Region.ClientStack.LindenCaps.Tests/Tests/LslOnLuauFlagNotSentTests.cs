@@ -91,6 +91,33 @@ public class LslOnLuauFlagNotSentTests
     }
 
     [Fact]
+    public void ThumbnailAndViewerFlagsSurviveTogether()
+    {
+        UUID thumbnail = UUID.Random();
+        osUTF8 buffer = LLSDxmlEncode2.Start(4096);
+        ScriptItem(Bit | LuaSubtype | SlamPerm).ToLLSDxml(buffer, ~Bit, thumbnail);
+        OSDMap map = (OSDMap)OSDParser.DeserializeLLSDXml(LLSDxmlEncode2.End(buffer));
+        Assert.False(map.ContainsKey("thumbnail_id"));
+        Assert.Equal(thumbnail, ((OSDMap)map["thumbnail"])["asset_id"].AsUUID());
+        Assert.Equal((int)(LuaSubtype | SlamPerm), map["flags"].AsInteger());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StoredThumbnailIncludingExplicitClearWins(bool cleared)
+    {
+        var item = ScriptItem(Bit);
+        UUID stored = cleared ? UUID.Zero : UUID.Random();
+        item.ThumbnailID = stored;
+        osUTF8 buffer = LLSDxmlEncode2.Start(4096);
+        item.ToLLSDxml(buffer, ~Bit, UUID.Random());
+        OSDMap map = (OSDMap)OSDParser.DeserializeLLSDXml(LLSDxmlEncode2.End(buffer));
+        Assert.False(map.ContainsKey("thumbnail_id"));
+        Assert.Equal(stored, ((OSDMap)map["thumbnail"])["asset_id"].AsUUID());
+    }
+
+    [Fact]
     public void AnItemMapWithAMaskIsStillCutByTheMask()
     {
         Assert.Equal((int)LuaSubtype, FlagsInItemMap(ScriptItem(Bit | LuaSubtype | SlamPerm), 0xff));

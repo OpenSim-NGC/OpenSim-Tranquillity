@@ -121,4 +121,75 @@ public class LSL_ApiDamageTests
 
         Assert.Equal(4.5f, written);
     }
+
+    private static LSL_Api MakeHealthApi(bool regionAllows, bool parcelAllows, out ScenePresence avatar)
+    {
+        LSL_Api api = MakeApi(out StubEngine engine);
+        Scene scene = engine.World;
+        scene.RegionInfo.RegionSettings.AllowDamage = regionAllows;
+        var land = new LandChannelOfOneParcel(scene);
+        if (parcelAllows)
+            land.Parcel.LandData.Flags |= (uint)ParcelFlags.AllowDamage;
+        else
+            land.Parcel.LandData.Flags &= ~(uint)ParcelFlags.AllowDamage;
+        scene.LandChannel = land;
+        avatar = SceneHelpers.AddScenePresence(scene, UUID.Random());
+        avatar.Invulnerable = false;
+        avatar.setHealthWithUpdate(100f);
+        return api;
+    }
+
+    private sealed class LandChannelOfOneParcel : TestLandChannel, ILandChannel
+    {
+        public LandChannelOfOneParcel(Scene scene) : base(scene) => Parcel = AllParcels()[0];
+        public ILandObject Parcel { get; }
+        ILandObject ILandChannel.GetLandObject(float x, float y) => Parcel;
+        ILandObject ILandChannel.GetLandObject(Vector3 position) => Parcel;
+        ILandObject ILandChannel.GetLandObject(int x, int y) => Parcel;
+    }
+
+    /// <summary>As in Phlox, and as llDamage: the region or the script's own parcel allows it.</summary>
+    [Theory]
+    [InlineData(true, false, 40f)]
+    [InlineData(false, true, 40f)]
+    [InlineData(false, false, 100f)]
+    public void llSetHealth_WorksWhereDamageIsAllowed(bool region, bool parcel, float expected)
+    {
+        LSL_Api api = MakeHealthApi(region, parcel, out ScenePresence avatar);
+
+        api.llSetHealth(avatar.UUID.ToString(), new LSL_Float(40.0));
+
+        Assert.Equal(expected, avatar.Health);
+    }
+
+    [Fact]
+    public void llSetHealth_NotANumber_ChangesNothing()
+    {
+        LSL_Api api = MakeHealthApi(true, true, out ScenePresence avatar);
+
+        api.llSetHealth(avatar.UUID.ToString(), new LSL_Float(double.NaN));
+
+        Assert.Equal(100f, avatar.Health);
+    }
+
+    /// <summary>A heal between reading the health and applying the difference would leave another value than asked for.</summary>
+    [Fact]
+    public void llSetHealth_NothingElseChangesTheHealthMeanwhile()
+    {
+        LSL_Api api = MakeHealthApi(true, true, out ScenePresence avatar);
+        System.Threading.Tasks.Task heal = null;
+        bool healedMeanwhile = false;
+        avatar.Scene.EventManager.OnAvatarDamage += (_, _) =>
+        {
+            heal = System.Threading.Tasks.Task.Run(() => avatar.Heal(5f));
+            healedMeanwhile = heal.Wait(300);
+        };
+
+        api.llSetHealth(avatar.UUID.ToString(), new LSL_Float(40.0));
+
+        Assert.NotNull(heal);
+        Assert.False(healedMeanwhile);
+        Assert.True(heal.Wait(10000));
+        Assert.Equal(45f, avatar.Health);
+    }
 }

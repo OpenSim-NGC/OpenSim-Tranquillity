@@ -429,12 +429,15 @@ public class InventoryItemBase : InventoryNodeBase, ICloneable
     }
 
     public void ToLLSDxml(osUTF8 lsl, uint flagsMask = ~ScriptCompileTargets.LslOnLuauFlag)
+        => ToLLSDxml(lsl, flagsMask, UUID.Zero);
+
+    public void ToLLSDxml(osUTF8 lsl, uint flagsMask, UUID thumbnailId)
     {
         LLSDxmlEncode2.AddMap(lsl);
             LLSDxmlEncode2.AddElem_parent_id(Folder, lsl);
             LLSDxmlEncode2.AddElem_asset_id( AssetID, lsl);
             LLSDxmlEncode2.AddElem_item_id( ID, lsl);
-            InventoryMetadata.WriteViewerXml(this, lsl);
+            InventoryMetadata.WriteViewerXml(this, lsl, thumbnailId);
 
             LLSDxmlEncode2.AddMap("permissions",lsl);
                 LLSDxmlEncode2.AddElem_creator_id(CreatorIdAsUuid, lsl);

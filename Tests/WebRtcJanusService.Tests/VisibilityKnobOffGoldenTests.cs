@@ -120,8 +120,13 @@ namespace osWebRtcVoice.Tests
             }
         }
 
-        private static string GoldenPath([CallerFilePath] string here = "")
-            => Path.Combine(Path.GetDirectoryName(here), "Golden", "visibility-knob-off.golden.txt");
+        private const string GoldenFile = "visibility-knob-off.golden.txt";
+
+        // The build copies it next to the tests, which may run where there is no source tree
+        private static string GoldenPath() => Path.Combine(AppContext.BaseDirectory, "Golden", GoldenFile);
+
+        private static string GoldenSourcePath([CallerFilePath] string here = "")
+            => Path.Combine(Path.GetDirectoryName(here), "Golden", GoldenFile);
 
         /// The scenario, run against whatever the default (knob-off) construction is in this build.
         internal static async Task<string> RunScenarioAsync()
@@ -192,6 +197,7 @@ namespace osWebRtcVoice.Tests
             string path = GoldenPath();
             if (Environment.GetEnvironmentVariable("VIS_GOLDEN_UPDATE") == "1")
             {
+                path = GoldenSourcePath();
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 File.WriteAllText(path, actual, new UTF8Encoding(false));
                 {
