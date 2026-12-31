@@ -7926,6 +7926,91 @@ public void llDetachFromAvatar()
         return AttachmentsList;
     }
 
+    // Null when the options do not set a speed
+    private static float? CharacterSpeed(LSL_List options)
+    {
+        float? speed = null;
+        for (int i = 0; i + 1 < options.Length; i += 2)
+        {
+            if (options.Data[i] is LSL_Integer option && option.value == ScriptBaseClass.CHARACTER_DESIRED_SPEED)
+            {
+                speed = options.Data[i + 1] switch
+                {
+                    LSL_Float number => (float)number.value,
+                    LSL_Integer number => number.value,
+                    _ => speed
+                };
+            }
+        }
+        return speed;
+    }
+
+    public void llCreateCharacter(LSL_List options)
+    {
+        ScriptCharacters.Create(m_host, m_item.ItemID, CharacterSpeed(options) ?? 1f);
+    }
+
+    public void llDeleteCharacter()
+    {
+        ScriptCharacters.Delete(m_host);
+    }
+
+    public void llNavigateTo(LSL_Vector pos, LSL_List options)
+    {
+        ScriptCharacters.NavigateTo(m_host, pos);
+    }
+
+    public void llUpdateCharacter(LSL_List options)
+    {
+        if (CharacterSpeed(options) is float speed)
+            ScriptCharacters.SetSpeed(m_host, speed);
+    }
+
+    public void llPursue(LSL_Key targetID, LSL_List options)
+    {
+        if (UUID.TryParse(targetID, out UUID target))
+            ScriptCharacters.Pursue(m_host, target);
+    }
+
+    public void llEvade(LSL_Key targetID, LSL_List options)
+    {
+        if (UUID.TryParse(targetID, out UUID target))
+            ScriptCharacters.Evade(m_host, target);
+    }
+
+    public void llFleeFrom(LSL_Vector source, LSL_Float distance, LSL_List options)
+    {
+        ScriptCharacters.FleeFrom(m_host, source, (float)distance);
+    }
+
+    public void llWanderWithin(LSL_Vector origin, LSL_Vector distances, LSL_List options)
+    {
+        ScriptCharacters.WanderWithin(m_host, origin, distances);
+    }
+
+    public void llPatrolPoints(LSL_List points, LSL_List options)
+    {
+        List<Vector3> positions = [];
+        foreach (object item in points.Data)
+        {
+            if (item is LSL_Vector v)
+                positions.Add(v);
+        }
+        if (!ScriptCharacters.Patrol(m_host, positions))
+            Error("llPatrolPoints", "needs at least two points");
+    }
+
+    public void llExecCharacterCmd(LSL_Integer command, LSL_List parameters)
+    {
+        if (command == ScriptBaseClass.CHARACTER_CMD_STOP || command == ScriptBaseClass.CHARACTER_CMD_SMOOTH_STOP)
+            ScriptCharacters.Stop(m_host);
+    }
+
+    public LSL_List llGetClosestNavPoint(LSL_Vector point, LSL_List options)
+    {
+        return ScriptCharacters.IsNavigable(World, point) ? new LSL_List(new LSL_Vector(point)) : new LSL_List();
+    }
+
     public LSL_List llGetAttachedListFiltered(LSL_Key id, LSL_List options)
     {
         if (!UUID.TryParse(id, out UUID avatarID) || !World.TryGetScenePresence(avatarID, out ScenePresence avatar) || avatar.IsDeleted)

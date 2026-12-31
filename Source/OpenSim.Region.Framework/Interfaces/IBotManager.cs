@@ -84,6 +84,13 @@ namespace OpenSim.Region.Framework.Interfaces
             string outfitName, UUID scriptItemID, UUID ownerID, out string reason);
 
         /// <summary>
+        /// As above, but in the given region whether or not the owner is in it: for a character, which belongs to the
+        /// scripted object rather than to an avatar. The creating script gets the bot's path events.
+        /// </summary>
+        UUID CreateBot(Scene scene, string firstName, string lastName, Vector3 startPos,
+            UUID scriptItemID, UUID ownerID, out string reason);
+
+        /// <summary>
         /// The osNpcCreate door onto the same bots: <paramref name="ownerID"/> supplies the scene
         /// and the appearance as before, but the NPC (and its BotData) is owned by nobody when
         /// <paramref name="owned"/> is false (OS_NPC_NOT_OWNED), and <paramref name="senseAsAgent"/> is
