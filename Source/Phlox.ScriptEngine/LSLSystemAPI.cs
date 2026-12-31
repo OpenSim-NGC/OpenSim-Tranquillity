@@ -10568,14 +10568,19 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// </summary>
         public int llSetParcelForSale(int forSale, LSLList options)
         {
-            const int Ok = 0, NoParcel = 1, NoPermissions = 2, InvalidPrice = 4, BadParams = 5;
+            const int NoParcel = 1, NoPermissions = 2, BadParams = 5;
             if (m_host == null || World == null) return NoParcel;
             ILandObject land = World.LandChannel?.GetLandObject(m_host.AbsolutePosition.X, m_host.AbsolutePosition.Y);
             if (land == null) return NoParcel;
             TaskInventoryItem self = GetInventorySelf();
-            if (self == null || (self.PermsMask & PERMISSION_PRIVILEGED_LAND_ACCESS) == 0 || self.PermsGranter != m_host.OwnerID
-                || land.LandData.IsGroupOwned || land.LandData.OwnerID != m_host.OwnerID)
+            // Read once: the object can be sold with the parcel while this runs, and the grant is this owner's
+            UUID owner = m_host.OwnerID;
+            if (self == null || (self.PermsMask & PERMISSION_PRIVILEGED_LAND_ACCESS) == 0 || self.PermsGranter != owner
+                || land.LandData.IsGroupOwned || land.LandData.OwnerID != owner)
                 return NoPermissions;
+
+            // FALSE clears the options, whatever is given
+            if (forSale == 0) return ScriptedParcelSale.Set(World, land, owner, false, 0, UUID.Zero, false);
 
             int price = 0;
             UUID buyer = UUID.Zero;
@@ -10597,23 +10602,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 }
             }
 
-            LandData data = land.LandData;
-            if (forSale != 0)
-            {
-                if (price < 0 || (price == 0 && buyer == UUID.Zero)) return InvalidPrice;
-                data.Flags |= (uint)ParcelFlags.ForSale;
-                if (withObjects) data.Flags |= (uint)ParcelFlags.ForSaleObjects; else data.Flags &= ~(uint)ParcelFlags.ForSaleObjects;
-                data.SalePrice = price;
-                data.AuthBuyerID = buyer;
-            }
-            else
-            {
-                data.Flags &= ~(uint)(ParcelFlags.ForSale | ParcelFlags.ForSaleObjects);
-                data.SalePrice = 0;
-                data.AuthBuyerID = UUID.Zero;
-            }
-            World.EventManager.TriggerLandObjectUpdated((uint)data.LocalID, land);
-            return Ok;
+            return ScriptedParcelSale.Set(World, land, owner, true, price, buyer, withObjects);
         }
 
         /// <summary>

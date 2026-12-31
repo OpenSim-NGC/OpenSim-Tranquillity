@@ -216,6 +216,43 @@ namespace osWebRtcVoice.NonSpatial
 
         // ---- start ---------------------------------------------------------------------------
 
+        // A viewer keeps the IM window after both media sessions close. Keep the ended pair until
+        // the idle backstop so either participant can place a fresh call from that same window.
+        private bool CanRedial(NonSpatialVoiceSession s, DateTime now)
+        {
+            if (s.Type != NonSpatialSessionType.P2P || !s.IsDead || now - s.LastSeenUtc >= _idleTtl)
+                return false;
+            NonSpatialMember caller = s.Find(s.Creator);
+            NonSpatialMember callee = s.Callee;
+            // A remote party's signed leave arrives as PresenceLost on this process.
+            return caller?.State == MemberState.Departed && callee?.State == MemberState.Departed
+                && (caller.Departure == DepartureReason.VoiceTeardown || callee.Departure == DepartureReason.VoiceTeardown)
+                && caller.Departure is DepartureReason.VoiceTeardown or DepartureReason.PresenceLost
+                && callee.Departure is DepartureReason.VoiceTeardown or DepartureReason.PresenceLost;
+        }
+
+        public SessionOutcome Redial(UUID sessionId, UUID caller, UUID peer, UUID originRegion)
+        {
+            lock (_startGate)
+            {
+                DateTime now = _clock();
+                var (eligible, live) = _store.Mutate<(bool, NonSpatialVoiceSession)>(sessionId, s =>
+                {
+                    NonSpatialMember callee = s.Callee;
+                    if (callee == null || !((caller == s.Creator && peer == callee.AgentId)
+                                         || (peer == s.Creator && caller == callee.AgentId)))
+                        return (false, null);
+
+                    if (LapseIfExpired(s, now)) return (CanRedial(s, now), null);
+                    return (true, s);
+                });
+                if (!eligible) return SessionOutcome.Fail(SessionOutcome.NoSuchSession);
+                // A racing redial may already have started the next call. Preserve its role assignment.
+                if (live != null) return new SessionOutcome(true, "start-idempotent", live);
+                return Start(NonSpatialSessionType.P2P, caller, peer, sessionId, originRegion);
+            }
+        }
+
         /// <summary>
         /// Open (or re-find) a P2P or GROUP session. Idempotent by derivation: the id is a function
         /// of the parties, so a repeat -- including the other party starting it simultaneously --
@@ -764,24 +801,28 @@ namespace osWebRtcVoice.NonSpatial
             // Owner is the group for a group session; an ad-hoc conference has no owning object.
             UUID owner = type == NonSpatialSessionType.Group ? groupId : UUID.Zero;
             // A call between two people that has ended is not found again: the ring begins a new one.
-            if (type == NonSpatialSessionType.P2P
-                && _store.Mutate(groupId, sess => LapseIfExpired(sess, now), false))
-                _store.Remove(groupId);
-            NonSpatialVoiceSession s = _store.StartOrGet(groupId, () =>
+            NonSpatialVoiceSession s;
+            bool created;
+            lock (_startGate)
             {
-                NonSpatialVoiceSession made = new NonSpatialVoiceSession(type, groupId, groupId,
-                                                                          local, owner, creator, effective, now);
-                made.Token = token;                 // the ring carries the credential the viewer will echo
-                made.RingSent = true;               // never re-ring a call this instance did not start
-                made.AdoptedFromRing = true;
-                if (alreadyRung != null)
-                    foreach (UUID a2 in alreadyRung) made.MarkInvited(a2);
-                if (type == NonSpatialSessionType.P2P)
-                    SeedAdoptedCall(made, creator, alreadyRung, now);
-                SeedAdoptedMembership(made, type, alreadyRung, now);
-                return made;
-            }, out bool created);
-
+                if (type == NonSpatialSessionType.P2P
+                    && _store.Mutate(groupId, sess => LapseIfExpired(sess, now), false))
+                    _store.Remove(groupId);
+                s = _store.StartOrGet(groupId, () =>
+                {
+                    NonSpatialVoiceSession made = new NonSpatialVoiceSession(type, groupId, groupId,
+                                                                              local, owner, creator, effective, now);
+                    made.Token = token;                 // the ring carries the credential the viewer will echo
+                    made.RingSent = true;               // never re-ring a call this instance did not start
+                    made.AdoptedFromRing = true;
+                    if (alreadyRung != null)
+                        foreach (UUID a2 in alreadyRung) made.MarkInvited(a2);
+                    if (type == NonSpatialSessionType.P2P)
+                        SeedAdoptedCall(made, creator, alreadyRung, now);
+                    SeedAdoptedMembership(made, type, alreadyRung, now);
+                    return made;
+                }, out created);
+            }
             string decision = "ring-adopted";
             if (!created)
             {
@@ -1092,8 +1133,12 @@ namespace osWebRtcVoice.NonSpatial
                     if (over == null) continue;
                     invitationsExpired += over[0];
                     seatsReleased += over[1];
-                    NonSpatialVoiceSession ended = _store.Get(s.SessionId);
-                    if (ended != null && ended.IsDead && _store.Remove(ended.SessionId)) removed.Add(ended.SessionId);
+                    lock (_startGate)
+                    {
+                        if (_store.Mutate(s.SessionId, sess => sess.Type == NonSpatialSessionType.P2P
+                            && sess.IsDead && !CanRedial(sess, now), false) && _store.Remove(s.SessionId))
+                            removed.Add(s.SessionId);
+                    }
                     continue;
                 }
 

@@ -26,6 +26,7 @@
  */
 
 using System.Net;
+using System.Collections.Generic;
 using System.Reflection;
 using OpenMetaverse;
 using OpenMetaverse.StructuredData;
@@ -93,11 +94,13 @@ public class FetchInventory2Handler
         }
         else
         {
+            var thumbnails = InventoryThumbnails.ForItems(items);
+
             LLSDxmlEncode2.AddArray("items", lsl);
             foreach (InventoryItemBase item in items)
             {
                 if (item is not null)
-                    item.ToLLSDxml(lsl, 0xff);
+                    item.ToLLSDxml(lsl, 0xff, thumbnails?.GetValueOrDefault(item.ID) ?? UUID.Zero);
             }
             LLSDxmlEncode2.AddEndArray(lsl);
         }            
@@ -146,11 +149,13 @@ public class FetchInventory2Handler
         }
         else
         {
+            var thumbnails = InventoryThumbnails.ForItems(items);
+
             LLSDxmlEncode2.AddArray("items", lsl);
             foreach (InventoryItemBase item in items)
             {
                 if (item != null)
-                    item.ToLLSDxml(lsl, 0xff);
+                    item.ToLLSDxml(lsl, 0xff, thumbnails?.GetValueOrDefault(item.ID) ?? UUID.Zero);
             }
             LLSDxmlEncode2.AddEndArray(lsl);
         }
