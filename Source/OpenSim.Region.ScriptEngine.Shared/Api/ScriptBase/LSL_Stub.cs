@@ -2994,6 +2994,12 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Vector llSRGB2Linear(LSL_Vector src)
+    {
+        return m_LSL_Functions.llSRGB2Linear(src);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void llLinksetDataReset()
     {
         m_LSL_Functions.llLinksetDataReset();

@@ -540,6 +540,7 @@ public interface ILSL_Api
 
   LSL_Vector llLinear2sRGB(LSL_Vector src);
   LSL_Vector llsRGB2Linear(LSL_Vector src);
+  LSL_Vector llSRGB2Linear(LSL_Vector src);
 
   void llLinksetDataReset();
   LSL_Integer llLinksetDataAvailable();
