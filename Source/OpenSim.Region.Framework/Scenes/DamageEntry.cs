@@ -56,6 +56,25 @@ public sealed class DamageEntry
     /// <summary>The source object's root prim, to tell whether the target sits on it.</summary>
     public UUID SourceRoot;
 
+    /// <summary>One llAdjustDamage: the amount it set, the prim it ran in and the script's name.</summary>
+    public readonly record struct Modification(UUID Prim, string Script, float NewDamage);
+
+    /// <summary>What scripts did to the amount, in order, for the combat log; null when none did.</summary>
+    public List<Modification> Modifications { get; private set; }
+
+    private const int MaxModifications = 32;
+
+    /// <summary>llAdjustDamage. The caller makes sure that only one script at a time does this.</summary>
+    public void Adjust(float newDamage, UUID prim, string script)
+    {
+        Amount = newDamage;
+        Modifications ??= new List<Modification>();
+        // A script that adjusts in a loop does not fill the log: past the limit the last ones are kept
+        if (Modifications.Count >= MaxModifications)
+            Modifications.RemoveAt(0);
+        Modifications.Add(new Modification(prim, script ?? string.Empty, newDamage));
+    }
+
     /// <summary>Records the source's details from the scene, once.</summary>
     public void CaptureSource(Scene scene)
     {
@@ -77,6 +96,22 @@ public sealed class DamageEntry
         SourceRoot = group.RootPart.UUID;
         SourceCaptured = true;
     }
+
+    /// <summary>
+    /// A bullet or a scripted hit, which damage_limit and damage_throttle hold down. False for falls, bumps into
+    /// ordinary prims and a script setting health outright.
+    /// </summary>
+    public bool IsWeapon = true;
+
+    /// <summary>
+    /// Who damage_throttle counts this against: a bullet is a new object each time, so it counts against what
+    /// fired it; anything else is its own source.
+    /// </summary>
+    public UUID ThrottleKey => IsBullet && !SourceRezzer.IsZero() ? SourceRezzer
+        : SourceCaptured ? SourceRoot : SourceObject;
+
+    /// <summary>The source is a damage-bearing object that hit the target (llSetDamage).</summary>
+    public bool IsBullet;
 
     public DamageEntry(UUID sourceObject, UUID sourceOwner, uint sourceLocalId, float amount, int damageType)
     {

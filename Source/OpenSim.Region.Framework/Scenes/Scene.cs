@@ -7009,6 +7009,16 @@ Environment.Exit(1);
         callback(asset);
     }
 
+    private CombatSettings m_combatSettings;
+
+    private CombatLog m_combatLog;
+
+    /// <summary>Says damage and deaths on COMBAT_CHANNEL.</summary>
+    public CombatLog CombatLog => LazyInitializer.EnsureInitialized(ref m_combatLog, () => new CombatLog(this));
+
+    /// <summary>The region's Combat 2.0 settings.</summary>
+    public CombatSettings CombatSettings => LazyInitializer.EnsureInitialized(ref m_combatSettings, () => new CombatSettings(this));
+
     public string GetExtraSetting(string name)
     {
         if (m_extraSettings is not null && m_extraSettings.TryGetValue(name, out string val))
