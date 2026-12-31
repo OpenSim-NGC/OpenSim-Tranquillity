@@ -132,6 +132,17 @@ public interface ILSL_Api
    LSL_Integer llGetAttached();
       LSL_List llGetAttachedListFiltered(LSL_Key id, LSL_List options);
       LSL_List llGetAttachedList(LSL_Key id);
+    void llCreateCharacter(LSL_List options);
+    void llDeleteCharacter();
+    void llNavigateTo(LSL_Vector pos, LSL_List options);
+    void llUpdateCharacter(LSL_List options);
+    void llPursue(LSL_Key targetID, LSL_List options);
+    void llEvade(LSL_Key targetID, LSL_List options);
+    void llFleeFrom(LSL_Vector source, LSL_Float distance, LSL_List options);
+    void llWanderWithin(LSL_Vector origin, LSL_Vector distances, LSL_List options);
+    void llPatrolPoints(LSL_List points, LSL_List options);
+    void llExecCharacterCmd(LSL_Integer command, LSL_List parameters);
+    LSL_List llGetClosestNavPoint(LSL_Vector point, LSL_List options);
       LSL_List llGetBoundingBox(string obj);
     LSL_Float  llGetCameraAspect();
     LSL_Float  llGetCameraFOV();
@@ -280,6 +291,8 @@ public interface ILSL_Api
       LSL_List llListSortStrided(LSL_List src, int stride, int stride_index, int ascending);
      LSL_Float llListStatistics(int operation, LSL_List src);
           void llLoadURL(string avatar_id, string message, string url);
+    LSL_List llGetStaticPath(LSL_Vector startPos, LSL_Vector endPos, LSL_Float radius, LSL_List parameters);
+    LSL_Integer llOpenFloater(LSL_String floaterName, LSL_String url, LSL_List paramList);
      LSL_Float llLog(double val);
      LSL_Float llLog10(double val);
           void llLookAt(LSL_Vector target, double strength, double damping);
@@ -508,6 +521,10 @@ public interface ILSL_Api
   LSL_Integer llGetRegionDayOffset();
   LSL_Vector llGetSunDirection();
   LSL_Vector llGetRegionSunDirection();
+  LSL_Vector llGetRegionLightDir();
+  LSL_Integer llGetGameControlMode(LSL_String id);
+  LSL_List llGetGameControlModeAxes(LSL_String id);
+  LSL_Integer llGetGameControlModeButtons(LSL_String id);
   LSL_Vector llGetMoonDirection();
   LSL_Vector llGetRegionMoonDirection();
   LSL_Rotation llGetSunRotation();
@@ -529,6 +546,7 @@ public interface ILSL_Api
 
   LSL_Vector llLinear2sRGB(LSL_Vector src);
   LSL_Vector llsRGB2Linear(LSL_Vector src);
+  LSL_Vector llSRGB2Linear(LSL_Vector src);
 
   void llLinksetDataReset();
   LSL_Integer llLinksetDataAvailable();
@@ -552,6 +570,10 @@ public interface ILSL_Api
   LSL_String llGetExperienceErrorMessage(LSL_Integer error);
   LSL_Integer llSitOnLink(string agent_id, LSL_Integer link);
   LSL_Key llCreateKeyValue(string key, string value);
+  LSL_String llCreateKeyValueSL(LSL_String key, LSL_String value);
+  LSL_String llReadKeyValueSL(LSL_String key);
+  LSL_String llUpdateKeyValueSL(LSL_String key, LSL_String value, LSL_String check);
+  LSL_Integer llClearKeyValue();
   LSL_Key llDeleteKeyValue(string key);
   LSL_Key llReadKeyValue(string key);
   LSL_Key llUpdateKeyValue(string key, string value, LSL_Integer check, string original);
@@ -580,4 +602,6 @@ public interface ILSL_Api
            void llSetRenderMaterial(LSL_String material, LSL_Integer face);
            void llSetLinkRenderMaterial(LSL_Integer link, LSL_String material, LSL_Integer face);
            void llSetLinkGLTFOverrides(LSL_Integer link, LSL_Integer face, LSL_List options);
+  LSL_String llGetMaterialOverride(LSL_Integer face, LSL_List paramList);
+  LSL_List llGetLinkGLTFOverrides(LSL_Integer link, LSL_Integer face);
 }

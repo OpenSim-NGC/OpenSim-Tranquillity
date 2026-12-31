@@ -270,6 +270,51 @@ public partial class SceneObjectGroup : EntityBase, ISceneObject, IDisposable
 
     public bool TemporaryInstance = false;
 
+    private volatile bool m_isDeletePending;
+
+    /// <summary>True while an asynchronous inventory delivery is pending for this group.</summary>
+    public bool IsDeletePending
+    {
+        get => m_isDeletePending;
+        internal set => m_isDeletePending = value;
+    }
+
+    private readonly object m_deliveryLock = new();
+
+    /// <summary>
+    /// Deleted, and not waiting for an inventory delivery, which can still fail and leave the object in the region.
+    /// </summary>
+    public bool IsDeletedForGood
+    {
+        get
+        {
+            lock (m_deliveryLock)
+                return IsDeleted && !IsDeletePending;
+        }
+    }
+
+    /// <summary>Marks the group deleted while its inventory delivery is pending.</summary>
+    internal void BeginDelivery()
+    {
+        lock (m_deliveryLock)
+        {
+            IsDeletePending = true;
+            IsDeleted = true;
+        }
+    }
+
+    /// <summary>Ends the pending delivery.</summary>
+    /// <param name="restore">The object stays in the region.</param>
+    internal void EndDelivery(bool restore)
+    {
+        lock (m_deliveryLock)
+        {
+            if (restore)
+                IsDeleted = false;
+            IsDeletePending = false;
+        }
+    }
+
     private bool m_groupContainsForeignPrims = false;
 
     /// <summary>
@@ -6847,6 +6892,7 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
     {
         SceneObjectGroup sog = Copy(false);
         sog.IsDeleted = false;
+        sog.IsDeletePending = false;
         return sog;
     }
 

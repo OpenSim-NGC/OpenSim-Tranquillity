@@ -67,6 +67,12 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
     /// </summary>
     protected TaskInventoryDictionary m_items = [];
     protected Dictionary<UUID, TaskInventoryItem> m_scripts = null;
+
+    // Script item IDs this inventory has counted in the scene's active
+    // script total. RemoveScriptInstance decrements only for these, so
+    // removing an unstarted or already-removed instance cannot drive
+    // the count below zero.
+    private readonly HashSet<UUID> m_countedScripts = new();
     /// <summary>
     /// Tracks whether inventory has changed since the last persistent backup
     /// </summary>
@@ -539,6 +545,7 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
             m_part.ParentGroup.Scene.EventManager.TriggerRezScript(
                 m_part.LocalId, itemID, String.Empty, startParam, postOnRez, engine, stateSource, item);
             StoreScriptErrors(itemID, null);
+            m_countedScripts.Add(itemID);
             m_part.ParentGroup.AddActiveScriptCount(1);
             m_part.ScheduleFullUpdate();
             return true;
@@ -572,7 +579,8 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
             m_part.LocalId, itemID, script, startParam, postOnRez, engine, stateSource, item);
         StoreScriptErrors(itemID, null);
         //if (item.ScriptRunning)
-            m_part.ParentGroup.AddActiveScriptCount(1);
+        m_countedScripts.Add(itemID);
+        m_part.ParentGroup.AddActiveScriptCount(1);
 
         return true;
     }
@@ -801,7 +809,8 @@ public class SceneObjectPartInventory : IEntityInventory , IDisposable
                 m_part.RemoveScriptEvents(itemId);
 
             m_part.ParentGroup.Scene.EventManager.TriggerRemoveScript(m_part.LocalId, itemId);
-            m_part.ParentGroup.AddActiveScriptCount(-1);
+            if (m_countedScripts.Remove(itemId))
+                m_part.ParentGroup.AddActiveScriptCount(-1);
         }
         else
         {

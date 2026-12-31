@@ -3995,7 +3995,7 @@ namespace InWorldz.Phlox.Types
                 FunctionName = "llHMAC",
                 ReturnType = VarType.String,
                 ParamTypes = new VarType[] {VarType.String, VarType.String, VarType.String},
-                ParamNames = new string[] {"msg", "privateKey", "algorithm"},
+                ParamNames = new string[] {"privateKey", "msg", "algorithm"},
                 TableIndex = 566
             }},
             {"llSHA256String", new FunctionSig {
@@ -4509,7 +4509,7 @@ namespace InWorldz.Phlox.Types
             }},
             {"llOpenFloater", new FunctionSig {
                 FunctionName = "llOpenFloater",
-                ReturnType = VarType.Void,
+                ReturnType = VarType.Integer,
                 ParamTypes = new VarType[] { VarType.String, VarType.String, VarType.List },
                 ParamNames = new string[] { "name", "url", "params" },
                 TableIndex = 638
