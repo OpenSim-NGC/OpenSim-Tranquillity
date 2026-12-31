@@ -26,7 +26,7 @@
  */
 
 using System.Collections.Concurrent;
-//using System.Reflection;
+using System.Reflection;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
@@ -39,7 +39,7 @@ class DeleteToInventoryHolder
 {
     public DeRezAction action;
     public IClientAPI remoteClient;
-    public List<SceneObjectGroup> objectGroups;
+    public Dictionary<SceneObjectGroup, UUID> owners;
     public UUID folderID;
     public bool permissionToDelete;
 }
@@ -50,16 +50,16 @@ class DeleteToInventoryHolder
 /// </summary>
 public class AsyncSceneObjectGroupDeleter
 {
-    //private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
+    private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
     /// <value>
     /// Is the deleter currently enabled?
     /// </value>
     public bool Enabled;
     private Scene m_scene;
 
-    static private ConcurrentQueue<DeleteToInventoryHolder> m_inventoryDeletes = new ConcurrentQueue<DeleteToInventoryHolder>();
-    static private object m_threadLock = new object();
-    static private bool m_running;
+    private readonly ConcurrentQueue<DeleteToInventoryHolder> m_inventoryDeletes = new();
+    private readonly object m_threadLock = new();
+    private bool m_running;
 
     public AsyncSceneObjectGroupDeleter(Scene scene)
     {
@@ -76,34 +76,50 @@ public class AsyncSceneObjectGroupDeleter
         DeleteToInventoryHolder dtis = new DeleteToInventoryHolder();
         dtis.action = action;
         dtis.folderID = folderID;
-        dtis.objectGroups = objectGroups;
         dtis.remoteClient = remoteClient;
         dtis.permissionToDelete = permissionToDelete;
 
-        m_inventoryDeletes.Enqueue(dtis);
-
-        if (permissionToDelete)
+        dtis.owners = objectGroups.Distinct().ToDictionary(g => g, g => g.OwnerID);
+        lock (m_threadLock)
         {
-            foreach (SceneObjectGroup g in objectGroups)
-                g.DeleteGroupFromScene(false);
+            m_inventoryDeletes.Enqueue(dtis);
+            if (m_running)
+                return;
+            m_running = true;
         }
+        if (Enabled)
+            Util.FireAndForget(_ => InventoryDeQueueAndDelete());
+        else
+            InventoryDeQueueAndDelete();
+    }
 
-        if(Monitor.TryEnter(m_threadLock))
+    private void CopyBundle(IInventoryAccessModule inventory, DeleteToInventoryHolder request, List<SceneObjectGroup> groups)
+    {
+        // Acquire in a consistent order, independent of the selection order.
+        var locks = groups.OrderBy(g => g.UUID).Select(g => g.OwnershipLock).ToArray();
+        int acquired = 0;
+        try
         {
-            if(!m_running)
+            for (; acquired < locks.Length; acquired++)
+                Monitor.Enter(locks[acquired]);
+            if (groups.Any(g => g.IsDeleted || g.inTransit || g.IsAttachment || g.OwnerID != request.owners[g]))
+                return;
+
+            var saved = inventory.CopyToInventory(request.action, request.folderID, groups, request.remoteClient, false);
+            if (!request.permissionToDelete)
+                return;
+            if (saved is not [{ }] && groups[0].OwnerID.IsNotZero())
             {
-                if(Enabled)
-                {
-                    m_running = true;
-                    Util.FireAndForget(x => InventoryDeQueueAndDelete());
-                }
-                else
-                {
-                    m_running = true;
-                    InventoryDeQueueAndDelete();
-                }
+                m_log.LogWarning("[ASYNC DELETER]: Inventory refused a bundle of {0} objects. Kept in region.", groups.Count);
+                return;
             }
-            Monitor.Exit(m_threadLock);
+            foreach (var group in groups)
+                m_scene.DeleteSceneObject(group, false);
+        }
+        finally
+        {
+            while (acquired > 0)
+                Monitor.Exit(locks[--acquired]);
         }
     }
 
@@ -113,43 +129,39 @@ public class AsyncSceneObjectGroupDeleter
     /// <returns></returns>
     public void InventoryDeQueueAndDelete()
     {
-        lock (m_threadLock)
+        int count = 0;
+        while (true)
         {
-            IInventoryAccessModule invAccess = m_scene.RequestModuleInterface<IInventoryAccessModule>();
-            if (invAccess == null)
-                return;
-
-            int count = 0;
-            while (m_inventoryDeletes.TryDequeue(out DeleteToInventoryHolder x))
+            DeleteToInventoryHolder request;
+            lock (m_threadLock)
             {
-                //  m_log.LogDebug(
-                //  "[ASYNC DELETER]: Sending object to user's inventory, action {1}, count {2}, {0} item(s) remaining.",
-                //  left, x.action, x.objectGroups.Count);
-                try
+                if (!m_inventoryDeletes.TryDequeue(out request))
                 {
-                    invAccess.CopyToInventory(x.action, x.folderID, x.objectGroups, x.remoteClient, false);
-                    if (x.permissionToDelete)
-                    {
-                        foreach (SceneObjectGroup g in x.objectGroups)
-                            m_scene.DeleteSceneObject(g, true);
-                    }
-
-                    count += x.objectGroups.Count;
-                    if(count > 256)
-                    {
-                        Thread.Sleep(50); // throttle
-                        count = 0;
-                    }
-                }
-                catch
-                // catch (Exception e)
-                {
-                    //m_log.LogError(
-                    //    "[ASYNC OBJECT DELETER]: Exception background sending object: {0}{1}", e.Message, e.StackTrace);
+                    m_running = false;
+                    return;
                 }
             }
-            // m_log.LogDebug("[ASYNC DELETER]: No objects left in inventory send queue.");
-            m_running = false;
+            var inventory = m_scene.RequestModuleInterface<IInventoryAccessModule>();
+            if (inventory == null)
+                continue;
+            foreach (var bundle in request.owners.Keys.GroupBy(g =>
+                inventory.CoalesceMultipleObjectsToInventory ? request.owners[g] : g.UUID))
+            {
+                try
+                {
+                    CopyBundle(inventory, request, bundle.ToList());
+                }
+                catch (Exception e)
+                {
+                    m_log.LogError(e, "[ASYNC DELETER]: Failed to process an inventory bundle");
+                }
+            }
+            count += request.owners.Count;
+            if (count > 256)
+            {
+                Thread.Sleep(50);
+                count = 0;
+            }
         }
     }
 }

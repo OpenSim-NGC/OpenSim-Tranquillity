@@ -2059,11 +2059,14 @@ public partial class SceneObjectGroup : EntityBase, ISceneObject, IDisposable
         set { m_rootPart.RezzerID = value; }
     }
 
+    // Coordinates a durable inventory write with a competing take, sale or removal.
+    public object OwnershipLock { get; private set; } = new();
+
     public UUID OwnerID
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get { return m_rootPart.OwnerID; }
-        set { m_rootPart.OwnerID = value; }
+        set { lock (OwnershipLock) m_rootPart.OwnerID = value; }
     }
 
     public float Damage
@@ -3197,6 +3200,8 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
 
     public void SetOwnerId(UUID userId)
     {
+        lock (OwnershipLock)
+        {
             UUID oldOwner = m_rootPart.OwnerID;
             UUID oldGroup = m_rootPart.GroupID;
 
@@ -3211,6 +3216,7 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
             });
 
             TriggerOwnerOrGroupChanged(oldOwner, oldGroup);
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -3407,6 +3413,7 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
     {
         m_dupeInProgress = true;
         SceneObjectGroup dupe = (SceneObjectGroup)MemberwiseClone();
+        dupe.OwnershipLock = new();
 
         dupe.m_parts = new MapAndArray<UUID, SceneObjectPart>();
 
@@ -3942,30 +3949,33 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
     /// <param name="cGroupID"></param>
     public void SetOwner(UUID cAgentID, UUID cGroupID)
     {
-        SceneObjectPart rpart = RootPart;
-        UUID oldowner = rpart.OwnerID;
-        UUID oldgroup = rpart.GroupID;
-        ForEachPart(delegate(SceneObjectPart part)
+        lock (OwnershipLock)
         {
-            if(part.GroupID.NotEqual(part.OwnerID))
-                part.LastOwnerID = part.OwnerID;
-            part.OwnerID = cAgentID;
-            part.GroupID = cGroupID;
-            });
-
-        if (oldowner.NotEqual(cAgentID))
-        {
-            // Apply Next Owner Permissions if we're not bypassing permissions
-            if (!m_scene.Permissions.BypassPermissions())
+            SceneObjectPart rpart = RootPart;
+            UUID oldowner = rpart.OwnerID;
+            UUID oldgroup = rpart.GroupID;
+            ForEachPart(delegate(SceneObjectPart part)
             {
-                ApplyNextOwnerPermissions();
-                InvalidateEffectivePerms();
+                if(part.GroupID.NotEqual(part.OwnerID))
+                    part.LastOwnerID = part.OwnerID;
+                part.OwnerID = cAgentID;
+                part.GroupID = cGroupID;
+                });
+
+            if (oldowner.NotEqual(cAgentID))
+            {
+                // Apply Next Owner Permissions if we're not bypassing permissions
+                if (!m_scene.Permissions.BypassPermissions())
+                {
+                    ApplyNextOwnerPermissions();
+                    InvalidateEffectivePerms();
+                }
             }
+
+            rpart.ScheduleFullUpdate();
+
+            TriggerOwnerOrGroupChanged(oldowner, oldgroup);
         }
-
-        rpart.ScheduleFullUpdate();
-
-        TriggerOwnerOrGroupChanged(oldowner, oldgroup);
     }
 
     /// <summary>

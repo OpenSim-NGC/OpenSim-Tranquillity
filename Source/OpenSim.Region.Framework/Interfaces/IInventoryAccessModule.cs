@@ -34,6 +34,9 @@ namespace OpenSim.Region.Framework.Interfaces;
 
 public interface IInventoryAccessModule
 {
+    // A legacy provider can safely receive one object per write.
+    bool CoalesceMultipleObjectsToInventory => false;
+
     UUID CapsUpdateInventoryItemAsset(IClientAPI remoteClient, UUID itemID, byte[] data);
 
     bool UpdateInventoryItemAsset(UUID ownerID, InventoryItemBase item, AssetBase asset);
