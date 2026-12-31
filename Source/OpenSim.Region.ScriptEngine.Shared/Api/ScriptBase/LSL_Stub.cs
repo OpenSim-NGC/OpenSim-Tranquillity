@@ -3098,21 +3098,9 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public LSL_Integer llReplaceAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_String environment)
-    {
-        return m_LSL_Functions.llReplaceAgentEnvironment(agent_id, transition, environment);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void llRequestExperiencePermissions(string agent, string unused)
     {
         m_LSL_Functions.llRequestExperiencePermissions(agent, unused);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public LSL_Integer llSetAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_List param_list)
-    {
-        return m_LSL_Functions.llSetAgentEnvironment(agent_id, transition, param_list);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
