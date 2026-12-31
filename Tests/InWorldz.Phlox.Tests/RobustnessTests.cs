@@ -124,16 +124,16 @@ public class RobustnessTests
         Assert.Contains("tick", h.Said);
         h.ClearSaid(evil);
 
-        var sw = Stopwatch.StartNew();
+        // No elapsed-time bound: on a loaded machine the time before the pump thread gets a pool thread is
+        // not the engine's. The engine's own 250 ms limit is proven by one "regex timed out" message per
+        // call. The 30 s cap below only stops a hang; it is not a performance bound.
         h.PostTouch(evil);
-        bool finished = PumpUntil(h, () => h.Said.Any(s => s.StartsWith("os=")), TimeSpan.FromSeconds(5));
-        var elapsed = sw.Elapsed;
-        _out.WriteLine($"elapsed={elapsed.TotalMilliseconds:F0}ms said=[{string.Join(" | ", h.Said)}] debug=[{string.Join(" | ", h.SaidOn.Where(s => s.Channel == DebugChannel).Select(s => s.Message))}]");
-        Assert.True(finished, "the scheduler was still inside the regex after 5 s");
+        bool finished = PumpUntil(h, () => h.Said.Any(s => s.StartsWith("os=")), TimeSpan.FromSeconds(30));
+        _out.WriteLine($"said=[{string.Join(" | ", h.Said)}] debug=[{string.Join(" | ", h.SaidOn.Where(s => s.Channel == DebugChannel).Select(s => s.Message))}]");
+        Assert.True(finished, "the scheduler was still inside the regex after 30 s");
         Assert.Contains("iw=0", h.Said);
         Assert.Contains("os=0", h.Said);
-        Assert.True(elapsed < TimeSpan.FromSeconds(2), $"two regex calls took {elapsed.TotalMilliseconds:F0} ms (each must return within 1 s)");
-        Assert.Contains(h.SaidOn, s => s.Channel == DebugChannel && s.Message.Contains("regex timed out"));
+        Assert.Equal(2, h.SaidOn.Count(s => s.Channel == DebugChannel && s.Message.Contains("regex timed out")));
 
         h.ClearSaid(evil);
         h.PumpFor(TimeSpan.FromSeconds(1));
