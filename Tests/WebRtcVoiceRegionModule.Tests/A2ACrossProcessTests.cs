@@ -523,6 +523,37 @@ namespace osWebRtcVoice.Tests
             }
         }
 
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void RedialFromOpenIM_RingsThePeerAgain(bool sharedStore, bool bobRedials)
+        {
+            var (one, two) = sharedStore ? GridPair() : Pair();
+            string first = RingBob(one, two);
+            string aliceVs = AliceJoins(one, first);
+            string bobVs = BobAccepts(two, first);
+            Carry(two, one);
+            Provision(one, Alice, LogoutBody(aliceVs));
+            Carry(one, two);
+            Provision(two, Bob, LogoutBody(bobVs));
+            Carry(two, one);
+
+            var (caller, callee, from, to) = bobRedials
+                ? (two, one, Bob, Alice) : (one, two, Alice, Bob);
+            var (status, body) = Chat(caller, from, "call", Session);
+            Assert.Equal((int)HttpStatusCode.OK, status);
+            string next = ((OSDMap)body["voice_credentials"])["channel_credentials"].AsString();
+            Assert.False(string.IsNullOrEmpty(next));
+            Assert.NotEqual(first, next);
+            var ring = Assert.Single(Carry(caller, callee));
+            Assert.Equal(to.Guid, ring.toAgentID);
+            Assert.Equal("ring", PayloadOf(ring)["step"].AsString());
+            Assert.Equal((int)HttpStatusCode.OK, Provision(caller, from, JoinBody(Session.ToString(), next)).Status);
+            Assert.Equal((int)HttpStatusCode.OK, Provision(callee, to, JoinBody(Session.ToString(), next)).Status);
+        }
+
         [Fact(Timeout = 60000)]
         public void WhenTheCalleesClientCloses_TheCallerIsToldTheyLeft()
         {

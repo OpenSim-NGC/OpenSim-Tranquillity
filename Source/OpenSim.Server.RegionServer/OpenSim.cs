@@ -102,8 +102,6 @@ public class OpenSim : OpenSimBase
         IConfig startupConfig = Config.Configs["Startup"];
         IConfig networkConfig = Config.Configs["Network"];
 
-        int stpMinThreads = 2;
-        int stpMaxThreads = 15;
 
         if (startupConfig != null)
         {
@@ -129,12 +127,16 @@ public class OpenSim : OpenSimBase
                     Utils.EnumTryParse<FireAndForgetMethod>(asyncCallMethodStr, out FireAndForgetMethod asyncCallMethod))
                 Util.FireAndForgetMethod = asyncCallMethod;
 
-            stpMinThreads = startupConfig.GetInt("MinPoolThreads", 2 );
-            stpMaxThreads = startupConfig.GetInt("MaxPoolThreads", 25);
+            // Older configurations may still specify the retired SmartThreadPool settings.
+            if (startupConfig.Contains("MinPoolThreads") || startupConfig.Contains("MaxPoolThreads"))
+                m_log.LogWarning(
+                    "[OPENSIM MAIN]: MinPoolThreads/MaxPoolThreads are obsolete SmartThreadPool settings and are ignored. "
+                    + "Use MinWorkerThreads/MinIOThreads to raise the .NET thread pool floor.");
 
             // the .NET pool (async calls, each client's packet queue) gets a thread at once up to this many busy ones
             global::OpenSim.Server.Base.Hosting.ProcessSetupService.RaiseMinWorkerThreads(
                 startupConfig.GetInt("MinWorkerThreads", DefaultMinWorkerThreads), m_log);
+            Util.SetThreadPoolFloor(0, startupConfig.GetInt("MinIOThreads", 0));
             m_consolePrompt = startupConfig.GetString("ConsolePrompt", @"Region (\R) ");
 
             int dnsTimeout = startupConfig.GetInt("DnsTimeout", 180000);
