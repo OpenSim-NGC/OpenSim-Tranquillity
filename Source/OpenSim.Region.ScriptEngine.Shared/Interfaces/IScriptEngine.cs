@@ -109,4 +109,11 @@ public interface IScriptEngine
     IScriptApi GetApi(UUID itemID, string name);
 
     void SleepScript(UUID itemID, int delay);
+
+    /// <summary>
+    /// For a call that may have to wait for other scripts: runs <paramref name="work"/> while the calling script
+    /// sleeps, and lets it go on once that is done. An engine whose scripts share a few threads must not wait on one
+    /// of them, as the other scripts could then not run. To be the last thing the API function does.
+    /// </summary>
+    void RunWhileScriptWaits(UUID itemID, Action work) => work();
 }

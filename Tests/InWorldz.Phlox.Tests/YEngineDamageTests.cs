@@ -9,6 +9,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
+using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.PhysicsModules.SharedBase;
@@ -133,6 +135,89 @@ public class YEngineDamageTests
         Assert.Contains("fd", h.Said);
         Assert.DoesNotContain("od", h.Said);
         Assert.Equal(90f, sp.Health);
+    }
+
+    private static void OneWorker(IConfigSource config)
+    {
+        config.AddConfig("YEngine").Set("NumThreadScriptWorkers", 1);
+        IConfig ossl = config.AddConfig("OSSL");
+        ossl.Set("AllowOSFunctions", true);
+        ossl.Set("OSFunctionThreatLevel", "Severe");
+    }
+
+    /// <summary>
+    /// A script that deals damage waits without the engine's worker thread, so on_damage can run and adjust it even
+    /// where there is only one. The script goes on after the damage has landed.
+    /// </summary>
+    [Theory]
+    [InlineData("llDamage(target, 20.0, DAMAGE_TYPE_GENERIC)")]
+    [InlineData("osCauseDamage(target, 20.0)")]
+    [InlineData("llSetHealth(target, 80.0)")]
+    public void OnDamageAdjustsAScriptsDamageWithOneWorkerThread(string deal)
+    {
+        using var h = new SchedulerHarness(OneWorker, withYEngine: true);
+        // osCauseDamage asks the parcel; the scene's stand-in land channel makes a new one for each lookup
+        var land = new OpenSim.Region.CoreModules.World.Land.LandManagementModule();
+        SceneHelpers.SetupSceneModules(h.Scene, h.Config, land);
+        land.EventManagerOnNoLandDataFromStorage();
+        h.Scene.GetLandData(h.Prim.GetWorldPosition()).Flags |= (uint)OpenMetaverse.ParcelFlags.AllowDamage;
+        var sp = Vulnerable(h);
+        Wear(h, sp, Halver);
+
+        SchedulerHarnessYEngine.Rez(h, h.Prim, @"default { state_entry() {
+            key target = """ + sp.UUID + @""";
+            " + deal + @";
+            llSay(0, ""after "" + (string)llRound(llGetHealth(target)));
+        } }");
+        PumpUntil(h, () => h.Said.Any(s => s.StartsWith("after")) && h.Said.Any(s => s.StartsWith("fd")));
+
+        Dump(h);
+        Assert.Contains("od 1 20 now 10", h.Said);
+        Assert.Contains("after 90", h.Said);
+        Assert.Contains("fd 10 type 0 of 20", h.Said);
+        Assert.Equal(90f, sp.Health);
+    }
+
+    /// <summary>A script that is reset while its damage waits is not woken from what it does next.</summary>
+    [Fact]
+    public void AResetScriptIsNotWokenByTheDamageItDealt()
+    {
+        using var h = new SchedulerHarness(OneWorker, withYEngine: true);
+        var sp = Vulnerable(h);
+        using var waiting = new ManualResetEventSlim();
+        using var goOn = new ManualResetEventSlim();
+        h.Scene.EventManager.OnAvatarDamage += (_, _) => { waiting.Set(); goOn.Wait(TimeSpan.FromSeconds(30)); };
+        UUID shooter = SchedulerHarnessYEngine.Rez(h, h.Prim, @"default {
+            state_entry() { if (llGetObjectDesc() == ""reset"") llSleep(300.0); llSay(0, ""woken""); }
+            link_message(integer s, integer n, string m, key id) { llSetObjectDesc(""reset""); llDamage(""" + sp.UUID + @""", 20.0, DAMAGE_TYPE_GENERIC); llSay(0, ""not reset""); }
+        }");
+        Assert.True(PumpUntil(h, () => h.Said.Contains("woken")), "the shooter did not start");
+        OpenSim.Region.ScriptEngine.Yengine.XMRInstance script = null;
+        DateTime until = default;
+
+        try
+        {
+            h.YEngine.PostScriptEvent(shooter, new OpenSim.Region.ScriptEngine.Shared.EventParams("link_message",
+                new object[] { 0, 0, "shoot", "" }, null));
+            Assert.True(PumpUntil(h, () => waiting.IsSet), "the damage did not come");
+            h.YEngine.ResetScript(shooter);
+            Assert.True(PumpUntil(h, () => (script = h.YEngine.m_SleepQueue.PeekHead())?.m_ItemID == shooter
+                && script.m_SleepUntil > DateTime.UtcNow.AddSeconds(200)), "the shooter does not sleep");
+            until = script.m_SleepUntil;
+        }
+        finally
+        {
+            goOn.Set();
+        }
+        Assert.True(PumpUntil(h, () => sp.Health == 80f), "the damage did not land");
+        // The wake-up would follow at once; the sleep itself lasts far longer than this looks for it
+        h.PumpUntil(() => script.m_SleepUntil != until, TimeSpan.FromSeconds(2));
+
+        Dump(h);
+        Assert.Equal(until, script.m_SleepUntil);
+        Assert.Single(h.Said, "woken");
+        Assert.DoesNotContain("not reset", h.Said);
+        Assert.Equal(80f, sp.Health);
     }
 
     /// <summary>

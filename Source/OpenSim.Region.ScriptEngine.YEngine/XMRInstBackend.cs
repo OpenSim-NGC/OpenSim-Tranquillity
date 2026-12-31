@@ -25,6 +25,7 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+using Microsoft.Extensions.Logging;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.ScriptEngine.Shared;
@@ -277,6 +278,44 @@ public partial class XMRInstance
          // The compiler follows all calls to llSleep() with a call to CheckRun().
          // So tell CheckRun() to suspend the microthread.
         suspendOnCheckRunTemp = true;
+    }
+
+    // The work is bounded, so this only frees a script whose work got stuck
+    private const int MaxWaitMs = 60000;
+
+    /**
+     * @brief Called by an API function on the script's thread: the script sleeps
+     *        until the work, done on another thread, has finished.
+     */
+    public void SleepUntilDone(Action work)
+    {
+        Sleep(MaxWaitMs);
+        DateTime until = m_SleepUntil;
+        Util.FireAndForget(_ =>
+        {
+            try
+            {
+                work();
+            }
+            catch (Exception e)
+            {
+                m_log.LogError(e, "[YEngine]: work that script {Script} waits for failed", m_DescName);
+            }
+            finally
+            {
+                bool wake;
+                lock (m_QueueLock)
+                {
+                    // Not if it has been reset meanwhile, and maybe sleeps for something else
+                    wake = m_SleepUntil == until;
+                    if (wake)
+                        m_SleepUntil = DateTime.MinValue;
+                }
+                // Not in the sleep queue yet: it is put there with a wake time that has passed
+                if (wake)
+                    m_Engine.WakeFromSleep(this);
+            }
+        }, null, "XMRInstance.SleepUntilDone");
     }
 
     /**

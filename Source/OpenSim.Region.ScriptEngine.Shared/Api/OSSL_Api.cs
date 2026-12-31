@@ -3885,12 +3885,17 @@ public class OSSL_Api : IOSSL_Api, IScriptApi
             // Through the damage door, as Phlox does: god/invulnerable handling,
             // on_damage, and the atomic landing under the health lock. Death is
             // reported by TriggerAvatarKill; only NPC removal is handled here.
-            presence.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId, (float)damage, DamageEntry.TYPE_GENERIC, true);
-            if (presence.Health <= 0 && presence.IsNPC)
+            DamageEntry entry = new(m_host.UUID, m_host.OwnerID, m_host.LocalId, (float)damage, DamageEntry.TYPE_GENERIC) { Life = presence.Life };
+            entry.CaptureSource(World);
+            m_ScriptEngine.RunWhileScriptWaits(m_item?.ItemID ?? UUID.Zero, () =>
             {
-                INPCModule NPCmodule = World.RequestModuleInterface<INPCModule>();
-                NPCmodule?.DeleteNPC(presence.UUID, World);
-            }
+                presence.ApplyDamage(new List<DamageEntry> { entry }, true);
+                if (presence.Health <= 0 && presence.IsNPC)
+                {
+                    INPCModule NPCmodule = World.RequestModuleInterface<INPCModule>();
+                    NPCmodule?.DeleteNPC(presence.UUID, World);
+                }
+            });
         }
     }
 

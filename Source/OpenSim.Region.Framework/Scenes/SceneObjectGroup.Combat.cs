@@ -41,7 +41,7 @@ public partial class SceneObjectGroup
     private bool PassesDamageTo(ScenePresence sp)
         => sp.ParentPart is { IsSeatWithoutDamage: false } seat && seat.ParentGroup == this;
 
-    private List<(ScenePresence, int)> WhoIsAboard() => GetSittingAvatars().ConvertAll(sp => (sp, sp.Life));
+    internal List<(ScenePresence, int)> WhoIsAboard() => GetSittingAvatars().ConvertAll(sp => (sp, sp.Life));
 
     private bool HasVulnerableSitter => GetSittingAvatars().Exists(sp => sp.CanTakeDamage && PassesDamageTo(sp));
 

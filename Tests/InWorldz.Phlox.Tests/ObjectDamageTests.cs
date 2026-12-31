@@ -554,6 +554,63 @@ public class ObjectDamageTests : IDisposable
         Assert.Equal("You fragged " + driver.Name, fragged);
     }
 
+    /// <summary>Damage that was dealt but has not landed yet does not follow a prim into another object.</summary>
+    [Fact]
+    public void DamageDoesNotFollowAPrimThatIsUnlinkedBeforeItLands()
+    {
+        var target = Linkset("target");
+        SceneObjectPart child = target.GetLinkNumPart(2);
+        Start(false, child, Reporter);
+        int landed = 0;
+        h.Scene.EventManager.OnObjectDamageApplied += (_, _) => landed++;
+        var gun = Object("gun");
+
+        Assert.True(h.Scene.PrepareDamage(gun.RootPart, child.UUID, 10f, 0, UUID.Zero, out Action deal));
+        Pumping(deal);
+        Assert.Equal(1, landed);
+        Assert.True(h.Scene.PrepareDamage(gun.RootPart, child.UUID, 10f, 0, UUID.Zero, out deal));
+        target.DelinkFromGroup(child.LocalId);
+        Assert.NotSame(target, child.ParentGroup);
+        Pumping(deal);
+        Assert.Equal(1, landed);
+    }
+
+    /// <summary>Who sits down between a shot at the object and its landing is not hurt by it; who sat there is.</summary>
+    [Fact]
+    public void DamageDoesNotHurtWhoBoardsBeforeItLands()
+    {
+        ScenePresence driver = Avatar(), late = Avatar();
+        var car = Object("car");
+        Sit(driver, car.RootPart);
+
+        Assert.True(h.Scene.PrepareDamage(Object("gun").RootPart, car.UUID, 10f, 0, UUID.Zero, out Action deal));
+        Sit(late, car.RootPart);
+        Assert.Equal(2, car.GetSittingAvatars().Count);
+        Pumping(deal);
+
+        Assert.Equal((90f, 100f), (driver.Health, late.Health));
+    }
+
+    /// <summary>Who dealt the damage is settled when it is dealt, also if an attachment comes off before it lands.</summary>
+    [Fact]
+    public void DamageFromAnAttachmentStaysItsOwnWhenThatComesOff()
+    {
+        ScenePresence sp = Avatar();
+        var worn = Object("worn");
+        worn.AttachedAvatar = sp.UUID;
+        sp.AddAttachment(worn);
+        bool asked = false;
+        h.Scene.EventManager.OnAvatarDamage += (_, _) => asked = true;
+
+        Assert.True(h.Scene.PrepareDamage(worn.RootPart, sp.UUID, 10f, 0, UUID.Zero, out Action deal));
+        worn.AttachedAvatar = UUID.Zero;
+        sp.RemoveAttachment(worn);
+        Pumping(deal);
+
+        Assert.False(asked);
+        Assert.Equal(90f, sp.Health);
+    }
+
     /// <summary>Whatever prim or passenger the script names, an object has one allowance.</summary>
     [Fact]
     public void EveryWayToHitOneObjectSharesItsAllowance()

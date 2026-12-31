@@ -1273,6 +1273,15 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
             instance.Sleep(delay);
     }
 
+    /// <summary>The worker thread goes on with other scripts, as those may be what the work waits for.</summary>
+    public void RunWhileScriptWaits(UUID itemID, Action work)
+    {
+        if (TryGetInstance(itemID, out XMRInstance instance))
+            instance.SleepUntilDone(work);
+        else   // it was removed during the call
+            Util.FireAndForget(_ => work(), null, "Yengine.RunWhileScriptWaits");
+    }
+
     // Get a script instance loaded, compiling it if necessary
     //
     //  localID     = the object as a whole, may contain many scripts
@@ -1758,10 +1767,9 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
 
             // Bounded wait for handlers to finish, so adjustments land
             // before ApplyDamage continues. A handler that sleeps forfeits
-            // its adjustment, as in SL. A script's llDamage holds its worker
-            // thread here: with only one, no handler could run meanwhile.
-            bool canWait = t_WorkerOf != this || numThreadScriptWorkers > 1;
-            if (posted && canWait)
+            // its adjustment, as in SL. Never on a thread that runs scripts, as
+            // the handlers need those: see RunWhileScriptWaits.
+            if (posted && t_WorkerOf != this)
                 allDone.Task.Wait(OnDamageWaitMs);
         }
         catch (Exception e)

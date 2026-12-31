@@ -29,6 +29,18 @@ public partial class Scene
     /// <returns>False when the call was one too many for this recipient; the script is told.</returns>
     public bool DealDamage(SceneObjectPart source, UUID target, float amount, int damageType, UUID script = default)
     {
+        bool allowed = PrepareDamage(source, target, amount, damageType, script, out Action deal);
+        deal?.Invoke();
+        return allowed;
+    }
+
+    /// <summary>
+    /// <see cref="DealDamage"/> in two steps, for a script engine that must not wait on the script's thread:
+    /// <paramref name="deal"/> waits for the on_damage handlers. It is null when there is nothing to do.
+    /// </summary>
+    public bool PrepareDamage(SceneObjectPart source, UUID target, float amount, int damageType, UUID script, out Action deal)
+    {
+        deal = null;
         if (!float.IsFinite(amount) || source?.ParentGroup is null || !AllowsDamageAt(source.GetWorldPosition()))
             return true;
 
@@ -67,10 +79,22 @@ public partial class Scene
             return false;
 
         DamageEntry entry = new(source.UUID, source.OwnerID, source.LocalId, amount, damageType) { SourceScript = script };
+        entry.CaptureSource(this);   // as it is now: the damage may land a little later
         if (hit is null)
-            avatar.ApplyDamage(new List<DamageEntry> { entry }, true);
+        {
+            entry.Life = avatar.Life;
+            deal = () => avatar.ApplyDamage(new List<DamageEntry> { entry }, true);
+        }
         else
-            hit.ParentGroup.ApplyDamage(hit, new List<DamageEntry> { entry });
+        {
+            SceneObjectGroup group = hit.ParentGroup;
+            entry.Aboard = group.WhoIsAboard();
+            deal = () =>
+            {
+                if (hit.ParentGroup == group)   // it may have been unlinked meanwhile
+                    group.ApplyDamage(hit, new List<DamageEntry> { entry });
+            };
+        }
         return true;
     }
 

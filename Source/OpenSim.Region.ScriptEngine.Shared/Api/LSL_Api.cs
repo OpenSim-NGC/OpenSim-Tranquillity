@@ -5248,8 +5248,13 @@ public void llDetachFromAvatar()
 
     public void llDamage(LSL_Key target, LSL_Float amount, LSL_Integer damageType)
     {
-        if (UUID.TryParse(target, out UUID targetId) && !World.DealDamage(m_host, targetId, (float)amount, damageType, m_item?.ItemID ?? UUID.Zero))
+        if (!UUID.TryParse(target, out UUID targetId))
+            return;
+
+        if (!World.PrepareDamage(m_host, targetId, (float)amount, damageType, m_item?.ItemID ?? UUID.Zero, out Action deal))
             Error("llDamage", "too many calls: at most 10 in 30 seconds for one target");
+        else if (deal is not null)
+            m_ScriptEngine.RunWhileScriptWaits(m_item?.ItemID ?? UUID.Zero, deal);
     }
 
     public void llAdjustDamage(LSL_Integer number, LSL_Float newDamage)
@@ -5313,10 +5318,11 @@ public void llDetachFromAvatar()
 
         // An absolute set is a damage of (current - target) through the one
         // door; a heal is a negative amount. Invulnerable and god presences
-        // keep their health, as ApplyDamage rules. The difference is computed
-        // under the health lock inside SetHealthAbsolute.
-        presence.SetHealthAbsolute(m_host.UUID, m_host.OwnerID, m_host.LocalId,
-            Math.Clamp((float)health, 0f, 100f));
+        // keep their health, as ApplyDamage rules.
+        DamageEntry damage = presence.DamageToHealth(m_host.UUID, m_host.OwnerID, m_host.LocalId, Math.Clamp((float)health, 0f, 100f));
+        damage.CaptureSource(World);
+        m_ScriptEngine.RunWhileScriptWaits(m_item?.ItemID ?? UUID.Zero,
+            () => presence.ApplyDamage(new List<DamageEntry> { damage }, true));
     }
 
     public LSL_Rotation llGetAgentRot()
