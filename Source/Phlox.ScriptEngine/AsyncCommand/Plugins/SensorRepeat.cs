@@ -59,6 +59,9 @@ namespace Phlox.ScriptEngine.AsyncCommand.Plugins
         private const int ACTIVE   = 2;
         private const int PASSIVE  = 4;
         private const int SCRIPTED = 8;
+        // A filter: only what can take damage. The number is also OpenSim's NPC, so AGENT | NPC, without ACTIVE or
+        // PASSIVE, still finds every avatar.
+        private const int DAMAGEABLE = 0x20;
 
         private double maximumRange    = 96.0;
         private int    maximumToReturn = 32;
@@ -316,6 +319,8 @@ namespace Phlox.ScriptEngine.AsyncCommand.Plugins
 
                 if ((ts.type & objtype) == 0)
                     continue;
+                if ((ts.type & DAMAGEABLE) != 0 && !sog.IsDamageable)
+                    continue;
 
                 if (ts.arc < Math.PI)
                 {
@@ -370,6 +375,8 @@ namespace Phlox.ScriptEngine.AsyncCommand.Plugins
 
                 if (presence.IsDeleted || presence.IsInTransit) continue;
                 if (presence.IsChildAgent) keep = false;
+                if ((ts.type & DAMAGEABLE) != 0 && (ts.type & (ACTIVE | PASSIVE)) != 0 && !presence.CanTakeDamage)
+                    continue;
 
                 Vector3 toRegionPos = presence.AbsolutePosition;
                 double  dis         = Math.Abs(Util.GetDistanceTo(toRegionPos, fromRegionPos));

@@ -771,6 +771,11 @@ public class EventManager
     /// <summary>The batch has been applied; Amount is what landed. final_damage hangs here.</summary>
     public event AvatarDamageData OnAvatarDamageApplied;
 
+    /// <summary>The same two for an object with a damage handler, raised by SceneObjectGroup.ApplyDamage.</summary>
+    public delegate void ObjectDamageData(SceneObjectGroup target, List<DamageEntry> batch);
+    public event ObjectDamageData OnObjectDamage;
+    public event ObjectDamageData OnObjectDamageApplied;
+
     /*
     public delegate void ScriptTimerEvent(uint localID, double timerinterval);
     /// <summary>
@@ -2534,6 +2539,25 @@ public class EventManager
             catch (Exception e)
             {
                 m_log.LogError("[EVENT MANAGER]: Delegate for TriggerAvatarDamageApplied failed - continuing.  {0} {1}", e.Message, e.StackTrace);
+            }
+        }
+    }
+
+    public void TriggerObjectDamage(SceneObjectGroup target, List<DamageEntry> batch)
+        => TriggerObjectDamage(OnObjectDamage, nameof(TriggerObjectDamage), target, batch);
+
+    public void TriggerObjectDamageApplied(SceneObjectGroup target, List<DamageEntry> batch)
+        => TriggerObjectDamage(OnObjectDamageApplied, nameof(TriggerObjectDamageApplied), target, batch);
+
+    private static void TriggerObjectDamage(ObjectDamageData handler, string name, SceneObjectGroup target, List<DamageEntry> batch)
+    {
+        if (handler == null) return;
+        foreach (ObjectDamageData d in handler.GetInvocationList())
+        {
+            try { d(target, batch); }
+            catch (Exception e)
+            {
+                m_log.LogError(e, "[EVENT MANAGER]: Delegate for {Name} failed - continuing.", name);
             }
         }
     }
