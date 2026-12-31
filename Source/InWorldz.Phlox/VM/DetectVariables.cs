@@ -310,5 +310,9 @@ namespace InWorldz.Phlox.VM
         public float OriginalDamage;
         [ProtoIgnore]
         public Action<float> AdjustDamage;
+
+        /// <summary>What rezzed the detected object, read when the event was made; null when unknown.</summary>
+        [ProtoMember(30)]
+        public string Rezzer;
     }
 }
