@@ -7054,7 +7054,8 @@ private static string ConvToString(object o)
             LSLList p2 = ConvToLSLList(self._interpreter.ScriptState.Operands.Pop());
             string p1 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
             string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
-            self._systemAPI.llOpenFloater(p0, p1, p2);
+            int ret = self._systemAPI.llOpenFloater(p0, p1, p2);
+            self._interpreter.ScriptState.Operands.Push(ConvToLSLType(ret));
         }
 		static private void Shim_llCloseFloater(SyscallShim self)
         {
