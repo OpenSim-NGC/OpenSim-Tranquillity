@@ -6,8 +6,8 @@
  */
 
 /*
- * Opt-in test against a real Janus gateway with the AudioBridge plugin. It is skipped
- * unless WEBRTC_JANUS_TEST_URL is set.
+ * Integration test of the Janus service alone, with no region: a real Janus gateway with the AudioBridge plugin. It is
+ * skipped unless WEBRTC_JANUS_TEST_URL is set.
  *
  *   WEBRTC_JANUS_TEST_URL         Janus HTTP API base, for example http://127.0.0.1:8088/janus
  *   WEBRTC_JANUS_TEST_API_SECRET  the gateway's API secret (optional if the gateway has none)
@@ -38,9 +38,8 @@ namespace osWebRtcVoice.Tests
         public async Task ServiceStarts_CreatesASessionAttachesAudioBridgeAndCreatesARoom()
         {
             TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
-            string url = Env("WEBRTC_JANUS_TEST_URL");
-            if (string.IsNullOrEmpty(url))
-                Assert.Skip("Set WEBRTC_JANUS_TEST_URL to run against a Janus gateway");
+            StockJanusEnvironment.IgnoreUnlessConfigured(JanusPluginKind.Stock);
+            string url = StockJanusEnvironment.Url;
 
             var config = new IniConfigSource();
             IConfig voice = config.AddConfig("WebRtcVoice");

@@ -87,9 +87,31 @@ public interface IAttachmentsModule
     /// <param name="silent"></param>
     /// <param name="addToInventory">If true then add object to user inventory</param>
     /// <param name="append">Append to attachment point rather than replace.</param>
+    /// <param name="skipStorageDelete">
+    /// Skip the region-store delete in AttachToAgent.  Only an attachment ARRIVING with its
+    /// avatar may set this - from a region crossing or a teleport, both of which reach
+    /// HandleIncomingAttachments.  Such an object was never persisted in THIS region, so the
+    /// delete is a no-op that still costs a database round trip per attachment.  An in-world
+    /// object being worn (including llAttachToAvatar and llAttachToAvatarTemp) IS persisted
+    /// here and must keep the delete, or it stays in the region store and re-rezzes as a
+    /// duplicate on restart.
+    /// </param>
     /// <returns>true if the object was successfully attached, false otherwise</returns>
     bool AttachObject(IScenePresence sp, SceneObjectGroup grp, uint AttachmentPt, bool silent,
                 bool addToInventory, bool append, UUID experience);
+
+    /// <summary>
+    /// As AttachObject above, for an attachment ARRIVING with its avatar.
+    /// </summary>
+    /// <remarks>
+    /// A separate overload rather than an optional parameter on purpose: the original
+    /// signature must keep existing, because callers in other assemblies - LSL_Api and
+    /// OSSL_Api - are bound to it, and an optional parameter changes the method's arity
+    /// rather than adding one. A piecemeal assembly swap would then fail at runtime with
+    /// MissingMethodException the first time a script called llAttachToAvatar.
+    /// </remarks>
+    bool AttachObject(IScenePresence sp, SceneObjectGroup grp, uint AttachmentPt, bool silent,
+                bool addToInventory, bool append, UUID experience, bool skipStorageDelete);
 
     /// <summary>
     /// Rez an attachment from user inventory and change inventory status to match.
