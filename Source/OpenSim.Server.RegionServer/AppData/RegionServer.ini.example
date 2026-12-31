@@ -548,6 +548,13 @@
     ;; Leave this false if you would like to generate a new tile every time the region starts
     ; OnlyGenerateIfMissing = false
 
+[PrimLimitsModule]
+    ;; Zero keeps area-based allowances. A positive minimum applies once per owner
+    ;; across the region, even when the PrimLimitsModule is disabled. It also
+    ;; raises the per-parcel display limit. Other owners' current use can reduce
+    ;; the available region capacity below an owner's area share or minimum.
+    ; MinimumParcelPrims = 0
+
 [Permissions]
     ;# {permissionmodules} {} {Permission modules to use (may specify multiple modules, separated by comma} {} DefaultPermissionsModule
     ;; Permission modules to use, separated by comma.
