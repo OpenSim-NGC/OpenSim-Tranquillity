@@ -103,9 +103,10 @@ public class CombatSettingsTests
         using var h = new SchedulerHarness();
         var sp = Vulnerable(h);
         Set(h, "damage_throttle", "10");
+        var time = System.Diagnostics.Stopwatch.StartNew();
         for (int i = 0; i < 5; i++) Shoot(h, sp, 10f, Gun);
-        // 10 at once, then 10 a second: leaves half a second for a busy machine
-        Assert.InRange(sp.Health, 85f, 90f);
+        // 10 at once, then 10 a second, for as long as the shots took
+        Assert.InRange(sp.Health, 89.9f - 10f * (float)time.Elapsed.TotalSeconds, 90f);
 
         float before = sp.Health;
         Hit(sp, 10f, UUID.Random());
