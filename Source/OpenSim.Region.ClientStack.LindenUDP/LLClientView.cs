@@ -5080,8 +5080,9 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
                 {
                     // Don't send updates for objects that have been marked deleted.
                     // Instead send another kill object, because the first one may have gotten
-                    // into a race condition
-                    if (part == grp.RootPart && !m_killRecord.Contains(grp.LocalId))
+                    // into a race condition. Not while it waits to be taken: that can still fail, and it is then
+                    // sent in full; if it does not fail, the kill comes with the deletion.
+                    if (part == grp.RootPart && grp.IsDeletedForGood && !m_killRecord.Contains(grp.LocalId))
                     {
                         m_killRecord.Add(grp.LocalId);
                         maxUpdatesBytes -= 30;
@@ -12743,8 +12744,11 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
 
                 if (part is null)
                 {
-                    // It's a ghost! tell the client to delete it from view.
-                    c.SendKillObject([localId]);
+                    // It's a ghost! tell the client to delete it from view. Not while it waits to be taken: that can
+                    // still fail, and the object is then in the region as before.
+                    SceneObjectGroup group = tScene.SceneGraph.GetGroupByPrim(localId);
+                    if (group is null || group.IsDeletedForGood)
+                        c.SendKillObject([localId]);
                 }
                 else
                 {

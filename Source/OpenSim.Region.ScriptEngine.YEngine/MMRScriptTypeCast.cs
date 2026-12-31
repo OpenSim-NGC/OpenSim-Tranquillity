@@ -905,7 +905,8 @@ public class TypeCast
 
     public static LSL_List ObjectToList(object x)
     {
-        return (LSL_List)x;
+        // Modules outside the script engines post an event's list as a plain array (path_update of a bot)
+        return x is object[] items ? new LSL_List(items) : (LSL_List)x;
     }
 
     public static LSL_Rotation ObjectToRotation(object x)
