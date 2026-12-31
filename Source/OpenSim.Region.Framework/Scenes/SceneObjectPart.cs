@@ -94,7 +94,7 @@ public enum PrimType : int
 
 #endregion Enumerations
 
-public class SceneObjectPart : EntityBase, IDisposable
+public partial class SceneObjectPart : EntityBase, IDisposable
 {
     /// <value>
     /// Denote all sides of the prim
@@ -113,11 +113,6 @@ public class SceneObjectPart : EntityBase, IDisposable
                 );
 
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
-
-    /// <summary>
-    /// Dynamic attributes can be created and deleted as required.
-    /// </summary>
-    public DAMap DynAttrs { get; set; }
 
     private DOMap m_dynObjs;
 
@@ -359,7 +354,6 @@ public class SceneObjectPart : EntityBase, IDisposable
 
     public bool IgnoreUndoUpdate = false;
 
-    private float m_damage = -1.0f;
     private byte[] m_TextureAnimation;
     private byte m_clickAction;
     private uint m_textColorArgb = 0xFF000000; // Default to black, ARGB format
@@ -854,13 +848,6 @@ public class SceneObjectPart : EntityBase, IDisposable
         set { m_rezzed = value; }
     }
 
-
-    public float Damage
-    {
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get { return m_damage; }
-        set { m_damage = value; }
-    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void setGroupPosition(Vector3 pos)
@@ -1446,15 +1433,6 @@ public class SceneObjectPart : EntityBase, IDisposable
                 ParentGroup.HasGroupChanged = true;
         }
     }
-
-    /// <summary>
-    /// The two SIT_FLAG_* bits the sit path cannot act on yet - SIT_FLAG_NO_COLLIDE (0x10) and
-    /// SIT_FLAG_NO_DAMAGE (0x20) - stored so llGetLinkSitFlags reads back what llSetLinkSitFlags set.
-    /// ALLOW_UNSIT and SCRIPTED_ONLY live in AllowUnsit / ScriptedSitOnly, which ScenePresence honours;
-    /// SIT_TARGET is read-only, derived from IsSitTargetSet. Not persisted, like its siblings.
-    /// </summary>
-    [XmlIgnore]
-    public int SitFlagsStored { get; set; }
 
     [XmlIgnore]
     public bool ScriptedSitOnly
@@ -2469,8 +2447,13 @@ public class SceneObjectPart : EntityBase, IDisposable
         dupe.KeyframeMotion = null;
         dupe.PayPrice = (int[])PayPrice.Clone();
 
+        // Its own map: MemberwiseClone shares this one, and what the copy then saved would be the original's as well
         if (DynAttrs != null)
-            dupe.DynAttrs.CopyFrom(DynAttrs);
+        {
+            DAMap attrs = new();
+            attrs.CopyFrom(DynAttrs);
+            dupe.DynAttrs = attrs;
+        }
 
         if (userExposed)
         {
@@ -2922,7 +2905,7 @@ public class SceneObjectPart : EntityBase, IDisposable
             SceneObjectPart obj = parentScene.GetSceneObjectPart(localId);
             if (obj != null)
             {
-                if (!dest.CollisionFilteredOut(obj.UUID, obj.Name))
+                if (!ParentGroup.IgnoresCollisionWith(obj.ParentGroup) && !dest.CollisionFilteredOut(obj.UUID, obj.Name))
                     colliding.Add(CreateDetObject(obj));
             }
             else
@@ -2930,7 +2913,7 @@ public class SceneObjectPart : EntityBase, IDisposable
                 ScenePresence av = parentScene.GetScenePresence(localId);
                 if (av != null && (!av.IsChildAgent))
                 {
-                    if (!dest.CollisionFilteredOut(av.UUID, av.Name))
+                    if (!ParentGroup.IgnoresCollisionWith(av) && !dest.CollisionFilteredOut(av.UUID, av.Name))
                         colliding.Add(CreateDetObject(av));
                 }
             }
@@ -2995,6 +2978,15 @@ public class SceneObjectPart : EntityBase, IDisposable
 
         CollisionEventUpdate a = (CollisionEventUpdate)e;
         Dictionary<uint, ContactPoint> collissionswith = a.m_objCollisionList;
+        // Ignored contacts still make a sound; CreateColliderArgs leaves them out of the events
+        Dictionary<uint, ContactPoint> hits = ParentGroup.WithoutIgnored(collissionswith);
+        if (hits.Count > 0)
+        {
+            if (ParentGroup.DealCollisionDamage(this, hits))
+                return;
+            if (ParentGroup.DieOnCollide && !VolumeDetectActive)
+                ParentGroup.Scene.Dying.Add(ParentGroup);
+        }
         EventManager eventManager;
         scriptEvents combinedEvents = ScriptEvents | ParentGroup.RootPart.ScriptEvents;
 
@@ -5474,7 +5466,13 @@ public class SceneObjectPart : EntityBase, IDisposable
         else
             CombinedEvents &= PhysicsNeededSubsEvents;
 
-        if (hassound || CombinedEvents != 0)
+        // a bullet is told what it hits, to do its damage (SceneObjectGroup.DealCollisionDamage)
+        bool dealsDamage = !VolumeDetectActive && (m_flags & PrimFlags.Phantom) == 0
+            && ParentGroup?.RootPart is not null && ParentGroup.Damage != 0f && !ParentGroup.IsAttachment;
+
+        bool dies = !VolumeDetectActive && ParentGroup is { DieOnCollide: true, IsAttachment: false };
+
+        if (hassound || dealsDamage || dies || CombinedEvents != 0)
         {
             // subscribe to physics updates.
             pa.OnCollisionUpdate += PhysicsCollision;

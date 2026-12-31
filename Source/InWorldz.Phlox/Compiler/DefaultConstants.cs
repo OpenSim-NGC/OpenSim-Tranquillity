@@ -314,6 +314,7 @@ namespace InWorldz.Phlox.Compiler
             {"REZ_FLAG_NO_COLLIDE_OWNER", new ConstantSymbol("REZ_FLAG_NO_COLLIDE_OWNER", SymbolTable.INT, "32")},
             {"REZ_FLAG_NO_COLLIDE_FAMILY", new ConstantSymbol("REZ_FLAG_NO_COLLIDE_FAMILY", SymbolTable.INT, "64")},
             {"REZ_FLAG_BLOCK_GRAB_OBJECT", new ConstantSymbol("REZ_FLAG_BLOCK_GRAB_OBJECT", SymbolTable.INT, "128")},
+            {"REZ_FLAG_DIE_ON_NO_REZZER", new ConstantSymbol("REZ_FLAG_DIE_ON_NO_REZZER", SymbolTable.INT, "256")},
             {"REZ_POS", new ConstantSymbol("REZ_POS", SymbolTable.INT, "2")},
             {"REZ_ROT", new ConstantSymbol("REZ_ROT", SymbolTable.INT, "3")},
             {"REZ_VEL", new ConstantSymbol("REZ_VEL", SymbolTable.INT, "4")},
@@ -990,6 +991,7 @@ namespace InWorldz.Phlox.Compiler
             // script naming any of them failed to compile here. Values are upstream's, in upstream's order;
             // Docs/audit/phlox-constants-audit.py is the audit that produced the list and re-runs to zero.
             {"OS_APIVERSION",                      new ConstantSymbol("OS_APIVERSION",                      SymbolTable.INT, "25")},
+            {"STATUS_DIE_ON_NO_REZZER",            new ConstantSymbol("STATUS_DIE_ON_NO_REZZER",            SymbolTable.INT, "4096")},
             {"STATUS_DIE_AT_NO_ENTRY",             new ConstantSymbol("STATUS_DIE_AT_NO_ENTRY",             SymbolTable.INT, "2048")},
             {"AGENT_BY_LEGACY_NAME",               new ConstantSymbol("AGENT_BY_LEGACY_NAME",               SymbolTable.INT, "1")},
             {"AGENT_BY_USERNAME",                  new ConstantSymbol("AGENT_BY_USERNAME",                  SymbolTable.INT, "16")},
@@ -1255,7 +1257,7 @@ namespace InWorldz.Phlox.Compiler
             {"SOUND_LOOP",                         new ConstantSymbol("SOUND_LOOP",                         SymbolTable.INT, "1")},
             {"SOUND_TRIGGER",                      new ConstantSymbol("SOUND_TRIGGER",                      SymbolTable.INT, "2")},
             {"SOUND_SYNC",                         new ConstantSymbol("SOUND_SYNC",                         SymbolTable.INT, "4")},
-            {"SIT_FLAG_OPENSIMFORCED",             new ConstantSymbol("SIT_FLAG_OPENSIMFORCED",             SymbolTable.INT, "50")},
+            {"SIT_FLAG_OPENSIMFORCED",             new ConstantSymbol("SIT_FLAG_OPENSIMFORCED",             SymbolTable.INT, "18")},
             {"SIM_STAT_PCT_CHARS_STEPPED",         new ConstantSymbol("SIM_STAT_PCT_CHARS_STEPPED",         SymbolTable.INT, "0")},
             {"SIM_STAT_PHYSICS_FPS",               new ConstantSymbol("SIM_STAT_PHYSICS_FPS",               SymbolTable.INT, "1")},
             {"SIM_STAT_AGENT_UPDATES",             new ConstantSymbol("SIM_STAT_AGENT_UPDATES",             SymbolTable.INT, "2")},

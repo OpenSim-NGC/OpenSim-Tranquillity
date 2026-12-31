@@ -243,6 +243,9 @@ namespace Phlox.ScriptEngine
         public const int PRIM_GLTF_METALLIC_ROUGHNESS = 47;
         public const int PRIM_GLTF_NORMAL = 45;
         public const int PRIM_HEALTH = 52;
+        public const int OBJECT_HEALTH = 50;
+        public const int OBJECT_DAMAGE = 51;
+        public const int OBJECT_DAMAGE_TYPE = 52;
         public const int PRIM_HOLE_DEFAULT = 0;
         public const int PRIM_LINK_TARGET = 34;
         public const int PRIM_MATERIAL = 2;
@@ -398,6 +401,8 @@ namespace Phlox.ScriptEngine
         public const int STATUS_BLOCK_GRAB_OBJECT = 1024;
         public const int STATUS_CAST_SHADOWS = 512;
         public const int STATUS_DIE_AT_EDGE = 128;
+        public const int STATUS_DIE_AT_NO_ENTRY = 0x800;
+        public const int STATUS_DIE_ON_NO_REZZER = 0x1000;
         public const int STATUS_PHANTOM = 16;
         public const int STATUS_PHYSICS = 1;
         public const int STATUS_RETURN_AT_EDGE = 256;

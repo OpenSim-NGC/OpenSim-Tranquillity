@@ -58,6 +58,7 @@ using OpenMetaverse.StructuredData;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Region.Framework.Scenes.Scripting;
 using OpenSim.Region.Framework.Scenes.Animation;
 using OpenMetaverse.Packets;
 using OpenSim.Region.ScriptEngine.Shared;
@@ -1534,8 +1535,13 @@ namespace Phlox.ScriptEngine
         // truncated to that length).
         // Avatars and every engine's listens hear the same cut text.
 
+        /// <summary>restrict_combat_log: the region keeps scripts off the combat log's channel.</summary>
+        private bool IsRestrictedCombatChat(int channel)
+            => channel == CombatSettings.CombatChannel && m_ScriptEngine?.World?.CombatSettings.RestrictCombatLog == true;
+
         public void llSay(int channel, string msg)
         {
+            if (IsRestrictedCombatChat(channel)) return;
             msg = CapChatBytes(msg);
             HostSimChat(msg, ChatTypeEnum.Say, channel);
             ChatToWorldComm(ChatTypeEnum.Say, channel, msg);
@@ -1544,6 +1550,7 @@ namespace Phlox.ScriptEngine
 
         public void llShout(int channel, string msg)
         {
+            if (IsRestrictedCombatChat(channel)) return;
             msg = CapChatBytes(msg);
             HostSimChat(msg, ChatTypeEnum.Shout, channel);
             ChatToWorldComm(ChatTypeEnum.Shout, channel, msg);
@@ -1552,6 +1559,7 @@ namespace Phlox.ScriptEngine
 
         public void llWhisper(int channel, string msg)
         {
+            if (IsRestrictedCombatChat(channel)) return;
             msg = CapChatBytes(msg);
             HostSimChat(msg, ChatTypeEnum.Whisper, channel);
             ChatToWorldComm(ChatTypeEnum.Whisper, channel, msg);
@@ -1604,6 +1612,7 @@ namespace Phlox.ScriptEngine
 
 		public void llRegionSay(int channel, string msg)
 		{
+			if (IsRestrictedCombatChat(channel)) return;
 			if (channel == 0)
 			{
 				ScriptShoutError("llRegionSay: cannot use channel 0");
@@ -1637,6 +1646,7 @@ namespace Phlox.ScriptEngine
 		/// </summary>
 		public void llRegionSayTo(string destId, int channel, string msg)
 		{
+			if (IsRestrictedCombatChat(channel)) return;
 			if (m_host == null) return;
 			// Halcyon (LSLSystemAPI.cs:1089-1093) refuses DEBUG_CHANNEL with this error, and nothing is sent.
 			if (channel == DEBUG_CHANNEL)
@@ -2471,11 +2481,20 @@ namespace Phlox.ScriptEngine
                 else    m_host.RemFlag(PrimFlags.CastShadows);
             }
 
-            if ((status & STATUS_BLOCK_GRAB) != 0 || (status & STATUS_BLOCK_GRAB_OBJECT) != 0)
+            if ((status & STATUS_BLOCK_GRAB) != 0)
                 m_host.BlockGrab = on;
+
+            if ((status & STATUS_BLOCK_GRAB_OBJECT) != 0)
+                group.BlockGrabOverride = on;
 
             if ((status & STATUS_DIE_AT_EDGE) != 0)
                 m_host.SetDieAtEdge(on);
+
+            if ((status & STATUS_DIE_AT_NO_ENTRY) != 0)
+                group.DieAtNoEntry = on;
+
+            if ((status & STATUS_DIE_ON_NO_REZZER) != 0)
+                group.DieWithRezzer = on;
 
             // As YEngine (LSL_Api.cs:1577-1578); the core returns the object at a region edge (Scene.cs:2977,
             // SceneObjectGroup.cs:874), where Halcyon answered "Command not implemented" (:1557-1560).
@@ -2526,10 +2545,15 @@ namespace Phlox.ScriptEngine
                 case STATUS_CAST_SHADOWS:
                     return (flags & (uint)PrimFlags.CastShadows) != 0 ? 1 : 0;
                 case STATUS_BLOCK_GRAB:
-                case STATUS_BLOCK_GRAB_OBJECT:
                     return m_host.BlockGrab ? 1 : 0;
+                case STATUS_BLOCK_GRAB_OBJECT:
+                    return m_host.ParentGroup?.BlockGrabOverride == true ? 1 : 0;
                 case STATUS_DIE_AT_EDGE:
                     return m_host.GetDieAtEdge() ? 1 : 0;
+                case STATUS_DIE_AT_NO_ENTRY:
+                    return m_host.ParentGroup?.DieAtNoEntry == true ? 1 : 0;
+                case STATUS_DIE_ON_NO_REZZER:
+                    return m_host.ParentGroup?.DieWithRezzer == true ? 1 : 0;
                 case STATUS_SANDBOX:
                     return m_host.GetStatusSandbox() ? 1 : 0;
                 case STATUS_RETURN_AT_EDGE:
@@ -6421,23 +6445,16 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             OfferToOtherEngines("object_rez", () => ScriptItemsIn(new[] { host }), "object_rez", () => new object[] { rootKey });
         }
 
-        /// <summary>
-        /// The one rez path, now carrying REZ_PARAM_STRING. Upstream stores it on the rezzed
-        /// group (LSL_Api.cs:3894, sog.RezStringParameter) and llGetStartString reads it back
-        /// (LSL_Api.cs:4589-4593); until now Phlox parsed REZ_PARAM only and the string went nowhere.
-        /// </summary>
-        private string RezObjectInternal(string inventory, Vector3 pos, Vector3 vel, Quaternion rot, int param, bool atRoot, string startString)
+        /// <summary>The one rez path. <paramref name="options"/> is what llRezObjectWithParams gives the object.</summary>
+        private string RezObjectInternal(string inventory, Vector3 pos, Vector3 vel, Quaternion rot, int param, bool atRoot, ScriptRez options)
         {
-            List<SceneObjectGroup> rezzed = RezChecked(inventory, pos, vel, rot, param, atRoot);
+            List<SceneObjectGroup> rezzed = RezChecked(inventory, pos, vel, rot, param, atRoot, options == null ? null : options.Prepare);
             if (rezzed == null) return UUID.Zero.ToString();
 
-            foreach (SceneObjectGroup grp in rezzed)
-            {
-                if (startString != null) grp.RezStringParameter = startString;
-            }
             string result = UUID.Zero.ToString();
             foreach (SceneObjectGroup grp in rezzed)
             {
+                options?.Start(grp);
                 result = grp.RootPart.UUID.ToString();
                 PostObjectRez(result);
             }
@@ -6452,7 +6469,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// missing item; Phlox keeps its error for it (SL: an error is shouted). The scene does not say why a rez was
         /// refused, so the refusal names no reason. Null when nothing was rezzed.
         /// </summary>
-        private List<SceneObjectGroup> RezChecked(string inventory, Vector3 pos, Vector3 vel, Quaternion rot, int param, bool atRoot)
+        private List<SceneObjectGroup> RezChecked(string inventory, Vector3 pos, Vector3 vel, Quaternion rot, int param, bool atRoot,
+            Action<SceneObjectGroup> prepare = null)
         {
             if (OwnerBlockedFromRezzing())
             {
@@ -6484,7 +6502,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             List<SceneObjectGroup> rezzed = World.RezObject(
                 m_host, item,
                 m_host.OwnerID, m_host.GroupID,
-                pos, rot, vel, param, atRoot, false, false);
+                pos, rot, vel, param, atRoot, false, false, prepare);
 
             if (rezzed == null || rezzed.Count == 0)
             {
@@ -6695,24 +6713,13 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public void llSetDamage(float damage)
         {
             if (m_host == null) return;
-            PrimSetDamage(m_host, damage);
+            m_host.ParentGroup?.SetCollisionDamage(damage);
         }
 
-        /// <summary>
-        /// llSetDamage and PRIM_DAMAGE's amount: the object's damage (SceneObjectGroup.Damage, the root part's, which
-        /// the scene's collision damage reads), whichever prim names it. SL: "Collideable damage as set via
-        /// llSetDamage, PRIM_DAMAGE, and REZ_DAMAGE is limited to 100 maximum". Held at 0 below: the scene keeps -1
-        /// for "none" and deals only damage above 0, so it cannot heal. Not saved, as the scene keeps it.
-        /// </summary>
-        private static void PrimSetDamage(SceneObjectPart part, float damage)
-        {
-            SceneObjectGroup group = part.ParentGroup;
-            if (group == null) return;
-            group.Damage = Math.Clamp(damage, 0f, 100f);
-        }
+        /// <summary>PRIM_DAMAGE and OBJECT_DAMAGE: the object's damage, whichever prim is asked.</summary>
+        private static float PrimDamage(SceneObjectPart part) => part.ParentGroup?.Damage ?? 0f;
 
-        /// <summary>PRIM_DAMAGE's amount: the object's damage, SL's 0.0 while none is set (the scene's -1).</summary>
-        private static float PrimDamage(SceneObjectPart part) => Math.Max(0f, part.ParentGroup?.Damage ?? 0f);
+        private static int PrimDamageType(SceneObjectPart part) => part.ParentGroup?.RootPart.DamageType ?? DAMAGE_TYPE_GENERIC;
         public void llModifyLand(int action, int brush)
         {
             // Faithful port from Halcyon.
@@ -8271,16 +8278,17 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
                 case PRIM_DAMAGE:
                 {
-                    // [ PRIM_DAMAGE, float damage, integer damage_type ] (SL; Halcyon has no rule). The amount is the
-                    // object's, as llSetDamage. The scene keeps no damage type, so the type is accepted and dropped.
-                    if (!PrimFloat(data[idx], out float damage) || data[idx + 1] is not int) break;
-                    PrimSetDamage(part, damage);
+                    // [ PRIM_DAMAGE, float damage, integer damage_type ] (SL; Halcyon has no rule). Both are the
+                    // object's, as llSetDamage.
+                    if (!PrimFloat(data[idx], out float damage) || data[idx + 1] is not int damageType) break;
+                    part.ParentGroup?.SetCollisionDamage(damage, damageType);
                     break;
                 }
 
                 case PRIM_HEALTH:
-                    // [ PRIM_HEALTH, float health ] (SL; Halcyon has no rule). The scene keeps no health for a prim,
-                    // so the value is accepted and dropped; it reads SL's default.
+                    // [ PRIM_HEALTH, float health ] (SL; Halcyon has no rule): this prim's. Damage does not
+                    // change it, scripts do.
+                    if (PrimFloat(data[idx], out float health)) part.Health = health;
                     break;
 
                 case PRIM_COLLISION_SOUND:
@@ -9159,13 +9167,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                         break;
 
                     case PRIM_DAMAGE:
-                        // [ float damage, integer damage_type ]: the scene keeps no type, so DAMAGE_TYPE_GENERIC.
                         result.Add(PrimDamage(part));
-                        result.Add(DAMAGE_TYPE_GENERIC);
+                        result.Add(PrimDamageType(part));
                         break;
 
                     case PRIM_HEALTH:
-                        result.Add(0f); // SL: "Objects start with 0 health by default"; the scene keeps none
+                        result.Add(part.Health);
                         break;
 
                     case PRIM_COLLISION_SOUND:
@@ -11537,6 +11544,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     case OBJECT_BODY_SHAPE_TYPE:      ret.Add(-1f); break;
                     case OBJECT_LAST_OWNER_ID:        ret.Add(grp.LastOwnerID.ToString()); break;
                     case OBJECT_CLICK_ACTION:         ret.Add((int)part.ClickAction); break;
+                    case OBJECT_HEALTH:               ret.Add(part.Health); break;
+                    case OBJECT_DAMAGE:               ret.Add(PrimDamage(part)); break;
+                    case OBJECT_DAMAGE_TYPE:          ret.Add(PrimDamageType(part)); break;
                     // SL: "OBJECT_UNKNOWN_DETAIL is returned when passed an invalid integer parameter."
                     default:                          ret.Add(OBJECT_UNKNOWN_DETAIL); break;
                 }
@@ -11592,6 +11602,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     }
                     case OBJECT_LAST_OWNER_ID:        ret.Add(UUID.Zero.ToString()); break;
                     case OBJECT_CLICK_ACTION:         ret.Add(0); break;
+                    case OBJECT_HEALTH:               ret.Add(sp.Health); break;
+                    case OBJECT_DAMAGE:               ret.Add(0f); break;
+                    case OBJECT_DAMAGE_TYPE:          ret.Add(DAMAGE_TYPE_GENERIC); break;
                     default:                          ret.Add(OBJECT_UNKNOWN_DETAIL); break;
                 }
             }
@@ -16737,7 +16750,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 "grid_management"      => GridInfo("gridmanagement"),
                 "grid_nick"            => GridInfo("gridnick"),
                 "grid_name"            => OpenSim.Region.ScriptEngine.Shared.Api.LSL_Api.EnvGridName(World),
-                _                     => string.Empty
+                _                     => World.CombatSettings.GetText(name.ToLowerInvariant()) ?? string.Empty
             };
         }
         public float llGetSimStats(int statType)
@@ -19917,9 +19930,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (!UUID.TryParse(id, out UUID agentId))
                 return -1f;
             ScenePresence sp = World?.GetScenePresence(agentId);
-            if (sp == null || sp.IsChildAgent)
-                return -1f;
-            return sp.Health;
+            if (sp == null)
+                return World?.GetSceneObjectPart(agentId)?.Health ?? -1f;
+            return sp.IsChildAgent ? -1f : sp.Health;
         }
 
         /// <summary>
@@ -19945,7 +19958,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             var vars = state.RunningEvent.DetectVars;
             if (vars == null || number < 0 || number >= vars.Length) return;
             vars[number].Damage = newDamage;
-            vars[number].AdjustDamage?.Invoke(newDamage);
+            vars[number].AdjustDamage?.Invoke(newDamage, m_host.UUID, llGetScriptName());
         }
 
         public void llSetHealth(string id, float health)
@@ -21115,115 +21128,14 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         private string RezWithParams(string inventory, LSLList paramList)
         {
-            // Extended rez function from SL Combat2 system.
-            // Parse the params list for REZ_POS, REZ_ROT, REZ_VEL, REZ_FLAGS, etc.
-            // For now, extract basic position/rotation/velocity and delegate to existing rez logic.
-
             if (string.IsNullOrEmpty(inventory)) return String.Empty;
 
-            // These were 1,2,3,8,4,7 - a private numbering that matched neither SL nor
-            // upstream, so a script written to the SL constants had every rule misread. Now the
-            // values in LSL_Constants.cs:1131-1154, the same ones DefaultConstants exposes.
-            string startString = null;
+            ScriptRez rez = ScriptRez.Read(m_host, paramList.Data, text => ShoutError("llRezObjectWithParams: " + text));
+            if (rez == null) return String.Empty;
 
-            Vector3 pos = m_host.AbsolutePosition;
-            Quaternion rot = m_host.GetWorldRotation();
-            Vector3 vel = Vector3.Zero;
-            int param = 0;
-            bool atRoot = false;
-            bool posRelative = false;
-
-            // SL's rules, each a REZ_* code and its values (https://wiki.secondlife.com/wiki/LlRezObjectWithParams).
-            // Every rule is read by its value count, so a rule Phlox does not act on never shifts the rules after it.
-            // An unknown rule, a rule short of values or a value of the wrong type is an error and rezzes nothing,
-            // as YEngine does.
-            object[] data = paramList.Data;
-            int i = 0;
-            while (i < data.Length)
-            {
-                if (data[i] is not int rule)
-                {
-                    ShoutError($"llRezObjectWithParams: parameter {i} must be a REZ_* constant");
-                    return String.Empty;
-                }
-                int count = RezRuleValueCount(rule);
-                if (count < 0)
-                {
-                    ShoutError($"llRezObjectWithParams: Unknown parameter {rule} at {i}");
-                    return String.Empty;
-                }
-                if (i + count >= data.Length)
-                {
-                    ShoutError($"llRezObjectWithParams: parameter {rule} at {i} needs {count} value(s)");
-                    return String.Empty;
-                }
-                int v = i + 1;
-                i += 1 + count;
-
-                switch (rule)
-                {
-                    case REZ_POS:
-                        // [ REZ_POS, vector position, integer relative, integer at_root ]
-                        if (data[v] is not Vector3 p || data[v + 1] is not int rel || data[v + 2] is not int root)
-                            return RezRuleTypeError(rule, v);
-                        pos = p;
-                        posRelative = rel != 0;
-                        atRoot = root != 0;
-                        break;
-                    case REZ_ROT:
-                        // [ REZ_ROT, rotation rot, integer relative ]
-                        if (data[v] is not Quaternion r || data[v + 1] is not int rotRelative)
-                            return RezRuleTypeError(rule, v);
-                        rot = rotRelative != 0 ? m_host.GetWorldRotation() * r : r;
-                        break;
-                    case REZ_VEL:
-                        // [ REZ_VEL, vector velocity, integer local, integer inherit ]; inherit is not acted on
-                        if (data[v] is not Vector3 velocity || data[v + 1] is not int local || data[v + 2] is not int)
-                            return RezRuleTypeError(rule, v);
-                        vel = local != 0 ? velocity * m_host.GetWorldRotation() : velocity;
-                        break;
-                    case REZ_PARAM_STRING:
-                        // upstream LSL_Api.cs:3796-3803
-                        startString = data[v]?.ToString() ?? string.Empty;
-                        break;
-                    case REZ_PARAM:
-                        if (data[v] is not int startParam)
-                            return RezRuleTypeError(rule, v);
-                        param = startParam;
-                        break;
-                    default:
-                        // REZ_FLAGS, REZ_ACCEL, REZ_OMEGA, REZ_DAMAGE, REZ_SOUND, REZ_SOUND_COLLIDE, REZ_LOCK_AXES and
-                        // REZ_DAMAGE_TYPE: read and not acted on (Docs/PhloxKnownDefects.md)
-                        break;
-                }
-            }
-
-            // Resolve relative position
-            if (posRelative)
-                pos = m_host.AbsolutePosition + pos * m_host.GetWorldRotation();
-
-            // Delegate to existing rez infrastructure; its NULL_KEY failure is SL's "" here.
-            string key = RezObjectInternal(inventory, pos, vel, rot, param, atRoot, startString);
+            // Its NULL_KEY failure is SL's "" here.
+            string key = RezObjectInternal(inventory, rez.Position, rez.Velocity, rez.Rotation, rez.StartParameter, rez.AtRoot, rez);
             return key == UUID.Zero.ToString() ? String.Empty : key;
-        }
-
-        /// <summary>
-        /// The values each llRezObjectWithParams rule takes after its code (SL wiki LlRezObjectWithParams), or -1 for
-        /// a rule SL does not document (REZ_TORQUE has no published argument list).
-        /// </summary>
-        private static int RezRuleValueCount(int rule) => rule switch
-        {
-            REZ_PARAM or REZ_FLAGS or REZ_DAMAGE or REZ_LOCK_AXES or REZ_DAMAGE_TYPE or REZ_PARAM_STRING => 1,
-            REZ_ROT or REZ_ACCEL or REZ_SOUND_COLLIDE => 2,
-            REZ_POS or REZ_VEL or REZ_SOUND => 3,
-            REZ_OMEGA => 4,
-            _ => -1,
-        };
-
-        private string RezRuleTypeError(int rule, int at)
-        {
-            ShoutError($"llRezObjectWithParams: a value of parameter {rule} at {at} has the wrong type");
-            return String.Empty;
         }
 
         public string llGetMaterialOverride(int face, LSLList paramList)
@@ -21572,23 +21484,18 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         // ── 656: llDamage ──
         /// <summary>
-        /// llDamage(key target, float damage, integer damage_type): damage through the one door,
-        /// this prim as the source, so the target's attachments get on_damage (llDetectedKey == this prim)
-        /// and final_damage. Avatars only here (the wiki also allows tasks and redirects seated avatars to
-        /// their seat - not done); the region or the parcel this prim is on must allow damage; no throttle yet. Runs as an async syscall so
-        /// the region's wait on on_damage never blocks the script thread that issued it.
+        /// llDamage(key target, float damage, integer damage_type): through the region's rules for every engine
+        /// (Scene.DealDamage), this prim as the source. Runs as an async syscall so the region's wait on on_damage
+        /// never blocks the script thread that issued it.
         /// </summary>
         public void llDamage(string target, float amount, int damageType)
         {
-            if (!float.IsFinite(amount)) return;
             if (World == null || m_host == null) return;
             if (!UUID.TryParse(target, out UUID targetId)) return;
-            ScenePresence sp = World.GetScenePresence(targetId);
-            if (sp == null || sp.IsChildAgent) return;
-            if (!World.AllowsDamageAt(m_host.GetWorldPosition())) return;
             try
             {
-                sp.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId, amount, damageType, true);
+                if (!World.DealDamage(m_host, targetId, amount, damageType, m_itemID))
+                    ShoutError("llDamage: too many calls: at most 10 in 30 seconds for one target");
             }
             catch (Exception e)
             {
