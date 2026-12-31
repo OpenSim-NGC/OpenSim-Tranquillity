@@ -422,7 +422,15 @@ public class CombatSettingsTests
         Assert.Equal("damage_throttle = 0", Ask("unset damage_throttle"));
         Assert.Equal("allow_damage_adjust = 0", Ask("set allow_damage_adjust off"));
     }
+}
 
+/// <summary>Alone: every scene another test sets up meanwhile (SceneHelpers) puts its own console in the process's one place.</summary>
+[CollectionDefinition(nameof(CombatConsoleCollection), DisableParallelization = true)]
+public class CombatConsoleCollection { }
+
+[Collection(nameof(CombatConsoleCollection))]
+public class CombatConsoleTests
+{
     /// <summary>A simulator console that runs commands and keeps the output.</summary>
     private sealed class FakeSimulatorConsole : MockConsole, ICommandConsole
     {
