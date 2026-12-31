@@ -120,16 +120,16 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             LSL_List res = Get(ScriptBaseClass.PRIM_DAMAGE);
             Assert.Equal(2, res.Length);
             Assert.Equal(100.0, res.GetStrictFloatItem(0), 3);
-            Assert.Equal(ScriptBaseClass.DAMAGE_TYPE_GENERIC, res.GetIntegerItem(1));
+            Assert.Equal(ScriptBaseClass.DAMAGE_TYPE_FIRE, res.GetIntegerItem(1));
         }
 
         [Fact]
-        public void HealthIsAcceptedAndReadsZero()
+        public void HealthIsKeptAndReadBack()
         {
             m_api.llSetPrimitiveParams(new LSL_List(I(ScriptBaseClass.PRIM_HEALTH), F(50.0), I(ScriptBaseClass.PRIM_NAME), S("after")));
 
             Assert.Equal("after", m_part.Name);
-            Assert.Equal(0.0, Get(ScriptBaseClass.PRIM_HEALTH).GetStrictFloatItem(0));
+            Assert.Equal(50.0, Get(ScriptBaseClass.PRIM_HEALTH).GetStrictFloatItem(0));
         }
 
         [Fact]

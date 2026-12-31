@@ -399,6 +399,10 @@ public interface ILSL_Api
           void llSetContentType(LSL_Key id, LSL_Integer type);
           void llSetDamage(double damage);
     LSL_Float llGetHealth(LSL_String key);
+    void llDamage(LSL_Key target, LSL_Float amount, LSL_Integer damageType);
+    void llAdjustDamage(LSL_Integer number, LSL_Float newDamage);
+    LSL_List llDetectedDamage(LSL_Integer number);
+    LSL_Key llDetectedRezzer(LSL_Integer number);
     void llSetHealth(LSL_String id, LSL_Float health);
     LSL_Rotation llGetAgentRot();
           void llSetForce(LSL_Vector force, int local);

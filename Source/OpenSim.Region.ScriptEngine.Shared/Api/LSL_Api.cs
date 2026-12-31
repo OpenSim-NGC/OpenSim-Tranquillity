@@ -1281,6 +1281,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llWhisper(int channelID, string text)
     {
+        if (World.CombatSettings.RefusesScriptChat(channelID))
+            return;
+
         byte[] binText = Utils.StringToBytesNoTerm(text, 1023);
         World.SimChat(binText,
                       ChatTypeEnum.Whisper, channelID, m_host.AbsolutePosition, m_host.Name, m_host.UUID, false);
@@ -1311,6 +1314,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llSay(int channelID, string text)
     {
+        if (World.CombatSettings.RefusesScriptChat(channelID))
+            return;
+
 
         if (channelID == 0)
 //                m_SayShoutCount++;
@@ -1336,6 +1342,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llShout(int channelID, string text)
     {
+        if (World.CombatSettings.RefusesScriptChat(channelID))
+            return;
+
 
         if (channelID == 0)
 //                m_SayShoutCount++;
@@ -1355,6 +1364,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llRegionSay(int channelID, string text)
     {
+        if (World.CombatSettings.RefusesScriptChat(channelID))
+            return;
+
         if (channelID == 0)
         {
             Error("llRegionSay", "Cannot use on channel 0");
@@ -1376,6 +1388,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void  llRegionSayTo(string target, int channel, string msg)
     {
+        if (World.CombatSettings.RefusesScriptChat(channel))
+            return;
+
         if (channel == ScriptBaseClass.DEBUG_CHANNEL)
             return;
 
@@ -1642,6 +1657,12 @@ public class LSL_Api : ILSL_Api, IScriptApi
         if ((status & ScriptBaseClass.STATUS_DIE_AT_EDGE) != 0)
                 m_host.SetDieAtEdge(value != 0);
 
+        if ((status & ScriptBaseClass.STATUS_DIE_AT_NO_ENTRY) != 0)
+            m_host.ParentGroup.DieAtNoEntry = value != 0;
+
+        if ((status & ScriptBaseClass.STATUS_DIE_ON_NO_REZZER) != 0)
+            m_host.ParentGroup.DieWithRezzer = value != 0;
+
         if ((status & ScriptBaseClass.STATUS_RETURN_AT_EDGE) != 0)
             m_host.SetReturnAtEdge(value != 0);
 
@@ -1714,6 +1735,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
             ScriptBaseClass.STATUS_BLOCK_GRAB => (LSL_Integer)(m_host.BlockGrab ? 1 : 0),
             ScriptBaseClass.STATUS_BLOCK_GRAB_OBJECT => (LSL_Integer)(m_host.ParentGroup.BlockGrabOverride ? 1 : 0),
             ScriptBaseClass.STATUS_DIE_AT_EDGE => (LSL_Integer)(m_host.GetDieAtEdge() ? 1 : 0),
+            ScriptBaseClass.STATUS_DIE_AT_NO_ENTRY => (LSL_Integer)(m_host.ParentGroup.DieAtNoEntry ? 1 : 0),
+            ScriptBaseClass.STATUS_DIE_ON_NO_REZZER => (LSL_Integer)(m_host.ParentGroup.DieWithRezzer ? 1 : 0),
             ScriptBaseClass.STATUS_RETURN_AT_EDGE => (LSL_Integer)(m_host.GetReturnAtEdge() ? 1 : 0),
             ScriptBaseClass.STATUS_ROTATE_X => (LSL_Integer)(m_host.GetAxisRotation((int)SceneObjectGroup.axisSelect.STATUS_ROTATE_X) != 0 ? 1 : 0),
             ScriptBaseClass.STATUS_ROTATE_Y => (LSL_Integer)(m_host.GetAxisRotation((int)SceneObjectGroup.axisSelect.STATUS_ROTATE_Y) != 0 ? 1 : 0),
@@ -3551,18 +3574,6 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public LSL_Key llRezObjectWithParams(string inventory, LSL_List lparam)
     {
-        /* flags not supported
-         * REZ_FLAG_DIE_ON_NOENTRY
-         * REZ_FLAG_NO_COLLIDE_OWNER
-         * REZ_FLAG_NO_COLLIDE_FAMILY
-         *
-         * parameters not supported
-         * REZ_ACCEL
-         * REZ_DAMAGE
-         * REZ_DAMAGE_TYPE
-         * REZ_OMEGA only does viewer side lltargetomega
-         */
-
         if (string.IsNullOrEmpty(inventory))
             return LSL_Key.NullKey;
 
@@ -3579,349 +3590,25 @@ public class LSL_Api : ILSL_Api, IScriptApi
            return LSL_Key.NullKey;
         }
 
-        int flags = 0;
-        Vector3 pos = Vector3.Zero;
-        Vector3 vel = Vector3.Zero;
-        Quaternion rot = Quaternion.Identity;
-        Vector3 acel = Vector3.Zero;
-        Vector3 omega = Vector3.Zero;
-        float omegaSpin = 0;
-        float omegaGain = 0;
+        ScriptRez rez = ScriptRez.Read(m_host, Array.ConvertAll(lparam.Data, PlainValue), text => Error("llRezObjectWithParams", text));
+        if (rez is null)
+            return LSL_Key.NullKey;
 
-        float damage = 0;
+        Vector3 pos = rez.Position;
+        if ((pos - m_host.GetWorldPosition()).LengthSquared() > m_Script10mDistanceSquare)
+            return LSL_Key.NullKey;
 
-        string sound = null;
-        float soundVol = 0;
-        bool  soundLoop = false;
-
-        string collisionSound = null;
-        float CollisionSoundVol = 0;
-
-        int param = 0;
-
-        Vector3 lockAxis = Vector3.Zero;
-
-        string stringparam = null;
-        bool atRoot = false;
-
-        if(lparam != null && lparam.Length > 0)
+        // The values the code for every script engine takes
+        static object PlainValue(object value) => value switch
         {
-            try
-            {
-                int idx = 0;
-                while (idx < lparam.Length)
-                {
-                    int rezrelative = 0;
-                    int code = lparam.GetIntegerItem(idx++);
-                    switch(code)
-                    {
-                        case ScriptBaseClass.REZ_PARAM:
-                            try
-                            {
-                                param = lparam.GetIntegerItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must a integer");
-                            }
-                            break;
-
-                        case ScriptBaseClass.REZ_FLAGS:
-                            try
-                            {
-                                flags = lparam.GetIntegerItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must a integer");
-                            }
-                            break;
-
-                        case ScriptBaseClass.REZ_POS:
-                            try
-                            {
-                                pos = lparam.GetVector3Item(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be vector");
-                            }
-
-                            idx++;
-                            try
-                            {
-                                rezrelative = lparam.GetIntegerItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be integer");
-                            }
-
-                            idx++;
-                            int rezAtRot = 0;
-                            try
-                            {
-                                rezAtRot = lparam.GetIntegerItem(idx);
-                                atRoot = rezAtRot != 0;
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be integer");
-                            }
-
-                            if(rezrelative != 0)
-                            {
-                                if(pos.LengthSquared() > m_Script10mDistanceSquare)
-                                    return LSL_Key.NullKey;
-                                pos += m_host.GetWorldPosition();
-                            }
-                            else if ((pos - m_host.GetWorldPosition()).LengthSquared() > m_Script10mDistanceSquare)
-                                return LSL_Key.NullKey;
-
-                            break;
-
-                        case ScriptBaseClass.REZ_ROT:
-                            try
-                            {
-                                rot = lparam.GetQuaternionItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be rotation");
-                            }
-
-                            idx++;
-                            try
-                            {
-                                rezrelative = lparam.GetIntegerItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be integer");
-                            }
-
-                            if(rezrelative > 0)
-                                rot *= m_host.GetWorldRotation();
-
-                            rot.Normalize();
-                            break;
-
-                        case ScriptBaseClass.REZ_VEL:
-                            try
-                            {
-                                vel = lparam.GetVector3Item(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be vector");
-                            }
-
-                            idx++;
-                            try
-                            {
-                                rezrelative = lparam.GetIntegerItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be integer");
-                            }
-
-                            idx++;
-                            int addVel = 0;
-                            try
-                            {
-                                addVel = lparam.GetIntegerItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be integer");
-                            }
-
-                            if(rezrelative > 0)
-                                vel *= m_host.GetWorldRotation();
-                            if(addVel > 0)
-                                vel += m_host.ParentGroup.Velocity;
-
-                            break;
-
-                        case ScriptBaseClass.REZ_ACCEL:
-                            try
-                            {
-                                acel = lparam.GetVector3Item(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be vector");
-                            }
-
-                            idx++;
-                            try
-                            {
-                                rezrelative = lparam.GetIntegerItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be integer");
-                            }
-
-                            break;
-
-                        case ScriptBaseClass.REZ_OMEGA:
-                            try
-                            {
-                                omega = lparam.GetVector3Item(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be vector");
-                            }
-
-                            idx++;
-                            try
-                            {
-                                rezrelative = lparam.GetIntegerItem(idx);
-                                if(rezrelative > 0)
-                                    omega *= m_host.GetWorldRotation();
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be integer");
-                            }
-
-                            idx++;
-                            try
-                            {
-                                omegaSpin = lparam.GetFloatItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be float");
-                            }
-
-                            idx++;
-                            try
-                            {
-                                omegaGain = lparam.GetFloatItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be float");
-                            }
-
-                            break;
-
-                        case ScriptBaseClass.REZ_DAMAGE:
-                            try
-                            {
-                                damage = lparam.GetFloatItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be float");
-                            }
-                            break;
-
-                        case ScriptBaseClass.REZ_SOUND:
-                            try
-                            {
-                                sound = lparam.GetStringItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be string");
-                            }
-
-                            idx++;
-                            try
-                            {
-                                soundVol = lparam.GetFloatItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be float");
-                            }
-
-                            idx++;
-                            try
-                            {
-                                soundLoop = lparam.GetIntegerItem(idx) > 0;
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be integer");
-                            }
-                            break;
-
-                        case ScriptBaseClass.REZ_SOUND_COLLIDE:
-                            try
-                            {
-                                collisionSound = lparam.GetStringItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be string");
-                            }
-
-                            idx++;
-                            try
-                            {
-                                CollisionSoundVol = lparam.GetFloatItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be float");
-                            }
-                            break;
-
-                        case ScriptBaseClass.REZ_LOCK_AXES:
-                            try
-                            {
-                                lockAxis = lparam.GetVector3Item(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be vector");
-                            }
-                            break;
-                        case ScriptBaseClass.REZ_DAMAGE_TYPE:
-                            try
-                            {
-                                int damageType = lparam.GetIntegerItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be integer");
-                            }
-                            break;
-
-                        case ScriptBaseClass.REZ_PARAM_STRING:
-                            try
-                            {
-                                stringparam = lparam.GetStringItem(idx);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                throw new InvalidCastException($"arg #{idx} must be string");
-                            }
-
-                            _ = Utils.osUTF8GetBytesCount(stringparam, 1024, out int maxsourcelen);
-                            if(maxsourcelen < stringparam.Length)
-                                stringparam = stringparam[..maxsourcelen];
-                            break;
-
-                        default:
-                            Error("llRezObjectWithParams", $"Unknown parameter {code} at {idx}");
-                            return LSL_Key.NullKey;
-                    }
-                    idx++;
-                }
-            }
-            catch (Exception e)
-            {
-                Error("llRezObjectWithParams", "error " + e.Message);
-                return LSL_Key.NullKey;
-            }
-        }
+            LSL_Integer i => i.value,
+            LSL_Float f => (float)f.value,
+            double d => (float)d,
+            LSL_String t => t.m_string,
+            LSL_Vector v => (Vector3)v,
+            LSL_Rotation r => (Quaternion)r,
+            _ => value
+        };
 
         UUID newID = UUID.Random();
 
@@ -3943,9 +3630,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
             }
 
             //  position adjust
-            if (!atRoot && totalPrims > 1) // nothing to do on a single prim
+            if (!rez.AtRoot && totalPrims > 1) // nothing to do on a single prim
             {
-                pos -= sog.GetGeometricCenter() * rot;
+                pos -= sog.GetGeometricCenter() * rez.Rotation;
             }
 
             if (sog.IsAttachment == false && sog.RootPart.Shape.State != 0)
@@ -3954,7 +3641,6 @@ public class LSL_Api : ILSL_Api, IScriptApi
                 sog.RootPart.Shape.LastAttachPoint = (byte)sog.AttachmentPoint;
             }
 
-            sog.RezzerID = m_host.ParentGroup.RootPart.UUID;
             sog.UUID = newID;
 
             // We can only call this after adding the scene object, since the scene object references the scene
@@ -3962,74 +3648,18 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
             SceneObjectPart groot = sog.RootPart;
 
-            if(groot.PhysActor != null)
-                groot.PhysActor.Building = true;
-
             // As Scene.RezObject does for llRezObject: an object rezzed by a script dies at a void edge only when
             // [EntityTransfer] ScriptRezzedObjectsDieAtEdge says so.
             if (World.ScriptRezzedObjectsDieAtEdge)
                 sog.DieAtVoidEdge = true;
 
-            if((flags & ScriptBaseClass.REZ_FLAG_TEMP) != 0)
-                groot.AddFlag(PrimFlags.TemporaryOnRez);
-            else 
-                groot.RemFlag(PrimFlags.TemporaryOnRez);
-
-            if(!sog.IsVolumeDetect && (flags & ScriptBaseClass.REZ_FLAG_PHYSICAL) != 0)
-            {
-                groot.KeyframeMotion?.Stop();
-                groot.KeyframeMotion = null;
-                groot.AddFlag(PrimFlags.Physics);
-            }
-            else
-                groot.RemFlag(PrimFlags.Physics);
-
-            if((flags & ScriptBaseClass.REZ_FLAG_PHANTOM) != 0)
-                groot.AddFlag(PrimFlags.Phantom);
-            else if (!sog.IsVolumeDetect)
-                groot.RemFlag(PrimFlags.Phantom);
-
-            sog.BlockGrabOverride = (flags & ScriptBaseClass.REZ_FLAG_BLOCK_GRAB_OBJECT) != 0;
-
-            if(groot.PhysActor != null)
-                groot.PhysActor.Building = false;
-
-            sog.RezStringParameter = stringparam;
-
+            sog.UpdateGroupRotationR(rez.Rotation);
+            rez.Prepare(sog);
             sog.InvalidateEffectivePerms();
-            if(omegaGain > 1e-6)
-            {
-                groot.UpdateAngularVelocity(omega * omegaSpin);
-            }
 
-            if(lockAxis.IsNotZero())
-            {
-                byte axislock = 0;
-                if(lockAxis.X != 0)
-                    axislock = 2;
-                if(lockAxis.Y != 0)
-                    axislock |= 4;
-                if(lockAxis.X != 0)
-                    axislock |= 8;
-                groot.RotationAxisLocks = axislock;
-            }
+            World.AddNewSceneObject(sog, true, pos, rez.Rotation, rez.Velocity);
 
-            if(collisionSound != null)
-            {
-                UUID soundID = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, collisionSound, AssetType.Sound);
-                if(soundID.IsNotZero())
-                {
-                    groot.CollisionSoundType = 1;
-                    groot.CollisionSoundVolume = CollisionSoundVol;
-                    groot.CollisionSound = soundID;
-                }
-                else
-                    groot.CollisionSoundType = -1;
-            }
-
-            World.AddNewSceneObject(sog, true, pos, rot, vel);
-
-            sog.CreateScriptInstances(param, true, m_ScriptEngine.ScriptEngineName, 3);
+            sog.CreateScriptInstances(rez.StartParameter, true, m_ScriptEngine.ScriptEngineName, 3);
             sog.ResumeScripts();
 
             sog.ScheduleGroupForUpdate(PrimUpdateFlags.FullUpdatewithAnimMatOvr);
@@ -4043,18 +3673,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
             string rezzedKey = groot.UUID.ToString();
             PostToOtherScriptEngines("object_rez", [m_host], () => new object[] { rezzedKey });
 
-            if(soundVol > 0 && !string.IsNullOrEmpty(sound) && m_SoundModule is not null)
-            {
-                UUID soundID = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, sound, AssetType.Sound);
-                if(soundID.IsNotZero())
-                {
-                    if(soundLoop)
-                        m_SoundModule.LoopSound(groot, soundID, soundVol, false, false);
-                    else
-                        m_SoundModule.SendSound(groot, soundID, soundVol, false, 0, false, false);
-                }
-            }
-
+            rez.Start(sog);
         }, null, "LSL_Api.ObjectRezWithParam");
 
         ScriptSleep(m_sleepMsOnRezAtRoot);
@@ -5611,7 +5230,7 @@ public void llDetachFromAvatar()
 
     public void llSetDamage(double damage)
     {
-        m_host.ParentGroup.Damage = (float)damage;
+        m_host.ParentGroup.SetCollisionDamage((float)damage);
     }
 
     public LSL_Float llGetHealth(LSL_String key)
@@ -5621,8 +5240,63 @@ public void llDetachFromAvatar()
             ScenePresence user = World.GetScenePresence(agent);
             if (user is not null)
                 return user.Health;
+            if (World.TryGetSceneObjectPart(agent, out SceneObjectPart part))
+                return part.Health;
         }
         return new LSL_Float(-1.0);
+    }
+
+    public void llDamage(LSL_Key target, LSL_Float amount, LSL_Integer damageType)
+    {
+        if (!UUID.TryParse(target, out UUID targetId))
+            return;
+
+        if (!World.PrepareDamage(m_host, targetId, (float)amount, damageType, m_item?.ItemID ?? UUID.Zero, out Action deal))
+            Error("llDamage", "too many calls: at most 10 in 30 seconds for one target");
+        else if (deal is not null)
+            m_ScriptEngine.RunWhileScriptWaits(m_item?.ItemID ?? UUID.Zero, deal);
+    }
+
+    public void llAdjustDamage(LSL_Integer number, LSL_Float newDamage)
+    {
+        if (!float.IsFinite((float)newDamage))
+            return;
+
+        // on_damage always has an entry 0; final_damage's entries cannot be adjusted
+        if (m_ScriptEngine.GetDetectParams(m_item.ItemID, 0)?.AdjustDamage is null)
+        {
+            Error("llAdjustDamage", "only valid inside an on_damage handler");
+            return;
+        }
+
+        // An index outside the batch is ignored without an error, as in SL
+        m_ScriptEngine.GetDetectParams(m_item.ItemID, number)?.AdjustDamage((float)newDamage, m_host.UUID, m_item.Name);
+    }
+
+    public LSL_List llDetectedDamage(LSL_Integer number)
+    {
+        DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
+        if (detectedParams is null || !detectedParams.DamageEvent)
+            return new LSL_List();
+
+        return new LSL_List(new object[]
+        {
+            new LSL_Float(detectedParams.Damage),
+            new LSL_Integer(detectedParams.DamageType),
+            new LSL_Float(detectedParams.OriginalDamage),
+        });
+    }
+
+    public LSL_Key llDetectedRezzer(LSL_Integer number)
+    {
+        DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
+        if (detectedParams is null || detectedParams.Key.IsZero())
+            return LSL_Key.NullKey;
+
+        if (World.TryGetSceneObjectPart(detectedParams.Key, out SceneObjectPart part) && part.ParentGroup is not null)
+            return part.ParentGroup.RezzerID.ToString();
+
+        return detectedParams.Rezzer.ToString();   // gone since: a bullet dies on contact
     }
 
     public void llSetHealth(LSL_String id, LSL_Float health)
@@ -5639,14 +5313,16 @@ public void llDetachFromAvatar()
         if (presence is null || presence.IsChildAgent)
             return;
 
-        if (!World.RegionInfo.RegionSettings.AllowDamage)
+        if (!World.AllowsDamageAt(m_host.GetWorldPosition()))
             return;
 
         // An absolute set is a damage of (current - target) through the one
         // door; a heal is a negative amount. Invulnerable and god presences
         // keep their health, as ApplyDamage rules.
-        presence.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId,
-            presence.Health - Math.Clamp((float)health, 0f, 100f), DamageEntry.TYPE_GENERIC, true);
+        DamageEntry damage = presence.DamageToHealth(m_host.UUID, m_host.OwnerID, m_host.LocalId, Math.Clamp((float)health, 0f, 100f));
+        damage.CaptureSource(World);
+        m_ScriptEngine.RunWhileScriptWaits(m_item?.ItemID ?? UUID.Zero,
+            () => presence.ApplyDamage(new List<DamageEntry> { damage }, true));
     }
 
     public LSL_Rotation llGetAgentRot()
@@ -6906,7 +6582,7 @@ public void llDetachFromAvatar()
                 return EnvGridName(World);
 
             default:
-                return "";
+                return World.CombatSettings.GetText(sname) ?? "";
         }
     }
 
@@ -11398,30 +11074,31 @@ public void llDetachFromAvatar()
                         break;
 
                     case ScriptBaseClass.PRIM_DAMAGE:
-                        // [ PRIM_DAMAGE, float damage, integer damage_type ]: the object's damage; the scene keeps no type
+                        // [ PRIM_DAMAGE, float damage, integer damage_type ]: the object's damage
                         if (remain < 2)
                             return new LSL_List();
                         float primDamage;
+                        int primDamageType;
                         try
                         {
                             primDamage = rules.GetStrictFloatItem(idx++);
-                            rules.GetIntegerItem(idx++);
+                            primDamageType = rules.GetIntegerItem(idx++);
                         }
                         catch (InvalidCastException)
                         {
                             Error(originFunc, string.Format("Error running rule #{0} -> PRIM_DAMAGE: arg #{1} - parameters must be float and integer", rulesParsed, idx - idxStart - 1));
                             return new LSL_List();
                         }
-                        SetPartDamage(part, primDamage);
+                        part.ParentGroup?.SetCollisionDamage(primDamage, primDamageType);
                         break;
 
                     case ScriptBaseClass.PRIM_HEALTH:
-                        // [ PRIM_HEALTH, float health ]: the scene keeps no prim health; accepted and dropped
+                        // [ PRIM_HEALTH, float health ]: this prim's; damage does not change it, scripts do
                         if (remain < 1)
                             return new LSL_List();
                         try
                         {
-                            rules.GetStrictFloatItem(idx++);
+                            part.Health = rules.GetStrictFloatItem(idx++);
                         }
                         catch (InvalidCastException)
                         {
@@ -12982,14 +12659,13 @@ public void llDetachFromAvatar()
                     break;
 
                 case ScriptBaseClass.PRIM_DAMAGE:
-                    // [ float damage, integer damage_type ]: SL's 0.0 while none is set (the scene's -1); no type is kept
-                    res.Add(new LSL_Float(Math.Max(0f, part.ParentGroup?.Damage ?? 0f)));
-                    res.Add(new LSL_Integer(ScriptBaseClass.DAMAGE_TYPE_GENERIC));
+                    // [ float damage, integer damage_type ]: the object's
+                    res.Add(new LSL_Float(part.ParentGroup?.Damage ?? 0f));
+                    res.Add(new LSL_Integer(part.ParentGroup?.RootPart.DamageType ?? ScriptBaseClass.DAMAGE_TYPE_GENERIC));
                     break;
 
                 case ScriptBaseClass.PRIM_HEALTH:
-                    // SL: objects start with 0 health; the scene keeps none
-                    res.Add(new LSL_Float(0.0));
+                    res.Add(new LSL_Float(part.Health));
                     break;
 
                 case ScriptBaseClass.PRIM_CLICK_ACTION:
@@ -16267,6 +15943,15 @@ public void llDetachFromAvatar()
                     case ScriptBaseClass.OBJECT_TEXT_COLOR:
                         ret.Add(new LSL_Vector(0f, 0f, 0f));
                         break;
+                    case ScriptBaseClass.OBJECT_HEALTH:
+                        ret.Add(new LSL_Float(av.Health));
+                        break;
+                    case ScriptBaseClass.OBJECT_DAMAGE:
+                        ret.Add(new LSL_Float(0f));
+                        break;
+                    case ScriptBaseClass.OBJECT_DAMAGE_TYPE:
+                        ret.Add(new LSL_Integer(ScriptBaseClass.DAMAGE_TYPE_GENERIC));
+                        break;
                     case ScriptBaseClass.OBJECT_TEXT_ALPHA:
                         ret.Add(new LSL_Float(1.0f));
                         break;
@@ -16515,6 +16200,15 @@ public void llDetachFromAvatar()
                     case ScriptBaseClass.OBJECT_TEXT_COLOR:
                         Color4 textColor = obj.GetTextColor();
                         ret.Add(new LSL_Vector(textColor.R, textColor.G, textColor.B));
+                        break;
+                    case ScriptBaseClass.OBJECT_HEALTH:
+                        ret.Add(new LSL_Float(obj.Health));
+                        break;
+                    case ScriptBaseClass.OBJECT_DAMAGE:
+                        ret.Add(new LSL_Float(obj.ParentGroup?.Damage ?? 0f));
+                        break;
+                    case ScriptBaseClass.OBJECT_DAMAGE_TYPE:
+                        ret.Add(new LSL_Integer(obj.ParentGroup?.RootPart.DamageType ?? ScriptBaseClass.DAMAGE_TYPE_GENERIC));
                         break;
                     case ScriptBaseClass.OBJECT_TEXT_ALPHA:
                         ret.Add(new LSL_Float(obj.GetTextAlpha()));
@@ -22444,12 +22138,12 @@ public void llDetachFromAvatar()
     /// <summary>
     /// One prim's SIT_FLAG_* word, for llGetLinkSitFlags and PRIM_SIT_FLAGS: SIT_TARGET, ALLOW_UNSIT and
     /// SCRIPTED_ONLY from the part (ALLOW_UNSIT and SCRIPTED_ONLY are the part properties PRIM_ALLOW_UNSIT and
-    /// PRIM_SCRIPTED_SIT_ONLY set and the region's sit path checks); NO_COLLIDE and NO_DAMAGE are always set, as a
-    /// seated avatar here neither collides nor takes damage.
+    /// PRIM_SCRIPTED_SIT_ONLY set and the region's sit path checks); NO_DAMAGE as set; NO_COLLIDE always, as a seated
+    /// avatar here does not collide.
     /// </summary>
     private static int PartSitFlags(SceneObjectPart part)
     {
-        int flags = ScriptBaseClass.SIT_FLAG_NO_COLLIDE | ScriptBaseClass.SIT_FLAG_NO_DAMAGE;
+        int flags = ScriptBaseClass.SIT_FLAG_NO_COLLIDE | (part.SitFlagsStored & ScriptBaseClass.SIT_FLAG_NO_DAMAGE);
         if (part.IsSitTargetSet)
             flags |= ScriptBaseClass.SIT_FLAG_SIT_TARGET;
         if (part.AllowUnsit)
@@ -22461,24 +22155,14 @@ public void llDetachFromAvatar()
 
     /// <summary>
     /// Sets one prim's sit flags, for llSetLinkSitFlags and PRIM_SIT_FLAGS. ALLOW_UNSIT and SCRIPTED_ONLY take the
-    /// word's value; SIT_TARGET is read-only (SL). NO_COLLIDE and NO_DAMAGE are kept in SitFlagsStored, where Phlox
-    /// reads them, but change nothing here.
+    /// word's value; SIT_TARGET is read-only (SL). NO_COLLIDE and NO_DAMAGE are kept in SitFlagsStored; the first
+    /// changes nothing here, the second keeps damage to the object from the avatar on that seat.
     /// </summary>
     private static void SetPartSitFlags(SceneObjectPart part, int flags)
     {
         part.AllowUnsit = (flags & ScriptBaseClass.SIT_FLAG_ALLOW_UNSIT) != 0;
         part.ScriptedSitOnly = (flags & ScriptBaseClass.SIT_FLAG_SCRIPTED_ONLY) != 0;
         part.SitFlagsStored = flags & (ScriptBaseClass.SIT_FLAG_NO_COLLIDE | ScriptBaseClass.SIT_FLAG_NO_DAMAGE);
-    }
-
-    /// <summary>
-    /// llSetDamage-like PRIM_DAMAGE amount: the object's damage, which the scene's collision damage reads. SL limits
-    /// prim damage to 100; below 0 is held at 0 (the scene deals only damage above 0).
-    /// </summary>
-    private static void SetPartDamage(SceneObjectPart part, float damage)
-    {
-        if (part.ParentGroup is not null)
-            part.ParentGroup.Damage = Math.Clamp(damage, 0f, 100f);
     }
 
     public void llSetLinkSitFlags(LSL_Integer linknum, LSL_Integer flags)

@@ -92,7 +92,7 @@ public sealed class SchedulerHarness : IDisposable
                 WorldComm.AddRegion(Scene);
 
                 m_yengineDir = Path.Combine(Path.GetTempPath(), "phlox-harness-yengine-" + Guid.NewGuid().ToString("N"));
-                var y = config.AddConfig("YEngine");
+                var y = config.Configs["YEngine"] ?? config.AddConfig("YEngine");   // configure may have added it
                 y.Set("Enabled", "true");
                 y.Set("ScriptEnginesPath", m_yengineDir);
                 YEngine = new OpenSim.Region.ScriptEngine.Yengine.Yengine();

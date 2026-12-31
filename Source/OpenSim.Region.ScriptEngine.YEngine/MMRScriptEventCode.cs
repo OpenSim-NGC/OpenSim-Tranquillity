@@ -88,6 +88,10 @@ public enum ScriptEventCode: int
     experience_permissions = 42,
     experience_permissions_denied = 43,
 
+    on_damage = 44,
+    final_damage = 45,
+    on_death = 46,
+
     // marks highest numbered event
-    Size = 44
+    Size = 47
 }
