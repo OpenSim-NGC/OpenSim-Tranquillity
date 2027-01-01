@@ -696,7 +696,7 @@ public class TokenBegin: Token
      */
     private int TryParseFloat(int i)
     {
-        bool decimals, error, negexp, nulexp;
+        bool decimals, error, hasexp, negexp, nulexp;
         char c;
         double f, f10;
         int exponent, j, x, y;
@@ -704,6 +704,7 @@ public class TokenBegin: Token
 
         decimals = false;
         error = false;
+        hasexp = false;
         exponent = 0;
         mantissa = 0;
         for(j = i; j < source.Length; j++)
@@ -789,6 +790,7 @@ public class TokenBegin: Token
                     }
                 }
                 exponent = x;
+                hasexp = true;
             }
             if ((c == 'F') || (c == 'f'))
             {
@@ -808,7 +810,8 @@ public class TokenBegin: Token
             }
             break;
         }
-        if(!decimals)
+        // An exponent is enough, as in Second Life: 1e30 is a float without a decimal point.
+        if(!decimals && !hasexp)
         {
             return 0;
         }

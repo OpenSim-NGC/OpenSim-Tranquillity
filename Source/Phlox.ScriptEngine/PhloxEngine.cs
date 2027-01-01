@@ -1779,7 +1779,7 @@ namespace Phlox.ScriptEngine
             => PostScriptEvent(itemID, parms, completed, answersOtherScript: false);
 
         /// <param name="answersOtherScript">A dataserver answer to a request another script of the prim made (see PostedEvent).</param>
-        internal bool PostScriptEvent(UUID itemID, EventParams parms, Action completed, bool answersOtherScript)
+        internal bool PostScriptEvent(UUID itemID, EventParams parms, Action completed, bool answersOtherScript, long postedAt = 0)
         {
             if (m_ExeScheduler == null) return false;
 
@@ -1794,7 +1794,8 @@ namespace Phlox.ScriptEngine
                 Args = ToPhloxArgs(parms.Params),
                 DetectVars = detectVars,
                 Completed = completed,
-                AnswersOtherScript = answersOtherScript
+                AnswersOtherScript = answersOtherScript,
+                PostedAt = postedAt
             };
             evt.Normalize();
             if (parms is GrabUpdateParams) m_ExeScheduler.PostGrabUpdate(itemID, evt);
@@ -2030,15 +2031,16 @@ namespace Phlox.ScriptEngine
             // link_message or changed events arrived shuffled). Each prim has one lane instead: its events wait in
             // order and a single work item delivers them one after another, as Halcyon's synchronous posting did.
             Interlocked.Increment(ref m_ObjectPostsInFlight);   // Counted only, see ObjectPostsInFlight
+            long postedAt = m_ExeScheduler?.NextPostCount() ?? 0;
             lock (m_PrimLanes)
             {
                 if (m_PrimLanes.TryGetValue(localID, out var lane))
                 {
-                    lane.Enqueue((part, parms));   // the lane's work item is already running and will take it
+                    lane.Enqueue((part, parms, postedAt));   // the lane's work item is already running and will take it
                     return true;
                 }
-                lane = new Queue<(SceneObjectPart, EventParams)>();
-                lane.Enqueue((part, parms));
+                lane = new Queue<(SceneObjectPart, EventParams, long)>();
+                lane.Enqueue((part, parms, postedAt));
                 m_PrimLanes[localID] = lane;
             }
             ThreadPool.UnsafeQueueUserWorkItem(DrainPrimLane, localID, false);
@@ -2047,7 +2049,7 @@ namespace Phlox.ScriptEngine
         }
 
         /// <summary>Object events waiting for delivery, one queue per prim local id, present while its work item runs.</summary>
-        private readonly Dictionary<uint, Queue<(SceneObjectPart Part, EventParams Parms)>> m_PrimLanes = new();
+        private readonly Dictionary<uint, Queue<(SceneObjectPart Part, EventParams Parms, long PostedAt)>> m_PrimLanes = new();
 
         private void DrainPrimLane(uint localID)
         {
@@ -2055,11 +2057,12 @@ namespace Phlox.ScriptEngine
             {
                 SceneObjectPart part;
                 EventParams parms;
+                long postedAt;
                 lock (m_PrimLanes)
                 {
                     var lane = m_PrimLanes[localID];
                     if (lane.Count == 0) { m_PrimLanes.Remove(localID); return; }
-                    (part, parms) = lane.Dequeue();
+                    (part, parms, postedAt) = lane.Dequeue();
                 }
                 try
                 {
@@ -2070,7 +2073,7 @@ namespace Phlox.ScriptEngine
                     foreach (var kvp in scripts)
                     {
                         if (kvp.Value.Type == (int)AssetType.LSLText || kvp.Value.Type == 10)
-                            PostScriptEvent(kvp.Value.ItemID, parms);
+                            PostScriptEvent(kvp.Value.ItemID, parms, null, false, postedAt);
                     }
                 }
                 catch (Exception e)
