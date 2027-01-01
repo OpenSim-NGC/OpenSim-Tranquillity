@@ -8,6 +8,7 @@
   </PropertyGroup>
   
   <ItemGroup>
+    <InternalsVisibleTo Include="OpenSim.Region.ClientStack.LindenUDP.Tests" />
     <Reference Include="C5" HintPath="../../Library/C5.dll" />
     <Reference Include="NDesk.Options" HintPath="../../Library/NDesk.Options.dll" />
   </ItemGroup>
