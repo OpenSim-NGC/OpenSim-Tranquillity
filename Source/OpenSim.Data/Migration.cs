@@ -299,8 +299,15 @@ public class Migration
             if (kind == LockKind.MySql)
             {
                 string name = MySqlLockName(Scalar("SELECT DATABASE()") as string, store);
-                tryLock = secs => Scalar("SELECT GET_LOCK(@name, @secs)", ("@name", name), ("@secs", secs)) is object r
-                    && r != DBNull.Value && Convert.ToInt64(r) == 1;
+                tryLock = secs =>
+                {
+                    object result = Scalar("SELECT GET_LOCK(@name, @secs)", ("@name", name), ("@secs", secs));
+                    // MariaDB can return SQL NULL when a waiting query is interrupted.
+                    // Only a zero result means the lock was busy and can be retried.
+                    if (result is null || result == DBNull.Value)
+                        throw new DataException($"[MIGRATIONS]: The database could not lock {store}. Migration stopped.");
+                    return Convert.ToInt64(result) == 1;
+                };
                 unlock = () => Scalar("SELECT RELEASE_LOCK(@name)", ("@name", name));
             }
             else
