@@ -61,10 +61,10 @@ public class MessageToALeavingAvatarTests : OpenSimTestCase
     {
         public int GridCalls;
 
-        protected override bool doIMSending(OpenSim.Services.Interfaces.GridRegion reginfo, Hashtable xmlrpcdata)
+        protected override Task<bool> doIMSendingAsync(OpenSim.Services.Interfaces.GridRegion reginfo, Hashtable xmlrpcdata)
         {
             GridCalls++;
-            return Incoming(xmlrpcdata);
+            return Task.FromResult(Incoming(xmlrpcdata));
         }
 
         public bool Incoming(Hashtable data)
