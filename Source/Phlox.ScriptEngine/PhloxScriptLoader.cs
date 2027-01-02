@@ -631,8 +631,7 @@ namespace Phlox.ScriptEngine
                 // ── Step 1: deserialize the protobuf blob ──────────────────────
                 SerializedScript ser;
                 m_log.LogDebug("[PhloxLoader]: Opening cache file {0}", path);
-                using (var f = File.OpenRead(path))
-                    ser = Serializer.Deserialize<SerializedScript>(f);
+                ser = ReadCacheFile(path);
 
                 if (ser == null)
                 {
@@ -1198,23 +1197,59 @@ namespace Phlox.ScriptEngine
             m_ExeScheduler.FinishedLoading(req, compiled);
         }
 
-        private void SaveToDiskCache(CompiledScript compiled)
+        /// <summary>Write the script's bytecode to the disk cache. False: it was not cached (logged).</summary>
+        internal bool SaveToDiskCache(CompiledScript compiled)
         {
             try
             {
                 string path = GetCachePath(compiled.AssetId);
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 SerializedScript ser = SerializedScript.FromCompiledScript(compiled);
-                using (var f = File.Open(path, FileMode.Create))
-                    Serializer.Serialize(f, ser);
+                WriteCacheFile(path, f => Serializer.Serialize(f, ser));
+                return true;
             }
             catch (Exception e)
             {
                 m_log.LogWarning("[PhloxLoader]: Failed to cache script {0}: {1}", compiled.AssetId, e.Message);
+                return false;
             }
         }
 
-        private string GetCachePath(UUID assetId)
+        /// <summary>
+        /// Delete sharing is needed: on Windows the writer's move into place still holds its handle, with delete
+        /// access, for a moment after the file is visible under its final name.
+        /// </summary>
+        internal static SerializedScript ReadCacheFile(string path)
+        {
+            using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                return Serializer.Deserialize<SerializedScript>(f);
+        }
+
+        /// <summary>
+        /// Writes a cache file so that it appears at <paramref name="path"/> complete or not at all. Every region's
+        /// loader shares the folder and opens a file as soon as it exists, so the bytes go to a temporary file beside
+        /// it, which is then moved into place. A file already there was written by another writer for the same asset:
+        /// it is kept. The temporary file never stays behind.
+        /// </summary>
+        internal static void WriteCacheFile(string path, Action<Stream> write)
+        {
+            string temp = Path.Combine(Path.GetDirectoryName(path), Path.GetRandomFileName() + ".tmp");
+            try
+            {
+                using (var f = File.Open(temp, FileMode.CreateNew))
+                    write(f);
+
+                try { File.Move(temp, path); }
+                catch (IOException) when (File.Exists(path)) { }
+            }
+            finally
+            {
+                if (File.Exists(temp))
+                    SafeDeleteCache(temp);
+            }
+        }
+
+        internal string GetCachePath(UUID assetId)
         {
             string prefix = assetId.ToString().Substring(0, CACHE_PREFIX_LEN);
             return Path.Combine(m_CacheDir, prefix, assetId.ToString() + SCRIPT_EXT);
