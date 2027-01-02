@@ -2096,7 +2096,7 @@ public class SceneGraph
                 newSet.Remove(root);
                 int numChildren = newSet.Count;
                 if(numChildren == 0)
-                    break;
+                    continue;
 
                 foreach (SceneObjectPart p in newSet)
                     group.DelinkFromGroup(p, false);
