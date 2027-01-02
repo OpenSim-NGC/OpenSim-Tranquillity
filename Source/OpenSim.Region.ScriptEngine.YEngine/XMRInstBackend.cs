@@ -227,6 +227,8 @@ public partial class XMRInstance
         if (m_XMRLSLApi != null)
             m_XMRLSLApi.llResetTime();
 
+        m_XMRLSLApi?.ForgetPermissionRequests();
+
         // do clear the events queue on reset
         ClearQueue();
         //ClearQueueExceptLinkMessages();

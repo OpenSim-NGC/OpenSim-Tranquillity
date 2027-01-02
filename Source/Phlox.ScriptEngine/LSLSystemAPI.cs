@@ -1000,8 +1000,9 @@ namespace Phlox.ScriptEngine
         /// <para>
         /// A grant from an Experience (llRequestExperiencePermissions) is noted with that Experience. From a row it comes
         /// back whole, as any grant, unless the land no longer lets it run: then it ends as the script starts, told once with
-        /// experience_permissions_denied and XP_ERROR_NOT_PERMITTED_LAND. Whether its Experience is now disabled or suspended
-        /// is read shortly after, off the scheduler thread (<see cref="ExperienceCannotRun"/>). From carried state it comes
+        /// experience_permissions_denied and XP_ERROR_NOT_PERMITTED_LAND. Whether its Experience is now disabled or suspended,
+        /// and whether the granter has blocked it, is read shortly after, off the scheduler thread
+        /// (<see cref="ExperienceCannotRun"/>, <see cref="GrantChecked"/>). From carried state it comes
         /// back only when llRequestExperiencePermissions would grant it now with no dialog, by the same decision (<see cref="DecideExperienceRequest"/>): the script is still in
         /// that Experience, the Experience is allowed here, and the granter, here, still allows it. Its granter need not
         /// wear or sit on the object, so a claim for it is decided when that avatar arrives anywhere in the region.
@@ -1052,6 +1053,7 @@ namespace Phlox.ScriptEngine
                     return;
                 }
                 SetRestoredGrant(item, granter, mask, experience);
+                if (!experience.IsZero()) m_uncheckedGrant = new UncheckedGrant(experience, granter);
                 return;
             }
             ScenePresence sp = World?.GetScenePresence(granter);
@@ -1090,14 +1092,34 @@ namespace Phlox.ScriptEngine
         /// Experience, what llRequestExperiencePermissions would grant with no dialog; otherwise what llRequestPermissions
         /// would.
         /// </summary>
-        private void GrantSilently(TaskInventoryItem item, UUID granter, int mask, UUID experience)
+        /// <param name="again">The avatar's yes that was known here is not stored any more: decided once more without it.</param>
+        private void GrantSilently(TaskInventoryItem item, UUID granter, int mask, UUID experience, bool again = false)
         {
             if (!experience.IsZero())
             {
                 int bits = mask & EXPERIENCE_PERMISSIONS;
-                if (bits != 0 && GetScriptExperienceId() == experience && GetExperienceAdapter() is PhloxExperienceAdapter expService
-                    && DecideExperienceRequest(expService, experience, granter, out _) is ExperienceAnswer.Granted or ExperienceAnswer.Trusted)
-                    SetRestoredGrant(item, granter, bits, experience);
+                if (bits == 0 || GetScriptExperienceId() != experience || GetExperienceAdapter() is not PhloxExperienceAdapter expService)
+                    return;
+                ExperienceAnswer answer = DecideExperienceRequest(expService, experience, granter, out _);
+                if (answer is ExperienceAnswer.Granted or ExperienceAnswer.Trusted)
+                {
+                    int denial = XP_ERROR_NONE;
+                    ExperiencePermission result = expService.GrantUnlessBlocked(experience, granter, save: answer == ExperienceAnswer.Trusted, () =>
+                    {
+                        denial = GrantDenial(experience, granter);
+                        if (denial == XP_ERROR_NONE) SetRestoredGrant(item, granter, bits, experience);
+                    });
+                    if (denial == XP_ERROR_NOT_PERMITTED_LAND)
+                        m_ScriptEngine?.PostScriptEvent(m_itemID, new EventParams(
+                            "experience_permissions_denied", new object[] { granter.ToString(), denial }, new DetectParams[0]));
+                    else if (denial != XP_ERROR_NONE)
+                        m_grantClaim = new GrantClaim(granter, mask, m_host.OwnerID, experience);   // left again: decided when it is back
+                    // The estate can have withdrawn it just before the grant was set, and then found none to end
+                    else if (result == ExperiencePermission.Allowed)
+                        m_ScriptEngine?.RequestExperienceLandCheck(granter);
+                    else if (result == ExperiencePermission.None && answer == ExperienceAnswer.Granted && !again)
+                        GrantSilently(item, granter, mask, experience, again: true);
+                }
                 return;
             }
             int silent = mask & GetImplicitPermissions(item, granter);
@@ -1107,10 +1129,7 @@ namespace Phlox.ScriptEngine
         private void SetRestoredGrant(TaskInventoryItem item, UUID granter, int mask, UUID experience)
         {
             using (InventoryLock.Write(m_host.TaskInventory))
-            {
-                item.PermsGranter = granter;
-                item.PermsMask = mask;
-            }
+                WriteGrant(item, granter, mask);
             if (experience.IsZero()) ForgetExperienceGrant();
             else
             {
@@ -1123,9 +1142,38 @@ namespace Phlox.ScriptEngine
             GrantChanged();
         }
 
+        /// <summary>
+        /// The Experience grant that came back from a saved row, until the region has read whether its granter blocked the
+        /// Experience while this region was down. Set by the restore; null once checked, and when the script gets another grant.
+        /// </summary>
+        private UncheckedGrant m_uncheckedGrant;
+
+        private sealed record UncheckedGrant(UUID Experience, UUID Granter);
+
+        /// <summary><see cref="m_uncheckedGrant"/>, for the region's read. Scheduler thread.</summary>
+        internal bool HasUncheckedGrant(out UUID experience, out UUID granter)
+        {
+            UncheckedGrant grant = m_uncheckedGrant;
+            experience = grant?.Experience ?? UUID.Zero;
+            granter = grant?.Granter ?? UUID.Zero;
+            return grant != null;
+        }
+
+        /// <summary>The read is done: a blocked Experience's grant ends as a block here would end it. Scheduler thread.</summary>
+        internal void GrantChecked(UUID experience, UUID granter, bool blocked)
+        {
+            lock (m_experienceGrantLock)
+            {
+                if (m_uncheckedGrant != new UncheckedGrant(experience, granter)) return;   // a newer grant
+                m_uncheckedGrant = null;
+                if (blocked) EndExperienceGrant(experience, granter, XP_ERROR_NOT_PERMITTED);
+            }
+        }
+
         /// <summary>The script item's grant now is the one <paramref name="experience"/> gave <paramref name="granter"/>.</summary>
         private void NoteExperienceGrant(UUID experience, UUID granter)
         {
+            m_uncheckedGrant = null;
             if (m_thisScript?.ScriptState is not RuntimeState st) return;
             st.ExperienceGranter = granter.ToString();
             st.ExperienceGrant = experience.ToString();
@@ -1154,11 +1202,7 @@ namespace Phlox.ScriptEngine
         {
             if (HeldExperienceGrant() != experience || m_thisScript?.ScriptState is not RuntimeState st
                 || !UUID.TryParse(st.ExperienceGranter, out UUID granter)) return;
-            TaskInventoryItem item = GetInventorySelf();
-            if (item == null || item.PermsGranter != granter) return;
-            EndExperienceGrant();
-            m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                "experience_permissions_denied", new object[] { granter.ToString(), code }, new DetectParams[0]));
+            EndExperienceGrant(experience, granter, code);
         }
 
         /// <summary>
@@ -1190,9 +1234,7 @@ namespace Phlox.ScriptEngine
             if (GetExperienceAdapter() is not PhloxExperienceAdapter expService) return;
             if (DecideExperienceRequest(expService, experience, agentId, out int denial) != ExperienceAnswer.Denied
                 || denial != XP_ERROR_NOT_PERMITTED_LAND) return;
-            EndExperienceGrant();
-            m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                "experience_permissions_denied", new object[] { agentId.ToString(), XP_ERROR_NOT_PERMITTED_LAND }, new DetectParams[0]));
+            EndExperienceGrant(experience, agentId, XP_ERROR_NOT_PERMITTED_LAND);
         }
 
         /// <summary>
@@ -1204,26 +1246,54 @@ namespace Phlox.ScriptEngine
         /// has already cleared the item's grant and posted experience_permissions_denied to the script, so the script is
         /// told nothing more here: what the engine keeps for the grant ends as when the land ends it, and a request this
         /// script is still waiting on from that avatar under that Experience ends unanswered, since the core's denial is
-        /// its answer. An item whose grant has since gone to another avatar is left alone. Scheduler thread.
+        /// its answer. An item that holds a grant again by now, from anyone, is left alone. Scheduler thread.
         /// </summary>
         internal void ExperienceGrantEndedByCore(UUID agentId, UUID experience)
         {
             TaskInventoryItem item = GetInventorySelf();
             if (item == null || World == null) return;
-            if (item.PermsGranter != UUID.Zero && item.PermsGranter != agentId) return;
+            if (item.PermsGranter != UUID.Zero) return;   // The core cleared the grant that ended, so this is a newer one
             CancelPendingExperiencePermFor(agentId, experience);
-            EndExperienceGrant();
+            lock (m_experienceGrantLock)
+            {
+                // Another avatar's yes can have come while this waited
+                if (item.PermsGranter == UUID.Zero) EndExperienceGrant();
+            }
         }
+
+        /// <summary>
+        /// Held while the script gets a grant from an Experience, and while what is left of an ended one goes: a newer grant
+        /// is seen whole or not at all. Never held during a service call.
+        /// </summary>
+        private readonly object m_experienceGrantLock = new();
 
         /// <summary>
         /// A grant that may no longer stand ends with the controls it took, and the state forgets it, so a save (a region
         /// stop's included, which cannot read the item) holds no grant a restart would give back.
         /// </summary>
-        private void EndExperienceGrant()
+        /// <returns>False when the grant had ended already.</returns>
+        private bool EndExperienceGrant()
         {
-            EndPermissions(ALL_PERMISSIONS, releaseControls: true, forgetControls: true);
+            bool ended = EndPermissions(ALL_PERMISSIONS, releaseControls: true, forgetControls: true);
             ForgetExperienceGrant();
             GrantChanged();
+            return ended;
+        }
+
+        /// <summary>
+        /// The grant <paramref name="experience"/> gave <paramref name="granter"/> ends, and the script is told why. Nothing
+        /// happens when the script holds another grant by now: an avatar can answer while the reason is looked up.
+        /// </summary>
+        private void EndExperienceGrant(UUID experience, UUID granter, int code)
+        {
+            lock (m_experienceGrantLock)
+            {
+                if (HeldExperienceGrant() != experience || !HoldsExperienceGrantFrom(granter)
+                    || GetInventorySelf()?.PermsGranter != granter) return;
+                if (!EndExperienceGrant()) return;   // the avatar blocked the Experience meanwhile, and the core told the script
+                m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                    "experience_permissions_denied", new object[] { granter.ToString(), code }, new DetectParams[0]));
+            }
         }
 
         private void ForgetExperienceGrant()
@@ -3196,26 +3266,48 @@ namespace Phlox.ScriptEngine
             return GetInventorySelf()?.ItemID ?? UUID.Zero;
         }
 
-        private void PermsChange(TaskInventoryItem item, UUID granter, int mask)
+        /// <param name="ordinary">The answer to llRequestPermissions, which is never an Experience's grant.</param>
+        private void PermsChange(TaskInventoryItem item, UUID granter, int mask, bool ordinary = false)
+        {
+            NoteSilentEstateManagement(mask);
+            if (item != null)
+            {
+                // A grant that came from an Experience stays one while bits of it end (a reset of the controls, a stand);
+                // any other grant, from another granter or with a bit it did not hold, is not that Experience's.
+                bool notThatExperiences = ordinary || mask == 0 || granter != item.PermsGranter || (mask & ~item.PermsMask) != 0;
+                if (!WhileOurs(() => WriteGrant(item, granter, mask))) return;
+                GrantWritten(fromExperience: !notThatExperiences);
+            }
+        }
+
+        private void NoteSilentEstateManagement(int mask)
         {
             int silentEstateManagement = (mask & PERMISSION_SILENT_ESTATE_MANAGEMENT) != 0 ? 1 : 0;
             if (m_thisScript?.ScriptState?.MiscAttributes != null)
                 m_thisScript.ScriptState.MiscAttributes[(int)InWorldz.Phlox.VM.RuntimeState.MiscAttr.SilentEstateManagement]
                     = new object[] { silentEstateManagement };
-            if (item != null)
+        }
+
+        /// <param name="fromExperience">The item still holds a grant of the Experience that gave the last one, if one did.</param>
+        private void GrantWritten(bool fromExperience)
+        {
+            if (!fromExperience)
             {
-                // A grant that came from an Experience stays one while bits of it end (a reset of the controls, a stand);
-                // any other grant, from another granter or with a bit it did not hold, is not that Experience's.
-                bool notThatExperiences = mask == 0 || granter != item.PermsGranter || (mask & ~item.PermsMask) != 0;
-                if (!WhileOurs(() =>
-                {
-                    item.PermsGranter = granter;
-                    item.PermsMask = mask;
-                })) return;
-                if (notThatExperiences) ForgetExperienceGrant();
-                m_host.Inventory.ForceInventoryPersistence();
-                m_host.ParentGroup.HasGroupChanged = true;
-                GrantChanged();
+                ForgetExperienceGrant();
+                m_uncheckedGrant = null;
+            }
+            m_host.Inventory.ForceInventoryPersistence();
+            m_host.ParentGroup.HasGroupChanged = true;
+            GrantChanged();
+        }
+
+        /// <summary>Under the item's lock, so the core (ExperienceModule) does not take this grant for the one it ends.</summary>
+        private static void WriteGrant(TaskInventoryItem item, UUID granter, int mask)
+        {
+            lock (item)
+            {
+                item.PermsGranter = granter;
+                item.PermsMask = mask;
             }
         }
 
@@ -3266,16 +3358,15 @@ namespace Phlox.ScriptEngine
             int implicitPerms = GetImplicitPermissions(item, agentID);
             if (implicitPerms == 0) return false;
             if ((perm & (~implicitPerms)) != 0) return false;
-            // The inventory lock first, then the guard's: the region's order when it removes a script.
-            bool granted;
-            using (InventoryLock.Write(m_host.TaskInventory))
-                granted = WhileOurs(() =>
-                {
-                    item.PermsGranter = agentID;
-                    item.PermsMask = perm;
-                });
-            if (!granted) return true;   // Nothing granted and nothing asked: the instance was let go
-            PermsChange(item, item.PermsGranter, item.PermsMask);
+            lock (m_experienceGrantLock)
+            {
+                // The inventory lock first, then the guard's: the region's order when it removes a script.
+                bool granted;
+                using (InventoryLock.Write(m_host.TaskInventory))
+                    granted = WhileOurs(() => WriteGrant(item, agentID, perm));
+                if (!granted) return true;   // Nothing granted and nothing asked: the instance was let go
+                PermsChange(item, agentID, perm, ordinary: true);
+            }
             m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                 "run_time_permissions", new object[] { (int)item.PermsMask },
                 new DetectParams[0]));
@@ -3312,7 +3403,8 @@ namespace Phlox.ScriptEngine
                 int granted = answer & m_requestedPerms;
                 if ((granted & SlConst.PERMISSION_TAKE_CONTROLS) == 0)
                     EndPermissions(SlConst.PERMISSION_TAKE_CONTROLS, releaseControls: true, forgetControls: true);
-                PermsChange(item, client.AgentId, granted);
+                // Until now the script held the old grant, and an Experience's as that Experience's
+                lock (m_experienceGrantLock) PermsChange(item, client.AgentId, granted, ordinary: true);
                 m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                     "run_time_permissions", new object[] { (int)item.PermsMask },
                     new DetectParams[0]));
@@ -3329,7 +3421,6 @@ namespace Phlox.ScriptEngine
             using (InventoryLock.Read(m_host.TaskInventory))
                 item = m_host.TaskInventory[invItemID];
             ClearGrantClaim();   // The answer to this request replaces any grant a restore saved or left waiting
-            ForgetExperienceGrant();   // and whatever it grants is not an Experience's grant
 
             // Halcyon :4518-4527; the llRequestPermissions page
             // (https://wiki.secondlife.com/wiki/LlRequestPermissions) says a temporary attachment
@@ -3467,7 +3558,8 @@ namespace Phlox.ScriptEngine
         /// which the core does (ScenePresence.StandUp), and neither SL nor Halcyon stops an animation when a grant ends.
         /// The item is persisted only when it changed, so resetting a script with no grant does not mark its object changed.
         /// </remarks>
-        internal void EndPermissions(int revoke, bool releaseControls, bool forgetControls)
+        /// <returns>Whether this ended anything of the grant.</returns>
+        internal bool EndPermissions(int revoke, bool releaseControls, bool forgetControls)
         {
             TaskInventoryItem item = GetInventorySelf();
             if (releaseControls)
@@ -3492,11 +3584,24 @@ namespace Phlox.ScriptEngine
                     m_ScriptEngine?.RequestParcelCheck(m_itemID);   // Without controls a No Scripts parcel pauses it
             }
 
-            if (item == null || revoke == 0) return;
-            int mask = revoke == ALL_PERMISSIONS ? 0 : item.PermsMask & ~revoke;
-            UUID granter = mask == 0 ? UUID.Zero : item.PermsGranter;
-            bool changed = mask != item.PermsMask || granter != item.PermsGranter;
-            PermsChange(changed ? item : null, granter, mask);
+            if (item == null || revoke == 0) return false;
+            int mask = 0;
+            bool changed = false;
+            // What is left is worked out under the item's lock: the core can end the grant at any moment (the avatar blocks
+            // its Experience), and nothing of it may be written back then.
+            bool ours = WhileOurs(() =>
+            {
+                lock (item)
+                {
+                    mask = revoke == ALL_PERMISSIONS ? 0 : item.PermsMask & ~revoke;
+                    UUID granter = mask == 0 ? UUID.Zero : item.PermsGranter;
+                    changed = mask != item.PermsMask || granter != item.PermsGranter;
+                    WriteGrant(item, granter, mask);
+                }
+            });
+            NoteSilentEstateManagement(mask);
+            if (ours && changed) GrantWritten(fromExperience: mask != 0);
+            return ours && changed;
         }
 
         /// <summary>
@@ -21682,11 +21787,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             var expService = GetExperienceAdapter();
             if (expService == null) return false;
 
-            // Check region allows this experience
-            var allowed = expService.GetAllowedExperiences(World.RegionInfo.RegionID);
-            if (!allowed.Contains(experienceId)) return false;
+            // Use the same block-wins and admission ladder as llAgentInExperience. Checking only the
+            // allowed list would admit trusted-only experiences and ignore region or avatar blocks.
+            if (IsExperienceBlockedInRegion(expService, experienceId)) return false;
+            if (expService.IsAgentBlocked(experienceId, agentId)) return false;
+            if (!IsExperienceAdmitted(expService, experienceId)) return false;
 
-            // Check agent has granted permission
             return expService.IsAgentGranted(experienceId, agentId);
         }
 
@@ -21724,7 +21830,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             UUID agentId;
             if (!UUID.TryParse(agent, out agentId)) return;
             ClearGrantClaim();   // The answer to this request replaces any grant a restore saved or left waiting
+            RequestExperiencePermissions(agent, agentId, again: false);
+        }
 
+        /// <param name="again">The avatar's yes that was known here is not stored any more: asked once more without it.</param>
+        private void RequestExperiencePermissions(string agent, UUID agentId, bool again)
+        {
             var expService = GetExperienceAdapter();
             UUID experienceId = GetScriptExperienceId();
             int denial = expService == null || experienceId.IsZero() ? XP_ERROR_NONE : ExperienceStateDenial(expService, experienceId);
@@ -21743,9 +21854,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // Already granted -> the grant, notified at once, no dialog.
             if (answer == ExperienceAnswer.Granted)
             {
-                SetExperienceGrant(experienceId, agentId);
-                m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                    "experience_permissions", new object[] { agent }, new DetectParams[0]));
+                TakeExperienceGrant(expService, experienceId, agentId, agent, save: false,
+                    notStored: again ? null : () => RequestExperiencePermissions(agent, agentId, again: true));
                 return;
             }
 
@@ -21761,15 +21871,27 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // The Experience block on the ScriptQuestion (attached only when experienceId != Zero, guarded
             // in LLClientView) makes the viewer show the experience consent dialog. Resolves to
             // experience_permissions on Yes / _denied 4 on No/disconnect / _denied 18 on timeout.
-            ScenePresence sp = World.GetScenePresence(agentId);
             string ownerName = m_host.ParentGroup.RootPart.OwnerID.ToString();
             var ownerAcct = World?.UserAccountService?.GetUserAccount(
                 World.RegionInfo.ScopeID, m_host.ParentGroup.RootPart.OwnerID);
             if (ownerAcct != null) ownerName = ownerAcct.FirstName + " " + ownerAcct.LastName;
             if (string.IsNullOrEmpty(ownerName)) ownerName = "(unknown)";
 
-            RegisterPendingExperiencePerm(sp.ControllingClient, experienceId, agentId);
-            sp.ControllingClient.SendScriptQuestion(
+            ScenePresence sp = World.GetScenePresence(agentId);
+            IClientAPI client = sp?.ControllingClient;   // null once the presence has gone
+            if (client == null || sp.IsChildAgent)   // it left during the lookups
+            {
+                m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                    "experience_permissions_denied", new object[] { agent, XP_ERROR_NOT_PERMITTED }, new DetectParams[0]));
+                return;
+            }
+            RegisterPendingExperiencePerm(client, experienceId, agentId);
+            if (!client.IsActive)   // its connection was already closing, perhaps too soon to tell the request
+            {
+                HandleExperienceConnectionClosed(client);
+                return;
+            }
+            client.SendScriptQuestion(
                 m_host.UUID, m_host.ParentGroup.RootPart.Name, ownerName, m_itemID,
                 PERMISSION_EXPERIENCE, experienceId);
         }
@@ -21855,14 +21977,15 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // Gate order (as the port source): the agent's PERSONAL block wins over everything below and is
             // checked BEFORE the already-granted short-circuit, so a resident who blocked this experience
             // is never re-granted (SL code 4).
-            if (expService.IsAgentBlocked(experienceId, agentId))
+            ExperiencePermission? given = expService.ReadAnswer(experienceId, agentId);
+            if (given is null or ExperiencePermission.Blocked)
             {
-                denial = XP_ERROR_NOT_PERMITTED; // 4 — agent's personal block
+                denial = given == null ? XP_ERROR_STORAGE_EXCEPTION : XP_ERROR_NOT_PERMITTED;
                 return ExperienceAnswer.Denied;
             }
 
             // Already granted -> no dialog.
-            if (expService.IsAgentGranted(experienceId, agentId))
+            if (given == ExperiencePermission.Allowed)
                 return ExperienceAnswer.Granted;
 
             // A region-TRUSTED experience grants silently. Checked AFTER agent-block, so a personally-blocked
@@ -21891,17 +22014,76 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             GrantChanged();
         }
 
+        /// <summary>
+        /// Gives the script the grant and tells it, or tells it why not: the avatar has blocked the Experience by now, or
+        /// its answer could not be read or saved. True when the script has the grant.
+        /// </summary>
+        /// <param name="save">The avatar's yes, or a trusted Experience's, is saved first.</param>
+        /// <param name="notStored">Called instead of telling the script when there is no answer of the avatar, or it could not be read.</param>
+        private bool TakeExperienceGrant(PhloxExperienceAdapter expService, UUID experienceId, UUID agentId, string agent, bool save,
+            Action notStored = null)
+        {
+            ExperiencePermission result;
+            int denial = XP_ERROR_NONE;
+            try
+            {
+                result = expService.GrantUnlessBlocked(experienceId, agentId, save, () =>
+                {
+                    if (!IsOurs()) return;   // the script was removed meanwhile
+                    denial = GrantDenial(experienceId, agentId);
+                    if (denial != XP_ERROR_NONE) return;
+                    lock (m_experienceGrantLock) SetExperienceGrant(experienceId, agentId);
+                    m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                        "experience_permissions", new object[] { agent }, new DetectParams[0]));
+                });
+            }
+            catch (Exception ex)
+            {
+                m_log.LogWarning("[PhloxAPI]: Could not persist experience permission for agent={0} experience={1}: {2}", agentId, experienceId, ex.Message);
+                result = ExperiencePermission.None;
+            }
+            if (result == ExperiencePermission.Allowed && denial == XP_ERROR_NONE)
+            {
+                // The estate can have withdrawn the Experience just before the grant was set, and then found none to end
+                m_ScriptEngine.RequestExperienceLandCheck(agentId);
+                return true;
+            }
+            if (result == ExperiencePermission.None && notStored != null)
+            {
+                notStored();
+                return false;
+            }
+            m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                "experience_permissions_denied",
+                new object[] { agent, denial != XP_ERROR_NONE ? denial
+                    : result == ExperiencePermission.Blocked ? XP_ERROR_NOT_PERMITTED : XP_ERROR_STORAGE_EXCEPTION },
+                new DetectParams[0]));
+            return false;
+        }
+
+        /// <summary>While the avatar's answer was read or saved, it can have left or the estate withdrawn the Experience.</summary>
+        private int GrantDenial(UUID experienceId, UUID agentId)
+            => World?.GetScenePresence(agentId) is not ScenePresence sp || sp.IsChildAgent ? XP_ERROR_NOT_PERMITTED
+             : ExperienceCannotRunOnThisLand(experienceId) ? XP_ERROR_NOT_PERMITTED_LAND
+             : XP_ERROR_NONE;
+
         // Grant + persist an experience permission and post experience_permissions. Shared by the
         // trusted-bypass path and the accepted-answer path.
         private void GrantExperienceAndNotify(PhloxExperienceAdapter expService, UUID experienceId, UUID agentId, string agent)
         {
-            expService.GrantPermission(experienceId, agentId);
+            if (!TakeExperienceGrant(expService, experienceId, agentId, agent, save: true)) return;
             expService.InvalidatePermission(experienceId, agentId);
-            SetExperienceGrant(experienceId, agentId);
-            m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                "experience_permissions", new object[] { agent }, new DetectParams[0]));
-            var expInfo = expService.GetExperience(experienceId);
-            if (expInfo != null) NoteExperienceState(experienceId, expInfo.Properties);
+            PhloxExperienceAdapter.PhloxExperienceInfo expInfo = null;
+            try
+            {
+                expInfo = expService.GetExperience(experienceId);
+                if (expInfo != null) NoteExperienceState(experienceId, expInfo.Properties);
+            }
+            catch (Exception ex)
+            {
+                // The permission is saved and the script told; the name and the state are only read along the way.
+                m_log.LogWarning("[PhloxAPI]: Could not look up experience {0} after its permission was granted: {1}", experienceId, ex.Message);
+            }
             s_experienceGrantedLog.Log(m_log, LogLevel.Information, "[PhloxAPI]: Experience permission granted: agent={0} experience={1}",
                 agentId, expInfo?.Name ?? experienceId.ToString());
         }
@@ -22018,20 +22200,63 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     m_expHookedClient = null;
                 }
 
-                string agent = pending.AgentId.ToString();
-                var expService = GetExperienceAdapter();
-                if (granted && expService != null)
-                    GrantExperienceAndNotify(expService, pending.ExperienceId, pending.AgentId, agent);
-                else
-                    m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
-                        "experience_permissions_denied",
-                        new object[] { agent, errorCode },
-                        new DetectParams[0]));
+                try
+                {
+                    AnswerExperienceRequest(pending, granted, errorCode);
+                }
+                finally
+                {
+                    if (clientToUnhook != null)
+                    {
+                        clientToUnhook.OnScriptAnswer -= HandleExperienceScriptAnswer;
+                        clientToUnhook.OnConnectionClosed -= HandleExperienceConnectionClosed;
+                    }
+                }
             }
-            if (clientToUnhook != null)
+        }
+
+        /// <summary>
+        /// Applies the answer to <paramref name="pending"/>. A yes is held to the decision a new request would get: while
+        /// the dialog was open the avatar may have blocked the Experience or left, its owner disabled it, or the estate
+        /// withdrawn it, and an old dialog must not undo that.
+        /// </summary>
+        private void AnswerExperienceRequest(PendingExperiencePerm pending, bool granted, int errorCode)
+        {
+            string agent = pending.AgentId.ToString();
+            if (granted)
             {
-                clientToUnhook.OnScriptAnswer -= HandleExperienceScriptAnswer;
-                clientToUnhook.OnConnectionClosed -= HandleExperienceConnectionClosed;
+                var expService = GetExperienceAdapter();
+                if (expService == null)
+                    errorCode = XP_ERROR_NOT_FOUND;
+                else if (StillGrantable(expService, pending, out errorCode))
+                {
+                    GrantExperienceAndNotify(expService, pending.ExperienceId, pending.AgentId, agent);
+                    return;
+                }
+            }
+            m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
+                "experience_permissions_denied", new object[] { agent, errorCode }, new DetectParams[0]));
+        }
+
+        private bool StillGrantable(PhloxExperienceAdapter expService, PendingExperiencePerm pending, out int denial)
+        {
+            // The script was removed meanwhile, or is not in that Experience any more
+            if (!IsOurs() || GetScriptExperienceId() != pending.ExperienceId)
+            {
+                denial = XP_ERROR_NO_EXPERIENCE;
+                return false;
+            }
+            try
+            {
+                denial = ExperienceStateDenial(expService, pending.ExperienceId);
+                return denial == XP_ERROR_NONE
+                    && DecideExperienceRequest(expService, pending.ExperienceId, pending.AgentId, out denial) != ExperienceAnswer.Denied;
+            }
+            catch (Exception ex)
+            {
+                m_log.LogWarning("[PhloxAPI]: Could not check the answer of agent={0} for experience={1}: {2}", pending.AgentId, pending.ExperienceId, ex.Message);
+                denial = XP_ERROR_STORAGE_EXCEPTION;
+                return false;
             }
         }
 

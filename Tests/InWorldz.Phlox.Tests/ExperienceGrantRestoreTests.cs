@@ -6,15 +6,19 @@
  */
 
 using System;
+using System.Threading;
+using System.Reflection;
 using System.IO;
 using System.Linq;
 using InWorldz.Phlox.Serialization;
 using InWorldz.Phlox.Types;
 using InWorldz.Phlox.VM;
+using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Services.Interfaces;
 using OpenSim.Tests.Common;
 using Phlox.ScriptEngine;
 using ProtoBuf;
@@ -259,6 +263,115 @@ public class ExperienceGrantRestoreTests
         NoPermissionEvents(h);
     }
 
+    /// <summary>The estate trusts the Experience, and stops doing so while the grant that comes with the object is saved.</summary>
+    [Fact]
+    public void CarriedExperienceGrantEndsWhenTheEstateWithdrewTheExperienceDuringTheSave()
+    {
+        using var h = new SchedulerHarness();
+        UUID owner = h.Prim.OwnerID, visitor = UUID.Random(), experience = UUID.Random();
+        var estate = PendingPermissionRequestTests.RecordingEstate.Create(experience, out IExperienceModule module, consent: true);
+        lock (estate.Allowed) { estate.Allowed.Clear(); estate.Trusted.Add(experience); }
+        estate.Saved = () => { lock (estate.Allowed) estate.Trusted.Clear(); };
+        h.Scene.RegisterModuleInterface(module);
+        SceneHelpers.AddScenePresence(h.Scene, visitor);
+        var item = RezWithCarried(h, owner, experience, st => Forge(st, visitor, ExperiencePerms, owner, experience), out var copy);
+
+        lock (estate.Writes) Assert.NotEmpty(estate.Writes);
+        Assert.True(h.PumpUntil(() => h.Said.Contains("xpdenied=17")), SavedStateRig.SaidText(h));
+        Assert.Equal(0, MaskOf(copy, item));
+    }
+
+    [Fact]
+    public void CarriedExperienceGrantWaitsAgainWhenItsGranterLeftDuringTheSave()
+    {
+        using var h = new SchedulerHarness();
+        UUID owner = h.Prim.OwnerID, visitor = UUID.Random(), experience = UUID.Random();
+        var estate = PendingPermissionRequestTests.RecordingEstate.Create(experience, out IExperienceModule module, consent: true);
+        lock (estate.Allowed) { estate.Allowed.Clear(); estate.Trusted.Add(experience); }
+        h.Scene.RegisterModuleInterface(module);
+        ScenePresence sp = SceneHelpers.AddScenePresence(h.Scene, visitor);
+        estate.Saved = () => sp.IsChildAgent = true;
+        var item = RezWithCarried(h, owner, experience, st => Forge(st, visitor, ExperiencePerms, owner, experience), out var copy);
+
+        lock (estate.Writes) Assert.NotEmpty(estate.Writes);
+        Assert.Equal(0, MaskOf(copy, item));
+        Assert.True(Api(h, item).HasGrantClaim);
+
+        estate.Saved = null;
+        sp.IsChildAgent = false;
+        h.Scene.EventManager.TriggerOnMakeRootAgent(sp);
+        Assert.True(h.PumpUntil(() => MaskOf(copy, item) == ExperiencePerms), "the claim was not decided on arrival");
+        NoPermissionEvents(h);
+    }
+
+    /// <summary>
+    /// The granter blocked the Experience on its last visit, and allowed it elsewhere since. The claim is decided before the
+    /// region has read that.
+    /// </summary>
+    [Fact]
+    public void ABlockFromAnEarlierVisitDoesNotEndTheClaim()
+    {
+        using var h = new SchedulerHarness();
+        UUID owner = h.Prim.OwnerID, visitor = UUID.Random(), experience = UUID.Random();
+        var module = new OpenSim.Region.ClientStack.LindenCaps.ExperienceModule();
+        IExperienceService service = ExperienceBlockedByAvatarTests.StubExperienceService.Create();
+        var stub = (ExperienceBlockedByAvatarTests.StubExperienceService)(object)service;
+        h.Scene.RegisterModuleInterface(service);
+        h.Scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { experience };
+        var config = new IniConfigSource();
+        config.AddConfig("Experience").Set("Enabled", "true");
+        SceneHelpers.SetupSceneModules(h.Scene, config, module);
+        ScenePresence sp = SceneHelpers.AddScenePresence(h.Scene, visitor);
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref stub.Fetches) == 2, 10000));   // as a new client, and as it arrived
+        Assert.True(module.SetExperiencePermissions(visitor, experience, false));
+        sp.IsChildAgent = true;
+        h.Scene.EventManager.TriggerOnMakeChildAgent(sp);
+        stub.Stored[(visitor, experience)] = true;
+        var item = RezWithCarried(h, owner, experience, st => Forge(st, visitor, ExperiencePerms, owner, experience), out var copy);
+        Assert.True(Api(h, item).HasGrantClaim);
+
+        object store = typeof(OpenSim.Region.ClientStack.LindenCaps.ExperienceModule)
+            .GetMethod("PermissionsStoreLock", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(module, new object[] { visitor });
+        lock (store)   // the reading for its arrival waits
+        {
+            sp.IsChildAgent = false;
+            h.Scene.EventManager.TriggerOnMakeRootAgent(sp);
+            Assert.True(h.PumpUntil(() => !Api(h, item).HasGrantClaim), "the claim was not decided on arrival");
+        }
+        Assert.Equal(ExperiencePerms, MaskOf(copy, item));
+    }
+
+    /// <summary>
+    /// The region knows a yes from the granter's last visit, which was forgotten elsewhere since. A trusted Experience gives
+    /// its grant without one.
+    /// </summary>
+    [Fact]
+    public void AForgottenYesDoesNotEndATrustedExperiencesGrant()
+    {
+        using var h = new SchedulerHarness();
+        UUID owner = h.Prim.OwnerID, visitor = UUID.Random(), experience = UUID.Random();
+        var module = new OpenSim.Region.ClientStack.LindenCaps.ExperienceModule();
+        IExperienceService service = ExperienceBlockedByAvatarTests.StubExperienceService.Create();
+        var stub = (ExperienceBlockedByAvatarTests.StubExperienceService)(object)service;
+        h.Scene.RegisterModuleInterface(service);
+        h.Scene.RegionInfo.EstateSettings.KeyExperiences = new[] { experience };
+        var config = new IniConfigSource();
+        config.AddConfig("Experience").Set("Enabled", "true");
+        SceneHelpers.SetupSceneModules(h.Scene, config, module);
+        ScenePresence sp = SceneHelpers.AddScenePresence(h.Scene, visitor);
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref stub.Fetches) == 2, 10000));   // as a new client, and as it arrived
+        Assert.True(module.SetExperiencePermissions(visitor, experience, true));
+        sp.IsChildAgent = true;
+        h.Scene.EventManager.TriggerOnMakeChildAgent(sp);
+        Assert.True(stub.Stored.TryRemove((visitor, experience), out _));
+        sp.IsChildAgent = false;   // back, and not read again yet
+
+        var item = RezWithCarried(h, owner, experience, st => Forge(st, visitor, ExperiencePerms, owner, experience), out var copy);
+
+        Assert.True(h.PumpUntil(() => MaskOf(copy, item) == ExperiencePerms), "the grant is gone");
+        Assert.True(stub.Stored[(visitor, experience)]);
+    }
+
     [Fact]
     public void CarriedExperienceGrantWaitsForItsGranterAndTheirArrivalAnywhereDecidesIt()
     {
@@ -497,13 +610,14 @@ public class ExperienceGrantRestoreTests
     /// A region restart whose region has an Experience module that answers as <paramref name="estate"/> does. The game
     /// script's grant came from <paramref name="experience"/>; its granter is not in the region.
     /// </summary>
-    private static SchedulerHarness RestartWithEstate(UUID owner, UUID asset, UUID item, UUID experience, Action<ExperienceWithdrawnTests.ChangingEstate> estate, UUID visitor)
+    private static SchedulerHarness RestartWithEstate(UUID owner, UUID asset, UUID item, UUID experience, Action<ExperienceWithdrawnTests.ChangingEstate> estate, UUID visitor, IExperienceService service = null)
     {
         var h2 = new SchedulerHarness();
         SetOwner(h2.Prim.ParentGroup, owner);
         var state = ExperienceWithdrawnTests.ChangingEstate.Create(experience, visitor, out IExperienceModule module);
         estate(state);
         h2.Scene.RegisterModuleInterface(module);
+        if (service != null) h2.Scene.RegisterModuleInterface(service);
         var inv = TaskInventoryHelpers.AddScript(h2.Scene.AssetService, h2.Prim, item, asset, "game", Game);
         inv.ExperienceID = experience;
         Assert.Equal(1, h2.Prim.ParentGroup.CreateScriptInstances(0, false, Phlox, RegionStart));
@@ -557,22 +671,287 @@ public class ExperienceGrantRestoreTests
 
     // ── what ends the note ───────────────────────────────────────────────────
 
+    /// <summary>The granter blocked the Experience while the region was down, so no sweep of the core could end the grant here.</summary>
     [Fact]
-    public void ANewLlRequestPermissionsEndsTheExperienceNote()
+    public void ARestartAfterTheGranterBlockedTheExperienceEndsItsGrantWithOneDenial()
     {
         UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random();
-        // The visitor is asked for TRIGGER_ANIMATION, already held; a dialog goes to them and is not answered.
+        GrantAndSave(owner, visitor, experience, asset, item);
+
+        using var h2 = RestartWithEstate(owner, asset, item, experience, e => e.VisitorBlocked = true, visitor);
+        Assert.True(h2.PumpUntil(() => h2.Said.Contains("xpdenied=4"), TimeSpan.FromSeconds(30)), SavedStateRig.SaidText(h2));
+        Assert.Equal(Perms(0, UUID.Zero), Report(h2, item));
+        h2.PumpUntilIdle(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, h2.Said.Count(s => s.StartsWith("xpdenied=", StringComparison.Ordinal)));
+    }
+
+    /// <summary>The read for a block has its answer, but the region has not heard it yet.</summary>
+    internal class SlowReadEstate : ExperienceWithdrawnTests.ChangingEstate
+    {
+        public readonly ManualResetEventSlim Read = new(), Go = new();
+
+        public static new SlowReadEstate Create(UUID experience, UUID visitor, out IExperienceModule module)
+        {
+            module = Create<IExperienceModule, SlowReadEstate>();
+            var stub = (SlowReadEstate)(object)module;
+            stub.Experience = experience;
+            stub.Visitor = visitor;
+            stub.Allowed.Add(experience);
+            return stub;
+        }
+
+        protected override object Invoke(MethodInfo m, object[] a)
+        {
+            object answer = base.Invoke(m, a);
+            if (m.Name == nameof(IExperienceModule.GetExperiencePermission) && Thread.CurrentThread.Name?.StartsWith("Phlox experience state", StringComparison.Ordinal) == true)
+            {
+                Read.Set();
+                Go.Wait(TimeSpan.FromSeconds(60));
+            }
+            return answer;
+        }
+    }
+
+    /// <summary>
+    /// A second script's grant comes back while the read for the first one's runs. The avatar can have blocked the
+    /// Experience after that read, so its answer says nothing of the second.
+    /// </summary>
+    [Fact]
+    public void AGrantThatCameBackDuringTheReadIsCheckedByTheNextOne()
+    {
+        UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random();
+        UUID asset = UUID.Random(), item = UUID.Random(), asset2 = UUID.Random(), item2 = UUID.Random();
+        GrantAndSave(owner, visitor, experience, asset, item);
+        GrantAndSave(owner, visitor, experience, asset2, item2);
+
+        using var h2 = new SchedulerHarness();
+        SetOwner(h2.Prim.ParentGroup, owner);
+        var estate = SlowReadEstate.Create(experience, visitor, out IExperienceModule module);
+        h2.Scene.RegisterModuleInterface(module);
+        void Start(UUID id, UUID script)
+        {
+            TaskInventoryHelpers.AddScript(h2.Scene.AssetService, h2.Prim, id, script, "game" + id, Game).ExperienceID = experience;
+            Assert.True(h2.Prim.Inventory.CreateScriptInstance(id, 0, false, Phlox, RegionStart));
+            h2.Prim.ParentGroup.ResumeScripts();
+            Assert.True(h2.PumpUntil(() => h2.InterpreterFor(id) != null && Api(h2, id).HasUncheckedGrant(out _, out _)), "not restored");
+        }
+        try
+        {
+            Start(item, asset);
+            Assert.True(h2.PumpUntil(() => estate.Read.IsSet, TimeSpan.FromSeconds(30)), "no read");
+            lock (estate.Allowed) estate.VisitorBlocked = true;
+            Start(item2, asset2);
+        }
+        finally { estate.Go.Set(); }
+        Assert.True(h2.PumpUntil(() => !Api(h2, item).HasUncheckedGrant(out _, out _), TimeSpan.FromSeconds(30)), "not checked");
+        Assert.True(Api(h2, item2).HasUncheckedGrant(out _, out _));
+
+        SavedStateRig.Exe(h2).ReadExperienceStatesNow();
+        Assert.True(h2.PumpUntil(() => h2.Said.Contains("xpdenied=4"), TimeSpan.FromSeconds(30)), SavedStateRig.SaidText(h2));
+        Assert.Equal(0, h2.Prim.Inventory.GetInventoryItem(item2).PermsMask);
+    }
+
+    /// <summary>
+    /// The simulator kept running with another region, and still has what the avatar allowed at its last visit. The avatar
+    /// blocked the Experience elsewhere since.
+    /// </summary>
+    [Fact]
+    public void TheBlockIsReadFromTheServiceAndNotFromTheSimulatorsMemory()
+    {
+        UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random();
+        GrantAndSave(owner, visitor, experience, asset, item);
+        var service = ExperienceStateTests.StateService.Create(new ExperienceInfo { public_id = experience, name = "Example Experience" });
+        service.Permissions[(visitor, experience)] = false;
+
+        using var h2 = RestartWithEstate(owner, asset, item, experience, _ => { }, visitor, (IExperienceService)(object)service);
+        Assert.True(h2.PumpUntil(() => h2.Said.Contains("xpdenied=4"), TimeSpan.FromSeconds(30)), SavedStateRig.SaidText(h2));
+        Assert.Equal(0, h2.Prim.Inventory.GetInventoryItem(item).PermsMask);
+    }
+
+    /// <summary>
+    /// The script asks for ordinary permissions before the region has read the block. Until that is answered it holds the
+    /// Experience's grant, which must still end.
+    /// </summary>
+    [Fact]
+    public void AnOrdinaryRequestDoesNotKeepTheGrantOfABlockedExperience()
+    {
+        UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random();
+        GrantAndSave(owner, visitor, experience, asset, item);
+        using var h2 = RestartWithTheReadHeld(owner, visitor, experience, asset, item, out SlowReadEstate estate, out TestClient client);
+        try
+        {
+            Ask(h2, visitor, client);
+            Assert.Equal(ExperiencePerms & ~TakeControls, h2.Prim.Inventory.GetInventoryItem(item).PermsMask);
+        }
+        finally { estate.Go.Set(); }
+
+        Assert.True(h2.PumpUntil(() => h2.Said.Contains("xpdenied=4"), TimeSpan.FromSeconds(30)), SavedStateRig.SaidText(h2));
+        Assert.Equal(0, h2.Prim.Inventory.GetInventoryItem(item).PermsMask);
+    }
+
+    /// <summary>The avatar says yes to an ordinary request before the region has read its block: that yes is not the Experience's.</summary>
+    [Fact]
+    public void AnOrdinaryYesOutlivesTheNewsOfABlock()
+    {
+        UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random();
+        GrantAndSave(owner, visitor, experience, asset, item);
+        using var h2 = RestartWithTheReadHeld(owner, visitor, experience, asset, item, out SlowReadEstate estate, out TestClient client);
+        try
+        {
+            Ask(h2, visitor, client);
+            client.FireScriptAnswer(h2.Prim.UUID, item, 16);
+            Assert.True(h2.PumpUntil(() => h2.Said.Contains("rtp=16")), SavedStateRig.SaidText(h2));
+            Assert.False(Api(h2, item).HasUncheckedGrant(out _, out _));
+        }
+        finally { estate.Go.Set(); }
+
+        h2.PumpUntilIdle(TimeSpan.FromSeconds(5));
+        Assert.Equal(Perms(16, visitor), Report(h2, item));
+        Assert.DoesNotContain(h2.Said, s => s.StartsWith("xpdenied=", StringComparison.Ordinal));
+    }
+
+    /// <summary>The same for an avatar that sits on the object, which gives the permissions with no dialog.</summary>
+    [Fact]
+    public void AGrantToASeatedAvatarsObjectOutlivesTheNewsOfABlock()
+    {
+        UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random();
+        GrantAndSave(owner, visitor, experience, asset, item);
+        using var h2 = RestartWithTheReadHeld(owner, visitor, experience, asset, item, out SlowReadEstate estate, out _);
+        try
+        {
+            ScenePresence sp = h2.Scene.GetScenePresence(visitor);
+            sp.AbsolutePosition = h2.Prim.AbsolutePosition + new Vector3(1, 1, 0);   // within sit range
+            sp.HandleAgentRequestSit(sp.ControllingClient, sp.UUID, h2.Prim.UUID, Vector3.Zero);
+            Assert.True(h2.Prim.ParentGroup.HasSittingAvatar(visitor), "not seated");
+            Command(h2, "ask " + visitor + " 16", "rtp=16");
+        }
+        finally { estate.Go.Set(); }
+
+        h2.PumpUntilIdle(TimeSpan.FromSeconds(5));
+        Assert.Equal(Perms(16, visitor), Report(h2, item));
+        Assert.DoesNotContain(h2.Said, s => s.StartsWith("xpdenied=", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The seated avatar's yes to the Experience is taken at the moment the script asks it for one ordinary permission. The
+    /// later grant counts whole: the Experience's permissions never become ordinary ones.
+    /// </summary>
+    [Fact]
+    public void AnExperiencesGrantDoesNotBecomeAnOrdinaryOne()
+    {
+        UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random();
+        GrantAndSave(owner, visitor, experience, asset, item);
+        using var h2 = RestartWithEstate(owner, asset, item, experience, _ => { }, visitor);
+        ScenePresence sp = SceneHelpers.AddScenePresence(h2.Scene, visitor);
+        sp.AbsolutePosition = h2.Prim.AbsolutePosition + new Vector3(1, 1, 0);   // within sit range
+        sp.HandleAgentRequestSit(sp.ControllingClient, sp.UUID, h2.Prim.UUID, Vector3.Zero);
+        Assert.True(h2.Prim.ParentGroup.HasSittingAvatar(visitor), "not seated");
+        LSLSystemAPI api = Api(h2, item);
+        var ask = new Thread(() => api.llRequestPermissions(visitor.ToString(), 16)) { IsBackground = true };
+        lock (SavedStateRig.Field(api, "m_experienceGrantLock"))
+        {
+            ask.Start();
+            SpinWait.SpinUntil(() => (ask.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0, 10000);
+            typeof(LSLSystemAPI).GetMethod("SetExperienceGrant", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(api, new object[] { experience, visitor });
+        }
+        Assert.True(ask.Join(10000));
+
+        Assert.Equal(16, h2.Prim.Inventory.GetInventoryItem(item).PermsMask);
+        Assert.False(api.HoldsExperienceGrantFrom(visitor));
+    }
+
+    private static void Ask(SchedulerHarness h, UUID visitor, TestClient client)
+    {
+        int asked = client.ScriptQuestions.Count;
+        Command(h, "ask " + visitor + " 16");
+        Assert.True(h.PumpUntil(() => client.ScriptQuestions.Count > asked), "the script never asked: " + SavedStateRig.SaidText(h));
+    }
+
+    private static SchedulerHarness RestartWithTheReadHeld(UUID owner, UUID visitor, UUID experience, UUID asset, UUID item,
+                                                           out SlowReadEstate estate, out TestClient client)
+    {
+        var h = new SchedulerHarness();
+        SetOwner(h.Prim.ParentGroup, owner);
+        SlowReadEstate slow = estate = SlowReadEstate.Create(experience, visitor, out IExperienceModule module);
+        estate.VisitorBlocked = true;
+        h.Scene.RegisterModuleInterface(module);
+        client = (TestClient)SceneHelpers.AddScenePresence(h.Scene, visitor).ControllingClient;
+        TaskInventoryHelpers.AddScript(h.Scene.AssetService, h.Prim, item, asset, "game", Game).ExperienceID = experience;
+        Assert.True(h.Prim.Inventory.CreateScriptInstance(item, 0, false, Phlox, RegionStart));
+        h.Prim.ParentGroup.ResumeScripts();
+        Assert.True(h.PumpUntil(() => slow.Read.IsSet, TimeSpan.FromSeconds(30)), "no read");
+        return h;
+    }
+
+    /// <summary>Another avatar's yes is taken at the moment the region hears that the first one has blocked the Experience.</summary>
+    [Fact]
+    public void AnotherAvatarsNewGrantOutlivesTheNewsOfAnOldBlock()
+    {
+        UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random(), other = UUID.Random();
+        GrantAndSave(owner, visitor, experience, asset, item);
+        using var h2 = RestartWithEstate(owner, asset, item, experience, _ => { }, visitor);
+        LSLSystemAPI api = Api(h2, item);
+        Assert.True(api.HasUncheckedGrant(out _, out _));
+        TaskInventoryItem held = h2.Prim.Inventory.GetInventoryItem(item);
+        var news = new Thread(() => api.GrantChecked(experience, visitor, true)) { IsBackground = true };
+        lock (SavedStateRig.Field(api, "m_experienceGrantLock"))
+        {
+            news.Start();
+            SpinWait.SpinUntil(() => (news.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0, 10000);
+            held.PermsGranter = other;
+            held.PermsMask = ExperiencePerms;
+            typeof(LSLSystemAPI).GetMethod("NoteExperienceGrant", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(api, new object[] { experience, other });
+        }
+        Assert.True(news.Join(10000));
+        h2.PumpUntilIdle(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(other, held.PermsGranter);
+        Assert.Equal(ExperiencePerms, held.PermsMask);
+        Assert.DoesNotContain(h2.Said, s => s.StartsWith("xpdenied=", StringComparison.Ordinal));
+    }
+
+    /// <summary>The read that looks for a block is over: the grant stays, and is not looked at again.</summary>
+    [Fact]
+    public void ARestartWhereTheGranterStillAllowsTheExperienceIsCheckedOnce()
+    {
+        UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random();
+        GrantAndSave(owner, visitor, experience, asset, item);
+
+        using var h2 = RestartWithEstate(owner, asset, item, experience, _ => { }, visitor);
+        Assert.True(h2.PumpUntil(() => !Api(h2, item).HasUncheckedGrant(out _, out _), TimeSpan.FromSeconds(30)), "not checked");
+        Assert.Equal(Perms(ExperiencePerms, visitor), Report(h2, item));
+        NoPermissionEvents(h2);
+    }
+
+    /// <summary>
+    /// The dialog of llRequestPermissions changes nothing until it is answered: a row saved before that still says whose
+    /// grant the script holds, so a restart asks for the block. The answer's grant is no Experience's.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnAnswerToLlRequestPermissionsEndsTheExperienceNote(bool answered)
+    {
+        UUID owner = UUID.Random(), visitor = UUID.Random(), experience = UUID.Random(), asset = UUID.Random(), item = UUID.Random();
         GrantAndSave(owner, visitor, experience, asset, item, h1 =>
         {
-            Command(h1, "ask " + visitor + " 16");
-            // The ask comes over chat and says nothing back (the dialog is not answered): wait for the script to
-            // have run it, which ends the Experience grant, before the state is saved.
-            Assert.True(h1.PumpUntil(() => ((Interpreter)h1.InterpreterFor(item)).ScriptState.ExperienceGrant == null),
-                "the ask never ran: " + SavedStateRig.SaidText(h1));
+            var client = (TestClient)h1.Scene.GetScenePresence(visitor).ControllingClient;
+            Ask(h1, visitor, client);
+            if (!answered) return;
+            client.FireScriptAnswer(h1.Prim.UUID, item, 16);
+            Assert.True(h1.PumpUntil(() => h1.Said.Contains("rtp=16")), SavedStateRig.SaidText(h1));
         });
         SerializedRuntimeState row = RowState(item);
         Assert.Equal(visitor.ToString(), row.PermsGranter);
-        Assert.Null(row.PermsExperience);
+        Assert.Equal(answered ? 16 : ExperiencePerms & ~TakeControls, row.GrantedPermsMask);
+        Assert.Equal(answered ? null : experience.ToString(), row.PermsExperience);
+
+        using var h2 = RestartWithEstate(owner, asset, item, experience, e => e.VisitorBlocked = true, visitor);
+        if (answered)
+            Assert.False(Api(h2, item).HasUncheckedGrant(out _, out _));
+        else
+            Assert.True(h2.PumpUntil(() => h2.Said.Contains("xpdenied=4"), TimeSpan.FromSeconds(30)), SavedStateRig.SaidText(h2));
+        Assert.Equal(answered ? Perms(16, visitor) : Perms(0, UUID.Zero), Report(h2, item));
     }
 
     [Fact]

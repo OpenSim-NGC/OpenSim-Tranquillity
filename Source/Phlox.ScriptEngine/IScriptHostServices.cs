@@ -82,6 +82,8 @@ namespace Phlox.ScriptEngine
         void SendToWorldComm(Action<IWorldComm> send);
         float GetEventQueueFreeSpacePercentage(UUID itemID);
         void ExperienceGrantRestored();
+        /// <summary>The grants this avatar gave from an Experience end where the land does not let it run.</summary>
+        void RequestExperienceLandCheck(UUID agentId) { }
         void ExperienceCannotRun(UUID experience, int code);
     }
 }

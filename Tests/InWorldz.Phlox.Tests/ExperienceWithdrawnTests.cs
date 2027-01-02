@@ -9,12 +9,14 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using InWorldz.Phlox.Types;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Services.Interfaces;
 using OpenSim.Tests.Common;
+using Phlox.ScriptEngine;
 using Xunit;
 
 namespace InWorldz.Phlox.Tests;
@@ -55,6 +57,12 @@ public class ExperienceWithdrawnTests
     {
         public UUID Experience, Visitor;
         public bool VisitorBlocked;
+        /// <summary>Run each time the estate's blocked list is read.</summary>
+        public Action BlockedRead;
+        /// <summary>Run each time the estate's allowed list is read.</summary>
+        public Action AllowedRead;
+        /// <summary>Run each time the estate's trusted list is read.</summary>
+        public Action TrustedRead;
         public readonly List<UUID> Allowed = new(), Trusted = new(), Blocked = new();
 
         public static ChangingEstate Create(UUID experience, UUID visitor, out IExperienceModule module)
@@ -69,6 +77,9 @@ public class ExperienceWithdrawnTests
 
         protected override object Invoke(MethodInfo m, object[] a)
         {
+            if (m.Name == nameof(IExperienceModule.GetEstateBlockedExperiences)) BlockedRead?.Invoke();
+            if (m.Name == nameof(IExperienceModule.GetEstateAllowedExperiences)) AllowedRead?.Invoke();
+            if (m.Name == nameof(IExperienceModule.GetEstateKeyExperiences)) TrustedRead?.Invoke();
             lock (Allowed)
             {
                 if (m.Name == nameof(IExperienceModule.GetExperiencePermission))
@@ -110,6 +121,8 @@ public class ExperienceWithdrawnTests
             H.Scene.SimChat(msg, ChatTypeEnum.Region, 7, H.Prim.AbsolutePosition, "tester", UUID.Random(), false);
             Assert.True(H.PumpUntil(() => H.Said.Count(s => s == expect) > before), "no '" + expect + "' after '" + msg + "': " + SavedStateRig.SaidText(H));
         }
+
+        public LSLSystemAPI Api => ((Dictionary<UUID, LSLSystemAPI>)SavedStateRig.Field(SavedStateRig.Exe(H), "m_Apis"))[Item];
 
         public string Report()
         {
@@ -155,6 +168,32 @@ public class ExperienceWithdrawnTests
         Assert.Equal("perms=0 key=" + UUID.Zero, r.Report());
     }
 
+    /// <summary>The avatar says yes to an ordinary request while the script's land is looked at: that grant is not the Experience's.</summary>
+    [Fact]
+    public void AnOrdinaryYesDuringTheLandCheckIsKept()
+    {
+        using var r = new Rig();
+        r.Command("xp " + r.Visitor, "xp=" + r.Visitor);
+        var client = (TestClient)r.Sp.ControllingClient;
+        int asked = client.ScriptQuestions.Count;
+        r.H.Scene.SimChat("ask " + r.Visitor + " 16", ChatTypeEnum.Region, 7, r.H.Prim.AbsolutePosition, "tester", UUID.Random(), false);
+        Assert.True(r.H.PumpUntil(() => client.ScriptQuestions.Count > asked), "the script never asked");
+
+        lock (r.Estate.Allowed) r.Estate.Blocked.Add(r.Experience);
+        bool answered = false;
+        r.Estate.BlockedRead = () =>
+        {
+            if (answered) return;
+            answered = true;
+            client.FireScriptAnswer(r.H.Prim.UUID, r.Item, 16);
+        };
+        r.EnterParcel();
+
+        Assert.True(r.H.PumpUntil(() => r.H.Said.Contains("rtp=16")), SavedStateRig.SaidText(r.H));
+        Assert.Equal("perms=16 key=" + r.Visitor, r.Report());
+        Assert.DoesNotContain(r.H.Said, s => s.StartsWith("xpdenied=", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void ControlsTakenUnderTheGrantAreReleased()
     {
@@ -168,6 +207,28 @@ public class ExperienceWithdrawnTests
 
         Assert.True(r.H.PumpUntil(() => r.H.Said.Contains(Denied(r.Visitor))), SavedStateRig.SaidText(r.H));
         Assert.False(r.Sp.HasScriptControls(r.Item), "the controls are still taken");
+    }
+
+    /// <summary>The avatar blocks the Experience while its grant is being ended for the land: the core has told the script.</summary>
+    [Fact]
+    public void AGrantThatABlockEndedMeanwhileIsNotDeniedTwice()
+    {
+        using var r = new Rig();
+        r.Command("xp " + r.Visitor, "xp=" + r.Visitor);
+        r.Command("take", "took");
+        Assert.True(r.H.PumpUntil(() => r.Sp.HasScriptControls(r.Item)), "the controls were never taken");
+        TaskInventoryItem item = r.H.Prim.Inventory.GetInventoryItem(r.Item);
+        ((TestClient)r.Sp.ControllingClient).OnSendTakeControls = () =>
+        {
+            lock (item) { item.PermsGranter = UUID.Zero; item.PermsMask = 0; }
+        };
+
+        lock (r.Estate.Allowed) r.Estate.Allowed.Clear();
+        r.EnterParcel();
+        Assert.True(r.H.PumpUntil(() => !r.Sp.HasScriptControls(r.Item)), "the controls are still taken");
+        Assert.Equal("perms=0 key=" + UUID.Zero, r.Report());   // after whatever the script was told
+
+        Assert.DoesNotContain(r.H.Said, s => s.StartsWith("xpdenied=", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -222,4 +283,26 @@ public class ExperienceWithdrawnTests
         Assert.False(other.HasScriptControls(r.Item), "the other granter's controls are still taken");
         Assert.Equal("perms=" + ExperiencePerms + " key=" + r.Visitor, r.Report());
     }
+
+    [Fact]
+    public void RegionBlockRefusesExperienceGatedCalls()
+    {
+        using var r = new Rig();
+        r.Estate.Blocked.Add(r.Experience);
+
+        Assert.Equal(SlConst.ENV_NO_EXPERIENCE_PERMISSION,
+            r.Api.llSetAgentEnvironment(r.Visitor.ToString(), 1.0f, new LSLList(new List<object>())));
+    }
+
+    [Fact]
+    public void TrustedOnlyExperiencePassesThePermissionCheck()
+    {
+        using var r = new Rig();
+        r.Estate.Allowed.Clear();
+        r.Estate.Trusted.Add(r.Experience);
+
+        Assert.Equal(SlConst.ENV_INVALID_RULE,
+            r.Api.llSetAgentEnvironment(r.Visitor.ToString(), 1.0f, new LSLList(new List<object>())));
+    }
+
 }

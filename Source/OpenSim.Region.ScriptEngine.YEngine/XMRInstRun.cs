@@ -823,6 +823,7 @@ public partial class XMRInstance
             }
 
             // Reset everything and queue up default's start_entry() event.
+            m_XMRLSLApi?.ForgetPermissionRequests();
             ClearQueue();
             ResetLocked("external Reset");
         }

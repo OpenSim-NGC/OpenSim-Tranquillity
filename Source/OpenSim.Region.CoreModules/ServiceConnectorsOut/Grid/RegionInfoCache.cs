@@ -34,7 +34,7 @@ using ReaderWriterLockSlim = System.Threading.ReaderWriterLockSlim;
 
 namespace OpenSim.Region.CoreModules.ServiceConnectorsOut.Grid;
 
-public class RegionInfoCache
+public class RegionInfoCache : IDisposable
 {
     // private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
     private const int CACHE_EXPIRATION_SECONDS = 120; // 2 minutes  opensim regions change a lot
@@ -42,65 +42,30 @@ public class RegionInfoCache
     public const ulong HANDLEMASK = 0xffffff00ffffff00ul;
     public const ulong HANDLECOORDMASK = 0xffffff00ul;
 
-    private static readonly object m_creationLock = new object();
-
-    private static readonly Dictionary<ulong, int> m_expireControl = new Dictionary<ulong, int>();
-    private static readonly Dictionary<ulong, GridRegion> m_byHandler = new Dictionary<ulong, GridRegion>();
-    private static readonly Dictionary<string, GridRegion> m_byName = new Dictionary<string, GridRegion>();
-    private static readonly Dictionary<UUID, GridRegion> m_byUUID = new Dictionary<UUID, GridRegion>();
+    // Instance state, not static: each connector owns its cache. A process-wide cache leaked
+    // regions between independent grids (e.g. test scenes), so a region cached by one
+    // connector answered lookups for another connector's neighbours.
+    private readonly Dictionary<ulong, int> m_expireControl = new Dictionary<ulong, int>();
+    private readonly Dictionary<ulong, GridRegion> m_byHandler = new Dictionary<ulong, GridRegion>();
+    private readonly Dictionary<string, GridRegion> m_byName = new Dictionary<string, GridRegion>();
+    private readonly Dictionary<UUID, GridRegion> m_byUUID = new Dictionary<UUID, GridRegion>();
     // includes handles to the inside of large regions
-    private static readonly Dictionary<ulong, GridRegion> m_innerHandles = new Dictionary<ulong, GridRegion>();
+    private readonly Dictionary<ulong, GridRegion> m_innerHandles = new Dictionary<ulong, GridRegion>();
 
-    //private static bool disposed;
-    private static ReaderWriterLockSlim m_rwLock;
-    private static Timer m_timer;
-    private static double starttimeS;
+    private readonly ReaderWriterLockSlim m_rwLock = new ReaderWriterLockSlim();
+    private readonly Timer m_timer;
+    private readonly double starttimeS = Util.GetTimeStamp();
 
-    public RegionInfoCache()
+    public RegionInfoCache(int purgeTime = CACHE_PURGE_TIME)
     {
-        lock(m_creationLock)
-        {
-            if(m_rwLock == null)
-            {
-                starttimeS = Util.GetTimeStamp();
-
-                m_rwLock = new ReaderWriterLockSlim();
-                if (m_timer == null)
-                    m_timer = new Timer(PurgeCache, null, CACHE_PURGE_TIME, Timeout.Infinite);
-            }
-        }
-    }
-    /* not if static
-    ~RegionInfoCache()
-    {
-        Dispose(false);
+        m_timer = new Timer(PurgeCache, null, purgeTime, purgeTime);
     }
 
+    /// <summary>Ends the purges. The timer would otherwise keep a cache nobody uses in memory.</summary>
     public void Dispose()
     {
-        Dispose(true);
-        GC.SuppressFinalize(this);
+        m_timer.Dispose();
     }
-
-    private void Dispose(bool disposing)
-    {
-        if (!disposed)
-        {
-            disposed = true;
-            if (m_rwLock != null)
-            {
-                m_rwLock.Dispose();
-                m_rwLock = null;
-            }
-
-            if (m_timer != null)
-            {
-                m_timer.Dispose();
-                m_timer = null;
-            }
-        }
-    }
-    */
 
     public bool AddOrUpdate(GridRegion rinfo)
     {
@@ -460,7 +425,6 @@ public class RegionInfoCache
 
     private void PurgeCache(object ignored)
     {
-        //if(disposed || m_expireControl.Count == 0)
         if (m_expireControl.Count == 0)
             return;
 
@@ -495,7 +459,6 @@ public class RegionInfoCache
         finally
         {
             m_rwLock.ExitWriteLock();
-            m_timer?.Change(CACHE_PURGE_TIME, Timeout.Infinite);
         }
     }
 
