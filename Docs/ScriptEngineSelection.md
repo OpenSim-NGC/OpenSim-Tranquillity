@@ -11,8 +11,13 @@ the engine in this order and stops at the first step that gives an answer:
    first line, as described under "The viewer's compile target" below. Saved state for the item and asset still
    places a script that already runs on another engine. A script with no such choice skips this step.
 1. **The first line.** `//<engine>:<language>` names an engine loaded in the region: its engine name
-   (`InWorldz.Phlox`, `YEngine`) or a header alias the engine lists (`//Phlox:` for Phlox). Names are
-   compared as written.
+   (`InWorldz.Phlox`, `YEngine`) or a header alias the engine lists (`//Phlox:` for Phlox). For an
+   engine that implements `IScriptEngineSelection` (Phlox does), its names are read without regard to case, and
+   after a byte order mark, spaces or tabs. YEngine's own name is still read only as written: `//YEngine:` at the
+   very start of the script. A first line that names `YEngine`, `XEngine`, `InWorldz.Phlox`, `Phlox` or `SLua` when
+   the region has not loaded that engine does not choose an engine; the region logs it and sends the script's
+   owner an alert if the owner is in the region, once for each script item and asset (the region
+   forgets what it has reported at a restart, or when it holds 4096).
 2. **Saved state.** The engine that holds saved state for the script's item and asset keeps it, the
    `DefaultScriptEngine` first. A running script therefore stays on its engine across a restart, whatever the
    settings below say. Editing a script gives it a new asset and so no saved state.

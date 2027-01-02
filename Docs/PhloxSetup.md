@@ -53,15 +53,21 @@ does:
 default { state_entry() { llOwnerSay("I run on YEngine"); } }
 ```
 
-- **Form.** The header is `//` followed by the engine name and a colon. It must be the very
-  first characters of the script, with no blank line or space before it, and the first line
+- **Form.** The header is `//` followed by the engine name and a colon. It is the first
+  thing in the script, with no blank line before it (Phlox's names may follow a byte order
+  mark, spaces or tabs; `//YEngine:` may not), and the first line
   must end with a line break.
 - **Names.** `//YEngine:` keeps a script on YEngine; `//InWorldz.Phlox:` puts it on Phlox. `//Phlox:` is a
   shorter name for the same engine and is read everywhere `//InWorldz.Phlox:` is, language part included.
-  Names are compared as written, so `//phlox:` names nothing. Only the Phlox names put a script on Phlox
+  The Phlox names are read in any case, so `//phlox:` puts a script on Phlox too. YEngine's own name is
+  still read only as written: `//yengine:` does not name YEngine. Only the Phlox names put a script on Phlox
   whatever the default; `DefaultScriptEngine` still takes the full name `InWorldz.Phlox`.
-- **Unknown names.** A header naming an engine that is not loaded in the region is ignored,
-  and saved-state routing applies, with the default engine as the final fallback.
+- **Engines not loaded.** A header naming an engine that is not loaded in the region does not
+  choose an engine: saved-state routing applies, with the default engine as the final
+  fallback. When the name is `YEngine`, `XEngine`, `InWorldz.Phlox`, `Phlox` or `SLua`, the
+  region logs it and sends the script's owner an alert if the owner is in the region, once for
+  each script item and asset (the region forgets what it has reported at a restart, or when it holds
+  4096). Any other name is taken for a comment.
 - **The language part.** Text after the colon is a language name. Both engines read it the
   same way: blanks around it are ignored, case does not matter, and a single character
   written directly after the colon is ignored.
