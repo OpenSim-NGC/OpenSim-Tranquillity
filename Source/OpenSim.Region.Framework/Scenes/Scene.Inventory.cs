@@ -3427,21 +3427,13 @@ public partial class Scene
             out List<SceneObjectGroup> objlist, out List<Vector3> veclist,
             out Vector3 bbox, out float _);
 
-        if (!success)
+        // An item that cannot be read to its end can lack positions
+        if (!success || objlist.Count == 0 || veclist.Count != objlist.Count)
             return null;
 
         int totalPrims = 0;
         foreach (SceneObjectGroup group in objlist)
             totalPrims += group.PrimCount;
-
-        if (!Permissions.CanRezObject(totalPrims, newowner, pos))
-            return null;
-
-        if (!Permissions.BypassPermissions())
-        {
-            if ((item.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
-                sourcePart.Inventory.RemoveInventoryItem(item.ItemID);
-        }
 
         SceneObjectGroup sog;
 
@@ -3495,6 +3487,19 @@ public partial class Scene
             }
         }
 
+        for (int i = 0; i < veclist.Count; i++)
+            veclist[i] = pos + (fixrot ? veclist[i] * netRot : veclist[i]);
+
+        // Asked for where the objects will be, not for the position the caller gave
+        if (!CanRezObjects(objlist, veclist, newowner))
+            return null;
+
+        if (!Permissions.BypassPermissions())
+        {
+            if ((item.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
+                sourcePart.Inventory.RemoveInventoryItem(item.ItemID);
+        }
+
         UUID rezzerID;
         if(humanRez)
             rezzerID = newowner;
@@ -3504,11 +3509,7 @@ public partial class Scene
         for (int i = 0; i < objlist.Count; i++)
         {
             SceneObjectGroup group = objlist[i];
-            Vector3 curpos;
-            if(fixrot)
-                curpos = pos + veclist[i] * netRot;
-            else
-                curpos = pos + veclist[i];
+            Vector3 curpos = veclist[i];
 
             if (group.IsAttachment == false && group.RootPart.Shape.State != 0)
             {
@@ -3555,6 +3556,24 @@ public partial class Scene
         return objlist;
     }
 
+    /// <summary>
+    /// May the owner rez these objects at these positions? Each position is asked about with the prims of them all, as
+    /// parcels can share one prim allowance. One refusal refuses them all.
+    /// </summary>
+    public bool CanRezObjects(List<SceneObjectGroup> objects, List<Vector3> positions, UUID owner)
+    {
+        int totalPrims = 0;
+        foreach (SceneObjectGroup group in objects)
+            totalPrims += group.PrimCount;
+
+        foreach (Vector3 position in positions)
+        {
+            if (!Permissions.CanRezObject(totalPrims, owner, position))
+                return false;
+        }
+        return true;
+    }
+
     public SceneObjectGroup ScriptRezObject(SceneObjectPart sourcePart, TaskInventoryItem item,
             UUID newSOGID,
             Vector3 pos, Quaternion? rot, Vector3 vel, int param, bool atRoot)
@@ -3571,15 +3590,6 @@ public partial class Scene
 
         int totalPrims  = sog.PrimCount;
 
-        if (!Permissions.CanRezObject(totalPrims, sourcePart.OwnerID, pos))
-            return null;
-
-        if (!Permissions.BypassPermissions())
-        {
-            if ((item.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
-                sourcePart.Inventory.RemoveInventoryItem(item.ItemID);
-        }
-
         //  position adjust
         if (totalPrims > 1) // nothing to do on a single prim
         {
@@ -3592,6 +3602,15 @@ public partial class Scene
                 off *= orot;
                 pos -= off;
             }
+        }
+
+        if (!Permissions.CanRezObject(totalPrims, sourcePart.OwnerID, pos))
+            return null;
+
+        if (!Permissions.BypassPermissions())
+        {
+            if ((item.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
+                sourcePart.Inventory.RemoveInventoryItem(item.ItemID);
         }
 
         if (sog.IsAttachment == false && sog.RootPart.Shape.State != 0)

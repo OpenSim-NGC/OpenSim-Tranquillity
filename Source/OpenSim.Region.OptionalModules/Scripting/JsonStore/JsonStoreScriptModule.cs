@@ -745,17 +745,16 @@ public class JsonStoreScriptModule  : INonSharedRegionModule
         Vector3 bbox = new Vector3();
         float offsetHeight;
         bool success = host.RootPart.Inventory.GetRezReadySceneObjects(item, out objlist, out veclist, out bbox, out offsetHeight);
-        if (! success)
+        if (! success || objlist.Count == 0 || veclist.Count != objlist.Count)
         {
             GenerateRuntimeError("Failed to create object");
             return;
         }
 
-        int totalPrims = 0;
-        foreach (SceneObjectGroup group in objlist)
-            totalPrims += group.PrimCount;
+        for (int i = 0; i < veclist.Count; i++)
+            veclist[i] += pos;
 
-        if (! m_scene.Permissions.CanRezObject(totalPrims, item.OwnerID, pos))
+        if (! m_scene.CanRezObjects(objlist, veclist, item.OwnerID))
         {
             GenerateRuntimeError("Not allowed to create the object");
             return;
@@ -770,7 +769,7 @@ public class JsonStoreScriptModule  : INonSharedRegionModule
         for (int i = 0; i < objlist.Count; i++)
         {
             SceneObjectGroup group = objlist[i];
-            Vector3 curpos = pos + veclist[i];
+            Vector3 curpos = veclist[i];
 
             if (group.IsAttachment == false && group.RootPart.Shape.State != 0)
             {
