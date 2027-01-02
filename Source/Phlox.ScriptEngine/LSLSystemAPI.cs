@@ -5558,6 +5558,9 @@ namespace Phlox.ScriptEngine
 
             m_host.ParentGroup.InvalidateDeepEffectivePerms();
             m_host.ParentGroup.AggregatePerms();
+            // The item was changed in place: have the next backup write the contents.
+            m_host.Inventory.ForceInventoryPersistence();
+            m_host.ParentGroup.HasGroupChanged = true;
         }
 
         private const uint FullPerms = (uint)OpenSim.Framework.PermissionMask.All;
