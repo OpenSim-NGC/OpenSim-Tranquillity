@@ -2404,7 +2404,7 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
                 OutPacket(kill, ThrottleOutPacketType.Task);
                 perpacket = localIDs.Count - i - 1;
                 if(perpacket == 0)
-                    break;
+                    return;
                 if(perpacket > 200)
                     perpacket = 200;
 
