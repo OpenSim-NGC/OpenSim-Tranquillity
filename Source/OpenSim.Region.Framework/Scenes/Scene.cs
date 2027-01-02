@@ -5955,7 +5955,7 @@ Label_GroupsDone:
 
     public int GetRootNPCCount()
     {
-        return m_sceneGraph.GetRootAgentCount();
+        return m_sceneGraph.GetRootNPCCount();
     }
 
     public int GetChildAgentCount()
