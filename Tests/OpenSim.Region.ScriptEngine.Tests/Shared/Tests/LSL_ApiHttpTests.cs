@@ -27,6 +27,7 @@
 
 using Nini.Config;
 using System.Net;
+using System.Net.Http;
 
 using OpenMetaverse;
 
@@ -348,6 +349,176 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
                 Assert.Equal("GET", method);
                 Assert.Equal("", body);
             }
+        }
+
+        private string RequestUrl()
+        {
+            m_lslApi.llRequestURL();
+            string url = Parameter(m_engine.PostedEvents[m_scriptItem.ItemID][0], 2);
+            m_engine.ClearPostedEvents();
+            return url;
+        }
+
+        private static async Task<(int Status, string Body)> SendAsync(HttpMethod method, string url, string contentType = null)
+        {
+            using HttpClient client = new() { Timeout = TimeSpan.FromSeconds(10) };
+            using HttpRequestMessage request = new(method, url);
+            if (contentType is not null)
+                request.Content = new StringContent("{}", System.Text.Encoding.UTF8, contentType);
+            using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+            return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        }
+
+        [Theory]
+        [InlineData("application/json")]
+        [InlineData("text/plain")]
+        [InlineData("application/x-www-form-urlencoded")]
+        [InlineData(null)]
+        public async Task LlReleaseURL_ThenAnyRequest_IsAnswered404(string contentType)
+        {
+            string url = RequestUrl();
+            m_lslApi.llReleaseURL(url);
+
+            (int status, string body) = await SendAsync(contentType is null ? HttpMethod.Get : HttpMethod.Post, url, contentType);
+
+            Assert.Equal(404, status);
+            Assert.NotEmpty(body);
+        }
+
+        // [LL-Functions] GoneScriptUrlNotFound = false: the empty 200 from before the fix.
+        [Fact]
+        public async Task LlReleaseURL_WithoutGoneScriptUrlNotFound_IsAnsweredWithAnEmpty200()
+        {
+            m_urlModule.GoneScriptUrlNotFound = false;
+            string url = RequestUrl();
+            m_lslApi.llReleaseURL(url);
+
+            Assert.Equal((200, ""), await SendAsync(HttpMethod.Post, url, "application/json"));
+        }
+
+        [Fact]
+        public async Task LlReleaseURL_WhileARequestWaits_WithoutGoneScriptUrlNotFound_IsAnsweredWithAnEmpty200()
+        {
+            m_urlModule.GoneScriptUrlNotFound = false;
+            m_urlModule.ResponseTimeoutMs = 2000;
+            string url = RequestUrl();
+            m_engine.PostEventHook += (_, _) => m_lslApi.llReleaseURL(url);
+
+            Assert.Equal((200, ""), await SendAsync(HttpMethod.Get, url));
+        }
+
+        [Theory]
+        [InlineData(null, true)]
+        [InlineData("true", true)]
+        [InlineData("false", false)]
+        public void GoneScriptUrlNotFound_IsReadFromLlFunctions(string setting, bool expected)
+        {
+            IConfigSource config = new IniConfigSource();
+            config.AddConfig("Network").Set("ExternalHostNameForLSL", "127.0.0.1");
+            config.Configs["Network"].Set("http_listener_port", m_server.Port);
+            if (setting != null)
+                config.AddConfig("LL-Functions").Set("GoneScriptUrlNotFound", setting);
+            UrlModule module = new();
+
+            module.Initialise(config);
+            module.AddRegion(m_scene);
+
+            Assert.Equal(expected, module.GoneScriptUrlNotFound);
+            Assert.Equal(expected, m_server.GoneScriptUrlNotFound);
+        }
+
+        // Second Life answers a request nobody answers, and one whose URL is released while it waits, with the same 504 when
+        // the time is up (measured on the main grid). OpenSimulator's status for it is 500.
+        [Theory]
+        [InlineData(false, false, 500, "Script timeout")]
+        [InlineData(true, false, 500, "Script timeout")]
+        [InlineData(false, true, 504, "Timed out waiting for response from internal server.")]
+        [InlineData(true, true, 504, "Timed out waiting for response from internal server.")]
+        public async Task ARequestTheScriptDoesNotAnswer_IsAnsweredWhenTheTimeIsUp(
+            bool releaseTheUrl, bool secondLifeHttpIn, int expectedStatus, string expectedBody)
+        {
+            m_urlModule.ResponseTimeoutMs = 2000;
+            m_urlModule.SecondLifeHttpIn = secondLifeHttpIn;
+            string url = RequestUrl();
+            if (releaseTheUrl)
+                m_engine.PostEventHook += (_, _) => m_lslApi.llReleaseURL(url);
+            System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
+
+            (int status, string body) = await SendAsync(HttpMethod.Get, url);
+
+            Assert.Equal((expectedStatus, expectedBody), (status, body));
+            Assert.True(waited.ElapsedMilliseconds >= 1500, $"answered after {waited.ElapsedMilliseconds} ms");
+        }
+
+        [Fact]
+        public async Task LlHTTPResponse_ThenTheScriptGoes_StillSendsTheAnswer()
+        {
+            string url = RequestUrl();
+            m_engine.PostEventHook += (_, evp) =>
+            {
+                m_lslApi.llHTTPResponse(evp.Params[0].ToString(), 200, "goodbye");
+                m_urlModule.ScriptRemoved(m_scriptItem.ItemID);
+            };
+
+            Assert.Equal((200, "goodbye"), await SendAsync(HttpMethod.Get, url));
+        }
+
+        // Without [LL-Functions] SecondLifeHttpIn: decoded, as OpenSimulator has always given it.
+        [Theory]
+        [InlineData("a=1&b=2", "a=1&b=2")]
+        [InlineData("name=Fish%20%26%20Chips%3D1", "name=Fish & Chips=1")]
+        [InlineData("", "")]
+        public async Task LlGetHTTPHeader_QueryStringWithoutTheSetting_IsDecoded(string sent, string expected)
+        {
+            Assert.Equal(expected, await QueryStringTheScriptSees(sent));
+        }
+
+        [Theory]
+        [InlineData(null, false)]
+        [InlineData("false", false)]
+        [InlineData("true", true)]
+        public void SecondLifeHttpIn_IsReadFromLlFunctions(string setting, bool expected)
+        {
+            IConfigSource config = new IniConfigSource();
+            config.AddConfig("Network").Set("ExternalHostNameForLSL", "127.0.0.1");
+            if (setting != null)
+                config.AddConfig("LL-Functions").Set("SecondLifeHttpIn", setting);
+            UrlModule module = new();
+
+            module.Initialise(config);
+
+            Assert.Equal(expected, module.SecondLifeHttpIn);
+        }
+
+        // With it, SL: "The text past the first "?" in the url" (https://wiki.secondlife.com/wiki/LlGetHTTPHeader).
+        [Theory]
+        [InlineData("a=1&b=2", "a=1&b=2")]
+        [InlineData("name=Fish%20%26%20Chips%3D1", "name=Fish%20%26%20Chips%3D1")]
+        [InlineData("a=1+2&a=3", "a=1+2&a=3")]
+        [InlineData("flag&x=", "flag&x=")]
+        [InlineData("who?=me", "who?=me")]
+        [InlineData("", "")]
+        public async Task LlGetHTTPHeader_QueryStringWithTheSetting_IsTheTextAsSent(string sent, string expected)
+        {
+            m_urlModule.SecondLifeHttpIn = true;
+
+            Assert.Equal(expected, await QueryStringTheScriptSees(sent));
+        }
+
+        private async Task<string> QueryStringTheScriptSees(string sent)
+        {
+            string url = RequestUrl();
+            string got = null;
+            m_engine.PostEventHook += (_, evp) =>
+            {
+                string id = evp.Params[0].ToString();
+                got = m_lslApi.llGetHTTPHeader(id, "x-query-string");
+                m_lslApi.llHTTPResponse(id, 200, "ok");
+            };
+
+            await SendAsync(HttpMethod.Get, url + "/path" + (sent.Length > 0 ? "?" + sent : ""));
+
+            return got;
         }
 
         private void AssertHttpResponse(string uri, string expectedResponse)

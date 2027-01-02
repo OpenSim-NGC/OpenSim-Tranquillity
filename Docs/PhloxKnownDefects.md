@@ -179,6 +179,9 @@ when it fails early, as SL documents; InWorldz returned at once from an early fa
   Phlox's own; SL's exact wording is not documented.
 - `llHTTPRequest` and `llSendRemoteData` obey the same outbound URL filter as YEngine
   (`[Network] OutboundDisallowForUserScripts`).
+- `llGetHTTPHeader`'s `x-query-string` is already decoded, and a request the script never answers gets a 500, unless
+  `[LL-Functions] SecondLifeHttpIn = true`: then it is the query string as it was sent, and the answer is a 504, as in SL
+  ([LlGetHTTPHeader](https://wiki.secondlife.com/wiki/LlGetHTTPHeader)). YEngine is the same.
 
 ### Values that differ from SL
 - `llHash` uses the DJB2 hash. SL uses SDBM
