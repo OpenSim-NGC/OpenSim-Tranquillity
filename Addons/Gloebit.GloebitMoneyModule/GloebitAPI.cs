@@ -42,6 +42,13 @@ namespace Gloebit.GloebitMoneyModule;
 public class GloebitAPI {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
+    /// <summary>
+    /// MODULE_VERSION is sent to Gloebit on every request, with the simulator version, so Gloebit can
+    /// tell which module each grid runs (for example, to let grids know when a release affects them).
+    /// The upstream Gloebit module sends its own version here; NGC's copy sends "ngc-" and the NGC version.
+    /// </summary>
+    public static readonly string MODULE_VERSION = "ngc-" + OpenSim.VersionInfo.VersionNumber;
+
     public readonly string m_key;
     private string m_keyAlias;
     private string m_secret;
@@ -1026,6 +1033,10 @@ public class GloebitAPI {
     
         // Create http web request from URL
         HttpRequestMessage request = new(new HttpMethod(method), requestURI);
+
+        // Tell Gloebit which module and simulator version sent this request.
+        request.Headers.TryAddWithoutValidation("X-Gloebit-Module-Version", MODULE_VERSION);
+        request.Headers.TryAddWithoutValidation("X-Gloebit-Platform-Version", OpenSim.VersionInfo.Version.Trim());
     
         // Add authorization header
         if (user != null && user.GloebitToken != "") {
@@ -1092,6 +1103,60 @@ public class GloebitAPI {
         return( paramBuilder.ToString() );
     }
     
+    /// <summary>
+    /// REPORT_TIMEOUT_MS bounds a startup report: ReportModuleStartupAsync gives up if no
+    /// response has arrived by then.
+    /// </summary>
+    public const int REPORT_TIMEOUT_MS = 5000;
+
+    // s_reportRejectionLogged is 1 once a rejected (403) startup report has been logged at
+    // Warning, so a misconfigured sim warns once per process rather than once per region.
+    private static int s_reportRejectionLogged = 0;
+
+    /// <summary>
+    /// ReportModuleStartupAsync sends report (this app, region, grid and versions) to Gloebit's
+    /// /module-report endpoint, signed with this app's secret (X-Gloebit-Signature) so Gloebit
+    /// knows it came from this app.  It gives up after REPORT_TIMEOUT_MS.  The response is only
+    /// checked for a 403; any failure is logged at debug level, not as an error, since the report
+    /// is optional and must never affect the region.
+    /// </summary>
+    /// <param name="report">the report's fields, sent as a JSON object.</param>
+    public async Task ReportModuleStartupAsync(OSDMap report) {
+        GloebitUser noUser = null;  // the report is the app's, not a user's
+        try {
+            using HttpRequestMessage request = BuildGloebitRequest("module-report", "POST", noUser, "application/json", report);
+            if (request == null) {
+                return;
+            }
+            // Sign the body exactly as it will be sent.
+            string body = Encoding.UTF8.GetString(await request.Content.ReadAsByteArrayAsync().ConfigureAwait(false));
+            request.Headers.TryAddWithoutValidation("X-Gloebit-Signature", ComputeModuleReportSignature(m_secret, body));
+
+            using CancellationTokenSource timeout = new CancellationTokenSource(REPORT_TIMEOUT_MS);
+            using HttpClient client = WebUtil.GetLegacyHttpClient(REPORT_TIMEOUT_MS);
+            using HttpResponseMessage response = await client.SendAsync(request, timeout.Token).ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.Forbidden && Interlocked.Exchange(ref s_reportRejectionLogged, 1) == 0) {
+                // Gloebit didn't recognize the app or its signature: likely a wrong GLBKey or GLBSecret.
+                m_log.LogWarning("[GLOEBITMONEYMODULE] Gloebit rejected this sim's startup report (403); check GLBKey and GLBSecret.  Further rejections are logged at debug.");
+            } else if (!response.IsSuccessStatusCode) {
+                m_log.LogDebug("[GLOEBITMONEYMODULE] Startup report not accepted: HTTP {0}", (int)response.StatusCode);
+            }
+        } catch (Exception e) {
+            m_log.LogDebug("[GLOEBITMONEYMODULE] Startup report failed: {0}", e.Message);
+        }
+    }
+
+    /// <summary>
+    /// ComputeModuleReportSignature returns the hex signature for a startup report body: an
+    /// HMAC-SHA256, keyed with the app's secret, of "gloebit-module-report\n" followed by body
+    /// exactly as sent.  Gloebit's /module-report endpoint computes the same to verify it.
+    /// </summary>
+    public static string ComputeModuleReportSignature(string secret, string body) {
+        string message = "gloebit-module-report\n" + body;
+        byte[] hash = System.Security.Cryptography.HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret ?? String.Empty), Encoding.UTF8.GetBytes(message));
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
     /***********************************************/
     /** GLOEBIT ASYNCHRONOUS API HELPER FUNCTIONS **/
     /***********************************************/

@@ -232,6 +232,14 @@ public class GloebitAPIWrapper : GloebitAPI.IAsyncEndpointCallback {
     /// <param name ="forceAuthOnInvalidToken">Bool indicating whether we should request auth on failures from lack of auth</param>
     /// <param name="userName">string name of the user in this application.</param>
     /// <returns>Gloebit balance for the Gloebit account linked to this user or 0.0.</returns>
+    /// <summary>
+    /// ReportModuleStartupAsync sends report to Gloebit's /module-report endpoint, signed with this
+    /// app's secret.  See <see cref="GloebitAPI.ReportModuleStartupAsync"/>.
+    /// </summary>
+    public Task ReportModuleStartupAsync(OSDMap report) {
+        return m_api.ReportModuleStartupAsync(report);
+    }
+
     public double GetUserBalance(UUID userIDOnApp, bool forceAuthOnInvalidToken, string userName)
     {
         m_log.LogDebug("[GLOEBITMONEYMODULE] GetAppUserBalance userIDOnApp:{0}", userIDOnApp);
