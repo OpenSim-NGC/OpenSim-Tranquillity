@@ -763,7 +763,10 @@ public class SceneGraph
     /// <summary>
     /// Remove a presence from the scene
     /// </summary>
-    protected internal void RemoveScenePresence(UUID agentID)
+    /// <param name="alreadyCounted">
+    /// True when removeUserCount has already taken this presence off the root or child count.
+    /// </param>
+    protected internal void RemoveScenePresence(UUID agentID, bool alreadyCounted = false)
     {
         if (!Entities.Remove(agentID))
         {
@@ -787,10 +790,15 @@ public class SceneGraph
                 m_scenePresenceLocalIDMap.Remove(oldref.LocalId);
                 m_scenePresenceList = null;
                 if(oldref.IsChildAgent)
-                    --m_numChildAgents;
+                {
+                    if(!alreadyCounted)
+                        --m_numChildAgents;
+                }
                 else
                 {
-                    --m_numRootAgents;
+                    if(!alreadyCounted)
+                        --m_numRootAgents;
+                    // removeUserCount does not count NPCs
                     if(oldref.IsNPC)
                         --m_numRootNPC;
                 }
