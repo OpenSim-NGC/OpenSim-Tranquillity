@@ -9,6 +9,14 @@
 
     ; cache directory can be shared by multiple instances
     CacheDirectory = ./assetcache
+    ; The cache files are kept in a format2 subfolder of this directory. Files that older builds
+    ; wrote directly in this directory in the old binary format cannot be read any more. The
+    ; region server does not remove them by itself: at start it logs one line when the directory
+    ; holds any. Console command "fcache removelegacy [confirm]":
+    ;     Count the cache files written by older builds in the old format, which are no longer read;
+    ;     with confirm, remove them.
+    ; Only files in the old format whose name is an asset id are counted or removed; nothing else
+    ; in the directory is touched.
     ; Other examples:
     ;CacheDirectory = /directory/writable/by/OpenSim/instance
 
@@ -82,6 +90,13 @@
     ; How often {in hours} should the disk be checked for expired files
     ; Specify 0 to disable expiration checking
     FileCleanupTimer = 0.0  ; disabled
+
+    ; Largest size of the file cache, in megabytes; 0 for no limit. When the cache is over it, a check
+    ; made a minute after start and then about every 15 minutes removes the least recently used
+    ; files until the cache is below 90% of the limit. Assets that exist only in the region's cache
+    ; (local or temporary ones) are never removed, so the cache can stay above the limit if they fill it.
+    ; The limit and the current size show in "fcache status".
+    MaxFileCacheSizeMB = 0
 
     ; If WAIT_ON_INPROGRESS_REQUESTS has been defined then this specifies how
     ; long (in miliseconds) to block a request thread while trying to complete
