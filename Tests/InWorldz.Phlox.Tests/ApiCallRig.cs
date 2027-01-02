@@ -34,9 +34,9 @@ internal sealed class ApiCallRig : IDisposable
     public readonly SchedulerHarness H;
     public readonly UUID Item;
 
-    public ApiCallRig(Action<IConfigSource> configure = null, string source = "default { state_entry() { } }")
+    public ApiCallRig(Action<IConfigSource> configure = null, string source = "default { state_entry() { } }", bool withYEngine = false)
     {
-        H = new SchedulerHarness(configure);
+        H = new SchedulerHarness(configure, withYEngine: withYEngine);
         Item = H.RezScript(source);
         Assert.True(H.PumpUntil(() => H.RunStateOf(Item) == "Waiting", TestWait.Default),
             "the script never loaded: " + H.RunStateOf(Item));

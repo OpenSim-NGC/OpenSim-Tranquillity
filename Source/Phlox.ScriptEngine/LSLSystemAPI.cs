@@ -2112,9 +2112,29 @@ namespace Phlox.ScriptEngine
             scale.X = Math.Max(0.01f, Math.Min(64f, scale.X));
             scale.Y = Math.Max(0.01f, Math.Min(64f, scale.Y));
             scale.Z = Math.Max(0.01f, Math.Min(64f, scale.Z));
-            m_host.Resize(scale);
+            ResizeIfChanged(m_host, scale);
             PhySleep();
         }
+        /// <summary>
+        /// Resize a prim unless it already has that size once the scene's size limits are applied (the clamp
+        /// SceneObjectPart.Resize makes). YEngine SetScale does the same: an unchanged size sends no update.
+        /// </summary>
+        private static void ResizeIfChanged(SceneObjectPart part, Vector3 scale)
+        {
+            Scene scene = part.ParentGroup?.Scene;
+            if (scene != null)
+            {
+                bool physical = part.PhysActor != null && part.PhysActor.IsPhysical;
+                float min = physical ? scene.m_minPhys : scene.m_minNonphys;
+                float max = physical ? scene.m_maxPhys : scene.m_maxNonphys;
+                scale.X = Utils.Clamp(scale.X, min, max);
+                scale.Y = Utils.Clamp(scale.Y, min, max);
+                scale.Z = Utils.Clamp(scale.Z, min, max);
+            }
+            if (scale == part.Scale) return;
+            part.Resize(scale);
+        }
+
         public int llScaleByFactor(float factor)
         {
             // SL: uniformly scale the entire linkset by factor. Returns TRUE on success.
@@ -4292,7 +4312,9 @@ namespace Phlox.ScriptEngine
         {
             if (action == CLICK_ACTION_PAY && !HasMoneyEvent(part) && !HasMoneyEvent(part.ParentGroup?.RootPart))
                 action = CLICK_ACTION_NONE;
+            byte old = part.ClickAction;
             part.ClickAction = (byte)action;
+            if (part.ClickAction == old) return;   // YEngine SetPartClickAction: an unchanged action sends nothing
             if (part.ParentGroup != null) part.ParentGroup.HasGroupChanged = true;
             part.ScheduleFullUpdate();
         }
@@ -7388,8 +7410,20 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             float g = Math.Max(0f, Math.Min(1f, color.Y));
             float b = Math.Max(0f, Math.Min(1f, color.Z));
             // This tree's SOP already has SetFaceColorAlpha. Passing null alpha preserves per-face alpha.
-            part.SetFaceColorAlpha(face, new Vector3(r, g, b), null);
-            part.SendFullUpdateToAllClients();
+            SetFaceColorAlphaAndSend(part, face, new Vector3(r, g, b), null);
+        }
+
+        /// <summary>
+        /// SetFaceColorAlpha, then the immediate full update to every viewer, but only when the colour changed
+        /// (SceneObjectPart.UpdateTextureEntry replaces the texture entry only then). A script that sets the colour
+        /// a face already has sends nothing and raises no changed event, as in YEngine, which sends no update of its own.
+        /// </summary>
+        private static void SetFaceColorAlphaAndSend(SceneObjectPart part, int face, Vector3 color, float? alpha)
+        {
+            byte[] before = part.Shape.TextureEntry;
+            part.SetFaceColorAlpha(face, color, alpha);
+            if (!ReferenceEquals(before, part.Shape.TextureEntry))
+                part.SendFullUpdateToAllClients();
         }
 
         /// <summary>Set alpha (0..1) on a face or all faces, preserving existing RGB.</summary>
@@ -8010,8 +8044,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     try { color = (Vector3)data[idx++]; } catch { idx++; break; }
                     try { alpha = (float)Convert.ToDouble(data[idx++]); } catch { break; }
                     alpha = Math.Max(0f, Math.Min(1f, alpha));
-                    part.SetFaceColorAlpha(face, color, alpha);
-                    part.SendFullUpdateToAllClients();
+                    SetFaceColorAlphaAndSend(part, face, color, alpha);
                     break;
                 }
 
@@ -8103,9 +8136,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     try { mat = Convert.ToInt32(data[idx++]); } catch { break; }
                     // PRIM_MATERIAL_STONE (0) to PRIM_MATERIAL_LIGHT (7); Halcyon refused anything else.
                     if (mat < 0 || mat > 7) break;
+                    // The Material setter marks the group changed and schedules the full update itself, and only
+                    // when the material or its friction or bounce differ (YEngine relies on that too).
                     part.Material = (byte)mat;
-                    if (part.ParentGroup != null) part.ParentGroup.HasGroupChanged = true;
-                    part.ScheduleFullUpdate();
                     break;
                 }
 
@@ -8118,7 +8151,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     scale.X = Math.Max(0.01f, Math.Min(64f, scale.X));
                     scale.Y = Math.Max(0.01f, Math.Min(64f, scale.Y));
                     scale.Z = Math.Max(0.01f, Math.Min(64f, scale.Z));
-                    part.Resize(scale);
+                    ResizeIfChanged(part, scale);
                     PhySleep();   // Halcyon's SetPrimParams PRIM_SIZE goes through SetScale
                     break;
                 }
