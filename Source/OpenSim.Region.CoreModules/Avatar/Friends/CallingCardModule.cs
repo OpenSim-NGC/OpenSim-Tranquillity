@@ -68,7 +68,7 @@ public class CallingCardModule : ISharedRegionModule, ICallingCardModule
         m_Scenes.Remove(scene);
 
         scene.EventManager.OnNewClient -= OnNewClient;
-        scene.EventManager.OnIncomingInstantMessage +=
+        scene.EventManager.OnIncomingInstantMessage -=
                 OnIncomingInstantMessage;
 
         scene.UnregisterModuleInterface<ICallingCardModule>(this);
@@ -79,6 +79,7 @@ public class CallingCardModule : ISharedRegionModule, ICallingCardModule
         if (!m_Enabled)
             return;
         scene.EventManager.OnNewClient += OnNewClient;
+        scene.EventManager.OnIncomingInstantMessage += OnIncomingInstantMessage;
     }
 
     public void PostInitialise()
@@ -146,6 +147,10 @@ public class CallingCardModule : ISharedRegionModule, ICallingCardModule
     private void DoCallingCardOffer(IClientAPI dest, UUID from)
     {
         UUID itemID = CreateCallingCard(dest.AgentId, from, UUID.Zero, false);
+
+        // No card could be made (no account here for the sender, or nowhere to put it): there is nothing to offer.
+        if (itemID.IsZero())
+            return;
 
         dest.SendOfferCallingCard(from, itemID);
     }
