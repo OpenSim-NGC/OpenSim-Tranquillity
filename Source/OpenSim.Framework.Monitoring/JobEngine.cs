@@ -194,12 +194,15 @@ public class JobEngine
     /// </param>
     public bool QueueJob(Job job)
     {
-        if (!IsRunning)
-            return false;
-
-        if (m_jobQueue.Count < m_jobQueue.BoundedCapacity)
+        bool queued;
+        lock (JobLock)
         {
-            lock (JobLock)
+            // Under the lock: Stop takes the queue away
+            if (!IsRunning)
+                return false;
+
+            queued = m_jobQueue.Count < m_jobQueue.BoundedCapacity;
+            if (queued)
             {
                 m_jobQueue.Add(job);
 
@@ -209,6 +212,10 @@ public class JobEngine
                     ++m_numberThreads;
                 }
             }
+        }
+
+        if (queued)
+        {
             if (!m_warnOverMaxQueue)
                 m_warnOverMaxQueue = true;
 

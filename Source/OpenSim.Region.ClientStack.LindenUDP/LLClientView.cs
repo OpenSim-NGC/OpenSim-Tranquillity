@@ -324,6 +324,13 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
     public LLImageManager ImageManager { get; private set; }
 
     public JobEngine m_asyncPacketProcess;
+
+    /// <summary>
+    /// The queue of the requests a search module answers by asking a search service (the Dir* and event queries, and
+    /// the map's land sales and events). Its answer can take as long as an HTTP timeout, and a request
+    /// that waits for it must not hold up the client's other packets, its logout among them.
+    /// </summary>
+    public readonly JobEngine m_searchPacketProcess;
     private readonly LLUDPServer m_udpServer;
     private readonly LLUDPClient m_udpClient;
     internal readonly UUID m_sessionId;
@@ -556,6 +563,8 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         // packet parked a thread-pool thread per active client, and with a few dozen avatars the pool ran out: every
         // queued packet (map search, teleport, CompleteAgentMovement) and every timer waited seconds for a thread.
         m_asyncPacketProcess = new JobEngine(name, name, 0);
+        name = $"SearchInUDP-{m_agentId}";
+        m_searchPacketProcess = new JobEngine(name, name, 0);
         IsActive = true;
 
         m_supportViewerCache = m_udpServer.SupportViewerObjectsCache;
@@ -638,6 +647,7 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         try
         {
             m_asyncPacketProcess.Stop();
+            m_searchPacketProcess.Stop();
 
             // Flush all of the packets out of the UDP server for this client
             m_udpServer?.Flush(m_udpClient);
@@ -786,7 +796,8 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
                 Packet lp = packet;
                 StaticPacketMethod m = spp.method;
                 LLClientView c = this;
-                _ = m_asyncPacketProcess.QueueJob(packet.Type.ToString(), () => { m(c,lp); });
+                JobEngine queue = spp.Search ? m_searchPacketProcess : m_asyncPacketProcess;
+                _ = queue.QueueJob(packet.Type.ToString(), () => { m(c,lp); });
             }
             else
             {
@@ -819,6 +830,7 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
     public virtual void Start()
     {
         m_asyncPacketProcess.Start();
+        m_searchPacketProcess.Start();
         m_scene.AddNewAgent(this, PresenceType.User);
 
         //RefreshGroupMembership();
@@ -8769,13 +8781,13 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
 
         { PacketType.CreateNewOutfitAttachments, new(HandleCreateNewOutfitAttachments, true) },
 
-        { PacketType.DirFindQuery, new(HandleDirFindQuery, true) },
-        { PacketType.DirPlacesQuery, new(HandleDirPlacesQuery, true) },
-        { PacketType.DirClassifiedQuery, new(HandleDirClassifiedQuery, true) },
-        { PacketType.DirLandQuery, new(HandleDirLandQuery, true) },
-        { PacketType.DirPopularQuery, new(HandleDirPopularQuery, true) },
+        { PacketType.DirFindQuery, new(HandleDirFindQuery, true, search: true) },
+        { PacketType.DirPlacesQuery, new(HandleDirPlacesQuery, true, search: true) },
+        { PacketType.DirClassifiedQuery, new(HandleDirClassifiedQuery, true, search: true) },
+        { PacketType.DirLandQuery, new(HandleDirLandQuery, true, search: true) },
+        { PacketType.DirPopularQuery, new(HandleDirPopularQuery, true, search: true) },
 
-        { PacketType.EventInfoRequest, new(HandleEventInfoRequest, true) },
+        { PacketType.EventInfoRequest, new(HandleEventInfoRequest, true, search: true) },
 
         { PacketType.OfferCallingCard, new(HandleOfferCallingCard, true) },
         { PacketType.AcceptCallingCard, new(HandleAcceptCallingCard, true) },
@@ -11674,6 +11686,16 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
     {
         MapItemRequestPacket mirpk = (MapItemRequestPacket)Pack;
 
+        // The avatars on the map are answered here. The rest (land for sale, events) a search module may ask a search
+        // service for, and this is the thread that takes in the packets of every client in the region.
+        if (mirpk.RequestData.ItemType == (uint)GridItemType.AgentLocations)
+            RequestMapItems(c, mirpk);
+        else
+            _ = c.m_searchPacketProcess.QueueJob(nameof(PacketType.MapItemRequest), () => RequestMapItems(c, mirpk));
+    }
+
+    private static void RequestMapItems(LLClientView c, MapItemRequestPacket mirpk)
+    {
         //m_log.LogDebug(mirpk.ToString());
         try
         {
@@ -13530,10 +13552,11 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         public readonly bool Async = doasync;
     }
 
-    private readonly struct StaticPacketProcessor(StaticPacketMethod m, bool doasync)
+    private readonly struct StaticPacketProcessor(StaticPacketMethod m, bool doasync, bool search = false)
     {
         public readonly StaticPacketMethod method = m;
         public readonly bool Async = doasync;
+        public readonly bool Search = search;   // with Async: on the search queue, see m_searchPacketProcess
     }
 
     public void SendAvatarInterestsReply(UUID avatarID, uint wantMask, string wantText, uint skillsMask, string skillsText, string languages)
