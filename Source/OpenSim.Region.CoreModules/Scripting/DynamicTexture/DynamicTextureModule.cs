@@ -562,11 +562,16 @@ public class DynamicTextureModule : ISharedRegionModule, IDynamicTextureManager
 
         private byte[] BlendTextures(byte[] frontImage, byte[] backImage, byte newAlpha)
         {
+            if (frontImage is null || frontImage.Length == 0)
+                return null;
+
+            // An old texture without data is no old texture: there is nothing to blend with, but the alpha still counts
+            bool hasBack = backImage is not null && backImage.Length > 0;
             try
             {
                 using var front = DecodeTexture(frontImage);
-                using var back = backImage is null ? null : DecodeTexture(backImage);
-                if (front is null || (backImage is not null && back is null))
+                using var back = hasBack ? DecodeTexture(backImage) : null;
+                if (front is null || (hasBack && back is null))
                     return null;
                 using var result = back is null ? SetAlpha(front, newAlpha) : MergeBitMaps(front, back, newAlpha);
                 return Jpeg2000.EncodeBitmap(result, VectorRenderModule.TextureEncoding);
