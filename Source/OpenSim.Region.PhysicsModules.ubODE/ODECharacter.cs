@@ -137,6 +137,10 @@ public class OdeCharacter : PhysicsActor
 
     private bool m_freemove = false;
 
+    // a jump: the speed it is about to start with, and whether the avatar is still going up from it
+    private float m_jumpStart = 0f;
+    private bool m_jumping = false;
+
     // private string m_name = String.Empty;
     // other filter control
 
@@ -863,10 +867,10 @@ public class OdeCharacter : PhysicsActor
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public override void AvatarJump(float impulseZ)
+    public override void AvatarJump(float speed)
     {
-        // convert back to force and remove mass effect
-        AddChange(Changes.Force, new Vector3(0, 0, impulseZ * m_massInvTimeScaled));
+        if (float.IsFinite(speed) && speed > 0f)
+            AddChange(Changes.AvatarJump, speed);
     }
 
     public override void AddAngularForce(Vector3 force, bool pushforce)
@@ -1259,6 +1263,12 @@ public class OdeCharacter : PhysicsActor
         Vector3 vec = Vector3.Zero;
         float terrainheight = m_parent_scene.GetTerrainHeightAtXY(tmpX, tmpY);
 
+        if (m_jumping && (m_flying || (m_jumpStart == 0f && vel.Z <= 0f)))
+        {
+            m_jumping = false;
+            m_jumpStart = 0f;
+        }
+
         bool hoverPIDActive = false;
         if (m_useHoverPID && m_PIDHoverTau != 0 && m_PIDHoverHeight != 0)
         {
@@ -1298,7 +1308,8 @@ public class OdeCharacter : PhysicsActor
             }
         }
 
-        if (aabbminz < terrainheight)
+        // the ground does not hold back a jump
+        if (aabbminz < terrainheight && !m_jumping)
         {
             if (ctv.Z < 0f)
                 ctv.Z = 0f;
@@ -1392,6 +1403,9 @@ public class OdeCharacter : PhysicsActor
         if (!m_iscolliding)
             CollideNormal.Z = 0;
 
+        // while a jump goes up, what the avatar touches does not hold it back
+        bool onSurface = m_iscolliding && !m_jumping;
+
         tviszero = ctv.IsZero();
         if (!tviszero)
         {
@@ -1399,7 +1413,7 @@ public class OdeCharacter : PhysicsActor
 
             // movement relative to surface if moving on it
             // dont disturbe vertical movement, ie jumps
-            if (m_iscolliding && !m_flying && ctv.Z == 0f && CollideNormal.Z > 0.2f && CollideNormal.Z < 0.94f)
+            if (onSurface && !m_flying && ctv.Z == 0f && CollideNormal.Z > 0.2f && CollideNormal.Z < 0.94f)
             {
                 float p = ctv.X * CollideNormal.X + ctv.Y * CollideNormal.Y;
                 ctv.X *= MathF.Sqrt(1 - CollideNormal.X * CollideNormal.X);
@@ -1416,7 +1430,7 @@ public class OdeCharacter : PhysicsActor
             //  if velocity is zero, use position control; otherwise, velocity control
             if (tviszero)
             {
-                if (m_iscolliding || m_flying)
+                if (onSurface || m_flying)
                 {
                     //  keep track of where we stopped.  No more slippin' & slidin'
                     if (!_zeroFlag)
@@ -1463,7 +1477,7 @@ public class OdeCharacter : PhysicsActor
                 m_pidControllerActive = true;
                 _zeroFlag = false;
 
-                if (m_iscolliding)
+                if (onSurface)
                 {
                     if (!m_flying)
                     {
@@ -1556,6 +1570,22 @@ public class OdeCharacter : PhysicsActor
             else
                 vec.Z -= .16f * m_mass * vel.Z;
         }
+
+        if (!m_flying && !hoverPIDActive && !m_freemove)
+        {
+            if (m_jumpStart > 0f)
+            {
+                // half a step of gravity less, so that the height does not depend on the step time
+                vec.Z = (m_jumpStart - vel.Z) * m_massInvTimeScaled - 0.5f * m_scenegravityForceZ;
+            }
+            else if (m_jumping)
+            {
+                // what the world's damping takes from the jump
+                vec.Z += vel.Z * ODEScene.LinearDamping * m_massInvTimeScaled;
+            }
+        }
+
+        m_jumpStart = 0f;
 
         if (m_flying || hoverPIDActive)
         {
@@ -2041,6 +2071,8 @@ public class OdeCharacter : PhysicsActor
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void setFreeMove()
     {
+        m_jumping = false;
+        m_jumpStart = 0f;
         m_pidControllerActive = true;
         _zeroFlag = false;
         m_targetVelocity = Vector3.Zero;
@@ -2067,6 +2099,31 @@ public class OdeCharacter : PhysicsActor
                 UBOdeNative.BodyAddForce(Body, newForce.X, newForce.Y, newForce.Z);
             UBOdeNative.BodyEnable(Body);
         }
+    }
+
+    // The avatar keeps the velocity its controls ask for, so it jumps the same way standing, walking or running
+    private void changeAvatarJump(float speed)
+    {
+        if (Body == IntPtr.Zero || m_flying)
+            return;
+
+        m_jumpStart = speed;
+        m_jumping = true;
+
+        m_pidControllerActive = true;
+        m_freemove = false;
+        _zeroFlag = false;
+        Colliderfilter = int.MinValue;
+        m_colliderObjectfilter = -1;
+        m_colliderGroundfilter = -1;
+
+        m_iscolliding = false;
+        m_iscollidingGround = false;
+        m_iscollidingObj = false;
+
+        // a body that fell asleep, as one pressed against a wall does, still holds the force of its last step
+        UBOdeNative.BodySetForce(Body, 0f, 0f, 0f);
+        UBOdeNative.BodyEnable(Body);
     }
 
     // for now momentum is actually velocity
@@ -2201,6 +2258,10 @@ public class OdeCharacter : PhysicsActor
 
             case Changes.AvatarSize:
                 changeAvatarSize((strAvatarSize)arg);
+                break;
+
+            case Changes.AvatarJump:
+                changeAvatarJump((float)arg);
                 break;
 
             case Changes.Momentum:

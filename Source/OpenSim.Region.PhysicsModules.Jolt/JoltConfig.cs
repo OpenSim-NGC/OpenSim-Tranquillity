@@ -51,7 +51,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         public int BodyUpdateBufferMax = 65536;
         public int CharacterUpdateBufferMax = 1024;
         public int ContactBufferMax = 0;           // 0 = the backend's contact ring capacity
-        public float AvatarJumpSpeed = 4.0f;       // CharacterDesc.JumpSpeed, m/s
+        public float AvatarJumpSpeed = 0f;         // m/s; 0 = the speed the simulator asks for
         public float AvatarWalkSpeedFactor = DefaultAvatarWalkSpeedFactor;   // times the speed ScenePresence asks for
         public float AvatarRunSpeedFactor = DefaultAvatarRunSpeedFactor;     // the same, with always run on
         public float AvatarFlySpeedFactor = DefaultAvatarFlySpeedFactor;     // the same, flying

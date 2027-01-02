@@ -1111,7 +1111,6 @@ namespace OpenSim.Region.OptionalModules.World.NPC
         private const float DEFAULT_STOP_FOLLOW_DISTANCE = 2f;      // Halcyon AvatarFollowerDescription
         private const float DEFAULT_START_FOLLOW_DISTANCE = 3f;
         private const float DEFAULT_LOST_AVATAR_DISTANCE = 1000f;
-        private const float FOLLOW_JUMP_IMPULSE = 9.4f;             // what ScenePresenceAnimator gives an avatar's jump
 
         // Halcyon AvatarFollowerDescription: BOT_ALLOW_RUNNING (1), BOT_ALLOW_FLYING (2), BOT_ALLOW_JUMPING (3) and
         // BOT_REQUIRES_LINE_OF_SIGHT (5) are integers, 1 for yes (the first three default to yes, the last to no);
@@ -1242,7 +1241,7 @@ namespace OpenSim.Region.OptionalModules.World.NPC
             bool run = data.FollowAllowRunning && target.SetAlwaysRun;
             m_npcModule.MoveToTarget(data.BotID, scene, targetPos, !fly, !fly, run);
             if (jump && bot.IsColliding)
-                bot.PhysicsActor?.AvatarJump(FOLLOW_JUMP_IMPULSE);
+                bot.PhysicsActor?.AvatarJump(ScenePresence.JumpSpeed);
         }
 
         // Whether an object stands on the line from 'from' to 'to': a prim, not an attachment or phantom, that the line

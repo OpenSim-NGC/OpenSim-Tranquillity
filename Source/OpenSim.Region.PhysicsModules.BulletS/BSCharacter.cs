@@ -684,9 +684,19 @@ public sealed class BSCharacter : BSPhysObject
         set { _PIDTau = value; }
     }
 
-    public override void AvatarJump(float impulseZ)
+    public override void AvatarJump(float speed)
     {
-        AddForce(false, new OMV.Vector3(0, 0, 0.22f * Mass * impulseZ / PhysScene.m_fixedTimeStep));
+        if (!float.IsFinite(speed) || speed <= 0f)
+            return;
+
+        PhysScene.TaintedObject(LocalID, "BSCharacter.AvatarJump", delegate()
+        {
+            if (_flying || m_moveActor == null || !PhysBody.HasPhysicalBody)
+                return;
+            m_moveActor.StartJump();
+            // Half an inner step of gravity more, so that the height does not depend on the step time.
+            ForceVelocity = new OMV.Vector3(RawVelocity.X, RawVelocity.Y, speed - 0.5f * PhysScene.m_fixedTimeStep * Gravity.Z);
+        });
     }
 
     public override void AddForce(OMV.Vector3 force, bool pushforce)

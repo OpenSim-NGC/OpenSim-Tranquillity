@@ -330,9 +330,6 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// </summary>
         public float PushStrength;
 
-        /// <summary>Initial upward speed (m/s) of a jump from solid ground. SL jump feel lives here.</summary>
-        public float JumpSpeed;
-
         /// <summary>
         /// Whether this avatar wants per-step contact (Persist) events forwarded. Same gate as
         /// <see cref="BodyDesc.WantsContactEvents"/>: Begin/End always report; Persist is gated so a
@@ -353,7 +350,6 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             MaxSlopeAngle = 50f * (MathF.PI / 180f),
             StepHeight = 0.45f,
             PushStrength = 1.0f,
-            JumpSpeed = 4.0f,
         };
     }
 
@@ -892,8 +888,12 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// </summary>
         void SetCharacterCarry(CharacterId character, Vector3 velocity, float holdSeconds = 0f);
 
+        /// <summary>
+        /// What the avatar's controls ask for. A <paramref name="jump"/> leaves walkable ground at
+        /// <paramref name="jumpSpeed"/> (m/s, up); with a speed of 0 there is none.
+        /// </summary>
         void SetCharacterMovement(
-            CharacterId character, Vector3 desiredVelocity, bool jump, bool flying);
+            CharacterId character, Vector3 desiredVelocity, bool jump, bool flying, float jumpSpeed = 0f);
 
         /// <summary>
         /// An avatar's buoyancy (an attachment's llSetBuoyancy): gravity on it is scaled by 1 - buoyancy, so 1 floats,

@@ -605,7 +605,11 @@ public abstract class PhysicsActor
     /// </summary>
     public virtual void SetScriptTorque(Vector3 torque, bool local) { Torque = torque; }
 
-    public abstract void AvatarJump(float forceZ);
+    /// <summary>
+    /// Makes an avatar jump. The speed (m/s) is the one it leaves the surface with, whether it stands, walks or runs, so
+    /// every engine jumps as high: speed * speed / (2 * gravity).
+    /// </summary>
+    public abstract void AvatarJump(float speed);
     public abstract void AddAngularForce(Vector3 force, bool pushforce);
     public abstract void SetMomentum(Vector3 momentum);
 

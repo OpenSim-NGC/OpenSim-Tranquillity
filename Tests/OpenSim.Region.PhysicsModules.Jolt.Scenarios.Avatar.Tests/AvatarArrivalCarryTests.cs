@@ -93,7 +93,7 @@ public class AvatarArrivalCarryTests
             av.TargetVelocity = new Vector3(RequestWalk, 0f, 0f);
             for (int i = 0; i < 11; i++)
                 scene.Simulate(Heartbeat);
-            av.AvatarJump(0f);
+            av.AvatarJump(4f);
             bool airborne = false, landed = false;
             int landedAt = 0;
             var speeds = new List<double>();

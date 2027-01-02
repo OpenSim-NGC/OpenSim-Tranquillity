@@ -446,7 +446,7 @@ public class ScenePresenceAnimator
 
             m_animTickJump = Environment.TickCount - PREJUMP_DELAY - 1;
             currentControlState = motionControlStates.jumping;
-            m_scenePresence.Jump(9.4f);
+            m_scenePresence.Jump();
             return "JUMP";
         }
 
@@ -462,7 +462,7 @@ public class ScenePresenceAnimator
             // jump up
             isJumping = true;
             currentControlState = motionControlStates.jumping;
-            m_scenePresence.Jump(9.4f);
+            m_scenePresence.Jump();
             return "JUMP";
         }
 
