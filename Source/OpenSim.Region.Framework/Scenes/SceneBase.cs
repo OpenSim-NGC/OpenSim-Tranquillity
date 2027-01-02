@@ -308,10 +308,26 @@ public abstract class SceneBase : IScene
     /// <param name="module"></param>
     public void AddRegionModule(string name, IRegionModuleBase module)
     {
-        if (!RegionModules.ContainsKey(name))
+        if (!RegionModules.TryGetValue(name, out IRegionModuleBase holder))
         {
             RegionModules.Add(name, module);
+            return;
         }
+
+        if (RegionModules.ContainsValue(module))
+            return;
+
+        // Every module must be in the table: a region that is removed tells only these. The first module keeps the
+        // plain name, so a lookup by name finds what it always did.
+        string key;
+        int n = 2;
+        do key = $"{name} ({n++})";
+        while (RegionModules.ContainsKey(key));
+
+        // Debug only: some modules are pairs of alternatives that share a name, with at most one of them switched on.
+        m_log.LogDebug("[SCENE]: Region modules {First} and {Second} are both named \"{Name}\"; the second is kept as \"{Key}\"",
+            holder.GetType().FullName, module.GetType().FullName, name, key);
+        RegionModules.Add(key, module);
     }
 
     public void RemoveRegionModule(string name)

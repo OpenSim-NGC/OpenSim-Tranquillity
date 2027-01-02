@@ -73,6 +73,9 @@ public class SitStandCommandModule : INonSharedRegionModule
     public void RemoveRegion(Scene scene)
     {
 //            m_log.LogDebug("[ATTACHMENTS COMMAND MODULE]: REGION {0} REMOVED", scene.RegionInfo.RegionName);
+
+        // The console keeps the commands, and so this module, after the region has gone.
+        m_scene = null;
     }
 
     public void RegionLoaded(Scene scene)
@@ -99,7 +102,7 @@ public class SitStandCommandModule : INonSharedRegionModule
 
     private void HandleSitUserNameCommand(string module, string[] cmd)
     {
-        if (MainConsole.Instance.ConsoleScene != m_scene && MainConsole.Instance.ConsoleScene != null)
+        if (m_scene is null || (MainConsole.Instance.ConsoleScene != m_scene && MainConsole.Instance.ConsoleScene != null))
             return;
 
         if (cmd.Length < 5)
@@ -155,7 +158,7 @@ public class SitStandCommandModule : INonSharedRegionModule
 
     private void HandleStandUserNameCommand(string module, string[] cmd)
     {
-        if (MainConsole.Instance.ConsoleScene != m_scene && MainConsole.Instance.ConsoleScene != null)
+        if (m_scene is null || (MainConsole.Instance.ConsoleScene != m_scene && MainConsole.Instance.ConsoleScene != null))
             return;
 
         if (cmd.Length < 5)

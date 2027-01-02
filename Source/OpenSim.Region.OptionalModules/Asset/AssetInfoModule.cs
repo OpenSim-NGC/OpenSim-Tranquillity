@@ -31,6 +31,7 @@ using OpenSim.Framework;
 using OpenSim.Framework.Console;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Services.Interfaces;
 
 using Microsoft.Extensions.Logging;
 
@@ -43,7 +44,8 @@ public class AssetInfoModule : ISharedRegionModule
 {
 //        private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
-    private Scene m_scene;
+    // The service, not the first region: this module lives on after that region is removed.
+    private IAssetService m_assetService;
 
     public string Name { get { return "Asset Information Module"; } }
 
@@ -78,8 +80,7 @@ public class AssetInfoModule : ISharedRegionModule
     {
 //            m_log.LogDebug("[ASSET INFO MODULE]: REGION {0} LOADED", scene.RegionInfo.RegionName);
 
-        if (m_scene == null)
-            m_scene = scene;
+        m_assetService ??= scene.AssetService;
 
         MainConsole.Instance.Commands.AddCommand(
             "Assets",
@@ -113,7 +114,7 @@ public class AssetInfoModule : ISharedRegionModule
             return;
         }
 
-        AssetBase asset = m_scene.AssetService.Get(assetId.ToString());
+        AssetBase asset = m_assetService.Get(assetId.ToString());
         if (asset == null)
         {
             MainConsole.Instance.Output("ERROR: No asset found with ID {0}", assetId);
@@ -144,7 +145,7 @@ public class AssetInfoModule : ISharedRegionModule
             return;
         }
 
-        AssetBase asset = m_scene.AssetService.Get(args[2]);
+        AssetBase asset = m_assetService.Get(args[2]);
 
         if (asset == null || asset.Data.Length == 0)
         {

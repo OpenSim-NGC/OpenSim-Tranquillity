@@ -30,6 +30,7 @@ using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Services.Interfaces;
 
 using Microsoft.Extensions.Logging;
 
@@ -45,9 +46,11 @@ public class J2KDecoderCommandModule : ISharedRegionModule
 {
 //        private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
-    private Scene m_scene;
+    // The services, not the first region: this module lives on after that region is removed.
+    private IAssetService m_assetService;
+    private IJ2KDecoder m_decoder;
 
-    public string Name { get { return "Asset Information Module"; } }
+    public string Name { get { return "J2K Decoder Command Module"; } }
 
     public Type ReplaceableInterface { get { return null; } }
 
@@ -80,8 +83,8 @@ public class J2KDecoderCommandModule : ISharedRegionModule
     {
 //            m_log.LogDebug("[J2K DECODER COMMAND MODULE]: REGION {0} LOADED", scene.RegionInfo.RegionName);
 
-        if (m_scene == null)
-            m_scene = scene;
+        m_assetService ??= scene.AssetService;
+        m_decoder ??= scene.RequestModuleInterface<IJ2KDecoder>();
 
         MainConsole.Instance.Commands.AddCommand(
             "Assets",
@@ -110,7 +113,7 @@ public class J2KDecoderCommandModule : ISharedRegionModule
             return;
         }
 
-        AssetBase asset = m_scene.AssetService.Get(assetId.ToString());
+        AssetBase asset = m_assetService.Get(assetId.ToString());
         if (asset == null)
         {
             MainConsole.Instance.Output("ERROR: No asset found with ID {0}", assetId);
@@ -123,7 +126,7 @@ public class J2KDecoderCommandModule : ISharedRegionModule
             return;
         }
 
-        IJ2KDecoder decoder = m_scene.RequestModuleInterface<IJ2KDecoder>();
+        IJ2KDecoder decoder = m_decoder;
         if (decoder == null)
         {
             MainConsole.Instance.Output("ERROR: No IJ2KDecoder module available");

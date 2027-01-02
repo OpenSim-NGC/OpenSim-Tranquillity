@@ -44,7 +44,6 @@ public class FriendsCommandsModule : ISharedRegionModule
 {
 //        private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
-    private Scene m_scene;
     private IFriendsModule m_friendsModule;
     private IFriendsService m_friendsService;
     private IUserManagement m_userManagementModule;
@@ -52,7 +51,7 @@ public class FriendsCommandsModule : ISharedRegionModule
 
 //        private IAvatarFactoryModule m_avatarFactory;
 
-    public string Name { get { return "Appearance Information Module"; } }
+    public string Name { get { return "Friends Commands Module"; } }
 
     public Type ReplaceableInterface { get { return null; } }
 
@@ -85,17 +84,14 @@ public class FriendsCommandsModule : ISharedRegionModule
     {
 //            m_log.LogDebug("[APPEARANCE INFO MODULE]: REGION {0} LOADED", scene.RegionInfo.RegionName);
 
-        if (m_scene == null)
-            m_scene = scene;
-
-        m_friendsModule = m_scene.RequestModuleInterface<IFriendsModule>();
-        m_friendsService = m_scene.RequestModuleInterface<IFriendsService>();
-        m_userManagementModule = m_scene.RequestModuleInterface<IUserManagement>();
-        m_presenceService = m_scene.RequestModuleInterface<IPresenceService>();
+        m_friendsModule = scene.RequestModuleInterface<IFriendsModule>();
+        m_friendsService = scene.RequestModuleInterface<IFriendsService>();
+        m_userManagementModule = scene.RequestModuleInterface<IUserManagement>();
+        m_presenceService = scene.RequestModuleInterface<IPresenceService>();
 
         if (m_friendsModule != null && m_friendsService != null && m_userManagementModule != null && m_presenceService != null)
         {
-            m_scene.AddCommand(
+            scene.AddCommand(
                 "Friends", this, "friends show",
                 "friends show [--cache] <first-name> <last-name>",
                 "Show the friends for the given user if they exist.",
