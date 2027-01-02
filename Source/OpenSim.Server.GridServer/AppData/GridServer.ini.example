@@ -105,6 +105,10 @@
     ; having both options true does provide encryption but with low security
     ; set both true if you don't care to use SSL, they are needed to contact regions or grids that do use it.
 
+    ; Requests to http:// addresses of region servers, services and other grids try HTTPS on the same port first
+    ; and use HTTP if the other side has none. https:// addresses are never used without it. See Docs/HTTPS.md
+    ; HttpsFirst = true
+
 [ServiceList]
     AssetServiceConnector = "${Const|PrivatePort}/OpenSim.Server.Handlers.dll:AssetServiceConnector"
     InventoryInConnector = "${Const|PrivatePort}/OpenSim.Server.Handlers.dll:XInventoryInConnector"
@@ -162,24 +166,34 @@
     ; accepts connections from this machine only.
     ; bind_ip_address = ""
 
-    ; HTTPS for "Out of band" management applications such as the remote admin
-    ; module. May specify https_main = True to make the main http server
-    ; use https or "False" to make the main server HTTP
-    ; https_main = False
+    ; HTTPS. Docs/HTTPS.md has a walk-through with certbot (Let's Encrypt). It is on when cert_path
+    ; is set: PublicPort and PrivatePort then take HTTPS as well as HTTP, so https://<host>:8002/ works
+    ; as a login address, and nothing changes for who uses http://.
     ;
-    ; Create https_listener = "True" will create a listener on the port
-    ; specified. Provide the path to your server certificate along with it's
-    ; password
+    ; The certificate: a folder with certbot's fullchain.pem and privkey.pem, a PEM file with the
+    ; whole chain, or a PKCS12 file (.p12, .pfx). The files are looked at once a minute, and a
+    ; renewed certificate is used without a restart. "show certificates" on the console shows it.
+    ; cert_path = "/etc/opensim/https"
+    ;
+    ; The PEM file with the private key, if it is neither in the certificate's file nor called
+    ; privkey.pem beside it. Not used for PKCS12.
+    ; cert_key_path = ""
+    ;
+    ; The password of the PKCS12 file or of an encrypted key. Leave it out if there is none.
+    ; cert_pass = ""
+    ;
+    ; https_listener = True opens one more port, with HTTPS only. A connector in [ServiceList]
+    ; uses it when it is given that port, for example the login:
+    ;     LLLoginServiceHttps = "8443/OpenSim.Server.Handlers.dll:LLLoginServiceInConnector"
+    ;     GridInfoServerHttps = "8443/OpenSim.Server.Handlers.dll:GridInfoServerInConnector"
     ; https_listener = False
     ;
-    ; Set our listener to this port
-    ; https_port = 0
+    ; The port with HTTPS. It cannot be PublicPort or PrivatePort.
+    ; https_port = 8443
     ;
-    ; Path to X509 certificate
-    ; cert_path = "path/to/cert.p12"
-    ;
-    ; Password for cert
-    ; cert_pass = "password"
+    ; https_main = True makes the main port ("port" above, the private services) take HTTPS only.
+    ; Region servers of older versions then have to reach those services at https:// addresses.
+    ; https_main = False
 
     ;; The follow 3 variables are for HTTP Basic Authentication for the Robust services.
     ;; Use this if your central services in port ${Const|PrivatePort} need to be accessible on the Internet

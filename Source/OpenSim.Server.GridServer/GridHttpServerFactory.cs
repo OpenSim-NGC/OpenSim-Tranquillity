@@ -59,6 +59,9 @@ public sealed class GridHttpServerFactory : IGridHttpServerFactory
         IPAddress listenAddress = NetworkServersInfo.ParseBindAddress(networkConfig.GetString("bind_ip_address", string.Empty));
         MainServer.Instance.DefaultListenIPAddress = listenAddress;
 
+        // With a certificate, the HTTP ports take HTTPS as well: the one below, and those opened later
+        MainServer.Instance.CertificateForHttpPorts = networkConfig.GetString("cert_path", string.Empty).Length > 0 ? CertificateFiles(networkConfig) : null;
+
         BaseHttpServer httpServer;
 
         //
@@ -68,18 +71,11 @@ public sealed class GridHttpServerFactory : IGridHttpServerFactory
         if (!ssl_main)
         {
             httpServer = new BaseHttpServer(port);
+            httpServer.AcceptHttpsToo(MainServer.Instance.CertificateForHttpPorts);
         }
         else
         {
-            string cert_path = networkConfig.GetString("cert_path", string.Empty);
-            if (cert_path.Length == 0)
-                throw new InvalidOperationException("Path to X509 certificate is missing, server can't start.");
-
-            string cert_pass = networkConfig.GetString("cert_pass", string.Empty);
-            if (cert_pass.Length == 0)
-                throw new InvalidOperationException("Password for X509 certificate is missing, server can't start.");
-
-            httpServer = new BaseHttpServer(port, ssl_main, cert_path, cert_pass);
+            httpServer = new BaseHttpServer(port, ssl_main, CertificateFiles(networkConfig));
         }
         httpServer.ListenIPAddress = listenAddress;
 
@@ -89,19 +85,13 @@ public sealed class GridHttpServerFactory : IGridHttpServerFactory
         if (ssl_listener == true)
         {
             uint https_port = (uint)networkConfig.GetInt("https_port", 0);
+            if (https_port == 0)
+                throw new InvalidOperationException("https_listener is on but no 'https_port' is set in [Network].  Server can't start");
 
             _logger.LogWarning("[SSL]: External flag is {SslExternal}", ssl_external);
             if (!ssl_external)
             {
-                string cert_path = networkConfig.GetString("cert_path", string.Empty);
-                if (cert_path.Length == 0)
-                    _logger.LogError("[SSL]: Path to X509 certificate is missing, server can't start.");
-
-                string cert_pass = networkConfig.GetString("cert_pass", string.Empty);
-                if (cert_pass.Length == 0)
-                    _logger.LogError("[SSL]: Password for X509 certificate is missing, server can't start.");
-
-                MainServer.Instance.AddHttpServer(new BaseHttpServer(https_port, ssl_listener, cert_path, cert_pass) { ListenIPAddress = listenAddress });
+                MainServer.Instance.AddHttpServer(new BaseHttpServer(https_port, ssl_listener, CertificateFiles(networkConfig)) { ListenIPAddress = listenAddress });
             }
             else
             {
@@ -126,5 +116,14 @@ public sealed class GridHttpServerFactory : IGridHttpServerFactory
             else
                 mi.Invoke(console, new object[] { MainServer.Instance.GetHttpServer(consolePort) });
         }
+    }
+
+    private static HttpsCertificateFiles CertificateFiles(IConfig networkConfig)
+    {
+        string path = networkConfig.GetString("cert_path", string.Empty);
+        if (path.Length == 0)
+            throw new InvalidOperationException("Path to X509 certificate is missing, server can't start.");
+
+        return new HttpsCertificateFiles(path, networkConfig.GetString("cert_key_path", string.Empty), networkConfig.GetString("cert_pass", string.Empty));
     }
 }

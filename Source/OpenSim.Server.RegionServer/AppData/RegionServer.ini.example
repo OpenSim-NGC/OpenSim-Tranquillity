@@ -422,6 +422,11 @@
     ;; having both options true does provide encryption but with lower security
     ;; set both true if you don't care to use SSL, they are needed to contact regions or grids that do use it.
 
+    ;; Requests to http:// addresses of the grid's services, other regions and other grids try HTTPS on the same port
+    ;; first and use HTTP if the other side has none. https:// addresses are never used without it. See Docs/HTTPS.md
+    ;# {HttpsFirst} {} {try HTTPS at http:// addresses first} {true false} true
+    ; HttpsFirst = true
+
     ;; comma separated list of stun servers (in host:port format), for webrtc support, possible other uses in future
     StunServers = stun.l.google.com:19302, stun.cloudflare.com:3478
 
@@ -733,35 +738,50 @@
     ;; Separate multiple entries with commas, semicolons, pipes or whitespace.
     ; ControlPlaneTrustedHosts = "192.0.2.10, 192.0.2.11"
 
-    ; optional main server secure http (ssl)
-    ; to use ssl you need a ssl certificate in PKCS12 format that validates the ExternalHostnames 
-    ; or their domains
-    ; some viewers by default only accept certificates signed by a oficial CA
-    ; to use others like self signed certificates with those viewers,
-    ; their debug option NoVerifySSLCert needs to be set true, You need to inform users about this
-    ; the main unsecure port will still open for some services. this may change in future.
-    
+    ; HTTPS between servers. Docs/HTTPS.md has a walk-through with certbot (Let's Encrypt).
+    ; With a certificate here, http_listener_port takes HTTPS as well as HTTP. The grid's servers, other regions
+    ; and other grids use it by themselves; viewers go on with HTTP. The same kinds of files as in
+    ; http_listener_cert_path below, with cert_key_path and cert_pass. If this is not set and http_listener_ssl is on,
+    ; the certificate of http_listener_cert_path is used.
+    ;# {cert_path}{} {certificate file or folder with which the http port takes https as well} {} ""
+    ;cert_path = "/etc/opensim/https"
+
+    ; HTTPS for viewers too, on a port of its own.
+    ; The certificate has to be for the ExternalHostName of the regions. Viewers refuse one that
+    ; no known authority signed, such as a self signed one, unless the user sets the debug
+    ; setting NoVerifySSLCert. You need to tell your users about this.
+    ; The main unsecure port stays open for some services. This may change in future.
+
     ; set http_listener_ssl to enable main server ssl. it will replace unsecure port on most functions
     ;# {http_listener_ssl}{} {enable main server ssl port} {} false
     ;http_listener_ssl = false
-    
+
     ; Set port for main SSL connections
     ;# {http_listener_sslport}{} {main server ssl port} {} 9001
-    ;http_listener_sslport = 9001 ;
-    
+    ;http_listener_sslport = 9001
+
     ; currently if using ssl, regions ExternalHostName must the the same and equal to http_listener_cn
     ; this may be removed in future
     ;# {http_listener_cn}{} {main server ssl externalHostName} {} ""
     ;http_listener_cn = "myRegionsExternalHostName"
 
-    ; the path for the certificate path. RegionServerDefaults.ini sets placeholders (mycert.p12, mycertpass)
-    ; for this and http_listener_cert_pass: set both when you set http_listener_ssl = true.
-    ;# {http_listener_cert_path}{} {main server ssl certificate file path} {} ""
-    ;http_listener_cert_path = "SSL\ssl\OpenSim.p12"
-    
+    ; The certificate: a folder with certbot's fullchain.pem and privkey.pem, a PEM file with the whole
+    ; chain, or a PKCS12 file (.p12, .pfx). The files are looked at once a minute, and a renewed certificate
+    ; is used without a restart. "show certificates" on the console shows it.
+    ; RegionServerDefaults.ini sets a placeholder (mycert.p12): set this when you set http_listener_ssl = true.
+    ;# {http_listener_cert_path}{} {main server ssl certificate file or folder} {} ""
+    ;http_listener_cert_path = "/etc/opensim/https"
+
+    ; The PEM file with the private key, if it is neither in the certificate's file nor called privkey.pem
+    ; beside it. Not used for PKCS12.
+    ;# {http_listener_cert_key_path}{} {main server ssl private key file} {} ""
+    ;http_listener_cert_key_path = ""
+
+    ; The password of the PKCS12 file or of an encrypted key. RegionServerDefaults.ini sets a placeholder
+    ; (mycertpass), which does no harm to a file without a password.
     ;# {http_listener_cert_pass}{} {main server ssl certificate password} {} ""
     ;http_listener_cert_pass = "mycertpass"
-    
+
     ; By default, OpenSimulator does not allow scripts to make HTTP calls to addresses on the simulator's LAN.
     ; See the OutboundDisallowForUserScripts parameter in RegionServerDefaults.ini for more information on this filter.
     ; If you need to allow scripts to make some LAN calls use the OutboundDisallowForUserScriptsExcept parameter below.

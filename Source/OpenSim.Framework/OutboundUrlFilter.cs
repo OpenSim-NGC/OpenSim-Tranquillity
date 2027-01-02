@@ -565,7 +565,7 @@ public class OutboundUrlFilter
     /// request's host when the request goes straight out (no proxy, or one that bypasses the host). A connection
     /// whose request is unknown, or whose endpoint is the request's own, is taken as going to its target.
     /// </summary>
-    private static bool GoesToTarget(SocketsHttpConnectionContext context)
+    internal static bool GoesToTarget(SocketsHttpConnectionContext context)
     {
         Uri target = context.InitialRequestMessage?.RequestUri;
         if (target is null || !target.IsAbsoluteUri)

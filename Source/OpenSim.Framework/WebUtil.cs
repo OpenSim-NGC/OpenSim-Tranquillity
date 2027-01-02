@@ -151,7 +151,8 @@ public static class WebUtil
             UseCookies = false,
             MaxConnectionsPerServer = MaxConnectionsPerServer > 0 ? MaxConnectionsPerServer : s_connectionLimit,
             PooledConnectionIdleTimeout = s_idleTimeout,
-            PooledConnectionLifetime = s_connectionLifetime
+            PooledConnectionLifetime = s_connectionLifetime,
+            ConnectCallback = HttpsFirst.Connect
         };
         
         //shh.SslOptions.ClientCertificates = null,
@@ -218,7 +219,8 @@ public static class WebUtil
             UseCookies = false,
             MaxConnectionsPerServer = MaxConnectionsPerServer > 0 ? MaxConnectionsPerServer : s_connectionLimit,
             PooledConnectionIdleTimeout = s_idleTimeout,
-            PooledConnectionLifetime = s_connectionLifetime
+            PooledConnectionLifetime = s_connectionLifetime,
+            ConnectCallback = HttpsFirst.Connect
         };
         
         //shh.SslOptions.ClientCertificates = null,
@@ -315,6 +317,7 @@ public static class WebUtil
             MaxConnectionsPerServer = shared.MaxConnectionsPerServer,
             PooledConnectionIdleTimeout = shared.PooledConnectionIdleTimeout,
             PooledConnectionLifetime = shared.PooledConnectionLifetime,
+            ConnectCallback = shared.ConnectCallback,
             SslOptions = new System.Net.Security.SslClientAuthenticationOptions
             {
                 EnabledSslProtocols = shared.SslOptions.EnabledSslProtocols,

@@ -31,7 +31,15 @@ public sealed class RegionSigningClient
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
     private static readonly RateLimitedLog s_failureLog = new();
-    private static readonly HttpClient s_http = new() { Timeout = Timeout.InfiniteTimeSpan };
+    private static readonly HttpClient s_http = NewClient();
+
+    private static HttpClient NewClient()
+    {
+        // Half of the time a call has, so that enough is left to ask a service without HTTPS over HTTP
+        HttpClient client = HttpsFirst.NewClient(TimeSpan.FromMilliseconds(DefaultTimeoutMs / 2));
+        client.Timeout = Timeout.InfiniteTimeSpan;
+        return client;
+    }
 
     /// <summary>The longest a call waits for the service.</summary>
     public const int DefaultTimeoutMs = 2000;

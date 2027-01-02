@@ -101,12 +101,23 @@ public sealed class MainServer : IMainServer
     /// </summary>
     public IPAddress DefaultListenIPAddress { get; set; } = IPAddress.Any;
 
+    /// <summary>
+    /// The certificate with which the HTTP ports take HTTPS as well, set by the server factories at startup.
+    /// Null: they take HTTP only.
+    /// </summary>
+    public HttpsCertificateFiles CertificateForHttpPorts { get; set; }
+
     public void RegisterHttpConsoleCommands(ICommandConsole console)
     {
         console.Commands.AddCommand(
             "Comms", false, "show http-handlers",
             "show http-handlers",
             "Show all registered http handlers", HandleShowHttpHandlersCommand);
+
+        console.Commands.AddCommand(
+            "Comms", false, "show certificates",
+            "show certificates",
+            "Show the certificate of each port that takes HTTPS, after a look for renewed ones", HandleShowCertificatesCommand);
 
         console.Commands.AddCommand(
             "Debug", false, "debug http", "debug http <in|out|all> [<level>]",
@@ -200,6 +211,21 @@ public sealed class MainServer : IMainServer
 
             if (allReqs || outReqs)
                 MainConsole.Instance.Output("Current OUT debug level is {0}", WebUtil.DebugLevel);
+        }
+    }
+
+    private void HandleShowCertificatesCommand(string module, string[] args)
+    {
+        BaseHttpServer[] servers;
+        lock (_httpServers)
+            servers = _httpServers.Values.OfType<BaseHttpServer>().Where(s => s.Certificate is not null).ToArray();
+
+        if (servers.Length == 0)
+            MainConsole.Instance.Output("No port takes HTTPS");
+        foreach (BaseHttpServer server in servers)
+        {
+            server.ReloadCertificate();
+            MainConsole.Instance.Output("Port {0}: {1}", server.Port, server.Certificate);
         }
     }
 
@@ -389,7 +415,9 @@ public sealed class MainServer : IMainServer
             if (_httpServers.ContainsKey(port))
                 return _httpServers[port];
 
-            _httpServers[port] = new BaseHttpServer(port);
+            BaseHttpServer server = new(port);
+            server.AcceptHttpsToo(CertificateForHttpPorts);
+            _httpServers[port] = server;
 
             _httpServers[port].ListenIPAddress = ipaddr ?? DefaultListenIPAddress;
 

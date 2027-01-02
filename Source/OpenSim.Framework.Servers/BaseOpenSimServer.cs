@@ -103,6 +103,7 @@ public abstract class BaseOpenSimServer : ServerBase
         m_NoVerifyCertChain = startupConfig.GetBoolean("NoVerifyCertChain", m_NoVerifyCertChain);
         m_NoVerifyCertHostname = startupConfig.GetBoolean("NoVerifyCertHostname", m_NoVerifyCertHostname);
         WebUtil.SetupHTTPClients(m_NoVerifyCertChain, m_NoVerifyCertHostname, null, 0);
+        HttpsFirst.Enabled = startupConfig.GetBoolean("HttpsFirst", true);
     }
 
     protected override void ShutdownSpecific()

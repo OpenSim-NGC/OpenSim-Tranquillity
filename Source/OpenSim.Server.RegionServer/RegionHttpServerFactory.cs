@@ -41,6 +41,13 @@ public sealed class RegionHttpServerFactory : IRegionHttpServerFactory
         System.Net.IPAddress listenAddress = serversInfo.HttpListenerAddress ?? System.Net.IPAddress.Any;
         MainServer.Instance.DefaultListenIPAddress = listenAddress;
 
+        // With a certificate, the HTTP ports take HTTPS as well: the main one, and those opened later
+        MainServer.Instance.CertificateForHttpPorts = serversInfo.cert_path.Length > 0
+            ? new HttpsCertificateFiles(serversInfo.cert_path, serversInfo.cert_key_path, serversInfo.cert_pass)
+            : serversInfo.HttpUsesSSL
+                ? new HttpsCertificateFiles(serversInfo.HttpSSLCertPath, serversInfo.HttpSSLCertKeyPath, serversInfo.HttpSSLCNCertPass)
+                : null;
+
         BaseHttpServer mainHttpServer = null;
 
         if (serversInfo.HttpUsesSSL)
@@ -48,7 +55,7 @@ public sealed class RegionHttpServerFactory : IRegionHttpServerFactory
             mainHttpServer = new BaseHttpServer(
                     mainSSLport, serversInfo.HttpUsesSSL,
                     serversInfo.HttpSSLCN,
-                    serversInfo.HttpSSLCertPath, serversInfo.HttpSSLCNCertPass);
+                    new HttpsCertificateFiles(serversInfo.HttpSSLCertPath, serversInfo.HttpSSLCertKeyPath, serversInfo.HttpSSLCNCertPass));
             mainHttpServer.ListenIPAddress = listenAddress;
             mainHttpServer.Start();
             MainServer.Instance.AddHttpServer(mainHttpServer);
@@ -57,6 +64,7 @@ public sealed class RegionHttpServerFactory : IRegionHttpServerFactory
         // unsecure main server
         BaseHttpServer server = new BaseHttpServer(mainport);
         server.ListenIPAddress = listenAddress;
+        server.AcceptHttpsToo(MainServer.Instance.CertificateForHttpPorts);
         if (!serversInfo.HttpUsesSSL)
         {
             mainHttpServer = server;
@@ -76,8 +84,7 @@ public sealed class RegionHttpServerFactory : IRegionHttpServerFactory
             {
                 server = new BaseHttpServer(
                     serversInfo.https_port, serversInfo.ssl_listener,
-                    serversInfo.cert_path,
-                    serversInfo.cert_pass);
+                    new HttpsCertificateFiles(serversInfo.cert_path, serversInfo.cert_key_path, serversInfo.cert_pass));
                 server.ListenIPAddress = listenAddress;
 
                 m_log.LogInformation("[REGION SERVER]: Starting OOB HTTPS server on port {0}", server.SSLPort);
