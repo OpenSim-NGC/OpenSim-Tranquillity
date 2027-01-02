@@ -1228,11 +1228,7 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
 
         // Write out the .state file with the <ScriptState ...>...</ScriptState> XML text
         string statePath = XMRInstance.GetStateFileName(m_ScriptBasePath, itemID);
-        using (FileStream ss = File.Create(statePath))
-        {
-            using (StreamWriter sw = new(ss))
-                sw.Write(scriptStateN.OuterXml);
-        }
+        XMRInstance.WriteStateFile(statePath, scriptStateN.OuterXml);
 
         return true;
     }
@@ -1594,8 +1590,15 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
 
             // Delete the .state file as any needed contents were fetched with GetXMLState()
             // and stored on the database server.
-            string stateFileName = XMRInstance.GetStateFileName(m_ScriptBasePath, itemID);
-            File.Delete(stateFileName);
+            // One that cannot be deleted must not keep the rest of the script from being removed.
+            try
+            {
+                instance.RemoveStateFile(m_ScriptBasePath, itemID);
+            }
+            catch(Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                m_log.LogError("[YEngine]: Cannot remove the saved state of {0} under {1}: {2}", itemID, m_ScriptBasePath, e.Message);
+            }
 
             OnScriptRemoved?.Invoke(itemID);
 
@@ -2114,10 +2117,21 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
 
         foreach(XMRInstance ins in instanceArray)
         {
-            // Don't save attachments
-            if(ins.m_Part.ParentGroup.IsAttachment)
-                continue;
-            ins.GetExecutionState(new XmlDocument());
+            // A script that cannot be saved must not keep the ones after it from being saved.
+            try
+            {
+                // Removed since the list was made, or an attachment: those are not saved
+                SceneObjectPart part = ins.m_Part;
+                if(part is null || part.ParentGroup.IsAttachment)
+                    continue;
+                ins.GetExecutionState(new XmlDocument());
+            }
+            catch(Exception ex)
+            {
+                // Removed while it was being saved
+                if(TryGetInstance(ins.m_ItemID, out XMRInstance current) && ReferenceEquals(current, ins))
+                    m_log.LogError(ex, "[YEngine]: cannot save the state of {0}", ins.m_ItemID);
+            }
         }
 
         if(m_StateLoadMetricsEnabled && m_StateLoadMetricsPeriodic)
