@@ -924,9 +924,10 @@ such list.
   - `OBJECT_PRIM_EQUIVALENCE` is the prim count, which is what this simulator's parcels count;
     `OBJECT_SERVER_COST` is 0;
   - any `OBJECT_*` code not handled returns `OBJECT_UNKNOWN_DETAIL` (-1), as SL does for an
-    unknown code. That includes `OBJECT_PRIM_COUNT`, `OBJECT_TOTAL_INVENTORY_COUNT`,
-    `OBJECT_REZZER_KEY`, `OBJECT_CREATION_TIME`, `OBJECT_SIT_COUNT`, `OBJECT_TEXT`,
-    `OBJECT_SCALE` and others.
+    unknown code. That includes `OBJECT_HEALTH`, `OBJECT_DAMAGE`, `OBJECT_DAMAGE_TYPE`,
+    `OBJECT_PERMS` and `OBJECT_PERMS_COMBINED`;
+  - `OBJECT_SELECT_COUNT` is 1 while anybody has the object selected, however many they are;
+  - `OBJECT_ACCOUNT_LEVEL` is 1 (Premium) for every avatar.
 - `llHash`: see section 1.
 - `iwReverseString` reverses UTF-16 code units, as Halcyon does: a character outside the
   Basic Multilingual Plane (most emoji) comes back as two broken halves, and a combining

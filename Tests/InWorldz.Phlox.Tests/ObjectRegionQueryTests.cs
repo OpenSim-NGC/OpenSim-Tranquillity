@@ -7,10 +7,12 @@
 
 using System;
 using System.Linq;
+using System.Reflection;
 using InWorldz.Phlox.VM;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Region.PhysicsModules.SharedBase;
 using OpenSim.Tests.Common;
 using Xunit;
 
@@ -119,6 +121,190 @@ public class ObjectRegionQueryTests
             OBJECT_CLICK_ACTION, 9999));
         Assert.Equal(new object[] { 0f, 1, -1, 0f, UUID.Zero.ToString(), 0, -1 }, d.Data);
         Assert.IsType<float>(r.Api.llGetObjectDetails(sp.UUID.ToString(), ApiCallRig.L(OBJECT_BODY_SHAPE_TYPE)).Data[0]);
+    }
+
+    private const int OBJECT_OMEGA = 29, OBJECT_PRIM_COUNT = 30, OBJECT_TOTAL_INVENTORY_COUNT = 31, OBJECT_REZZER_KEY = 32,
+        OBJECT_GROUP_TAG = 33, OBJECT_TEMP_ATTACHED = 34, OBJECT_ATTACHED_SLOTS_AVAILABLE = 35, OBJECT_CREATION_TIME = 36,
+        OBJECT_SELECT_COUNT = 37, OBJECT_SIT_COUNT = 38, OBJECT_ANIMATED_COUNT = 39, OBJECT_ANIMATED_SLOTS_AVAILABLE = 40,
+        OBJECT_ACCOUNT_LEVEL = 41, OBJECT_MATERIAL = 42, OBJECT_MASS = 43, OBJECT_TEXT = 44, OBJECT_REZ_TIME = 45,
+        OBJECT_LINK_NUMBER = 46, OBJECT_SCALE = 47, OBJECT_TEXT_COLOR = 48, OBJECT_TEXT_ALPHA = 49, OBJECT_LOCKED = 55,
+        OBJECT_VOLUME_DETECT = 56;
+
+    private static object Detail(ApiCallRig r, UUID id, int which)
+        => Assert.Single(r.Api.llGetObjectDetails(id.ToString(), ApiCallRig.L(which)).Data);
+
+    private static SceneObjectGroup Wear(ApiCallRig r, ScenePresence sp, int prims, UUID fromItem)
+    {
+        SceneObjectGroup worn = SceneHelpers.AddSceneObject(r.H.Scene, prims, sp.UUID, "worn", 0x50 + 8 * sp.GetAttachmentsCount());
+        worn.AttachedAvatar = sp.UUID;
+        worn.IsAttachment = true;
+        worn.FromItemID = fromItem;
+        sp.AddAttachment(worn);
+        return worn;
+    }
+
+    private sealed class Weighted(float mass) : NullPhysicsActor
+    {
+        public override float Mass => mass;
+    }
+
+    private static void Sit(ScenePresence sp, SceneObjectPart seat)
+    {
+        sp.ParentPart = seat;
+        sp.ParentID = seat.LocalId;
+    }
+
+    /// <summary>A child prim answers for itself where the detail is a prim's, and for its object where it is the object's.</summary>
+    [Fact]
+    public void TheNewerDetailsOfAChildPrim()
+    {
+        using var r = new ApiCallRig();
+        SceneObjectGroup g = SceneHelpers.AddSceneObject(r.H.Scene, 3, UUID.Random(), "thing", 0x70);
+        SceneObjectPart child = g.GetLinkNumPart(2);
+        UUID rezzer = UUID.Random();
+        g.RezzerID = rezzer;
+        g.RootPart.CreationDate = 1_700_000_000;
+        g.RootPart.Rezzed = new DateTime(2026, 12, 29, 1, 2, 3, DateTimeKind.Utc).AddTicks(1_234_560);
+        child.Rezzed = DateTime.UnixEpoch;
+        child.AngularVelocity = new Vector3(0f, 0f, 2f);
+        child.Material = 3;
+        child.Scale = new Vector3(1f, 2f, 3f);
+        child.SetText("hello", new Vector3(1f, 0f, 0.2f), 0.4f);
+        TaskInventoryHelpers.AddNotecard(r.H.Scene.AssetService, g.RootPart, "one", UUID.Random(), UUID.Random(), "1");
+        TaskInventoryHelpers.AddNotecard(r.H.Scene.AssetService, child, "two", UUID.Random(), UUID.Random(), "2");
+
+        var d = r.Api.llGetObjectDetails(child.UUID.ToString(), ApiCallRig.L(OBJECT_OMEGA, OBJECT_PRIM_COUNT,
+            OBJECT_TOTAL_INVENTORY_COUNT, OBJECT_REZZER_KEY, OBJECT_GROUP_TAG, OBJECT_TEMP_ATTACHED,
+            OBJECT_ATTACHED_SLOTS_AVAILABLE, OBJECT_CREATION_TIME, OBJECT_SELECT_COUNT, OBJECT_SIT_COUNT,
+            OBJECT_ANIMATED_COUNT, OBJECT_ANIMATED_SLOTS_AVAILABLE, OBJECT_ACCOUNT_LEVEL, OBJECT_MATERIAL, OBJECT_TEXT,
+            OBJECT_REZ_TIME, OBJECT_LINK_NUMBER, OBJECT_SCALE, OBJECT_LOCKED, OBJECT_VOLUME_DETECT));
+        Assert.Equal(new object[] { new Vector3(0f, 0f, 2f), 3, 2, rezzer.ToString(), "", 0, 0, "2023-11-14T22:13:20Z", 0, 0,
+            0, 0, -1, 3, "hello", "2026-12-29T01:02:03.123456Z", 2, new Vector3(1f, 2f, 3f), 0, 0 }, d.Data);
+
+        var color = Assert.IsType<Vector3>(Detail(r, child.UUID, OBJECT_TEXT_COLOR));
+        Assert.True(color.ApproxEquals(new Vector3(1f, 0f, 0.2f), 0.01f), color.ToString());
+        Assert.Equal(0.4f, Assert.IsType<float>(Detail(r, child.UUID, OBJECT_TEXT_ALPHA)), 2);
+    }
+
+    [Fact]
+    public void AnObjectsMassIsTheLinksetsInKilograms()
+    {
+        using var r = new ApiCallRig();
+        SceneObjectGroup g = SceneHelpers.AddSceneObject(r.H.Scene, 2, UUID.Random(), "thing", 0x70);
+        g.RootPart.PhysActor = new Weighted(1.25f);
+        g.GetLinkNumPart(2).PhysActor = new Weighted(2.5f);
+        Assert.Equal(375f, Detail(r, g.UUID, OBJECT_MASS));
+        Assert.Equal(375f, Detail(r, g.GetLinkNumPart(2).UUID, OBJECT_MASS));
+    }
+
+    [Fact]
+    public void ObjectStatesThatChange()
+    {
+        using var r = new ApiCallRig();
+        SceneObjectGroup g = SceneHelpers.AddSceneObject(r.H.Scene, 2, UUID.Random(), "thing", 0x70);
+        int[] flags = { OBJECT_SELECT_COUNT, OBJECT_SIT_COUNT, OBJECT_ANIMATED_COUNT, OBJECT_LOCKED, OBJECT_VOLUME_DETECT };
+        Assert.All(flags, f => Assert.Equal(0, Detail(r, g.UUID, f)));
+
+        g.IsSelected = true;
+        var seatOn = typeof(SceneObjectPart).GetMethod("AddSittingAvatar", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        foreach (SceneObjectPart prim in g.Parts)
+            Assert.True((bool)seatOn.Invoke(prim, new object[] { r.AddAvatar() })!);
+        SetAnimatedMesh(g, true);
+        g.RootPart.OwnerMask &= ~(uint)OpenSim.Framework.PermissionMask.Move;
+        g.InvalidateEffectivePerms();
+        g.RootPart.VolumeDetectActive = true;
+        Assert.Equal(new object[] { 1, 2, 1, 1, 1 }, flags.Select(f => Detail(r, g.UUID, f)));
+
+        SetAnimatedMesh(g, false);   // a mesh with "Animated Mesh" taken off again
+        Assert.Equal(0, Detail(r, g.UUID, OBJECT_ANIMATED_COUNT));
+    }
+
+    private static void SetAnimatedMesh(SceneObjectGroup g, bool on)
+    {
+        g.RootPart.Shape.SculptType = (byte)SculptType.Mesh;
+        g.RootPart.Shape.AnimeshEnabled = on;
+    }
+
+    /// <summary>SL: an attachment's mass is its avatar's, or that of what the avatar sits on.</summary>
+    [Fact]
+    public void TheNewerDetailsOfAnAttachment()
+    {
+        using var r = new ApiCallRig();
+        ScenePresence sp = r.AddAvatar();
+        SceneObjectGroup kept = Wear(r, sp, 1, UUID.Random()), temp = Wear(r, sp, 1, UUID.Zero);
+        Assert.Equal(0, Detail(r, kept.UUID, OBJECT_TEMP_ATTACHED));
+        Assert.Equal(1, Detail(r, temp.UUID, OBJECT_TEMP_ATTACHED));
+
+        // The attachments module keeps the time of wearing it as a local time
+        var worn = new DateTime(2026, 12, 29, 1, 2, 3, DateTimeKind.Utc);
+        kept.RootPart.Rezzed = worn.ToLocalTime();
+        Assert.Equal("2026-12-29T01:02:03.000000Z", Detail(r, kept.UUID, OBJECT_REZ_TIME));
+
+        kept.RootPart.PhysActor = new Weighted(1f);
+        ApiCallRig.SetPrivate(sp, "PhysicsActor", new Weighted(70f));
+        Assert.Equal(7000f, Detail(r, kept.UUID, OBJECT_MASS));
+        SceneObjectGroup seat = SceneHelpers.AddSceneObject(r.H.Scene, 2, UUID.Random(), "seat", 0x30);
+        seat.RootPart.PhysActor = new Weighted(3f);
+        Sit(sp, seat.GetLinkNumPart(2));
+        Assert.Equal(300f, Detail(r, kept.UUID, OBJECT_MASS));
+    }
+
+    [Fact]
+    public void TheNewerDetailsOfAnAvatar()
+    {
+        using var r = new ApiCallRig();
+        ScenePresence sp = r.AddAvatar();
+        sp.Grouptitle = "Officer";
+        ApiCallRig.SetPrivate(sp, "PhysicsActor", new Weighted(70f));
+        SceneObjectGroup worn = Wear(r, sp, 2, UUID.Random());
+        SetAnimatedMesh(Wear(r, sp, 1, UUID.Random()), true);
+        TaskInventoryHelpers.AddNotecard(r.H.Scene.AssetService, worn.GetLinkNumPart(2), "one", UUID.Random(), UUID.Random(), "1");
+
+        var d = r.Api.llGetObjectDetails(sp.UUID.ToString(), ApiCallRig.L(OBJECT_OMEGA, OBJECT_PRIM_COUNT,
+            OBJECT_TOTAL_INVENTORY_COUNT, OBJECT_REZZER_KEY, OBJECT_GROUP_TAG, OBJECT_TEMP_ATTACHED,
+            OBJECT_ATTACHED_SLOTS_AVAILABLE, OBJECT_CREATION_TIME, OBJECT_SELECT_COUNT, OBJECT_SIT_COUNT,
+            OBJECT_ANIMATED_COUNT, OBJECT_ANIMATED_SLOTS_AVAILABLE, OBJECT_ACCOUNT_LEVEL, OBJECT_MATERIAL, OBJECT_MASS,
+            OBJECT_TEXT, OBJECT_REZ_TIME, OBJECT_LINK_NUMBER, OBJECT_SCALE, OBJECT_TEXT_COLOR, OBJECT_TEXT_ALPHA,
+            OBJECT_LOCKED, OBJECT_VOLUME_DETECT));
+        Assert.Equal(new object[] { Vector3.Zero, 3, 1, sp.UUID.ToString(), "Officer", 0, Constants.MaxAgentAttachments - 2,
+            "", 0, 0, 1, 2, 1, (int)Material.Flesh, 7000f, "", "", 0, sp.Appearance.AvatarBoxSize, Vector3.Zero, 1f,
+            0, 0 }, d.Data);
+    }
+
+    [Fact]
+    public void AnAvatarsAnimatedAttachmentsUseTheSlots()
+    {
+        using var r = new ApiCallRig();
+        ScenePresence sp = r.AddAvatar();
+        for (int worn = 0; worn <= 4; worn++)
+        {
+            Assert.Equal(worn, Detail(r, sp.UUID, OBJECT_ANIMATED_COUNT));
+            Assert.Equal(Math.Max(0, 3 - worn), Detail(r, sp.UUID, OBJECT_ANIMATED_SLOTS_AVAILABLE));
+            SetAnimatedMesh(Wear(r, sp, 1, UUID.Random()), true);
+        }
+    }
+
+    /// <summary>Another thread may delete an object while its details are read.</summary>
+    [Fact]
+    public void AnObjectThatIsBeingDeletedIsStillAnswered()
+    {
+        using var r = new ApiCallRig();
+        SceneObjectGroup grp = SceneHelpers.AddSceneObject(r.H.Scene, 2, UUID.Random(), "going", 0x40);
+        TaskInventoryHelpers.AddNotecard(r.H.Scene.AssetService, grp.RootPart, "one", UUID.Random(), UUID.Random(), "1");
+        grp.GetLinkNumPart(2).Dispose();
+        Assert.Equal(1, Detail(r, grp.UUID, OBJECT_TOTAL_INVENTORY_COUNT));
+    }
+
+    /// <summary>SL: for an agent sitting on an object, the rezzer key of the object's root prim.</summary>
+    [Fact]
+    public void ASeatedAvatarsRezzerIsTheSeats()
+    {
+        using var r = new ApiCallRig();
+        ScenePresence sp = r.AddAvatar();
+        SceneObjectGroup seat = SceneHelpers.AddSceneObject(r.H.Scene, 2, UUID.Random(), "seat", 0x30);
+        seat.RezzerID = UUID.Random();
+        Sit(sp, seat.GetLinkNumPart(2));
+        Assert.Equal(seat.RezzerID.ToString(), Detail(r, sp.UUID, OBJECT_REZZER_KEY));
     }
 
     [Fact]
