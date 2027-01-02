@@ -42,6 +42,13 @@ namespace Gloebit.GloebitMoneyModule;
 public class GloebitAPI {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
+    /// <summary>
+    /// MODULE_VERSION is sent to Gloebit on every request, with the simulator version, so Gloebit can
+    /// tell which module each grid runs (for example, to let grids know when a release affects them).
+    /// The upstream Gloebit module sends its own version here; NGC's copy sends "ngc-" and the NGC version.
+    /// </summary>
+    public static readonly string MODULE_VERSION = "ngc-" + OpenSim.VersionInfo.VersionNumber;
+
     public readonly string m_key;
     private string m_keyAlias;
     private string m_secret;
@@ -1026,6 +1033,10 @@ public class GloebitAPI {
     
         // Create http web request from URL
         HttpRequestMessage request = new(new HttpMethod(method), requestURI);
+
+        // Tell Gloebit which module and simulator version sent this request.
+        request.Headers.TryAddWithoutValidation("X-Gloebit-Module-Version", MODULE_VERSION);
+        request.Headers.TryAddWithoutValidation("X-Gloebit-Platform-Version", OpenSim.VersionInfo.Version.Trim());
     
         // Add authorization header
         if (user != null && user.GloebitToken != "") {
