@@ -143,15 +143,24 @@ public class RegionAssetConnector : ISharedRegionModule, IAssetService
 
     public void Close()
     {
-        if (!m_Enabled)
-            return;
-
-        m_localRequestsQueue.Dispose();
-        m_localRequestsQueue = null;
-        m_remoteRequestsQueue.Dispose();
-        m_remoteRequestsQueue = null;
-
-
+        List<SimpleAssetRetrieved> waiting = new();
+        ObjectJobEngine local, remote;
+        lock (m_AssetHandlers)
+        {
+            if (!m_Enabled)
+                return;
+            m_Enabled = false;
+            local = m_localRequestsQueue;
+            remote = m_remoteRequestsQueue;
+            m_localRequestsQueue = null;
+            m_remoteRequestsQueue = null;
+            foreach (var handlers in m_AssetHandlers.Values)
+                waiting.AddRange(handlers);
+            m_AssetHandlers.Clear();
+        }
+        local.Dispose();
+        remote.Dispose();
+        NotifyListeners(waiting, null);
     }
 
     public void AddRegion(Scene scene)
@@ -372,24 +381,7 @@ public class RegionAssetConnector : ISharedRegionModule, IAssetService
                 return false;
             }
 
-            lock (m_AssetHandlers)
-            {
-                SimpleAssetRetrieved handlerEx = new SimpleAssetRetrieved(delegate (AssetBase _asset) { callBack(id, sender, _asset); _asset = null;});
-
-                List<SimpleAssetRetrieved> handlers;
-                if (m_AssetHandlers.TryGetValue(id, out handlers))
-                {
-                    // Someone else is already loading this asset. It will notify our handler when done.
-                    handlers.Add(handlerEx);
-                    return true;
-                }
-
-                handlers = new List<SimpleAssetRetrieved>();
-                handlers.Add(handlerEx);
-
-                m_AssetHandlers.Add(id, handlers);
-                m_localRequestsQueue.Enqueue(id);
-            }
+            return QueueRead(id, a => callBack(id, sender, a), null, false);
         }
         else
         {
@@ -427,35 +419,7 @@ public class RegionAssetConnector : ISharedRegionModule, IAssetService
                 return;
             }
 
-            lock (m_AssetHandlers)
-            {
-                SimpleAssetRetrieved handlerEx = new SimpleAssetRetrieved(delegate (AssetBase _asset) { callBack(_asset); _asset = null;});
-
-                List<SimpleAssetRetrieved> handlers;
-                if (m_AssetHandlers.TryGetValue(id, out handlers))
-                {
-                    // Someone else is already loading this asset. It will notify our handler when done.
-                    handlers.Add(handlerEx);
-                    return;
-                }
-
-                handlers = new List<SimpleAssetRetrieved>();
-                handlers.Add(handlerEx);
-
-                m_AssetHandlers.Add(id, handlers);
-                if(string.IsNullOrEmpty(ForeignAssetService))
-                    m_localRequestsQueue.Enqueue(id);
-                else
-                {
-                    ForeignAssetServiceGetData fasgd = new ForeignAssetServiceGetData
-                    {
-                        id = id,
-                        ForeignAssetService = ForeignAssetService,
-                        StoreOnLocalGrid = StoreOnLocalGrid
-                    };
-                    m_remoteRequestsQueue.Enqueue(fasgd);
-                }
-            }
+            QueueRead(id, callBack, ForeignAssetService, StoreOnLocalGrid);
         }
         else
         {
@@ -465,52 +429,75 @@ public class RegionAssetConnector : ISharedRegionModule, IAssetService
         }
     }
 
-    private void AssetRequestProcessor(object o)
+    private bool QueueRead(string id, SimpleAssetRetrieved callback, string foreignService, bool storeLocally)
     {
-        if( o == null)
-            return;
+        lock (m_AssetHandlers)
+        {
+            if (m_AssetHandlers.TryGetValue(id, out var handlers))
+            {
+                handlers.Add(callback);
+                return true;
+            }
 
+            m_AssetHandlers.Add(id, new List<SimpleAssetRetrieved> { callback });
+            if (string.IsNullOrEmpty(foreignService))
+            {
+                if (m_localRequestsQueue?.Enqueue(id) == true)
+                    return true;
+            }
+            else if (m_remoteRequestsQueue?.Enqueue(new ForeignAssetServiceGetData
+            {
+                id = id,
+                ForeignAssetService = foreignService,
+                StoreOnLocalGrid = storeLocally
+            }) == true)
+                return true;
+
+            // A stopped queue has no worker to deliver this result.
+            m_AssetHandlers.Remove(id);
+        }
+        callback(null);
+        return false;
+    }
+
+    private void AssetRequestProcessor(object request)
+    {
+        string id = request is ForeignAssetServiceGetData foreign ? foreign.id : (string)request;
+        AssetBase asset = null;
         try
         {
-            AssetBase a;
-            string id;
-            if (o is ForeignAssetServiceGetData)
-            {
-                var fasgd = (ForeignAssetServiceGetData)o;
-                id = fasgd.id;
-                a = Get(id, fasgd.ForeignAssetService, fasgd.StoreOnLocalGrid);
-            }
-            else
-            {
-                id = (string)o;
-                a = Get(id);
-            }
+            asset = request is ForeignAssetServiceGetData remote
+                ? Get(id, remote.ForeignAssetService, remote.StoreOnLocalGrid)
+                : Get(id);
+        }
+        catch (Exception e)
+        {
+            // ViewerAsset waits for this callback. A failed read must release every listener and allow a retry.
+            m_log.LogWarning("[REGIONASSETCONNECTOR]: Asset read failed ({ErrorType})", e.GetType().Name);
+        }
 
-            List<SimpleAssetRetrieved> handlers;
-            lock (m_AssetHandlers)
-            {
-                handlers = m_AssetHandlers[id];
-                m_AssetHandlers.Remove(id);
-            }
+        List<SimpleAssetRetrieved> handlers;
+        lock (m_AssetHandlers)
+        {
+            if (!m_AssetHandlers.Remove(id, out handlers))
+                return; // Close already completed the request.
+        }
+        Util.FireAndForget(_ => NotifyListeners(handlers, asset));
+    }
 
-            if (handlers != null)
+    private static void NotifyListeners(List<SimpleAssetRetrieved> handlers, AssetBase asset)
+    {
+        foreach (var handler in handlers)
+        {
+            try
             {
-                Util.FireAndForget(x =>
-                {
-                    foreach (SimpleAssetRetrieved h in handlers)
-                    {
-                        try
-                        {
-                            h.Invoke(a);
-                        }
-                        catch { }
-                    }
-                    handlers.Clear();
-                    a = null;
-                });
+                handler(asset);
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[REGIONASSETCONNECTOR]: Asset listener failed ({ErrorType})", e.GetType().Name);
             }
         }
-        catch { }
     }
 
     public bool[] AssetsExist(string[] ids)
