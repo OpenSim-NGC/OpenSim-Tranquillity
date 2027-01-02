@@ -35,6 +35,33 @@ namespace OpenSim.Region.Framework.Interfaces;
 public interface IAttachmentsModule
 {
     /// <summary>
+    /// Objects an avatar may wear at once ([Attachments] MaxAttachments).
+    /// </summary>
+    int MaxAttachments => Constants.MaxAgentAttachments;
+
+    /// <summary>
+    /// Animated mesh objects an avatar may wear at once ([Attachments] MaxAnimatedAttachments).
+    /// </summary>
+    int MaxAnimatedAttachments => Constants.MaxAgentAnimatedObjectAttachments;
+
+    /// <summary>
+    /// Whether the avatar may wear this object as an animated mesh: true while the other animated mesh objects they
+    /// wear are fewer than <see cref="MaxAnimatedAttachments"/>. The object itself may be worn already.
+    /// </summary>
+    bool AnimatedSlotFree(IScenePresence sp, SceneObjectGroup group) => true;
+
+    /// <summary>
+    /// True, and the avatar is told why, when this object is an animated mesh and <see cref="AnimatedSlotFree"/> is not.
+    /// </summary>
+    bool RefuseAnimated(IScenePresence sp, SceneObjectGroup group) => false;
+
+    /// <summary>
+    /// True, and the avatar is told why, when they may not wear this object as well: they wear
+    /// <see cref="MaxAttachments"/> already, or <see cref="RefuseAnimated"/> says so.
+    /// </summary>
+    bool RefuseAttachment(IScenePresence sp, SceneObjectGroup group) => RefuseAnimated(sp, group);
+
+    /// <summary>
     /// Copy attachment data from a ScenePresence into the AgentData structure for transmission to another simulator
     /// </summary>
     /// <param name='sp'></param>
@@ -90,7 +117,8 @@ public interface IAttachmentsModule
     /// <param name="skipStorageDelete">
     /// Skip the region-store delete in AttachToAgent.  Only an attachment ARRIVING with its
     /// avatar may set this - from a region crossing or a teleport, both of which reach
-    /// HandleIncomingAttachments.  Such an object was never persisted in THIS region, so the
+    /// HandleIncomingAttachments, or HandleIncomingSceneObject for one sent by itself.  It is
+    /// not refused for want of a slot.  Such an object was never persisted in THIS region, so the
     /// delete is a no-op that still costs a database round trip per attachment.  An in-world
     /// object being worn (including llAttachToAvatar and llAttachToAvatarTemp) IS persisted
     /// here and must keep the delete, or it stays in the region store and re-rezzes as a

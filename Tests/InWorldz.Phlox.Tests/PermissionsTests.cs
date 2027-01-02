@@ -217,9 +217,13 @@ public class RecordingAttachments : DispatchProxy
         return p;
     }
 
+    /// <summary>The answer to RefuseAttachment: the wearer has no slot for another object.</summary>
+    public bool RefusesAttachment { get; set; }
+
     protected override object Invoke(MethodInfo targetMethod, object[] args)
     {
         lock (Calls) { Calls.Add(targetMethod.Name); Invocations.Add((targetMethod.Name, args)); }
+        if (targetMethod.Name == nameof(IAttachmentsModule.RefuseAttachment)) return RefusesAttachment;
         var rt = targetMethod.ReturnType;
         return rt == typeof(void) || !rt.IsValueType ? null : Activator.CreateInstance(rt);
     }

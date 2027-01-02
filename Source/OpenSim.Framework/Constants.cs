@@ -30,7 +30,9 @@ namespace OpenSim.Framework;
 
 public class Constants
 {
+    /// <summary>What a region lets an avatar wear unless [Attachments] MaxAttachments says otherwise.</summary>
     public const int MaxAgentAttachments = 38;
+    /// <summary>The same for animated mesh objects ([Attachments] MaxAnimatedAttachments).</summary>
     public const int MaxAgentAnimatedObjectAttachments = 3;
     public const int MaxAgentGroups = 60;
 

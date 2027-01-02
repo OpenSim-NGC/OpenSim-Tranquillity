@@ -156,12 +156,16 @@ public class PrimitiveBaseShape
         get { return _meshFlagsEntry; }
     }
 
+    /// <summary>
+    /// The animated mesh flag, on any prim: a linkset is animated by its root's flag, also when only a child is a mesh.
+    /// </summary>
+    public bool AnimatedMeshFlag => _meshFlagsEntry && (_meshFlags & 0x01) != 0;
+
     public bool AnimeshEnabled
     {
         get
         {
-            return(_meshFlagsEntry &&
-                    (_meshFlags & 0x01) != 0 &&
+            return(AnimatedMeshFlag &&
                     (_sculptType & 0x07) == (int)OpenMetaverse.SculptType.Mesh);
         }
         set

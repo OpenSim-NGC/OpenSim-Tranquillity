@@ -688,7 +688,7 @@ public class HGEntityTransferModule : EntityTransferModule, IUserAgentVerificati
             return false;
         }
 
-        if (!m_scene.AddSceneObject(so))
+        if (!m_scene.AddSceneObject(so, true))
         {
             m_log.LogDebug(
                 "[ENTITY TRANSFER MODULE]: Problem adding scene object {0} {1} into {2} ",
