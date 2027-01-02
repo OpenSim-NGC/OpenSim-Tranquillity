@@ -140,6 +140,62 @@ public class DisableScriptsPauseTests
         HeldStaysSuspended(h, h.YEngine, held, other);
     }
 
+    // One handler that never ends: each count follows a pause, or a long stretch of work.
+    private const string Sleeper =
+        "integer n; default { state_entry() { while (TRUE) { llSleep(0.1); n++; llSay(0, \"n=\" + (string)n); } } }";
+    private const string Worker =
+        "integer n; default { state_entry() { while (TRUE) { integer i; for (i = 0; i < 20000; i++); n++; llSay(0, \"n=\" + (string)n); } } }";
+
+    // Always has its next event waiting, so it is never idle.
+    private const string Busy =
+        "integer e; integer n; default { state_entry() { llMessageLinked(LINK_THIS, 0, \"\", \"\"); } " +
+        "link_message(integer a, integer b, string c, key d) { if (++e % 200 == 0) { n++; llSay(0, \"n=\" + (string)n); } " +
+        "llMessageLinked(LINK_THIS, 0, \"\", \"\"); } }";
+
+    /// <summary>
+    /// A YEngine script whose turn to run came while it was suspended goes on when it is resumed. It was left in a state
+    /// that nothing took it out of.
+    /// </summary>
+    [Theory]
+    [InlineData(Sleeper)]
+    [InlineData(Worker)]
+    [InlineData(Busy)]
+    public void YEngineScriptSuspendedWhenItsTurnComesGoesOnWhenResumed(string script)
+    {
+        using var h = new SchedulerHarness(withYEngine: true);
+        UUID item = SchedulerHarnessYEngine.Rez(h, h.Prim, script);
+        Assert.True(h.PumpUntil(() => Counts(h).Length >= 3, TestWait.Default), "the script never counted to 3");
+
+        Assert.True(h.YEngine.SuspendScript(item));
+        h.PumpFor(TimeSpan.FromMilliseconds(500));
+        int last = Counts(h).Last();
+        h.PumpFor(TimeSpan.FromMilliseconds(300));
+        Assert.Equal(last, Counts(h).Last());
+
+        Assert.True(h.YEngine.ResumeScript(item));
+        Assert.True(h.PumpUntil(() => Counts(h).Last() > last, TimeSpan.FromSeconds(20)), "the script never went on");
+        Assert.Equal(last + 1, Counts(h).First(c => c > last));
+    }
+
+    /// <summary>The same when the resume follows at once, while the engine may still be marking it suspended.</summary>
+    [Fact]
+    public void YEngineScriptResumedAtOnceGoesOnEveryTime()
+    {
+        using var h = new SchedulerHarness(withYEngine: true);
+        UUID item = SchedulerHarnessYEngine.Rez(h, h.Prim, Busy);
+        Assert.True(h.PumpUntil(() => Counts(h).Length >= 1, TestWait.Default), "the script never counted");
+
+        for (int i = 0; i < 50; i++)
+        {
+            Assert.True(h.YEngine.SuspendScript(item));
+            if (i % 3 != 0)
+                Thread.Sleep(i % 3);
+            Assert.True(h.YEngine.ResumeScript(item));
+            int last = Counts(h).Last();
+            Assert.True(h.PumpUntil(() => Counts(h).Last() > last, TimeSpan.FromSeconds(20)), $"the script never went on after pause {i + 1}");
+        }
+    }
+
     [Fact]
     public void TheViewersDebugRequestAndTheConsoleSwitchDoTheSame()
     {
