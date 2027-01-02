@@ -184,9 +184,14 @@ when it fails early, as SL documents; InWorldz returned at once from an early fa
   ([LlGetHTTPHeader](https://wiki.secondlife.com/wiki/LlGetHTTPHeader)). YEngine is the same.
 
 ### Values that differ from SL
-- `llHash` uses the DJB2 hash. SL uses SDBM
-  ([LlHash](https://wiki.secondlife.com/wiki/LlHash)), so the values differ from SL's (and
-  from YEngine's, which follows SL).
+- `llHash` uses the DJB2 hash, unless `[LL-Functions] SecondLifeHash = true`. SL uses SDBM
+  ([LlHash](https://wiki.secondlife.com/wiki/LlHash)), as does YEngine, so the default values
+  differ from theirs. The setting is off by default because content may have stored the values.
+- `llComputeHash` `"md5_sha1"` gives the SHA-1 of the MD5's hex text, unless `SecondLifeHash` is
+  on. With it, it gives the MD5 followed by the SHA-1 (72 hex characters), as
+  YEngine and OpenSSL do, and as a script on SL's main grid was given. The SL wiki names the
+  algorithm without describing its result
+  ([LlComputeHash](https://wiki.secondlife.com/wiki/LlComputeHash)).
 - `llGetEnv` ([LlGetEnv](https://wiki.secondlife.com/wiki/LlGetEnv)):
   - `dynamic_pathfinding` is always `"disabled"`;
   - `region_cpu_ratio` is always `"1"`.
@@ -665,9 +670,10 @@ pauses 15 ms after every chat call instead (`ChatThrottle`).
 - `llGiveInventoryList` gives nothing to an avatar with no presence in the region and says so
   on DEBUG_CHANNEL, as SL and YEngine; `llGiveInventory` and `iwDeliverInventory[List]` still
   deliver to an avatar elsewhere or offline.
-- `llGetUsername` returns "First Last" where YEngine returns "first.last". Both answer only for
-  an avatar the region holds (root or child agent), else `""`; `llRequestUsername` answers for
-  any avatar with an account, here or not. For a key no account has, `llRequestUsername` and
+- `llGetUsername` and `llRequestUsername` give "First Last" where SL and YEngine give
+  "first.last", unless `[LL-Functions] SecondLifeUsernames = true`.
+- `llGetUsername` answers, as YEngine's, only for an avatar the region holds (root or child
+  agent), else `""`; `llRequestUsername` answers for any avatar with an account, here or not. For a key no account has, `llRequestUsername` and
   `llRequestDisplayName` raise no dataserver event, as the SL wiki says of both.
 - `llManageEstateAccess` never bans the estate owner's partner, the partner named on the estate
   owner's profile, as Halcyon refused it: the call returns `FALSE`, nothing changes, and neither

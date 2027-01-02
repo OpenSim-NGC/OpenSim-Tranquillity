@@ -33,6 +33,10 @@ namespace Phlox.ScriptEngine
         IScriptEngine ScriptEngine { get; }
         ServiceCallDeferralMode ServiceCallDeferral { get; }
         bool AllowGodFunctions { get; }
+        /// <summary>[LL-Functions] SecondLifeHash: llHash and llComputeHash's md5_sha1 give Second Life's values.</summary>
+        bool SecondLifeHash => false;
+        /// <summary>[LL-Functions] SecondLifeUsernames: llGetUsername and llRequestUsername give "first.last".</summary>
+        bool SecondLifeUsernames => false;
         bool AutomaticLinkPermission { get; }
         /// <summary>[LL-Functions] SecondLifeHmac: llHMAC takes (private_key, message) as Second Life does.</summary>
         bool SecondLifeHmac => false;
