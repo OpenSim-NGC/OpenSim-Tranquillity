@@ -21,9 +21,9 @@ namespace InWorldz.Phlox.Tests;
 
 /// <summary>
 /// [InWorldz.Phlox] SchedulerThreadPriority: the priority of the one thread that runs every script in the region
-/// (PhloxMasterScheduler). It takes the names of System.Threading.ThreadPriority, case ignored. Unset, it is Lowest,
-/// the priority that thread always had, so a region that does not set it runs as before. Any other value logs one
-/// warning at start and uses Lowest.
+/// (PhloxMasterScheduler). It takes the names of System.Threading.ThreadPriority, case ignored. Unset, it is Normal,
+/// the priority YEngine's script threads have by default; Lowest, the earlier default, is still a valid value. Any
+/// other value logs one warning at start and uses the default, Normal.
 ///
 /// <para>The class swaps the process's logger factory (LoggerProvider.LoggerFactory) to read the start-up lines, and
 /// that is process-wide, hence "phlox-state".</para>
@@ -61,18 +61,27 @@ public class SchedulerThreadPriorityTests
     // ── Reading the setting ──────────────────────────────────────────────────
 
     [Fact]
-    public void WithNoKeyThePriorityIsLowestAndNothingIsWarned()
+    public void TheDefaultIsNormalAndSubtaskPriorityIsUnchanged()
+    {
+        Assert.Equal(ThreadPriority.Normal, PhloxEngine.DefaultSchedulerThreadPriority);
+        // Only the scheduler thread's default moved; SUBTASK_PRIORITY keeps its value.
+        Assert.Equal(ThreadPriority.Lowest, PhloxEngine.SUBTASK_PRIORITY);
+        Assert.Equal(ThreadPriority.Normal, new PhloxEngine().SchedulerThreadPriority);
+    }
+
+    [Fact]
+    public void WithNoKeyThePriorityIsNormalAndNothingIsWarned()
     {
         var (p, warning) = Read(Section());
-        Assert.Equal(ThreadPriority.Lowest, p);
+        Assert.Equal(ThreadPriority.Normal, p);
         Assert.Null(warning);
     }
 
     [Fact]
-    public void WithNoSectionThePriorityIsLowestAndNothingIsWarned()
+    public void WithNoSectionThePriorityIsNormalAndNothingIsWarned()
     {
         var (p, warning) = Read(null);
-        Assert.Equal(ThreadPriority.Lowest, p);
+        Assert.Equal(ThreadPriority.Normal, p);
         Assert.Null(warning);
     }
 
@@ -98,10 +107,10 @@ public class SchedulerThreadPriorityTests
     [InlineData("-1")]
     [InlineData("Normal,Highest")]
     [InlineData("")]
-    public void AnyOtherValueIsLowestWithAWarningNamingTheKeyAndTheValue(string value)
+    public void AnyOtherValueIsNormalWithAWarningNamingTheKeyAndTheValue(string value)
     {
         var (p, warning) = Read(Section(value));
-        Assert.Equal(ThreadPriority.Lowest, p);
+        Assert.Equal(ThreadPriority.Normal, p);
         Assert.NotNull(warning);
         Assert.Contains(Key, warning);
         Assert.Contains("'" + value + "'", warning);
@@ -148,11 +157,11 @@ public class SchedulerThreadPriorityTests
         => lines.Where(l => l.Level == level && l.Text.Contains(Key)).Select(l => l.Text).ToList();
 
     [Fact]
-    public void UnsetTheEngineUsesLowestAndItsStartupSaysSo()
+    public void UnsetTheEngineUsesNormalAndItsStartupSaysSo()
     {
         var (engine, lines) = Start(null);
-        Assert.Equal(ThreadPriority.Lowest, EngineSetting(engine));
-        Assert.Equal(new[] { "[PhloxEngine]: SchedulerThreadPriority = Lowest" }, Mentions(lines, LogLevel.Information));
+        Assert.Equal(ThreadPriority.Normal, EngineSetting(engine));
+        Assert.Equal(new[] { "[PhloxEngine]: SchedulerThreadPriority = Normal" }, Mentions(lines, LogLevel.Information));
         Assert.Empty(Mentions(lines, LogLevel.Warning));
     }
 
@@ -166,14 +175,14 @@ public class SchedulerThreadPriorityTests
     }
 
     [Fact]
-    public void ABadValueLogsOneWarningAndTheEngineUsesLowest()
+    public void ABadValueLogsOneWarningAndTheEngineUsesNormal()
     {
         var (engine, lines) = Start("Fastest");
-        Assert.Equal(ThreadPriority.Lowest, EngineSetting(engine));
+        Assert.Equal(ThreadPriority.Normal, EngineSetting(engine));
         var warnings = Mentions(lines, LogLevel.Warning);
         Assert.Single(warnings);
         Assert.Contains("'Fastest'", warnings[0]);
-        Assert.Equal(new[] { "[PhloxEngine]: SchedulerThreadPriority = Lowest" }, Mentions(lines, LogLevel.Information));
+        Assert.Equal(new[] { "[PhloxEngine]: SchedulerThreadPriority = Normal" }, Mentions(lines, LogLevel.Information));
     }
 
     // ── The scheduler thread itself ─────────────────────────────────────────
@@ -198,13 +207,13 @@ public class SchedulerThreadPriorityTests
     /// name and priority there: the managed value, and on Windows the operating system's own.
     /// </summary>
     [Theory]
-    [InlineData(null, ThreadPriority.Lowest)]
+    [InlineData(null, ThreadPriority.Normal)]
     [InlineData("Lowest", ThreadPriority.Lowest)]
     [InlineData("BelowNormal", ThreadPriority.BelowNormal)]
     [InlineData("Normal", ThreadPriority.Normal)]
     [InlineData("AboveNormal", ThreadPriority.AboveNormal)]
     [InlineData("Highest", ThreadPriority.Highest)]
-    [InlineData("Fastest", ThreadPriority.Lowest)]
+    [InlineData("Fastest", ThreadPriority.Normal)]
     public void TheSchedulerThreadRunsScriptsAtTheChosenPriority(string value, ThreadPriority expected)
     {
         using var h = new SchedulerHarness(cfg => { if (value is not null) cfg.Configs["InWorldz.Phlox"].Set(Key, value); },
@@ -228,5 +237,47 @@ public class SchedulerThreadPriorityTests
         Assert.Equal("PhloxMasterScheduler", s.Name);
         Assert.Equal(expected, s.Managed);
         if (OperatingSystem.IsWindows()) Assert.Equal(Win32Level(expected), s.Os);
+    }
+
+    // ── The state-save thread follows the scheduler ──────────────────────────
+
+    private static ThreadPriority StateThreadPriority(StateManager m)
+    {
+        var f = typeof(StateManager).GetField("m_Thread", BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.True(f != null, "StateManager has no m_Thread");
+        var t = (Thread)f!.GetValue(m)!;
+        Assert.True(t != null, "the state manager's thread was not started");
+        return t!.Priority;
+    }
+
+    /// <summary>
+    /// The thread that flushes script state to the database writes under a lock shared by every region in the process,
+    /// and a script start waits for it (LoadState drains pending writes). At a lower priority than the scheduler thread
+    /// that waits, it can be starved while holding the lock, so the two always have the same priority.
+    /// </summary>
+    [Theory]
+    [InlineData(null, ThreadPriority.Normal)]
+    [InlineData("Lowest", ThreadPriority.Lowest)]
+    [InlineData("BelowNormal", ThreadPriority.BelowNormal)]
+    [InlineData("Normal", ThreadPriority.Normal)]
+    [InlineData("AboveNormal", ThreadPriority.AboveNormal)]
+    [InlineData("Highest", ThreadPriority.Highest)]
+    [InlineData("Fastest", ThreadPriority.Normal)]
+    public void TheStateSaveThreadHasTheSchedulerThreadsPriority(string value, ThreadPriority expected)
+    {
+        using var h = new SchedulerHarness(cfg => { if (value is not null) cfg.Configs["InWorldz.Phlox"].Set(Key, value); });
+
+        Assert.Equal(expected, h.Engine.SchedulerThreadPriority);
+        Assert.Equal(h.Engine.SchedulerThreadPriority, StateThreadPriority(h.Engine.StateManager));
+    }
+
+    [Fact]
+    public void AStateManagerWithoutAnEngineUsesTheDefaultSchedulerPriority()
+    {
+        string dir = System.IO.Path.Combine(AppContext.BaseDirectory, "scheduler-priority");
+        System.IO.Directory.CreateDirectory(dir);
+        using var m = new StateManager(null, System.IO.Path.Combine(dir, Guid.NewGuid().ToString("N") + ".db"));
+        m.Start();
+        Assert.Equal(PhloxEngine.DefaultSchedulerThreadPriority, StateThreadPriority(m));
     }
 }

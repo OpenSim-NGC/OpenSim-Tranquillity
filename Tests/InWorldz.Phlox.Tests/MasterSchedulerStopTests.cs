@@ -64,7 +64,7 @@ public class MasterSchedulerStopTests
                 PhloxMasterScheduler ms = null;
                 var exe = new PhloxExecutionScheduler(() => ms?.WorkArrived(), null);
                 // Normal priority: the lost stop guarded here is about the order of m_Stop and the signal, not the thread's
-                // priority. At the engine's default (Lowest), Windows can leave the thread waiting seconds for a core when
+                // priority. At Lowest, Windows can leave the thread waiting seconds for a core when
                 // every core is busy, and the stop then times as slow without any stop being lost.
                 ms = new PhloxMasterScheduler(exe, StoppedLoader(), ThreadPriority.Normal);
                 ms.Start();

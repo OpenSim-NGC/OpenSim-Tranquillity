@@ -68,12 +68,15 @@ namespace Phlox.ScriptEngine
 
         public const ThreadPriority SUBTASK_PRIORITY = ThreadPriority.Lowest;
 
-        /// <summary>The scheduler thread's priority when [InWorldz.Phlox] SchedulerThreadPriority is not set.</summary>
-        public const ThreadPriority DefaultSchedulerThreadPriority = SUBTASK_PRIORITY;
+        /// <summary>
+        /// The scheduler thread's priority when [InWorldz.Phlox] SchedulerThreadPriority is not set. Normal, as for
+        /// YEngine's script threads ([YEngine] Priority); it is no longer tied to <see cref="SUBTASK_PRIORITY"/>.
+        /// </summary>
+        public const ThreadPriority DefaultSchedulerThreadPriority = ThreadPriority.Normal;
 
         /// <summary>
         /// The priority of the thread that runs every script in the region (<see cref="PhloxMasterScheduler"/>).
-        /// [InWorldz.Phlox] SchedulerThreadPriority, one of the <see cref="ThreadPriority"/> names; default Lowest.
+        /// [InWorldz.Phlox] SchedulerThreadPriority, one of the <see cref="ThreadPriority"/> names; default Normal.
         /// </summary>
         public ThreadPriority SchedulerThreadPriority { get; private set; } = DefaultSchedulerThreadPriority;
 

@@ -230,7 +230,10 @@ namespace Phlox.ScriptEngine
             {
                 Name = "PhloxStateManager",
                 IsBackground = true,
-                Priority = ThreadPriority.Lowest
+                // The scheduler's priority, not a lower one: a script start waits for this thread (LoadState ->
+                // FinishPendingWrites -> DrainWrites) while it may hold s_WriterLock, which every region in the
+                // process shares, so a thread starved of a core would hold the scheduler thread up with it.
+                Priority = m_Engine?.SchedulerThreadPriority ?? PhloxEngine.DefaultSchedulerThreadPriority
             };
             m_Thread.Start();
         }
