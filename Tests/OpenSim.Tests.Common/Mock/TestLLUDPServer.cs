@@ -88,6 +88,18 @@ public class TestLLUDPServer : LLUDPServer
         ClientOutgoingPacketHandler(client);
     }
 
+    /// <summary>
+    /// One pass of the outbound loop over these clients. True if the pass counted a packet as sent: when it is false
+    /// the loop sleeps before the next pass.
+    /// </summary>
+    public bool RunOutgoingPass(bool resendUnacked, bool sendAcks, bool sendPing, params IClientAPI[] clients)
+    {
+        m_packetSent = false;
+        foreach (IClientAPI client in clients)
+            ClientOutgoingPacketHandler(client, resendUnacked, sendAcks, sendPing);
+        return m_packetSent;
+    }
+
 ////        /// <summary>
 ////        /// The chunks of data to pass to the LLUDPServer when it calls EndReceive
 ////        /// </summary>
