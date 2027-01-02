@@ -61,6 +61,7 @@ each text.
 | protobuf-net | BSD | `Protobuf-net.txt` |
 | Prototype JavaScript framework | MIT | `Prototype.txt` |
 | Second Life viewer source | LGPL 2.1 | `SecondLifeViewer-LICENSE-source.txt`, `SecondLifeViewer-LGPL-2.1.txt` |
+| SLua runtime (`slua_shim` native libraries) and everything linked into them | MIT, Apache 2.0, BSD 3-clause, public domain; GPL 3.0 with the Bison exception for one generated parser | `SLua.txt` |
 | SmartThreadPool | Microsoft Public License | `SmartThreadPool.txt` |
 | xUnit.net v3 | Apache 2.0; copyright .NET Foundation | `Phlox.txt` (shared Apache 2.0 licence text) |
 | XML-RPC.NET | MIT | `XML-RPC.NET.txt` |
