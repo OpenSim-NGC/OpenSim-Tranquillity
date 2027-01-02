@@ -2551,6 +2551,7 @@ public class SceneObjectPart : EntityBase, IDisposable
 
                 if (UsePhysics)
                 {
+                    ParentGroup.Scene.NotePhysicalPart(this);
                     ParentGroup.RootPart.KeyframeMotion?.Stop();
                     ParentGroup.RootPart.KeyframeMotion = null;
                     ParentGroup.Scene.AddPhysicalPrim(1);
@@ -5190,6 +5191,10 @@ public class SceneObjectPart : EntityBase, IDisposable
         }
 
         PhysActor = pa;
+
+        // Noted by what was asked for: an engine may make the actor physical only on its next step.
+        if (isPhysical && pa is not null)
+            ParentGroup.Scene.NotePhysicalPart(this);
 
         ParentGroup.Scene.EventManager.TriggerObjectAddedToPhysicalScene(this);
     }

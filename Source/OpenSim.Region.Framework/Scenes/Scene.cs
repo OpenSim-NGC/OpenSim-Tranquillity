@@ -2106,27 +2106,67 @@ public partial class Scene : SceneBase
     // keyframed motion. Invoked from Heartbeat() immediately after CheckAtTargets().
     private void CheckMovingTransitions()
     {
-        ForEachSOG(sog =>
+        SceneObjectPart[] parts;
+        lock (m_physicalParts)
+            parts = m_physicalPartsSnapshot ??= [.. m_physicalParts];
+
+        foreach (SceneObjectPart part in parts)
         {
-            SceneObjectPart rootPart = sog.RootPart;
-            if (rootPart is null)
-                return;
+            try
+            {
+                CheckMovingTransition(part);
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning($"[SCENE]: Problem checking the movement of {part.Name} {part.UUID}: {e.Message}");
+            }
+        }
+    }
 
-            PhysicsActor physActor = rootPart.PhysActor;
-            if (physActor is null || !physActor.IsPhysical)
-                return;
+    // The parts whose physics actor has been made physical. Only the root of a physical object can be moving in the
+    // sense above, so the heartbeat looks at these instead of at every object in the region. A part is added where an
+    // actor is made physical (SceneObjectPart.AddToPhysics and DoPhysicsPropertyUpdate) and dropped once it has no
+    // actor. A child part stays in: it becomes a root when it is unlinked.
+    private readonly HashSet<SceneObjectPart> m_physicalParts = new();
+    private SceneObjectPart[] m_physicalPartsSnapshot;   // null after a change
 
-            bool currentlyMoving =
-                physActor.Velocity.LengthSquared() > MOVING_VELOCITY_THRESHOLD_SQ ||
-                physActor.RotationalVelocity.LengthSquared() > MOVING_VELOCITY_THRESHOLD_SQ;
+    internal void NotePhysicalPart(SceneObjectPart part)
+    {
+        lock (m_physicalParts)
+        {
+            if (m_physicalParts.Add(part))
+                m_physicalPartsSnapshot = null;
+        }
+    }
 
-            if (currentlyMoving && !sog.WasMoving)
-                m_eventManager.TriggerMovingStartEvent(rootPart.LocalId);
-            else if (!currentlyMoving && sog.WasMoving)
-                m_eventManager.TriggerMovingEndEvent(rootPart.LocalId);
+    private void CheckMovingTransition(SceneObjectPart rootPart)
+    {
+        PhysicsActor physActor = rootPart.PhysActor;
+        if (physActor is null)
+        {
+            // Looked at again under the lock: an actor given meanwhile has been, or is about to be, noted.
+            lock (m_physicalParts)
+            {
+                if (rootPart.PhysActor is null && m_physicalParts.Remove(rootPart))
+                    m_physicalPartsSnapshot = null;
+            }
+            return;
+        }
 
-            sog.WasMoving = currentlyMoving;
-        });
+        SceneObjectGroup sog = rootPart.ParentGroup;
+        if (sog.RootPart != rootPart || !physActor.IsPhysical || sog.IsDeleted || GetSceneObjectGroup(sog.UUID) != sog)
+            return;
+
+        bool currentlyMoving =
+            physActor.Velocity.LengthSquared() > MOVING_VELOCITY_THRESHOLD_SQ ||
+            physActor.RotationalVelocity.LengthSquared() > MOVING_VELOCITY_THRESHOLD_SQ;
+
+        if (currentlyMoving && !sog.WasMoving)
+            m_eventManager.TriggerMovingStartEvent(rootPart.LocalId);
+        else if (!currentlyMoving && sog.WasMoving)
+            m_eventManager.TriggerMovingEndEvent(rootPart.LocalId);
+
+        sog.WasMoving = currentlyMoving;
     }
 
     /// <summary>
