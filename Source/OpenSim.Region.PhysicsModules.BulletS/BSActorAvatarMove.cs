@@ -45,6 +45,9 @@ public class BSActorAvatarMove : BSActor
     //    stationary until some tick in the future and the real velocity drops.
     int m_waitingForLowVelocityForStationary = 0;
 
+    // How far above a step the avatar is put: a little more than the collision margin of the shapes (0.04).
+    const float StepClearance = 0.05f;
+
     // The avatar is going up from a jump. Gravity alone changes its vertical speed until it comes down.
     bool m_jumping = false;
 
@@ -362,6 +365,10 @@ public class BSActorAvatarMove : BSActor
             // Look for a collision point that is near the character's feet and is oriented the same as the charactor is.
             // Find the highest 'good' collision.
             OMV.Vector3 highestTouchPosition = OMV.Vector3.Zero;
+            // The highest step whose top was found.
+            float stepTop = float.MinValue;
+            // There is something the avatar cannot step onto.
+            bool blocked = false;
             foreach (KeyValuePair<uint, ContactPoint> kvp in m_controllingPrim.CollisionsLastTick.m_objCollisionList)
             {
                 // Don't care about collisions with the terrain
@@ -396,9 +403,21 @@ public class BSActorAvatarMove : BSActor
                                     float diff = Math.Abs(OMV.Vector3.Distance(directionFacing, touchNormal));
                                     if (diff < BSParam.AvatarStepApproachFactor)
                                     {
-                                        if (highestTouchPosition.Z < touchPosition.Z)
+                                        // The contact can be anywhere on the front of the step.
+                                        if (FindStepTop(kvp.Key, touchPosition, touchNormal, out float top, out bool wall))
+                                            stepTop = Math.Max(stepTop, top);
+                                        else if (wall)
+                                            blocked = true;
+                                        else if (highestTouchPosition.Z < touchPosition.Z)
                                             highestTouchPosition = touchPosition;
                                     }
+                                }
+                                else if (touchNormal.Z < 0f && touchNormal.Z > -0.8f
+                                    && FindStepTop(kvp.Key, touchPosition, touchNormal, out float top, out _))
+                                {
+                                    // The bottom of the avatar is round, so the edge of a low step, or of one the
+                                    //    avatar is almost on, touches it at a slant.
+                                    stepTop = Math.Max(stepTop, top);
                                 }
                             }
                         }
@@ -407,7 +426,21 @@ public class BSActorAvatarMove : BSActor
             }
             m_walkingUpStairs = 0;
             // If there is a good step sensing, move the avatar over the step.
-            if (highestTouchPosition != OMV.Vector3.Zero)
+            if (blocked)
+                return ret;
+            if (stepTop > float.MinValue)
+            {
+                // Put the feet on the step and stop the slide back down from its edge.
+                float rise = stepTop - (m_controllingPrim.RawPosition.Z - (m_controllingPrim.Size.Z / 2f)) + StepClearance;
+                OMV.Vector3 head = m_controllingPrim.RawPosition + new OMV.Vector3(0f, 0f, (m_controllingPrim.Size.Z / 2f) - 0.1f);
+                if (rise > 0f && !SomethingBetween(head, head + new OMV.Vector3(0f, 0f, rise + 0.1f)))
+                {
+                    m_controllingPrim.ForcePosition = m_controllingPrim.RawPosition + new OMV.Vector3(0f, 0f, rise);
+                    if (m_controllingPrim.RawVelocity.Z < 0f)
+                        ret = new OMV.Vector3(0f, 0f, -m_controllingPrim.RawVelocity.Z * m_controllingPrim.Mass);
+                }
+            }
+            else if (highestTouchPosition != OMV.Vector3.Zero)
             {
                 // Remember that we are going up stairs. This is needed because collisions
                 //    will stop when we move up so this smoothes out that effect.
@@ -431,6 +464,50 @@ public class BSActorAvatarMove : BSActor
         }
 
         return ret;
+    }
+
+    // Looks from above for the level top of an object just behind the point where the avatar walks into it.
+    //    False if there is none up to AvatarStepHeight, as with a slope, or if a wall stands there.
+    // The normal points from the avatar to the object. Called at taint-time.
+    private bool FindStepTop(uint objectID, OMV.Vector3 touchPosition, OMV.Vector3 touchNormal, out float top, out bool wall)
+    {
+        top = 0f;
+        wall = false;
+        OMV.Vector3 into = new OMV.Vector3(touchNormal.X, touchNormal.Y, 0f);
+        if (OMV.Vector3.Dot(into, m_controllingPrim.TargetVelocity) <= 0f)
+            return false;
+        into.Normalize();
+
+        float feet = m_controllingPrim.RawPosition.Z - (m_controllingPrim.Size.Z / 2f);
+        OMV.Vector3 from = touchPosition + into * 0.05f;
+        from.Z = feet + BSParam.AvatarStepHeight;
+        OMV.Vector3 to = from;
+        to.Z = touchPosition.Z - 0.1f;
+        if (to.Z >= from.Z)
+            return false;
+
+        RaycastHit hit = m_physicsScene.PE.RayTest2(m_physicsScene.World, from, to, 0xffff, 0xffff);
+        // On a slope the top is no more level than the contact.
+        bool found = hit.hasHit() && hit.ID == objectID && hit.Normal.Z >= 0.7f && hit.Normal.Z >= 0.1f - touchNormal.Z;
+
+        // The room for the legs of the avatar once it is on the step.
+        float legs = found ? hit.Point.Z + 0.3f : from.Z + 0.05f;
+        wall = SomethingBetween(new OMV.Vector3(m_controllingPrim.RawPosition.X, m_controllingPrim.RawPosition.Y, legs),
+                                new OMV.Vector3(from.X, from.Y, legs));
+        if (!found || wall)
+            return false;
+
+        top = hit.Point.Z;
+        return true;
+    }
+
+    // Is there anything solid but the avatar itself on the line? Called at taint-time.
+    private bool SomethingBetween(OMV.Vector3 from, OMV.Vector3 to)
+    {
+        RaycastHit hit = m_physicsScene.PE.RayTest2(m_physicsScene.World, from, to, 0xffff, 0xffff);
+        if (!hit.hasHit() || hit.ID == m_controllingPrim.LocalID)
+            return false;
+        return !(m_physicsScene.PhysObjects.TryGetValue(hit.ID, out BSPhysObject other) && other.IsVolumeDetect);
     }
 
     private OMV.Vector3 ComputeStairCorrection(float stepUp)
