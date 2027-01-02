@@ -5127,6 +5127,8 @@ namespace Phlox.ScriptEngine
         /// elsewhere is online to its owner's scripts, to its friends' scripts, and to everyone's unless
         /// it has ticked "Only friends and groups know I'm online"; if that setting cannot be read, it is
         /// not. Groups are not consulted. Makes service calls: run it off the scheduler thread.
+        /// With [LL-Functions] SecondLifeOnlineStatus that setting is ignored: SL told a script "1" about an avatar in the
+        /// next region with it ticked, as with it clear (measured on the main grid, 25 December 2026).
         /// </summary>
         private bool IsOnlineToThisScript(UUID agent)
         {
@@ -5134,6 +5136,7 @@ namespace Phlox.ScriptEngine
             if (sp != null && !sp.IsChildAgent) return true;
             if (!IsOnline(agent)) return false;
             if (agent == m_host.OwnerID) return true;
+            if (m_ScriptEngine != null && m_ScriptEngine.SecondLifeOnlineStatus) return true;
 
             try
             {

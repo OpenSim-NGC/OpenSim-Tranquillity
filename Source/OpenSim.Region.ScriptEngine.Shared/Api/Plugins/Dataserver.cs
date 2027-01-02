@@ -190,7 +190,11 @@ public class Dataserver
         {
             ds.action.Invoke(ds.handle);
         }
-        catch { }
+        catch (Exception e)
+        {
+            // The script gets no dataserver event, so this line is the only sign of why.
+            m_log.LogWarning(e, "[DATASERVER]: a script's data request in prim {0} failed", ds.localID);
+        }
 
         ds.action = null;
 

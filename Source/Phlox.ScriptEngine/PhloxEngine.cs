@@ -191,6 +191,11 @@ namespace Phlox.ScriptEngine
         /// </summary>
         public bool ResetThrottle { get; private set; } = true;
 
+        /// <summary>[LL-Functions] SecondLifeOnlineStatus: DATA_ONLINE says an avatar in another region is online whether or
+        /// not it has ticked "Only friends and groups know I'm online", as Second Life and YEngine do. Off by default,
+        /// because it tells scripts what the avatar asked to keep from strangers.</summary>
+        public bool SecondLifeOnlineStatus { get; private set; }
+
         // The rest of Halcyon's anti-abuse slowdowns, each on by default under its own [InWorldz.Phlox] key;
         // false is exactly the behaviour without them. The rules and their Halcyon sources are on the LSLSystemAPI helpers.
 
@@ -316,6 +321,7 @@ namespace Phlox.ScriptEngine
             SecondLifeHash = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeHash", false) ?? false;
             SecondLifeUsernames = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeUsernames", false) ?? false;
             ResetThrottle = m_Config.GetBoolean("ResetThrottle", true);
+            SecondLifeOnlineStatus = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeOnlineStatus", false) ?? false;
             // Halcyon's anti-abuse slowdowns, on by default; one line per region with every value.
             ChatThrottle = m_Config.GetBoolean("ChatThrottle", true);
             BotThrottle = m_Config.GetBoolean("BotThrottle", true);

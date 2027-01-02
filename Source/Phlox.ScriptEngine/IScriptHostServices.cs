@@ -41,6 +41,8 @@ namespace Phlox.ScriptEngine
         /// <summary>[LL-Functions] SecondLifeHmac: llHMAC takes (private_key, message) as Second Life does.</summary>
         bool SecondLifeHmac => false;
         float MinTimerInterval { get; }
+        /// <summary>[LL-Functions] SecondLifeOnlineStatus: DATA_ONLINE ignores "Only friends and groups know I'm online".</summary>
+        bool SecondLifeOnlineStatus => false;
 
         // Halcyon's anti-abuse slowdowns, each on or off.
         bool ResetThrottle { get; }

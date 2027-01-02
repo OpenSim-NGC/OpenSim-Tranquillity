@@ -818,6 +818,9 @@ Section 4 lists the `iw*` functions that do nothing or only part of their job.
 
 `iwGetAgentData` and `llRequestAgentData` answer InWorldz's `DATA_ACCOUNT_TYPE` (11001) with the
 account's user title, the label the viewer's profile shows; most accounts have none, so `""`.
+Both answer `DATA_ONLINE` "0" for a stranger in another region who has ticked "Only friends and groups know I'm online",
+as Halcyon does. Second Life answered "1" (measured 25 December 2026, the script's owner not a friend; a shared group was not ruled out), as does
+`[LL-Functions] SecondLifeOnlineStatus = true`.
 
 ### `bot*` functions (59)
 Scripted bots (NPCs) through the region's bot manager:
