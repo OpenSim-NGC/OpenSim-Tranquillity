@@ -6273,10 +6273,16 @@ Label_GroupsDone:
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    /// <summary>
+    /// Delete an object from the region store while it stays in the scene: it is worn, or it becomes temporary.
+    /// </summary>
     public void DeleteFromStorage(UUID uuid)
     {
         SimulationDataService.RemoveObject(uuid, RegionInfo.RegionID);
+
+        // The stored contents are gone as well. Should the object be stored again (dropped, or permanent again), they
+        // have to be written with it, although they did not change.
+        GetSceneObjectGroup(uuid)?.SetPartsInventoryChanged();
     }
 
     public int GetHealth(out int flags, out string message)
