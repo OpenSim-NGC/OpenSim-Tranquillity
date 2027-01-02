@@ -101,6 +101,11 @@ public sealed class GridServerRuntime : IGridServerRuntime
             // dedicated DI service instead of the legacy HttpServerBase.
             IConfigSource config = _serverBase.Config;
 
+            // The REST console takes its user and password from [Network] ConsoleUser and ConsolePass when it
+            // reads the configuration; without this call they stay empty and every StartSession is refused (401).
+            // The RegionServer makes the same call. The other console types ignore the configuration.
+            _serverBase.Console.ReadConfig(config);
+
             IConfig serverConfig = config.Configs["Startup"];
             if (serverConfig == null)
                 _startupFailureCoordinator.ThrowFatal("Startup config section missing in .ini file");
