@@ -6,6 +6,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using OpenMetaverse;
 
@@ -52,6 +53,35 @@ namespace InWorldz.Phlox.Glue
         public int DelayMs;
         public object Result;
         public bool HasResult;
+        internal DeferredServiceCall Call;
+
+        /// <summary>
+        /// True once the deadline has answered the script in this call's place. The script runs on, so a call that works
+        /// in many steps must stop: what it does from here on would hit what the script does next.
+        /// </summary>
+        public bool IsAbandoned => Call != null && Call.IsFinished;
+
+        /// <summary>A deadline runs for this call: it answers the script when the call takes too long.</summary>
+        public bool HasDeadline => Call != null;
+
+        private List<Action<bool>> m_afterAnswer;
+
+        /// <summary>
+        /// Runs <paramref name="action"/> once it is settled what answers the script: true for this call, false for the
+        /// deadline, which gave the script its failure value. At once for a call that has no deadline. The call's own thread.
+        /// </summary>
+        public void AfterAnswer(Action<bool> action)
+        {
+            if (Call == null) action(true);
+            else (m_afterAnswer ??= new List<Action<bool>>()).Add(action);
+        }
+
+        /// <summary>Whoever runs the call says what answers the script, before the script runs on.</summary>
+        public void Answered(bool byThisCall)
+        {
+            if (m_afterAnswer == null) return;
+            foreach (Action<bool> action in m_afterAnswer) action(byThisCall);
+        }
 
         public SyscallContext(UUID itemId, int seq)
         {
@@ -95,6 +125,7 @@ namespace InWorldz.Phlox.Glue
         public DeferredServiceCall(SyscallContext context, string functionName, object failureValue, Func<object> body)
         {
             Context = context;
+            context.Call = this;
             FunctionName = functionName;
             FailureValue = failureValue;
             Body = body;

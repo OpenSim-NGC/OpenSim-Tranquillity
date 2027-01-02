@@ -21,6 +21,9 @@ public interface IExperienceData
     // KeyValue
     string GetKeyValue(UUID experience, string key);
     bool SetKeyValue(UUID experience, string key, string val);
+    /// <summary>Atomically inserts only when the key is absent; true iff this call inserted it.
+    /// A check-then-SetKeyValue pair lets two creators both report success.</summary>
+    bool CreateKeyValueIfAbsent(UUID experience, string key, string val);
     bool DeleteKey(UUID experience, string key);
     int GetKeyCount(UUID experience);
     string[] GetKeys(UUID experience, int start, int count);

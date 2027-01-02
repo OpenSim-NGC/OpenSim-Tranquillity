@@ -8,7 +8,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using OpenMetaverse;
+using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Services.Interfaces;
+using OpenSim.Tests.Common;
 using Xunit;
 
 namespace InWorldz.Phlox.Tests;
@@ -35,8 +37,16 @@ public class KeyValueSlFormTests
         public int ServiceQuota = int.MaxValue;         // NGC's MAX_QUOTA
         public int ExtraReportedSize;                   // added to GetSize, to reach Phlox's 128 MiB check
         public bool Throw;
+        public bool ThrowOnWrite;                       // reads and size lookups still work
+        public Action<string> BeforeDelete;             // gets the key; another script's delete goes here
+        public Predicate<string> Undeletable;           // a delete answers "missing", but the key stays listed
+        public int Deletes;
+        public bool FailDeletes;
+        public bool NullKeys;
         public ManualResetEventSlim ReadGate;           // a read waits here when set
-        public readonly ManualResetEventSlim ReadEntered = new(false);
+        public ManualResetEventSlim SizeGate;           // so does a size lookup
+        public int Writes;                              // creates and updates begun
+        public readonly ManualResetEventSlim ReadEntered = new(false);   // a read or size lookup waits at its gate
 
         private SortedDictionary<string, string> Of(UUID e)
         {
@@ -54,9 +64,12 @@ public class KeyValueSlFormTests
             lock (d) return d.TryGetValue(key, out var v) ? v : null;
         }
 
+        private void Written() { Interlocked.Increment(ref Writes); if (ThrowOnWrite) throw new InvalidOperationException("write failed"); }
+
         public string CreateKeyValue(UUID experience, string key, string value)
         {
             var d = Of(experience);
+            Written();
             lock (d)
             {
                 if (Size(d) + key.Length + value.Length > ServiceQuota) return "full";
@@ -69,6 +82,7 @@ public class KeyValueSlFormTests
         public string UpdateKeyValue(UUID experience, string key, string val, bool check, string original)
         {
             var d = Of(experience);
+            Written();
             lock (d)
             {
                 if (!d.TryGetValue(key, out var get)) return "missing";
@@ -82,6 +96,11 @@ public class KeyValueSlFormTests
         public string DeleteKey(UUID experience, string key)
         {
             var d = Of(experience);
+            if (FailDeletes) return "failed";
+            Written();
+            BeforeDelete?.Invoke(key);
+            Interlocked.Increment(ref Deletes);
+            if (Undeletable?.Invoke(key) == true) return "missing";
             lock (d) return d.Remove(key) ? "success" : "missing";
         }
 
@@ -90,10 +109,16 @@ public class KeyValueSlFormTests
         public string[] GetKeys(UUID experience, int start, int count)
         {
             var d = Of(experience);
+            if (NullKeys) return null;
             lock (d) return d.Keys.Skip(start).Take(count).ToArray();
         }
 
-        public int GetSize(UUID experience) => Size(Of(experience)) + ExtraReportedSize;
+        public int GetSize(UUID experience)
+        {
+            var d = Of(experience);
+            if (SizeGate != null) { ReadEntered.Set(); SizeGate.Wait(TimeSpan.FromSeconds(30)); }
+            return Size(d) + ExtraReportedSize;
+        }
 
         public Dictionary<UUID, bool> FetchExperiencePermissions(UUID agent_id) => new();
         public bool UpdateExperiencePermissions(UUID agent_id, UUID experience, ExperiencePermission perm) => false;
@@ -144,20 +169,57 @@ default
     private static UUID Exp = new("63636363-0000-4000-8000-00000000e001");
 
     /// <summary>Rez, give the script its Experience, touch, and wait for <paramref name="answers"/> answers.</summary>
-    private Run Ask(FakeStore store, string calls, int answers, UUID? experience = null, string deferral = "auto")
+    /// <param name="timeUp">Once this is true, the time of the call the script is waiting for is up.</param>
+    private Run Ask(FakeStore store, string calls, int answers, UUID? experience = null, string deferral = "auto", IExperienceModule module = null, bool serviceOnly = false, Func<bool> timeUp = null, IStandInScriptEngine otherEngine = null)
     {
-        var r = new Run { H = new SchedulerHarness(cfg => cfg.Configs["InWorldz.Phlox"].Set("ServiceCallDeferral", deferral)) };
-        if (store != null) r.H.Scene.RegisterModuleInterface<IExperienceService>(store);
+        var r = new Run { H = new SchedulerHarness(cfg =>
+        {
+            cfg.Configs["InWorldz.Phlox"].Set("ServiceCallDeferral", deferral);
+        }) };
+        if (store != null)
+        {
+            r.H.Scene.RegisterModuleInterface<IExperienceService>(store);
+            if (!serviceOnly && module == null)
+            {
+                UUID admissionId = experience == UUID.Zero ? r.H.Prim.OwnerID : experience ?? Exp;
+                ExperienceWithdrawnTests.ChangingEstate.Create(admissionId, UUID.Random(), out module);
+            }
+        }
+        if (module != null) r.H.Scene.RegisterModuleInterface(module);
+        if (otherEngine != null) r.H.Scene.StackModuleInterface<IScriptModule>(otherEngine);
         r.Item = r.H.RezScript(Script(calls));
         r.H.Prim.Inventory.GetInventoryItem(r.Item).ExperienceID = experience ?? Exp;
         Assert.True(r.H.PumpUntil(() => r.H.InterpreterFor(r.Item) != null), "not loaded: " + r.H.Diagnose(r.Item));
         r.H.PostTouch(r.Item);
-        bool done = r.H.PumpUntil(() => r.H.Said.Contains("asked") && r.H.Said.Count(s => s.Contains('|')) >= answers,
+        bool done = r.H.PumpUntil(() => (timeUp == null || EndTheWait(r.H, timeUp)) && r.H.Said.Contains("asked") && r.H.Said.Count(s => s.Contains('|')) >= answers,
             TimeSpan.FromSeconds(30));
         _out.WriteLine(string.Join("\n", r.H.Said));
         Assert.True(done, "answers missing: " + string.Join(" | ", r.H.Said) + " " + r.H.Diagnose(r.Item));
         Assert.DoesNotContain(r.H.Said, s => s.StartsWith("not-a-key|") || s.StartsWith("unknown|"));
         return r;
+    }
+
+    /// <summary>
+    /// The deadline of the script's outstanding call passes when <paramref name="timeUp"/> says so, however slow the
+    /// machine is. PumpUntil calls this on the thread that runs the scheduler.
+    /// </summary>
+    private static bool EndTheWait(SchedulerHarness h, Func<bool> timeUp)
+    {
+        if (timeUp())
+            foreach (var call in (List<InWorldz.Phlox.Glue.DeferredServiceCall>)SavedStateRig.Field(SavedStateRig.Exe(h), "m_OutstandingServiceCalls"))
+                call.Deadline = 0;
+        return true;
+    }
+
+    /// <summary>Waits until the service threads have finished every call, those the scripts stopped waiting for as well.</summary>
+    private static void FinishCalls(Run r)
+    {
+        object exe = SavedStateRig.Exe(r.H);
+        Assert.True(SpinWait.SpinUntil(() => (int)SavedStateRig.Field(exe, "m_ServiceThreadsIdle") == (int)SavedStateRig.Field(exe, "m_ServiceThreadCount"),
+            TimeSpan.FromSeconds(30)), "a call is still running");
+        r.H.PumpUntilIdle(TimeSpan.FromSeconds(5));
+        // An event posted meanwhile runs after the sleep that the script's last function gave it
+        Assert.True(r.H.PumpUntil(() => ((InWorldz.Phlox.VM.Interpreter)r.H.InterpreterFor(r.Item)).ScriptState.RunState == InWorldz.Phlox.VM.RuntimeState.Status.Waiting), r.H.Diagnose(r.Item));
     }
 
     [Theory]
@@ -549,6 +611,299 @@ default
         Assert.Equal("0,14", r.Answer("gone"));
     }
 
+    [Fact]
+    public void SlReadPreservesAnEmptyValue()
+    {
+        var store = new FakeStore();
+        using var r = Ask(store, @"
+        llSay(0, ""create|"" + llCreateKeyValueSL(""e"", """"));
+        llSay(0, ""read|"" + llReadKeyValueSL(""e""));", 2);
+
+        Assert.Equal("1,", r.Answer("create"));
+        Assert.Equal("1,", r.Answer("read"));
+    }
+
+    [Fact]
+    public void SlUpdateCreatesAMissingKey()
+    {
+        var store = new FakeStore();
+        using var r = Ask(store, @"
+        llSay(0, ""update|"" + llUpdateKeyValueSL(""new"", ""value"", """"));
+        llSay(0, ""checked|"" + llUpdateKeyValueSL(""checked"", ""value"", ""whatever""));
+        llSay(0, ""read|"" + llReadKeyValueSL(""new""));
+        llSay(0, ""checkedRead|"" + llReadKeyValueSL(""checked""));", 4);
+
+        Assert.Equal("1,value", r.Answer("update"));
+        Assert.Equal("1,value", r.Answer("checked"));
+        Assert.Equal("1,value", r.Answer("read"));
+        Assert.Equal("1,value", r.Answer("checkedRead"));
+    }
+
+    [Fact]
+    public void SlSuffixedNamesValidateKeysAsUtf8Bytes()
+    {
+        var store = new FakeStore();
+        using var r = Ask(store, @"
+        string wide = """"; integer i; for (i = 0; i < 506; i++) wide += ""é"";
+        llSay(0, ""create|"" + llCreateKeyValueSL(wide, ""v""));
+        llSay(0, ""update|"" + llUpdateKeyValueSL(wide, ""v"", """"));", 2);
+
+        Assert.Equal("0,3", r.Answer("create"));
+        Assert.Equal("0,3", r.Answer("update"));
+    }
+
+    [Fact]
+    public void SlSuffixedNamesReportStorageFailures()
+    {
+        var store = new FakeStore { Throw = true };
+        using var r = Ask(store, @"
+        llSay(0, ""create|"" + llCreateKeyValueSL(""a"", ""1""));
+        llSay(0, ""read|"" + llReadKeyValueSL(""a""));
+        llSay(0, ""update|"" + llUpdateKeyValueSL(""a"", ""2"", """"));", 3);
+
+        Assert.Equal("0,13", r.Answer("create"));
+        Assert.Equal("0,13", r.Answer("read"));
+        Assert.Equal("0,13", r.Answer("update"));
+    }
+
+    [Fact]
+    public void AFailureOfTheWriteItselfIsAStorageFailure()
+    {
+        var store = new FakeStore { ThrowOnWrite = true };
+        store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal))["a"] = "old";
+        using var r = Ask(store, @"
+        llSay(0, ""create|"" + llCreateKeyValueSL(""new"", ""1""));
+        llSay(0, ""update|"" + llUpdateKeyValueSL(""a"", ""2"", """"));
+        llSay(0, ""checked|"" + llUpdateKeyValueSL(""a"", ""2"", ""old""));
+        llSay(0, ""clear|"" + (string)llClearKeyValue());
+        llSay(0, ""read|"" + llReadKeyValueSL(""a""));", 5);
+
+        Assert.Equal("0,13", r.Answer("create"));
+        Assert.Equal("0,13", r.Answer("update"));
+        Assert.Equal("0,13", r.Answer("checked"));
+        Assert.Equal("-1", r.Answer("clear"));
+        Assert.Equal("1,old", r.Answer("read"));
+        Assert.Equal(new[] { "a" }, store.Data[Exp].Keys);
+    }
+
+    [Fact]
+    public void ClearKeyValueSucceedsWhenAnotherScriptDeletedAKeyFirst()
+    {
+        var store = new FakeStore();
+        var data = store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal));
+        for (int i = 0; i < 5; i++) data["k" + i] = "v";
+        store.BeforeDelete = key => { if (key == "k2") lock (data) data.Remove("k2"); };
+        using var r = Ask(store, @"llSay(0, ""clear|"" + (string)llClearKeyValue());", 1);
+
+        Assert.Equal("0", r.Answer("clear"));
+        Assert.Empty(data);
+    }
+
+    [Fact]
+    public void ClearKeyValueGivesUpOnAKeyThatStaysListed()
+    {
+        var store = new FakeStore();
+        var data = store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal));
+        for (int i = 0; i < 1500; i++) data[$"k{i:D4}"] = "v";
+        // k0002 is deleted by another script on the first page; k1200, on the second, can't be deleted
+        store.BeforeDelete = key => { if (key == "k0002") lock (data) data.Remove(key); };
+        store.Undeletable = key => key == "k1200";
+        using var r = Ask(store, @"llSay(0, ""clear|"" + (string)llClearKeyValue());", 1);
+
+        Assert.Equal("-1", r.Answer("clear"));
+        Assert.Equal(new[] { "k1200" }, data.Keys);
+        Assert.Equal(1500, store.Deletes);
+    }
+
+    [Fact]
+    public void ClearKeyValueStopsWhenTheScriptStoppedWaiting()
+    {
+        var store = new FakeStore();
+        var data = store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal));
+        for (int i = 0; i < 100; i++) data[$"k{i:D2}"] = "v";
+        using var gate = new ManualResetEventSlim();
+        using var held = new ManualResetEventSlim();
+        store.BeforeDelete = key => { if (key == "k09") { held.Set(); gate.Wait(TimeSpan.FromSeconds(30)); } };
+        // The answer is the deadline's: the clear is still held at its tenth key
+        using var r = Ask(store, @"llSay(0, ""clear|"" + (string)llClearKeyValue());", 1, timeUp: () => held.IsSet);
+        Assert.Equal("-1", r.Answer("clear"));
+
+        gate.Set();
+        FinishCalls(r);
+        Assert.Equal(10, store.Deletes);
+        lock (data) Assert.Equal(90, data.Count);
+    }
+
+    [Theory]
+    [InlineData(@"llReadKeyValueSL(""a"")")]
+    [InlineData(@"llUpdateKeyValueSL(""a"", ""new"", """")")]
+    [InlineData(@"llUpdateKeyValueSL(""a"", ""new"", ""old"")")]
+    public void AStoreThatDoesNotAnswerInTimeIsAStorageFailure(string call)
+    {
+        using var gate = new ManualResetEventSlim();
+        var store = new FakeStore { ReadGate = gate };
+        store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal))["a"] = "old";
+        try
+        {
+            using var r = Ask(store, @"llSay(0, ""answer|"" + " + call + @");", 1, timeUp: () => store.ReadEntered.IsSet);
+            Assert.Equal("0,13", r.Answer("answer"));
+        }
+        finally { gate.Set(); }
+    }
+
+    /// <summary>
+    /// The store answers the look before the write only after the script was told that the call failed. The script may
+    /// have written something newer by then, so the write must not follow.
+    /// </summary>
+    [Theory]
+    [InlineData(@"llCreateKeyValueSL(""new"", ""late"")", true, "0,13")]
+    [InlineData(@"llUpdateKeyValueSL(""a"", ""late"", """")", false, "0,13")]
+    [InlineData(@"llUpdateKeyValueSL(""new"", ""late"", """")", false, "0,13")]
+    [InlineData(@"(string)llCreateKeyValue(""new"", ""late"")", true, "00000000-0000-0000-0000-000000000000")]
+    [InlineData(@"(string)llUpdateKeyValue(""a"", ""late"", FALSE, """")", false, "00000000-0000-0000-0000-000000000000")]
+    [InlineData(@"(string)llDeleteKeyValue(""a"")", false, "00000000-0000-0000-0000-000000000000")]
+    public void NothingIsWrittenAfterTheScriptStoppedWaiting(string call, bool size, string answer)
+    {
+        using var gate = new ManualResetEventSlim();
+        var store = new FakeStore();
+        if (size) store.SizeGate = gate; else store.ReadGate = gate;
+        var data = store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal));
+        data["a"] = "old";
+        using var r = Ask(store, @"llSay(0, ""answer|"" + " + call + @");", 1, timeUp: () => store.ReadEntered.IsSet);
+        Assert.Equal(answer, r.Answer("answer"));
+
+        gate.Set();
+        FinishCalls(r);
+        Assert.Equal(0, store.Writes);
+        // Nor does the script hear of a query it has no id for
+        Assert.DoesNotContain(r.H.Said, said => said.StartsWith("unknown|", StringComparison.Ordinal));
+        lock (data) Assert.Equal(new[] { "a=old" }, data.Select(p => p.Key + "=" + p.Value));
+    }
+
+    /// <summary>
+    /// The reply is offered to the other script engines of the region too. One that does not return holds up the call, not
+    /// the script: its deadline still runs.
+    /// </summary>
+    [Fact]
+    public void AnotherEngineThatHoldsTheReplyDoesNotHoldTheScript()
+    {
+        using var gate = new ManualResetEventSlim();
+        using var held = new ManualResetEventSlim();
+        IStandInScriptEngine engine = StandInEngine.Create(throws: false);
+        StandInEngine.Of(engine).InObjectPost = () => { held.Set(); gate.Wait(TimeSpan.FromSeconds(60)); };
+        try
+        {
+            using var r = Ask(new FakeStore(), @"llSay(0, ""answer|"" + (string)llCreateKeyValue(""new"", ""v""));", 1,
+                timeUp: () => held.IsSet, otherEngine: engine);
+            Assert.Equal(UUID.Zero.ToString(), r.Answer("answer"));
+
+            gate.Set();
+            FinishCalls(r);
+            Assert.DoesNotContain(r.H.Said, said => said.StartsWith("unknown|", StringComparison.Ordinal));
+        }
+        finally { gate.Set(); }
+    }
+
+    [Fact]
+    public void ClearKeyValueDeletesEveryPage()
+    {
+        var store = new FakeStore();
+        var data = store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal));
+        for (int i = 0; i < 10001; i++) data[$"k{i:D5}"] = "v";
+        using var r = Ask(store, @"llSay(0, ""clear|"" + (string)llClearKeyValue());", 1);
+
+        Assert.Equal("0", r.Answer("clear"));
+        Assert.Empty(store.Data[Exp]);
+    }
+
+    [Fact]
+    public void ClearKeyValueReportsDeleteFailure()
+    {
+        var store = new FakeStore { FailDeletes = true };
+        store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal))["a"] = "v";
+        using var r = Ask(store, @"llSay(0, ""clear|"" + (string)llClearKeyValue());", 1);
+
+        Assert.Equal("-1", r.Answer("clear"));
+        Assert.Equal("v", store.Data[Exp]["a"]);
+    }
+
+    [Fact]
+    public void SlSuffixedNamesReportStoreDisabled()
+    {
+        using var r = Ask(null, @"
+        llSay(0, ""create|"" + llCreateKeyValueSL(""a"", ""1""));
+        llSay(0, ""read|"" + llReadKeyValueSL(""a""));
+        llSay(0, ""update|"" + llUpdateKeyValueSL(""a"", ""2"", """"));
+        llSay(0, ""clear|"" + (string)llClearKeyValue());", 4);
+
+        Assert.Equal("0,12", r.Answer("create"));
+        Assert.Equal("0,12", r.Answer("read"));
+        Assert.Equal("0,12", r.Answer("update"));
+        Assert.Equal("-1", r.Answer("clear"));
+    }
+
+    [Fact]
+    public void SlSuffixedNamesReportStoreDisabledWithModuleOnly()
+    {
+        IExperienceModule module = StubProxy.Create<IExperienceModule>();
+        using var r = Ask(null, @"
+        llSay(0, ""create|"" + llCreateKeyValueSL(""a"", ""1""));
+        llSay(0, ""read|"" + llReadKeyValueSL(""a""));
+        llSay(0, ""update|"" + llUpdateKeyValueSL(""a"", ""2"", """"));
+        llSay(0, ""clear|"" + (string)llClearKeyValue());", 4, module: module);
+
+        Assert.Equal("0,12", r.Answer("create"));
+        Assert.Equal("0,12", r.Answer("read"));
+        Assert.Equal("0,12", r.Answer("update"));
+        Assert.Equal("-1", r.Answer("clear"));
+    }
+
+    [Fact]
+    public void NullKeyListIsAStorageFailure()
+    {
+        var store = new FakeStore { NullKeys = true };
+        store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal))["a"] = "v";
+        using var r = Ask(store, @"
+        ask(llKeysKeyValue(0, 1), ""keys"");
+        llSay(0, ""clear|"" + (string)llClearKeyValue());", 2);
+
+        Assert.Equal("0,13", r.Answer("keys"));
+        Assert.Equal("-1", r.Answer("clear"));
+    }
+
+    [Fact]
+    public void ServiceOnlyKvsIsDeniedWhenAdmissionIsUnknown()
+    {
+        var store = new FakeStore();
+        store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal))["a"] = "v";
+        using var r = Ask(store, @"
+        ask(llReadKeyValue(""a""), ""read"");
+        llSay(0, ""sync|"" + llReadKeyValueSL(""a""));", 2, serviceOnly: true);
+
+        Assert.Equal("0,17", r.Answer("read"));
+        Assert.Equal("0,17", r.Answer("sync"));
+    }
+
+    [Fact]
+    public void NoExperienceFallsBackToOwnerNamespaceWithoutLandAdmission()
+    {
+        // The *SL sync forms and llClearKeyValue keep the owner-id namespace for a script with no
+        // Experience; the owner id is a namespace, not an Experience, so land admission (unknown
+        // with a service-only backend) must not deny these calls.
+        var store = new FakeStore();
+        using var r = Ask(store, @"
+        llSay(0, ""read|"" + llReadKeyValueSL(""a""));
+        llSay(0, ""update|"" + llUpdateKeyValueSL(""a"", ""v"", """"));
+        llSay(0, ""clear|"" + (string)llClearKeyValue());", 3, experience: UUID.Zero, serviceOnly: true);
+
+        Assert.Equal("0,14", r.Answer("read")); // XP_ERROR_KEY_NOT_FOUND: the store was reached
+        Assert.Equal("1,v", r.Answer("update"));
+        Assert.Equal("0", r.Answer("clear"));
+        UUID[] seen = store.ExperiencesSeen.ToArray();
+        Assert.NotEmpty(seen);
+        Assert.All(seen, id => Assert.Equal(seen[0], id));
+    }
+
     /// <summary>
     /// The reset rule: an answer owed to a script that was reset in between is dropped. The read is held in the store
     /// while the script is reset; after it is let go, a second script's read (same store) is answered, and the reset
@@ -561,6 +916,8 @@ default
         store.Data.GetOrAdd(Exp, _ => new SortedDictionary<string, string>(StringComparer.Ordinal))["a"] = "held";
         using var h = new SchedulerHarness(cfg => cfg.Configs["InWorldz.Phlox"].Set("ServiceCallDeferral", "always"));
         h.Scene.RegisterModuleInterface<IExperienceService>(store);
+        ExperienceWithdrawnTests.ChangingEstate.Create(Exp, UUID.Random(), out IExperienceModule module);
+        h.Scene.RegisterModuleInterface(module);
         UUID id = h.RezScript(@"
 integer started;
 default
