@@ -1864,7 +1864,11 @@ public partial class Scene : SceneBase
                 {
                     m_cleaningTemps = true;
                     WorkManager.RunInThreadPool(
-                        delegate { CleanTempObjects(); m_cleaningTemps = false; }, null, $"CleanTempObjects ({Name})");
+                        delegate
+                        {
+                            try { CleanTempObjects(); }
+                            finally { m_cleaningTemps = false; }
+                        }, null, $"CleanTempObjects ({Name})");
                     nowMS = Util.GetTimeStampMS();
                     tempOnRezMS = (float)(nowMS - lastMS); // bad.. counts the FireAndForget, not CleanTempObjects
                     lastMS = nowMS;
