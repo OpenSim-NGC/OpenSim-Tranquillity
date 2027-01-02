@@ -463,6 +463,10 @@ public partial class Scene : SceneBase
     }
     private volatile bool m_shuttingDown;
 
+    // Set by Close() once the watchdog, map refresh and restart-notify timers are stopped and disposed. A handler
+    // that was already queued when the timer stopped checks it and does nothing.
+    private volatile bool m_timersClosed;
+
     /// <summary>
     /// Is the scene active?
     /// </summary>
@@ -1523,6 +1527,9 @@ public partial class Scene : SceneBase
     // subsequently the agent will never see the region come back online.
     public void RestartNotifyWaitElapsed(object sender, ElapsedEventArgs e)
     {
+        if (m_timersClosed)
+            return;
+
         m_restartWaitTimer.Stop();
         lock (m_regionRestartNotifyList)
         {
@@ -1582,6 +1589,7 @@ public partial class Scene : SceneBase
         StatsReporter.Close();
         m_restartTimer.Stop();
         m_restartTimer.Close();
+        CloseTimers();
 
         if (!GridService.DeregisterRegion(RegionInfo.RegionID))
             m_log.LogWarning($"[SCENE]: Deregister from grid failed for region {Name}");
@@ -6729,6 +6737,10 @@ Environment.Exit(1);
 
     public void RegenerateMaptileAndReregister(object sender, ElapsedEventArgs e)
     {
+        // A closed scene has left the grid: registering it again would list a region that is not running.
+        if (m_timersClosed)
+            return;
+
         RegenerateMaptile();
 
         GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
@@ -6742,8 +6754,17 @@ Environment.Exit(1);
         string error = GridService.RegisterRegion(RegionInfo.ScopeID, new GridRegion(RegionInfo));
         if (error != string.Empty)
             throw new Exception(error);
-        if(m_generateMaptiles)
-            m_mapGenerationTimer.Start();
+        if (m_generateMaptiles && !m_timersClosed)
+        {
+            try
+            {
+                m_mapGenerationTimer.Start();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The scene closed while this handler was running.
+            }
+        }
     }
 
     /// <summary>
@@ -6935,6 +6956,23 @@ Environment.Exit(1);
         return true;
     }
 
+    /// <summary>
+    /// Stops and disposes the timers a closed scene must not keep: the watchdog, the world map refresh (whose
+    /// handler registers the region with the grid again) and the restart-notify timer. Each timer holds a reference
+    /// to the scene through its Elapsed handler, so while one is armed the closed scene cannot be collected.
+    /// </summary>
+    private void CloseTimers()
+    {
+        m_timersClosed = true;
+
+        m_timerWatchdog.Stop();
+        m_timerWatchdog.Dispose();
+        m_mapGenerationTimer.Stop();
+        m_mapGenerationTimer.Dispose();
+        m_restartWaitTimer.Stop();
+        m_restartWaitTimer.Dispose();
+    }
+
     public void StartTimerWatchdog()
     {
         m_timerWatchdog.Interval = 1000;
@@ -6945,6 +6983,10 @@ Environment.Exit(1);
 
     public void TimerWatchdog(object sender, ElapsedEventArgs e)
     {
+        // The scene is closed: the handler has nothing to do. Its heartbeat check and health report are for a running scene.
+        if (m_timersClosed)
+            return;
+
         CheckHeartbeat();
 
         IEtcdModule etcd = RequestModuleInterface<IEtcdModule>();
