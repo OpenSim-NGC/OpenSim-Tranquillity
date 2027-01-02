@@ -113,10 +113,14 @@ public class ServiceCallDeferralTests
         => InstallAccountDelay(h, id => { gateForId(id)?.Pass(); return 0; });
 
     /// <summary>Service threads waiting for work: a thread is idle again only after its call's answer was handled.</summary>
-    private static int IdleServiceThreads(SchedulerHarness h)
+    private static int IdleServiceThreads(SchedulerHarness h) => ServiceField(h, "m_ServiceThreadsIdle");
+
+    /// <summary>One of the service lane's counters in the scheduler.</summary>
+    private static int ServiceField(SchedulerHarness h, string name) => (int)ServiceField(h, name, out object exe).GetValue(exe)!;
+    private static FieldInfo ServiceField(SchedulerHarness h, string name, out object exe)
     {
-        var exe = typeof(global::Phlox.ScriptEngine.PhloxEngine).GetField("m_ExeScheduler", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(h.Engine)!;
-        return (int)exe.GetType().GetField("m_ServiceThreadsIdle", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(exe)!;
+        exe = typeof(global::Phlox.ScriptEngine.PhloxEngine).GetField("m_ExeScheduler", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(h.Engine)!;
+        return exe.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!;
     }
 
     private static SchedulerHarness Harness(string deferral = "auto", int timeoutMs = 35000, bool chatThrottle = true)
@@ -227,6 +231,32 @@ default
         Assert.False(answeredEarly, "A answered while its call was still held");
         Assert.True(ticks >= TicksWhileWaiting, $"B ticked only {ticks} times while A's call was held");
         Assert.Equal("A got [Slow Lookup]", answer);
+    }
+
+    /// <summary>
+    /// A service thread is counted as waiting until it has woken up for its call, so a script that asks just after another
+    /// can still find that thread counted. Here one thread stays counted so for as long as the test wants: three scripts
+    /// ask, that thread can be meant for one of the calls only, and the other two calls get threads of their own. A lane
+    /// that starts no thread while any thread is counted as waiting starts none, and the calls wait.
+    /// </summary>
+    [Fact]
+    public void AThreadCountedAsWaitingStandsForOneCallOnly()
+    {
+        using var h = Harness(timeoutMs: 600000);
+        const int askers = 3;
+        var users = Enumerable.Range(0, askers).Select(_ => UUID.Random()).ToArray();
+        for (int i = 0; i < askers; i++) UserAccountHelpers.CreateUserWithInventory(h.Scene, "Asker", "Number" + i, users[i], "pw");
+        using var gate = new ServiceGate();   // holds the threads, so none is free for a second call
+        InstallAccountGate(h, id => users.Contains(id) ? gate : null);
+
+        ServiceField(h, "m_ServiceThreadsIdle", out object scheduler).SetValue(scheduler, 1);   // no thread runs yet
+        foreach (var u in users)
+            h.RezScript("default { state_entry() { llSay(0, \"asks\"); llSay(0, \"got \" + iwGetAgentData(\"" + u + "\", DATA_NAME)); } }");
+        Assert.True(PumpUntil(h, () => h.Said.Count(m => m == "asks") == askers && ServiceField(h, "m_ServiceThreadCount") == askers - 1, TestWait.Default),
+            h.Said.Count + " scripts asked, " + ServiceField(h, "m_ServiceThreadCount") + " service threads were started");
+
+        gate.Open();   // the first thread that is done takes the third call
+        Assert.True(PumpUntil(h, () => h.Said.Count(m => m.StartsWith("got Asker Number")) == askers, TestWait.Default), string.Join(",", h.Said));
     }
 
     /// <summary>The same scenario with deferral off (everything inline): the region stops dead.</summary>
