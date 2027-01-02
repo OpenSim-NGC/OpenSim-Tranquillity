@@ -38,6 +38,8 @@ namespace Phlox.ScriptEngine
         public const int ALL_SIDES = -1;
 
         // ── CHARACTER_* ───────────────────────────────────────────────────
+        public const int CHARACTER_CMD_SMOOTH_STOP = 2;
+        public const int CHARACTER_CMD_STOP = 0;
         public const int CHARACTER_DESIRED_SPEED = 1;
 
         // ── CLICK_ACTION_* ────────────────────────────────────────────────

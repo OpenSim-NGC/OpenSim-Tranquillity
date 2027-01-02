@@ -58,6 +58,7 @@ using OpenMetaverse.StructuredData;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Region.Framework.Scenes.Scripting;
 using OpenSim.Region.Framework.Scenes.Animation;
 using OpenMetaverse.Packets;
 using OpenSim.Region.ScriptEngine.Shared;
@@ -20137,58 +20138,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
 
 		// -- Tier 4: Pathfinding / Character System (606-628) --
-		// Maps prim LocalID -> bot UUID for llCreateCharacter/llNavigateTo etc.
-		// Region-qualified key: (regionID, prim localID). LocalIDs are unique only within
-		// a single region; in a multi-region process two prims in different regions can share
-		// a localID. Keying by (regionID, localID) prevents cross-region character state
-		// collision.
-		private (UUID, uint) CharKey => (World.RegionInfo.RegionID, m_host.LocalId);
-		private static readonly Dictionary<(UUID, uint), UUID> s_primCharacters = new();
-		private static readonly object s_charLock = new();
-
-        // Called by PhloxEngine.OnObjectBeingRemovedFromScene when a prim leaves the scene.
-        // Removes the dict entry and returns the botID so the caller can remove the bot from BotManager.
-        // Returns UUID.Zero if no character was registered for this prim.
-        internal static UUID ClearCharacter(UUID regionID, uint localID)
-        {
-            lock (s_charLock)
-            {
-                var key = (regionID, localID);
-                if (s_primCharacters.TryGetValue(key, out UUID botID))
-                {
-                    s_primCharacters.Remove(key);
-                    return botID;
-                }
-            }
-            return UUID.Zero;
-        }
-
-        // Called by PhloxEngine.RemoveRegion to purge all character dict entries for a region.
-        // BotManager.RemoveRegion already removes the bot NPCs; this cleans only the dict.
-        internal static void ClearRegionCharacters(UUID regionID)
-        {
-            lock (s_charLock)
-            {
-                foreach (var key in s_primCharacters.Keys.Where(k => k.Item1 == regionID).ToList())
-                    s_primCharacters.Remove(key);
-            }
-        }
-
-		private UUID GetCharacterBot()
-		{
-			lock (s_charLock)
-			{
-				if (s_primCharacters.TryGetValue(CharKey, out UUID botID))
-					return botID;
-			}
-			return UUID.Zero;
-		}
-
+		// What the character functions do is ScriptCharacters, which every script engine calls.
 
         public LSLList llGetClosestNavPoint(Vector3 point, LSLList options)
         {
-            // No navmesh in this tree — return the requested point as the closest navigable point
-            return new LSLList(new object[] { point });
+            return ScriptCharacters.IsNavigable(World, point) ? new LSLList(new object[] { point }) : new LSLList();
         }
 
         public LSLList llGetStaticPath(Vector3 start, Vector3 end, float radius, LSLList parameters)
@@ -20197,165 +20151,62 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // Status 0 = success per SL spec
             return new LSLList(new object[] { start, end, 0 });
         }
-		public void llExecCharacterCmd(int command, LSLList parameters)
-		{
-			UUID botID = GetCharacterBot();
-			if (botID == UUID.Zero) return;
-			IBotManager manager = GetBotManager();
-			if (manager == null) return;
-			if (command == 0 || command == 2) // STOP or SMOOTH_STOP
-				manager.StopMovement(botID, m_host.OwnerID);
-		}
-		public void llDeleteCharacter()
-		{
-			UUID botID;
-			lock (s_charLock)
-			{
-				if (!s_primCharacters.TryGetValue(CharKey, out botID))
-					return;
-				s_primCharacters.Remove(CharKey);
-			}
-			IBotManager manager = GetBotManager();
-			if (manager != null)
-				manager.RemoveBot(botID, m_host.OwnerID);
-		}
-		// -- Pathfinding Character Functions (621-628) --
 
-		public void llCreateCharacter(LSLList options)
-		{
-			llDeleteCharacter();
-			IBotManager manager = GetBotManager();
-			if (manager == null) return;
-			string firstName = "Char";
-			string lastName = m_host.LocalId.ToString();
-			Vector3 pos = m_host.AbsolutePosition;
-			float speed = 1.0f;
-			for (int i = 0; i < options.Length - 1; i += 2)
-			{
-				int opt = (int)options.Data[i];
-				if (opt == CHARACTER_DESIRED_SPEED)
-					speed = (float)options.Data[i + 1];
-			}
-			string reason;
-			UUID botID = manager.CreateBot(firstName, lastName, pos, "", m_itemID, m_host.OwnerID, out reason);
-			if (botID == UUID.Zero) return;
-			if (speed != 1.0f)
-				manager.SetBotSpeed(botID, speed, m_host.OwnerID);
-			lock (s_charLock)
-				s_primCharacters[CharKey] = botID;
-		}
+        // Null when the options do not set a speed
+        private static float? CharacterSpeed(LSLList options)
+        {
+            float? speed = null;
+            for (int i = 0; i + 1 < options.Length; i += 2)
+            {
+                if (options.Data[i] is CHARACTER_DESIRED_SPEED)
+                    speed = options.Data[i + 1] switch { float f => f, int n => n, _ => speed };
+            }
+            return speed;
+        }
 
-		public void llNavigateTo(Vector3 pos, LSLList options)
-		{
-			UUID botID = GetCharacterBot();
-			if (botID == UUID.Zero) return;
-			IBotManager manager = GetBotManager();
-			if (manager == null) return;
-			var positions = new List<Vector3> { pos };
-			var modes = new List<TravelMode> { TravelMode.Walk };
-			manager.SetBotNavigationPoints(botID, positions, modes,
-				new Dictionary<int, object>(), m_host.OwnerID);
-		}
+        public void llCreateCharacter(LSLList options)
+            => ScriptCharacters.Create(m_host, m_itemID, CharacterSpeed(options) ?? 1f);
 
-		public void llUpdateCharacter(LSLList options)
-		{
-			UUID botID = GetCharacterBot();
-			if (botID == UUID.Zero) return;
-			IBotManager manager = GetBotManager();
-			if (manager == null) return;
-			for (int i = 0; i < options.Length - 1; i += 2)
-			{
-				int opt = (int)options.Data[i];
-				if (opt == CHARACTER_DESIRED_SPEED)
-				{
-					float speed = (float)options.Data[i + 1];
-					manager.SetBotSpeed(botID, speed, m_host.OwnerID);
-				}
-			}
-		}
+        public void llDeleteCharacter() => ScriptCharacters.Delete(m_host);
 
-		public void llPursue(string targetID, LSLList options)
-		{
-			UUID botID = GetCharacterBot();
-			if (botID == UUID.Zero) return;
-			if (!UUID.TryParse(targetID, out UUID target)) return;
-			IBotManager manager = GetBotManager();
-			if (manager == null) return;
-			manager.StartFollowingAvatar(botID, target,
-				new Dictionary<int, object>(), m_host.OwnerID);
-		}
+        public void llUpdateCharacter(LSLList options)
+        {
+            if (CharacterSpeed(options) is float speed)
+                ScriptCharacters.SetSpeed(m_host, speed);
+        }
 
-		public void llEvade(string targetID, LSLList options)
-		{
-			UUID botID = GetCharacterBot();
-			if (botID == UUID.Zero) return;
-			if (!UUID.TryParse(targetID, out UUID target)) return;
-			IBotManager manager = GetBotManager();
-			if (manager == null) return;
-			ScenePresence sp = World?.GetScenePresence(target);
-			if (sp == null) return;
-			Vector3 myPos = m_host.AbsolutePosition;
-			Vector3 dir = myPos - sp.AbsolutePosition;
-			dir.Normalize();
-			Vector3 away = myPos + dir * 30f;
-			away.X = Math.Clamp(away.X, 1f, 254f);
-			away.Y = Math.Clamp(away.Y, 1f, 254f);
-			var positions = new List<Vector3> { away };
-			var modes = new List<TravelMode> { TravelMode.Run };
-			manager.SetBotNavigationPoints(botID, positions, modes,
-				new Dictionary<int, object>(), m_host.OwnerID);
-		}
+        public void llExecCharacterCmd(int command, LSLList parameters)
+        {
+            if (command is CHARACTER_CMD_STOP or CHARACTER_CMD_SMOOTH_STOP)
+                ScriptCharacters.Stop(m_host);
+        }
 
-		public void llFleeFrom(Vector3 source, float distance, LSLList options)
-		{
-			UUID botID = GetCharacterBot();
-			if (botID == UUID.Zero) return;
-			IBotManager manager = GetBotManager();
-			if (manager == null) return;
-			Vector3 myPos = m_host.AbsolutePosition;
-			Vector3 dir = myPos - source;
-			dir.Normalize();
-			Vector3 away = myPos + dir * distance;
-			away.X = Math.Clamp(away.X, 1f, 254f);
-			away.Y = Math.Clamp(away.Y, 1f, 254f);
-			var positions = new List<Vector3> { away };
-			var modes = new List<TravelMode> { TravelMode.Run };
-			manager.SetBotNavigationPoints(botID, positions, modes,
-				new Dictionary<int, object>(), m_host.OwnerID);
-		}
+        public void llNavigateTo(Vector3 pos, LSLList options) => ScriptCharacters.NavigateTo(m_host, pos);
 
-		public void llWanderWithin(Vector3 origin, Vector3 distances, LSLList options)
-		{
-			UUID botID = GetCharacterBot();
-			if (botID == UUID.Zero) return;
-			IBotManager manager = GetBotManager();
-			if (manager == null) return;
-			manager.WanderWithin(botID, origin, distances,
-				new Dictionary<int, object>(), m_host.OwnerID);
-		}
+        public void llPursue(string targetID, LSLList options)
+        {
+            if (UUID.TryParse(targetID, out UUID target))
+                ScriptCharacters.Pursue(m_host, target);
+        }
 
-		public void llPatrolPoints(LSLList points, LSLList options)
-		{
-			UUID botID = GetCharacterBot();
-			if (botID == UUID.Zero) return;
-			IBotManager manager = GetBotManager();
-			if (manager == null) return;
-			var positions = new List<Vector3>();
-			var modes = new List<TravelMode>();
-			for (int i = 0; i < points.Length; i++)
-			{
-				if (points.Data[i] is Vector3 v)
-				{
-					positions.Add(v);
-					modes.Add(TravelMode.Walk);
-				}
-			}
-			if (positions.Count == 0) return;
-			manager.SetBotNavigationPoints(botID, positions, modes,
-				new Dictionary<int, object>(), m_host.OwnerID);
-		}
+        public void llEvade(string targetID, LSLList options)
+        {
+            if (UUID.TryParse(targetID, out UUID target))
+                ScriptCharacters.Evade(m_host, target);
+        }
 
-		
+        public void llFleeFrom(Vector3 source, float distance, LSLList options)
+            => ScriptCharacters.FleeFrom(m_host, source, distance);
+
+        public void llWanderWithin(Vector3 origin, Vector3 distances, LSLList options)
+            => ScriptCharacters.WanderWithin(m_host, origin, distances);
+
+        public void llPatrolPoints(LSLList points, LSLList options)
+        {
+            if (!ScriptCharacters.Patrol(m_host, points.Data.OfType<Vector3>().ToList()))
+                ShoutError("llPatrolPoints: needs at least two points");
+        }
+
 		// ── Tier 5: Experience KVP Store (610–620) ──
 
         // ── 610–620: Experience KV Store (upgraded to use ExperienceService) ──
