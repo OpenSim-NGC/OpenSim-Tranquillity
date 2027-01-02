@@ -3357,34 +3357,63 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
                     backup_group.RootPart.Velocity = RootPart.Velocity;
                     backup_group.RootPart.Acceleration = RootPart.Acceleration;
                     backup_group.RootPart.AngularVelocity = RootPart.AngularVelocity;
+
+                    // Cleared before the store, so that a change made while it runs is saved by the next backup.
+                    bool foreignPrims = GroupContainsForeignPrims;
                     HasGroupChanged = false;
                     GroupContainsForeignPrims = false;
 
-                    m_scene.EventManager.TriggerOnSceneObjectPreSave(backup_group, this);
-
-                    datastore.StoreObject(backup_group, m_scene.RegionInfo.RegionID);
-
-                    backup_group.ForEachPart(delegate(SceneObjectPart part)
+                    bool stored = false;
+                    try
                     {
-                        part.Inventory.ProcessInventoryBackup(datastore);
+                        m_scene.EventManager.TriggerOnSceneObjectPreSave(backup_group, this);
 
-                        if(part.KeyframeMotion is not null)
+                        datastore.StoreObject(backup_group, m_scene.RegionInfo.RegionID);
+
+                        backup_group.ForEachPart(part => part.Inventory.ProcessInventoryBackup(datastore));
+                        stored = true;
+                        m_saveFailed = false;
+                    }
+                    finally
+                    {
+                        // The database does not have it: it is still to be saved. This also starts the wait before a
+                        // backup takes it again, so a database that is down is not asked at every pass.
+                        if (!stored)
                         {
-                            part.KeyframeMotion.Delete();
-                            part.KeyframeMotion = null;
+                            HasGroupChanged = true;
+                            if (foreignPrims)
+                                GroupContainsForeignPrims = true;
                         }
-                    });
 
-                    backup_group.Dispose();
-                    backup_group = null;
+                        backup_group.ForEachPart(delegate(SceneObjectPart part)
+                        {
+                            if(part.KeyframeMotion is not null)
+                            {
+                                part.KeyframeMotion.Delete();
+                                part.KeyframeMotion = null;
+                            }
+                        });
+
+                        backup_group.Dispose();
+                    }
                 }
             }
         }
         catch (Exception e)
         {
-            m_log.LogError(e, $"[SCENE]: Storing of {Name}, {UUID} in {m_scene.RegionInfo.RegionName} failed: {e.Message}");
+            string message = $"[SCENE]: Storing of {Name}, {UUID} in {m_scene.RegionInfo.RegionName} failed: {e.Message}";
+
+            // The whole exception once: an object that cannot be stored is tried again at every backup that is due.
+            if (m_saveFailed)
+                m_log.LogError("{Message}", message);
+            else
+                m_log.LogError(e, "{Message}", message);
+            m_saveFailed = true;
         }
     }
+
+    // The last backup of this object failed.
+    private bool m_saveFailed;
 
     #endregion
 
@@ -3461,6 +3490,7 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
 
         // a copy isnt backedup
         dupe.Backup = false;
+        dupe.m_saveFailed = false;
         dupe.InvalidBoundsRadius();
 
         // a copy is not in transit hopefully

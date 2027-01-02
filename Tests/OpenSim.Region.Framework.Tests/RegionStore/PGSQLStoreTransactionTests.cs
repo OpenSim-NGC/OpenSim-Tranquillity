@@ -13,7 +13,9 @@ using Npgsql;
 using OpenMetaverse;
 using OpenSim.Data.PGSQL;
 using OpenSim.Framework;
+using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.Framework.Scenes.Tests;
+using OpenSim.Tests.Common;
 using Xunit;
 
 namespace OpenSim.Region.Framework.RegionStore.Tests;
@@ -86,6 +88,25 @@ public class PGSQLStoreTransactionTests : IDisposable
         Assert.ThrowsAny<Exception>(() => store.StoreRegionEnvironmentSettings(regionID, "<llsd><string>second</string></llsd>"));
 
         Assert.Equal("<llsd><string>first</string></llsd>", store.LoadRegionEnvironmentSettings(regionID));
+    }
+
+    /// <summary>
+    /// An object that is not stored is reported to the scene, which keeps it as still to be saved. The store wrote the
+    /// error to the log and returned as if the object had been stored.
+    /// </summary>
+    [PGSQLServerFact]
+    public void StoreObject_InsertFails_IsReported_AndStoresNoPartOfTheObject()
+    {
+        string conn = NewPGSQLDatabase();
+        UUID regionID = UUID.Random();
+        PGSQLSimulationData store = new PGSQLSimulationData(conn);
+        SceneObjectGroup sog = new SceneObjectGroup(SceneHelpers.CreateSceneObjectPart("part", UUID.Random(), UUID.Random()));
+        RefuseInserts(conn, "primshapes");
+
+        PostgresException e = Assert.Throws<PostgresException>(() => store.StoreObject(sog, regionID));
+        Assert.Equal("test trigger refuses the insert", e.MessageText);
+
+        Assert.Empty(store.LoadObjects(regionID));
     }
 
     private static TerrainData Terrain(float height)
