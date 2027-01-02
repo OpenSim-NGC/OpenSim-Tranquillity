@@ -48,7 +48,7 @@ public sealed class RegionHttpServerFactory : IRegionHttpServerFactory
             mainHttpServer = new BaseHttpServer(
                     mainSSLport, serversInfo.HttpUsesSSL,
                     serversInfo.HttpSSLCN,
-                    serversInfo.HttpSSLCertPath, serversInfo.HttpSSLCNCertPass);
+                    new HttpsCertificateFiles(serversInfo.HttpSSLCertPath, serversInfo.HttpSSLCertKeyPath, serversInfo.HttpSSLCNCertPass));
             mainHttpServer.ListenIPAddress = listenAddress;
             mainHttpServer.Start();
             MainServer.Instance.AddHttpServer(mainHttpServer);
@@ -76,8 +76,7 @@ public sealed class RegionHttpServerFactory : IRegionHttpServerFactory
             {
                 server = new BaseHttpServer(
                     serversInfo.https_port, serversInfo.ssl_listener,
-                    serversInfo.cert_path,
-                    serversInfo.cert_pass);
+                    new HttpsCertificateFiles(serversInfo.cert_path, serversInfo.cert_key_path, serversInfo.cert_pass));
                 server.ListenIPAddress = listenAddress;
 
                 m_log.LogInformation("[REGION SERVER]: Starting OOB HTTPS server on port {0}", server.SSLPort);

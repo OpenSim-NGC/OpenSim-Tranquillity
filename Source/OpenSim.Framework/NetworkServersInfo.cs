@@ -39,6 +39,7 @@ public class NetworkServersInfo
     public string HttpSSLCN = "";
     public string HttpSSLCertPath = "";
     public string HttpSSLCNCertPass = "";
+    public string HttpSSLCertKeyPath = "";
     public uint httpSSLPort = 9001;
 
     /// <summary>
@@ -53,6 +54,7 @@ public class NetworkServersInfo
     public uint https_port = 0;
     public string cert_path = String.Empty;
     public string cert_pass = String.Empty;
+    public string cert_key_path = String.Empty;
 
     public NetworkServersInfo()
     {
@@ -73,6 +75,7 @@ public class NetworkServersInfo
         HttpSSLCN = config.Configs["Network"].GetString("http_listener_cn", "localhost");
         HttpSSLCertPath = config.Configs["Network"].GetString("http_listener_cert_path", HttpSSLCertPath);
         HttpSSLCNCertPass = config.Configs["Network"].GetString("http_listener_cert_pass", HttpSSLCNCertPass);
+        HttpSSLCertKeyPath = config.Configs["Network"].GetString("http_listener_cert_key_path", HttpSSLCertKeyPath);
 
         // "Out of band management https"
         ssl_listener = config.Configs["Network"].GetBoolean("https_listener",false);
@@ -81,6 +84,7 @@ public class NetworkServersInfo
         {
             cert_path = config.Configs["Network"].GetString("cert_path",String.Empty);
             cert_pass = config.Configs["Network"].GetString("cert_pass",String.Empty);
+            cert_key_path = config.Configs["Network"].GetString("cert_key_path", String.Empty);
             https_port = (uint)config.Configs["Network"].GetInt("https_port", 0);
         }
     }

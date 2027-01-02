@@ -105,6 +105,11 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
     </Content>
+    <Content Include="..\OpenSim.Server.GridServer\AppData\Scripts\certbot-deploy-hook.sh">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Link>Scripts\certbot-deploy-hook.sh</Link>
+    </Content>
 
   </ItemGroup>
 
