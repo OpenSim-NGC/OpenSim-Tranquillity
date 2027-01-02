@@ -158,8 +158,15 @@ InWorldz did not wait; `iwGiveLinkInventoryList` (3 s) and `iwDeliverInventoryLi
 when it fails early, as SL documents; InWorldz returned at once from an early failure.
 
 ### HTTP
-- The metadata list in `http_response` is always empty: `HTTP_BODY_TRUNCATED` is never sent
-  ([Http_response](https://wiki.secondlife.com/wiki/Http_response)).
+- `HTTP_EXTENDED_ERROR` is accepted but changes nothing: an error is reported in the ordinary
+  way, not as the JSON SL describes, and a refused request still returns no key
+  ([LlHTTPRequest](https://wiki.secondlife.com/wiki/LlHTTPRequest)). YEngine is the same.
+- `HTTP_USER_AGENT` is added to the operator's `[Network] user_agent`. A response whose type
+  `HTTP_ACCEPT` does not name gives status 415. Without `HTTP_ACCEPT` every type is taken,
+  where SL takes text and a few application types.
+  `[LL-Functions] HttpAcceptAndUserAgent = false` ignores both, as Phlox did before.
+- A response whose body fails, or is not complete at the timeout, is status 499, unless
+  `[LL-Functions] HttpFailedBodyIsError = false`.
 - The simulator's `X-SecondLife-*` headers are added after the script's own headers, so a
   script cannot forge them. A custom header beginning with `x-secondlife` is dropped.
 - Custom headers follow YEngine's rules, with its error texts: `Host`, `User-Agent`, `Referer`,

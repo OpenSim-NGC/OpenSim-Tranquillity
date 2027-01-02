@@ -37,7 +37,36 @@ public enum HttpRequestConstants
     HTTP_VERIFY_CERT = 3,
     HTTP_VERBOSE_THROTTLE = 4,
     HTTP_CUSTOM_HEADER = 5,
-    HTTP_PRAGMA_NO_CACHE = 6
+    HTTP_PRAGMA_NO_CACHE = 6,
+    HTTP_USER_AGENT = 7,
+    HTTP_ACCEPT = 8,
+    HTTP_EXTENDED_ERROR = 9
+}
+
+/// <summary>
+/// What HTTP_USER_AGENT may be. The value is added to the request's User-Agent line, so it is checked here as
+/// HTTP_MIMETYPE is.
+/// </summary>
+public static class HttpRequestUserAgent
+{
+    public const string InvalidMessage = "HTTP_USER_AGENT may not contain spaces or control characters";
+
+    /// <summary>
+    /// Printable ASCII without spaces: SL refuses "My Script Name/1.0" with a script error
+    /// (https://wiki.secondlife.com/wiki/LlHTTPRequest).
+    /// </summary>
+    public static bool IsValid(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return false;
+
+        foreach (char c in value)
+        {
+            if (c <= ' ' || c > '~')
+                return false;
+        }
+        return true;
+    }
 }
 
 /// <summary>
@@ -108,6 +137,12 @@ public interface IHttpServiceRequest : IServiceRequest
 {
     int Status { get; }
     string ResponseBody { get; }
+
+    /// <summary>
+    /// Where the response body was cut, in bytes, or -1 when all of it is in <see cref="ResponseBody"/>: the value of
+    /// HTTP_BODY_TRUNCATED in http_response's metadata (https://wiki.secondlife.com/wiki/Http_response).
+    /// </summary>
+    int BodyTruncatedAt => -1;
 }
 
 public interface IHttpRequestModule
@@ -140,4 +175,10 @@ public interface IHttpRequestModule
     void RemoveCompletedRequest(UUID id);
     bool CheckThrottle(uint localID, UUID onerID);
     bool CheckAllowed(Uri url);
+
+    /// <summary>
+    /// [LL-Functions] HttpAcceptAndUserAgent: whether HTTP_ACCEPT and HTTP_USER_AGENT do anything. When not, a script engine
+    /// leaves their values unchecked and the request goes out as if they were not given.
+    /// </summary>
+    bool AcceptAndUserAgent => true;
 }

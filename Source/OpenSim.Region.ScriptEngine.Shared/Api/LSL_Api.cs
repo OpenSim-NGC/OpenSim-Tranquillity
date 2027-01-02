@@ -15741,6 +15741,31 @@ public void llDetachFromAvatar()
 
     static Regex llHTTPRequestRegex = new(@"^(https?:\/\/)(\w+):(\w+)@(.*)$", RegexOptions.Compiled);
 
+    /// <summary>
+    /// HTTP_VERBOSE_THROTTLE's value in the options: TRUE unless the script sets it FALSE
+    /// (https://wiki.secondlife.com/wiki/LlHTTPRequest).
+    /// </summary>
+    private static bool HttpVerboseThrottle(LSL_List parameters)
+    {
+        object[] data = parameters.Data;
+        bool verbose = true;
+        for (int i = 0; i + 1 < data.Length; i += 2)
+        {
+            if (!int.TryParse(data[i].ToString(), out int option))
+                break;
+            if (option == (int)HttpRequestConstants.HTTP_VERBOSE_THROTTLE)
+                verbose = data[i + 1].ToString() != "0";
+            else if (option == (int)HttpRequestConstants.HTTP_CUSTOM_HEADER)
+            {
+                // name and value pairs up to the next option, which starts with a digit (see llHTTPRequest)
+                ++i;
+                while (i + 2 < data.Length && !(data[i + 2].ToString() is { Length: > 0 } next && char.IsDigit(next[0])))
+                    i += 2;
+            }
+        }
+        return verbose;
+    }
+
     public LSL_Key llHTTPRequest(string url, LSL_List parameters, string body)
     {
         IHttpRequestModule httpScriptMod = m_ScriptEngine.World.RequestModuleInterface<IHttpRequestModule>();
@@ -15748,7 +15773,11 @@ public void llDetachFromAvatar()
             return string.Empty;
 
         if(!httpScriptMod.CheckThrottle(m_host.LocalId, m_host.OwnerID))
+        {
+            if (HttpVerboseThrottle(parameters))
+                ReportError("llHTTPRequest", "request throttled: too many HTTP requests from this object or owner.");
             return ScriptBaseClass.NULL_KEY;
+        }
 
         if(!Uri.TryCreate(url, UriKind.Absolute, out Uri m_checkuri))
         {
@@ -15782,7 +15811,7 @@ public void llDetachFromAvatar()
                 flag = ldi;
             else flag = -1;
 
-            if(flag < 0 || flag > (int)HttpRequestConstants.HTTP_PRAGMA_NO_CACHE)
+            if(flag < 0 || flag > (int)HttpRequestConstants.HTTP_EXTENDED_ERROR)
             {
                 Error("llHTTPRequest", "Parameter " + i.ToString() + " is an invalid flag");
                 ScriptSleep(200);
@@ -15794,6 +15823,20 @@ public void llDetachFromAvatar()
             {
                 // the request module refuses it too; this says why
                 Error("llHTTPRequest", HttpRequestMimeType.InvalidMessage);
+                return string.Empty;
+            }
+
+            if (flag == (int)HttpRequestConstants.HTTP_USER_AGENT && httpScriptMod.AcceptAndUserAgent &&
+                !HttpRequestUserAgent.IsValid(parameters.Data[i+1].ToString()))
+            {
+                Error("llHTTPRequest", HttpRequestUserAgent.InvalidMessage);
+                return string.Empty;
+            }
+
+            if (flag == (int)HttpRequestConstants.HTTP_ACCEPT && httpScriptMod.AcceptAndUserAgent &&
+                !HttpRequestMimeType.IsValid(parameters.Data[i+1].ToString()))
+            {
+                Error("llHTTPRequest", "HTTP_ACCEPT is not a valid media type");
                 return string.Empty;
             }
 
@@ -16706,6 +16749,13 @@ public void llDetachFromAvatar()
     /// <param name="message">The error message to report to the user.</param>
     internal void Error(string command, string message)
     {
+        ReportError(command, message);
+        Sleep(1000);
+    }
+
+    /// <summary>Error without its pause, for a call the script is expected to make again.</summary>
+    private void ReportError(string command, string message)
+    {
         string text = command + ": " + message;
         if (text.Length > 1023)
             text = text[..1023];
@@ -16715,7 +16765,6 @@ public void llDetachFromAvatar()
 
         IWorldComm wComm = m_ScriptEngine.World.RequestModuleInterface<IWorldComm>();
         wComm?.DeliverMessage(ChatTypeEnum.Shout, ScriptBaseClass.DEBUG_CHANNEL, m_host.Name, m_host.UUID, text);
-        Sleep(1000);
     }
 
     /// <summary>

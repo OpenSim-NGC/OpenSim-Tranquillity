@@ -187,7 +187,7 @@ public class OutboundWiringTests : OpenSimTestCase
     /// The module builds its shared clients once per process; another test class may have left them (and a job
     /// engine) behind, so a test that needs its own configuration starts them afresh.
     /// </summary>
-    private static void ResetHttpModuleStatics()
+    internal static void ResetHttpModuleStatics()
     {
         HttpRequestModule.m_jobEngine?.Stop();
         HttpRequestModule.m_jobEngine = null;

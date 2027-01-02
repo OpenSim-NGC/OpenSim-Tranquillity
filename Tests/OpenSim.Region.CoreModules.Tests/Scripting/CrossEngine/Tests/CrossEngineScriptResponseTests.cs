@@ -191,6 +191,29 @@ public class CrossEngineScriptResponseTests : OpenSimTestCase
         Assert.Empty(other.Delivered);
     }
 
+    /// <summary>SL http_response: the metadata holds HTTP_BODY_TRUNCATED (0) and "Truncation point in bytes".</summary>
+    [Fact]
+    public void ACutBodyIsNamedInTheMetadataOfEveryEngine()
+    {
+        TestScene scene = new SceneHelpers().SetupScene();
+        HttpRequestModule http = AddHttpModule(scene);
+        StandInEngine yengine = AddYEngine(scene, "YEngine");
+        StandInEngine other = AddOtherEngine(scene, "Other");
+        const uint prim = 910009;
+        yengine.AddScript(prim, UUID.Random());
+        other.AddScript(prim, UUID.Random());
+
+        http.GotCompletedRequest(new HttpRequestClass
+        {
+            RequestModule = http, ReqID = UUID.Random(), LocalID = prim, Status = 200, ResponseBody = "cut", BodyTruncatedAt = 2048
+        });
+
+        WaitFor(() => yengine.Delivered.Count >= 1 && other.Delivered.Count >= 1, "both engines to get the http_response");
+        var metadata = Assert.IsType<LSL_Types.list>(Assert.Single(yengine.Delivered).Args[2]);
+        Assert.Equal(new[] { 0, 2048 }, metadata.Data.Select(d => Assert.IsType<LSL_Types.LSLInteger>(d).value));
+        Assert.Equal(new object[] { 0, 2048 }, Assert.IsType<object[]>(Assert.Single(other.Delivered).Args[2]));
+    }
+
     /// <summary>What YEngine always got: LSLString id, LSLInteger status, list, LSLString body.</summary>
     private static void AssertLslHttpResponse(Received r, UUID reqID, int status, string body)
     {
