@@ -1077,6 +1077,7 @@ private static string ConvToString(object o)
 								Shim_osSetScriptEngine,                //984
 								Shim_iwSetWeather,                     //985
 								Shim_iwGetWeather,                     //986
+								Shim_llSetGroundTextureList,           //987
         };
 
         /// <summary>
@@ -7147,6 +7148,13 @@ private static string ConvToString(object o)
             int p1 = ConvToInt(self._interpreter.ScriptState.Operands.Pop());
             string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
             self._systemAPI.llSetGroundTexture(p0, p1);
+        }
+        // LSL: integer llSetGroundTexture(list changes)
+        static private void Shim_llSetGroundTextureList(SyscallShim self)
+        {
+            LSLList changes = ConvToLSLList(self._interpreter.ScriptState.Operands.Pop());
+            int ret = self._systemAPI.llSetGroundTexture(changes);
+            self._interpreter.SafeOperandsPush(ConvToLSLType(ret));
         }
 		static private void Shim_llTargetedEmail(SyscallShim self)
         {

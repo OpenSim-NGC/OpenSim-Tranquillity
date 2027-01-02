@@ -58,6 +58,7 @@ using OpenMetaverse.StructuredData;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Region.Framework.Scenes.Scripting;
 using OpenSim.Region.Framework.Scenes.Animation;
 using OpenMetaverse.Packets;
 using OpenSim.Region.ScriptEngine.Shared;
@@ -20791,235 +20792,20 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         // ── Tier 7: EEP Environment Functions (630–632) ──
 
-        private const int ENV_DAY_LENGTH = 200;
-        private const int ENV_DAY_OFFSET = 201;
+        // What they do is ScriptEnvironment, which every script engine calls.
 
         public LSLList llGetEnvironment(Vector3 pos, LSLList paramList)
-        {
-            var envModule = World?.RequestModuleInterface<IEnvironmentModule>();
-            if (envModule == null) return new LSLList();
-
-            var result = new List<object>();
-            float altitude = pos.Z;
-            // If pos.X == -1 and pos.Y == -1, use region environment
-            // Otherwise use parcel environment at that position (we use region for both since
-            // OpenSim parcel environments share the same ViewerEnvironment in most setups)
-
-            for (int i = 0; i < paramList.Length; i++)
-            {
-                int param;
-                try { param = Convert.ToInt32(paramList.Data[i]); }
-                catch { continue; }
-
-                switch (param)
-                {
-                    case ENV_DAY_LENGTH:
-                        result.Add(envModule.GetDayLength(pos));
-                        break;
-                    case ENV_DAY_OFFSET:
-                        result.Add(envModule.GetDayOffset(pos));
-                        break;
-                    case SKY_SUN:
-                    {
-                        Quaternion sunRot = envModule.GetSunRot(pos);
-                        Vector3 sunDir = envModule.GetSunDir(pos);
-                        result.Add(sunRot);
-                        result.Add(1.0f); // scale
-                        result.Add(sunDir);
-                        break;
-                    }
-                    case SKY_MOON:
-                    {
-                        Quaternion moonRot = envModule.GetMoonRot(pos);
-                        Vector3 moonDir = envModule.GetMoonDir(pos);
-                        result.Add(moonRot);
-                        result.Add(0.5f); // scale
-                        result.Add(1.0f); // brightness
-                        result.Add(1);    // is_default_texture
-                        result.Add(moonDir);
-                        break;
-                    }
-                    case SKY_TRACKS:
-                    {
-                        // Return sky track altitudes (tracks 2-4, track 1 is ground level)
-                        result.Add(1000.0f);
-                        result.Add(2000.0f);
-                        result.Add(3000.0f);
-                        break;
-                    }
-                    case SKY_AMBIENT:
-                        result.Add(new Vector3(0.25f, 0.25f, 0.26f)); // default ambient
-                        break;
-                    case SKY_GAMMA:
-                        result.Add(1.0f); // default gamma
-                        break;
-                    case SKY_GLOW:
-                        result.Add(0.5f); // glow size
-                        result.Add(0.1f); // glow focus
-                        break;
-                    case SKY_STAR_BRIGHTNESS:
-                        result.Add(256.0f); // default star brightness
-                        break;
-                    case SKY_DOME:
-                        result.Add(0.96f); // offset
-                        result.Add(15000.0f); // radius
-                        result.Add(1605.0f); // max_altitude
-                        break;
-                    case SKY_CLOUDS:
-                        result.Add(new Vector3(0.41f, 0.41f, 0.41f)); // color
-                        result.Add(0.27f); // coverage
-                        result.Add(0.42f); // scale
-                        result.Add(0.0f);  // variance
-                        result.Add(new Vector3(0.01f, 0.01f, 0.0f)); // scroll
-                        result.Add(new Vector3(1.0f, 0.53f, 1.0f));  // density
-                        result.Add(new Vector3(1.0f, 0.52f, 1.0f));  // detail
-                        result.Add(1);     // is_default
-                        break;
-                    default:
-                        // Unknown parameter - SL sends debug channel message
-                        ShoutError("llGetEnvironment: unknown parameter " + param);
-                        break;
-                }
-            }
-            return new LSLList(result);
-        }
-
-        /// <summary>
-        /// What <paramref name="pos"/> names and whether the object's owner may change its environment, by the SL wiki's
-        /// llSetEnvironment and llReplaceEnvironment: x and y of -1 are the whole region, which needs an estate owner or
-        /// manager (or a god); any other position is the parcel there, which needs the right to change that parcel's
-        /// environment. A parcel also needs the estate to allow parcel environments, as for osReplaceParcelEnvironment.
-        /// On ENV_OK, <paramref name="env"/> is a copy to change and <paramref name="parcel"/> is null for the region.
-        /// </summary>
-        private int EnvironmentChangeTarget(IEnvironmentModule envModule, Vector3 pos,
-            out ILandObject parcel, out ViewerEnvironment env)
-        {
-            parcel = null;
-            env = null;
-            UUID owner = m_host.OwnerID;
-            if (pos.X == -1f && pos.Y == -1f)
-            {
-                if (!World.RegionInfo.EstateSettings.IsEstateManagerOrOwner(owner) && !World.Permissions.IsGod(owner))
-                    return ENV_NO_PERMISSIONS;
-                env = envModule.GetRegionEnvironment()?.Clone();
-            }
-            else
-            {
-                parcel = World.LandChannel.GetLandObject(pos.X, pos.Y);
-                if (parcel?.LandData == null) return ENV_NO_ENVIRONMENT;
-                if (!World.RegionInfo.EstateSettings.AllowEnvironmentOverride
-                    || !HasParcelPowers(owner, parcel, (ulong)GroupPowers.AllowEnvironment))
-                    return ENV_NO_PERMISSIONS;
-                // SL wiki: a parcel must have had an environment set before a script can change it.
-                env = parcel.LandData.Environment?.Clone();
-            }
-            return env == null ? ENV_NO_ENVIRONMENT : ENV_OK;
-        }
-
-        private static void StoreEnvironment(IEnvironmentModule envModule, ILandObject parcel, ViewerEnvironment env)
-        {
-            if (parcel == null)
-                envModule.StoreOnRegion(env);
-            else
-                parcel.StoreEnvironment(env);
-            envModule.WindlightRefresh(0, parcel == null);
-        }
+            => new LSLList(ScriptEnvironment.Get(World, pos, paramList.Data, text => ShoutError("llGetEnvironment: " + text)));
 
         public int llSetEnvironment(Vector3 pos, LSLList paramList)
-        {
-            var envModule = World?.RequestModuleInterface<IEnvironmentModule>();
-            if (envModule == null) return -1;
-
-            int check = EnvironmentChangeTarget(envModule, pos, out ILandObject parcel, out ViewerEnvironment env);
-            if (check != ENV_OK)
-            {
-                if (check == ENV_NO_PERMISSIONS) ShoutError("llSetEnvironment: insufficient permissions");
-                return check;
-            }
-
-            bool changed = false;
-            for (int i = 0; i < paramList.Length - 1; i += 2)
-            {
-                int param;
-                try { param = Convert.ToInt32(paramList.Data[i]); }
-                catch { continue; }
-
-                switch (param)
-                {
-                    case ENV_DAY_LENGTH:
-                        try
-                        {
-                            int dayLen = Convert.ToInt32(paramList.Data[i + 1]);
-                            if (dayLen >= 14400 && dayLen <= 604800)
-                            {
-                                env.DayLength = dayLen;
-                                changed = true;
-                            }
-                        }
-                        catch { }
-                        break;
-                    case ENV_DAY_OFFSET:
-                        try
-                        {
-                            int dayOff = Convert.ToInt32(paramList.Data[i + 1]);
-                            env.DayOffset = dayOff;
-                            changed = true;
-                        }
-                        catch { }
-                        break;
-                    default:
-                        ShoutError("llSetEnvironment: parameter " + param + " not yet supported for setting");
-                        break;
-                }
-            }
-
-            if (changed)
-            {
-                StoreEnvironment(envModule, parcel, env);
-            }
-            return ENV_OK;
-        }
+            => ScriptEnvironment.Set(m_host, pos, paramList.Data, MayChangeEnvironment, text => ShoutError("llSetEnvironment: " + text));
 
         public int llReplaceEnvironment(Vector3 pos, string environment, int track, int day_length, int day_offset)
-        {
-            var envModule = World?.RequestModuleInterface<IEnvironmentModule>();
-            if (envModule == null) return -1;
+            => ScriptEnvironment.Replace(m_host, pos, environment, track, day_length, day_offset, MayChangeEnvironment,
+                text => ShoutError("llReplaceEnvironment: " + text));
 
-            int check = EnvironmentChangeTarget(envModule, pos, out ILandObject parcel, out ViewerEnvironment env);
-            if (check != ENV_OK)
-            {
-                if (check == ENV_NO_PERMISSIONS) ShoutError("llReplaceEnvironment: insufficient permissions");
-                return check;
-            }
-
-            // Apply day_length and day_offset if specified (not -1)
-            bool changed = false;
-            if (day_length > 0)
-            {
-                env.DayLength = Math.Clamp(day_length, 14400, 604800);
-                changed = true;
-            }
-            if (day_offset != -1)
-            {
-                env.DayOffset = day_offset;
-                changed = true;
-            }
-
-            if (changed)
-            {
-                StoreEnvironment(envModule, parcel, env);
-            }
-
-            // Note: the 'environment' parameter would load an EEP asset by name/UUID
-            // from prim inventory. Full asset loading is not implemented yet — only
-            // day_length and day_offset changes are applied.
-            if (!string.IsNullOrEmpty(environment))
-            {
-                m_log.LogInformation("[PhloxAPI]: llReplaceEnvironment: EEP asset '{0}' load not yet implemented, day_length/offset applied", environment);
-            }
-
-            return ENV_OK;
-        }
+        private bool MayChangeEnvironment(ILandObject parcel)
+            => HasParcelPowers(m_host.OwnerID, parcel, (ulong)GroupPowers.AllowEnvironment);
 
         // ── Tier 7b: Agent Environment + User Key (633–635) ──
 
@@ -21542,39 +21328,22 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             return string.IsNullOrEmpty(s) ? string.Empty : s;
         }
 
-        // ── 652: llSetGroundTexture ──
+        // ── 652: llSetGroundTexture, the form before SL had the function: one texture, by its layer from 0 to 3 ──
         public void llSetGroundTexture(string texture, int corner)
+            => SetGroundTexture(Math.Clamp(corner, 0, 3), texture);
+
+        /// <summary>SL's form: a list of TERRAIN_* parameters, see <see cref="ScriptGroundTexture"/>.</summary>
+        public int llSetGroundTexture(LSLList changes)
         {
-            // Set terrain texture for one of the 4 corners (0=SW, 1=NW, 2=SE, 3=NE)
-            if (World == null || m_host == null) return;
+            SetGroundTexture(changes.Data);
+            return 0;
+        }
 
-            // Must be estate manager or owner
-            if (!World.RegionInfo.EstateSettings.IsEstateManagerOrOwner(m_host.OwnerID))
-            {
-                ShoutError("llSetGroundTexture: requires estate manager permissions");
-                return;
-            }
-
-            UUID textureId;
-            if (!UUID.TryParse(texture, out textureId))
-            {
-                TaskInventoryItem item = FindInventoryItem(texture, (int)AssetType.Texture);
-                textureId = item?.AssetID ?? UUID.Zero;
-                if (textureId == UUID.Zero) return;
-            }
-
-            corner = Math.Clamp(corner, 0, 3);
-            var ri = World.RegionInfo;
-            switch (corner)
-            {
-                case 0: ri.RegionSettings.TerrainTexture1 = textureId; break;
-                case 1: ri.RegionSettings.TerrainTexture2 = textureId; break;
-                case 2: ri.RegionSettings.TerrainTexture3 = textureId; break;
-                case 3: ri.RegionSettings.TerrainTexture4 = textureId; break;
-            }
-            ri.RegionSettings.Save();
-            // Force terrain update to all viewers
-            World.EventManager.TriggerEstateToolsSunUpdate(World.RegionInfo.RegionHandle);
+        private void SetGroundTexture(params object[] changes)
+        {
+            string notice = ScriptGroundTexture.Apply(m_host, changes);
+            if (notice != null)
+                ShoutError("llSetGroundTexture: " + notice);
         }
 
         // ── 653: llTargetedEmail ──

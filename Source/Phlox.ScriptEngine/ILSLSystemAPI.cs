@@ -1016,6 +1016,7 @@ namespace Phlox.ScriptEngine
         void llMapBeacon(string agent, string text, Vector3 color);
         string llGetStartString();
         void llSetGroundTexture(string texture, int corner);
+        int llSetGroundTexture(LSLList changes);
         Vector3 llsRGB2Linear(Vector3 srgb);
         LSLList llListSortStrided(LSLList src, int stride, int stride_index, int ascending);
         string llSHA256String(string src);
