@@ -98,7 +98,9 @@ public class DispatchIndexGuardTests
         // llRemoteDataSetRegion and the three llGetGameControlMode functions); the other five are overloads of names already here.
         // osSetScriptEngine adds one name.
         // The weather state adds two names (iwSetWeather, iwGetWeather).
-        Assert.Equal(946, baseline.Count);
+        // Nine OSSL functions YEngine has add nine names (osGiveLinkInventory, osGiveLinkInventoryList, osMessageAttachments, osNpcLookAt,
+        // osNpcSayTo, the three osReplace*Environment functions and osResetEnvironment).
+        Assert.Equal(955, baseline.Count);
     }
 
     /// <summary>

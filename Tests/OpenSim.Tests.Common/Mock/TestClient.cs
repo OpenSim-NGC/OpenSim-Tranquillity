@@ -1084,8 +1084,12 @@ public class TestClient : IClientAPI, IClientCore
     {
     }
 
+    /// <summary>Viewer effects sent, in order.</summary>
+    public List<ViewerEffectPacket.EffectBlock> SentViewerEffects { get; } = new();
+
     public void SendViewerEffect(ViewerEffectPacket.EffectBlock[] effectBlocks)
     {
+        SentViewerEffects.AddRange(effectBlocks);
     }
 
     public void SendAvatarProperties(UUID avatarID, string aboutText, string bornOn, Byte[] membershipType,

@@ -1077,6 +1077,15 @@ private static string ConvToString(object o)
 								Shim_osSetScriptEngine,                //984
 								Shim_iwSetWeather,                     //985
 								Shim_iwGetWeather,                     //986
+								Shim_osGiveLinkInventory,              //987
+								Shim_osGiveLinkInventoryList,          //988
+								Shim_osMessageAttachments,             //989
+								Shim_osNpcLookAt,                      //990
+								Shim_osNpcSayTo,                       //991
+								Shim_osReplaceAgentEnvironment,        //992
+								Shim_osReplaceParcelEnvironment,       //993
+								Shim_osReplaceRegionEnvironment,       //994
+								Shim_osResetEnvironment,               //995
         };
 
         /// <summary>
@@ -9364,6 +9373,98 @@ private static string ConvToString(object o)
             string p1 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
             int p0 = ConvToInt(self._interpreter.ScriptState.Operands.Pop());
             self._systemAPI.llLinkPlaySound(p0, p1, p2);
+        }
+
+        // OSSL: osGiveLinkInventory(integer linkNumber, key destination, string inventory)
+        // Off the script thread for an avatar, whose inventory is a service's.
+        static private void Shim_osGiveLinkInventory(SyscallShim self)
+        {
+            string p2 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            string p1 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            int p0 = ConvToInt(self._interpreter.ScriptState.Operands.Pop());
+            Defer(self, "osGiveLinkInventory", new object[] { p0, p1, p2 }, () => { self._systemAPI.osGiveLinkInventory(p0, p1, p2); return null; }, null, true);
+        }
+
+        // OSSL: osGiveLinkInventoryList(integer linkNumber, key destination, string folderName, list inventory)
+        static private void Shim_osGiveLinkInventoryList(SyscallShim self)
+        {
+            LSLList p3 = ConvToLSLList(self._interpreter.ScriptState.Operands.Pop());
+            string p2 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            string p1 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            int p0 = ConvToInt(self._interpreter.ScriptState.Operands.Pop());
+            Defer(self, "osGiveLinkInventoryList", new object[] { p0, p1, p2, p3 }, () => { self._systemAPI.osGiveLinkInventoryList(p0, p1, p2, p3); return null; }, null, true);
+        }
+
+        // OSSL: osMessageAttachments(key avatar, string message, list attachmentPoints, integer flags)
+        static private void Shim_osMessageAttachments(SyscallShim self)
+        {
+            int p3 = ConvToInt(self._interpreter.ScriptState.Operands.Pop());
+            LSLList p2 = ConvToLSLList(self._interpreter.ScriptState.Operands.Pop());
+            string p1 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            self._systemAPI.osMessageAttachments(p0, p1, p2, p3);
+        }
+
+        // OSSL: integer osNpcLookAt(key npc, integer type, key object, vector offset)
+        static private void Shim_osNpcLookAt(SyscallShim self)
+        {
+            Vector3 p3 = ConvToVector(self._interpreter.ScriptState.Operands.Pop());
+            string p2 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            int p1 = ConvToInt(self._interpreter.ScriptState.Operands.Pop());
+            string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            int ret = self._systemAPI.osNpcLookAt(p0, p1, p2, p3);
+            self._interpreter.SafeOperandsPush(ConvToLSLType(ret));
+        }
+
+        // OSSL: osNpcSayTo(key npc, key target, integer channel, string msg)
+        static private void Shim_osNpcSayTo(SyscallShim self)
+        {
+            string p3 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            int p2 = ConvToInt(self._interpreter.ScriptState.Operands.Pop());
+            string p1 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            self._systemAPI.osNpcSayTo(p0, p1, p2, p3);
+        }
+
+        // OSSL: integer osReplaceAgentEnvironment(key agent, integer transition, string daycycle)
+        // Off the script thread when there is a settings asset to load or a region's or parcel's environment to save, as the others below.
+        static private void Shim_osReplaceAgentEnvironment(SyscallShim self)
+        {
+            string p2 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            int p1 = ConvToInt(self._interpreter.ScriptState.Operands.Pop());
+            string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            Defer(self, "osReplaceAgentEnvironment", new object[] { p0, p1, p2 }, () => ConvToLSLType(self._systemAPI.osReplaceAgentEnvironment(p0, p1, p2)), -5, true);
+        }
+
+        // OSSL: integer osReplaceParcelEnvironment(integer transition, string daycycle)
+        static private void Shim_osReplaceParcelEnvironment(SyscallShim self)
+        {
+            string p1 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            int p0 = ConvToInt(self._interpreter.ScriptState.Operands.Pop());
+            Defer(self, "osReplaceParcelEnvironment", new object[] { p0, p1 }, () => ConvToLSLType(self._systemAPI.osReplaceParcelEnvironment(p0, p1)), -5, true);
+        }
+
+        // OSSL: integer osReplaceRegionEnvironment(integer transition, string daycycle, float daylen, float dayoffset,
+        //       float altitude1, float altitude2, float altitude3)
+        static private void Shim_osReplaceRegionEnvironment(SyscallShim self)
+        {
+            float p6 = ConvToFloat(self._interpreter.ScriptState.Operands.Pop());
+            float p5 = ConvToFloat(self._interpreter.ScriptState.Operands.Pop());
+            float p4 = ConvToFloat(self._interpreter.ScriptState.Operands.Pop());
+            float p3 = ConvToFloat(self._interpreter.ScriptState.Operands.Pop());
+            float p2 = ConvToFloat(self._interpreter.ScriptState.Operands.Pop());
+            string p1 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            int p0 = ConvToInt(self._interpreter.ScriptState.Operands.Pop());
+            Defer(self, "osReplaceRegionEnvironment", new object[] { p0, p1, p2, p3, p4, p5, p6 },
+                () => ConvToLSLType(self._systemAPI.osReplaceRegionEnvironment(p0, p1, p2, p3, p4, p5, p6)), -5, true);
+        }
+
+        // OSSL: integer osResetEnvironment(integer parcelOrRegion, integer transition)
+        static private void Shim_osResetEnvironment(SyscallShim self)
+        {
+            int p1 = ConvToInt(self._interpreter.ScriptState.Operands.Pop());
+            int p0 = ConvToInt(self._interpreter.ScriptState.Operands.Pop());
+            Defer(self, "osResetEnvironment", new object[] { p0, p1 }, () => ConvToLSLType(self._systemAPI.osResetEnvironment(p0, p1)), -5, true);
         }
 
         // OSSL: list osGetAvatarList()
