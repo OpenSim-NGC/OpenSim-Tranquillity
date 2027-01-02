@@ -26,6 +26,7 @@
  */
 
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Nini.Config;
 using OpenSim.Server.Base;
 using OpenSim.Services.Interfaces;
@@ -40,6 +41,10 @@ namespace OpenSim.Server.Handlers.Login;
 public class LLLoginServiceInConnector : ServiceConnector
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
+
+    // One login service for all the ports of a server, as with one for HTTP and one for HTTPS: the login level and the
+    // welcome message set on the console or by a request hold for every port
+    private static readonly ConditionalWeakTable<IConfigSource, ILoginService> s_loginServices = new();
 
     private ILoginService m_LoginService;
     private bool m_Proxy;
@@ -65,9 +70,16 @@ public class LLLoginServiceInConnector : ServiceConnector
     {
         string loginService = ReadLocalServiceFromConfig(config);
 
-        Object[] args = new Object[] { config };
-
-        m_LoginService = ServerUtils.LoadPlugin<ILoginService>(loginService, args);
+        lock (s_loginServices)
+        {
+            if (!s_loginServices.TryGetValue(config, out m_LoginService))
+            {
+                Object[] args = new Object[] { config };
+                m_LoginService = ServerUtils.LoadPlugin<ILoginService>(loginService, args);
+                if (m_LoginService is not null)
+                    s_loginServices.Add(config, m_LoginService);
+            }
+        }
 
         InitializeHandlers(server);
     }
