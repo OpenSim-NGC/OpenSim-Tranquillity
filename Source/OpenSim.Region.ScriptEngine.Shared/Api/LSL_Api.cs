@@ -400,27 +400,25 @@ public class LSL_Api : ILSL_Api, IScriptApi
         if (World.ExperienceModule == null)
             return false;
 
-        if (World.RegionInfo.EstateSettings.KeyExperiences.Contains(experience))
-            return true;
+        EstateSettings estate = World.RegionInfo.EstateSettings;
 
-        if (World.RegionInfo.EstateSettings.AllowedExperiences.Contains(experience))
-            return true;
-
-        var land = World.LandChannel?.GetLandObject(pos);
-        if (land?.LandData?.ParcelAccessList is null)
+        // Block wins over every allow, at both estate and parcel scope (Phlox parity).
+        if (estate.BlockedExperiences.Contains(experience))
             return false;
 
-        int idx = land.LandData.ParcelAccessList.FindIndex(
-                        delegate (LandAccessEntry e)
-                        {
-                            // It's not actually an AgentID
-                            if (e.AgentID == experience && (uint)e.Flags == 8u /*AccessList.Allowed*/) // todo: replace with AccessList.Allowed
-                                return true;
-                            return false;
-                        });
+        LandData land = World.LandChannel?.GetLandObject(pos)?.LandData;
+        if (land?.ExperiencesWith(LandData.ExperienceBlockedFlag).Contains(experience) == true)
+            return false;
 
-        return idx != -1;
+        return estate.KeyExperiences.Contains(experience)
+            || estate.AllowedExperiences.Contains(experience)
+            || land?.ExperiencesWith(LandData.ExperienceAllowedFlag).Contains(experience) == true;
     }
+
+    /// <summary>The land allows the script's Experience where the avatar is and where the script is.</summary>
+    private bool ExperienceRunsHereFor(ScenePresence avatar)
+        => CheckExperienceAccessAtPos(avatar.AbsolutePosition, m_item.ExperienceID)
+            && CheckExperienceAccessAtPos(m_host.AbsolutePosition, m_item.ExperienceID);
 
     private void SendExperienceEvent(ExperienceEvent action)
     {
@@ -436,7 +434,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
     /// <summary>What a script gets from its Experience. The item has no other mark of such a grant.</summary>
     private const int ExperiencePermissionMask = 408628;
 
-    bool CheckExperiencePermissions()
+    internal bool CheckExperiencePermissions()
     {
         if (HasExperienceGrant(m_item))
         {
@@ -2719,6 +2717,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llSetAgentRot(LSL_Rotation rot, LSL_Integer flags)
     {
+        CheckExperiencePermissions();
+
         if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_TRIGGER_ANIMATION) == 0)
         {
             Error("llSetAgentRot", "Script lacks PERMISSION_TRIGGER_ANIMATION");
@@ -4233,14 +4233,12 @@ public class LSL_Api : ILSL_Api, IScriptApi
         ScenePresence presence = World.GetScenePresence(m_host.OwnerID);
 
         if (experience)
-        { // todo: im pretty sure the experience id should be getting saved here
             SendExperienceEvent(ExperienceEvent.Attach);
-        }
 
         IAttachmentsModule attachmentsModule = m_ScriptEngine.World.AttachmentsModule;
 
         if (attachmentsModule != null)
-            return attachmentsModule.AttachObject(presence, grp, (uint)attachmentPoint, false, true, true, UUID.Zero);
+            return attachmentsModule.AttachObject(presence, grp, (uint)attachmentPoint, false, true, true, experience ? m_item.ExperienceID : UUID.Zero);
         else
             return false;
     }
@@ -5796,6 +5794,8 @@ public void llDetachFromAvatar()
 
     public LSL_Rotation llGetAgentRot()
     {
+        CheckExperiencePermissions();
+
         if (m_item.PermsGranter.IsZero())
             return LSL_Rotation.Identity;
 
@@ -14531,6 +14531,8 @@ public void llDetachFromAvatar()
         // other floater types have no server-side equivalent. Like llLoadURL,
         // only http/https URLs are sent and group-owned scripts send nothing;
         // 0 on success, -1 when nothing was sent.
+        CheckExperiencePermissions();
+
         if (string.IsNullOrEmpty(url) || m_item.PermsGranter.IsZero()
             || m_host.OwnerID.Equals(m_host.GroupID))
             return -1;
@@ -14991,6 +14993,8 @@ public void llDetachFromAvatar()
 
     public LSL_Float llGetCameraFOV()
     {
+        CheckExperiencePermissions();
+
         if (m_item.PermsGranter.IsZero())
             return LSL_Float.Zero;
 
@@ -15010,6 +15014,8 @@ public void llDetachFromAvatar()
 
     public LSL_Float llGetCameraAspect()
     {
+        CheckExperiencePermissions();
+
         if (m_item.PermsGranter.IsZero())
             return 1f;
 
@@ -19997,7 +20003,7 @@ public void llDetachFromAvatar()
 
         if (presence != null)
         {
-            bool is_allowed = CheckExperienceAccessAtPos(presence.AbsolutePosition, m_item.ExperienceID);
+            bool is_allowed = ExperienceRunsHereFor(presence);
 
             if (is_allowed)
             {
@@ -20195,7 +20201,7 @@ public void llDetachFromAvatar()
     /// The script holds a grant from its Experience. The controls and the camera go from it when the script releases them,
     /// the avatar stands up or the object is detached.
     /// </summary>
-    private static bool HasExperienceGrant(TaskInventoryItem item)
+    internal static bool HasExperienceGrant(TaskInventoryItem item)
         => (item.PermsMask | ScriptBaseClass.PERMISSION_TAKE_CONTROLS | ScriptBaseClass.PERMISSION_CONTROL_CAMERA) == ExperiencePermissionMask;
 
     public LSL_String llGetExperienceErrorMessage(LSL_Integer error)
@@ -21519,6 +21525,9 @@ public void llDetachFromAvatar()
         if (presence == null || presence.IsChildAgent || presence.Animator == null)
             return new LSL_Integer(ScriptBaseClass.ENV_INVALID_AGENT);
 
+        if (!ExperienceRunsHereFor(presence))
+            return new LSL_Integer(ScriptBaseClass.ENV_NO_EXPERIENCE_LAND);
+
         if (World.ExperienceModule.GetExperiencePermission(avatar, m_item.ExperienceID) != ExperiencePermission.Allowed)
         {
             return new LSL_Integer(ScriptBaseClass.ENV_NO_EXPERIENCE_PERMISSION);
@@ -21545,6 +21554,9 @@ public void llDetachFromAvatar()
         ScenePresence presence = World.GetScenePresence(avatar);
         if (presence == null || presence.IsChildAgent || presence.Animator == null)
             return new LSL_Integer(ScriptBaseClass.ENV_INVALID_AGENT);
+
+        if (!ExperienceRunsHereFor(presence))
+            return new LSL_Integer(ScriptBaseClass.ENV_NO_EXPERIENCE_LAND);
 
         if (World.ExperienceModule.GetExperiencePermission(avatar, m_item.ExperienceID) != ExperiencePermission.Allowed)
         {
@@ -23472,6 +23484,8 @@ public void llDetachFromAvatar()
 
     public LSL_Vector llWorldPosToHUD(LSL_Vector wp)
     {
+        CheckExperiencePermissions();
+
         if(!m_host.ParentGroup.IsAttachment)
             return LSL_Vector.Zero;
 

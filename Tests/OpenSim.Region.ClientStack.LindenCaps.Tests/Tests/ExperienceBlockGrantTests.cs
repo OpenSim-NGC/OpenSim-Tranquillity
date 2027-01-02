@@ -33,6 +33,7 @@ using OpenMetaverse;
 
 using OpenSim.Framework;
 using OpenSim.Region.ClientStack.LindenCaps;
+using OpenSim.Region.CoreModules.World.Land;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Services.Interfaces;
@@ -91,12 +92,10 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             config.AddConfig("Experience");
             config.Configs["Experience"].Set("Enabled", "true");
 
+            // The avatar is there before the module: what its arrival starts on another thread would run into the tests
+            m_avatar = SceneHelpers.AddScenePresence(m_scene, UUID.Random());
             m_module = new ExperienceModule();
             SceneHelpers.SetupSceneModules(m_scene, config, m_module);
-
-            m_avatar = SceneHelpers.AddScenePresence(m_scene, UUID.Random());
-            // Once for the new client, and once on another thread as it became a root agent
-            Assert.True(SpinWait.SpinUntil(() => m_service.Fetches == 2, 10000));
 
             m_scene.EventManager.OnExperiencePermissionsRevoked +=
                 (partId, itemId, granter, experience, mask, reason) => m_revoked.Add((partId, itemId, granter, experience, mask, reason));
@@ -713,6 +712,144 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             Assert.Equal((part.UUID, yengine.ItemID, m_avatar.UUID, m_blocked, YEngineExperienceMask, XP_ERROR_NOT_PERMITTED_LAND), revoked);
         }
 
+        /// <summary>
+        /// The default TestLandChannel hands out a fresh LandObject per lookup, so parcel edits made
+        /// through it are invisible to the module. Swap in one channel holding a single parcel.
+        /// </summary>
+        private SingleParcelLand UseSingleParcel()
+        {
+            var land = new SingleParcelLand(m_scene);
+            m_scene.LandChannel = land;
+            return land;
+        }
+
+        private sealed class SingleParcelLand : ILandChannel
+        {
+            public readonly LandObject Parcel;
+
+            public SingleParcelLand(Scene scene)
+            {
+                Parcel = new LandObject(UUID.Zero, false, scene);
+            }
+
+            public float BanLineSafeHeight => 100f;
+            public List<ILandObject> AllParcels() => new() { Parcel };
+            public List<ILandObject> ParcelsNearPoint(Vector3 position) => new() { Parcel };
+            public ILandObject GetLandObject(Vector3 position) => Parcel;
+            public ILandObject GetLandObject(int x, int y) => Parcel;
+            public ILandObject GetLandObject(float x, float y) => Parcel;
+            public ILandObject GetLandObjectClippedXY(float x, float y) => Parcel;
+            public ILandObject GetLandObject(int localID) => Parcel;
+            public ILandObject GetLandObject(UUID ID) => Parcel;
+            public void Clear(bool setupDefaultParcel) { }
+            public bool IsForcefulBansAllowed() => false;
+            public void UpdateLandObject(int localID, LandData data) { }
+            public void SendParcelsOverlay(IClientAPI client) { }
+            public void ReturnObjectsInParcel(int localID, uint returnType, UUID[] agentIDs, UUID[] taskIDs, IClientAPI remoteClient) { }
+            public void setParcelObjectMaxOverride(overrideParcelMaxPrimCountDelegate overrideDel) { }
+            public void setSimulatorObjectMaxOverride(overrideSimulatorMaxPrimCountDelegate overrideDel) { }
+            public void SetParcelOtherCleanTime(IClientAPI remoteClient, int localID, int otherCleanTime) { }
+            public void Join(int start_x, int start_y, int end_x, int end_y, UUID attempting_user_id) { }
+            public void Subdivide(int start_x, int start_y, int end_x, int end_y, UUID attempting_user_id) { }
+            public void sendClientInitialLandInfo(IClientAPI remoteClient, bool overlay) { }
+            public void ClearAllEnvironments() { }
+        }
+
+        private LandData LandAtAvatar()
+            => m_scene.LandChannel.GetLandObject(m_avatar.AbsolutePosition).LandData;
+
+        [Fact]
+        public void ParcelAllowKeepsAGrantOnParcelEntryWhenTheEstateDoesNotAllow()
+        {
+            UseSingleParcel();
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, YEngineExperienceMask);
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+            LandAtAvatar().AllowedExperiences = new[] { m_blocked };
+
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(m_avatar, 1, m_scene.RegionInfo.RegionID);
+
+            AssertGrant(item, m_avatar.UUID, YEngineExperienceMask);
+            Assert.Empty(m_revoked);
+        }
+
+        [Fact]
+        public void ParcelBlockEndsAGrantOnParcelEntryEvenWhenTheEstateAllows()
+        {
+            UseSingleParcel();
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, YEngineExperienceMask);
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            LandAtAvatar().BlockedExperiences = new[] { m_blocked };
+
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(m_avatar, 1, m_scene.RegionInfo.RegionID);
+
+            Assert.Equal(UUID.Zero, item.PermsGranter);
+            Assert.Equal(0, item.PermsMask);
+            Assert.Single(m_revoked);
+        }
+
+        [Fact]
+        public void EstateBlockEndsAGrantOnParcelEntryEvenWhenTheEstateAllows()
+        {
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, YEngineExperienceMask);
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            m_scene.RegionInfo.EstateSettings.BlockedExperiences = new[] { m_blocked };
+
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(m_avatar, 1, m_scene.RegionInfo.RegionID);
+
+            Assert.Equal(UUID.Zero, item.PermsGranter);
+            Assert.Equal(0, item.PermsMask);
+            Assert.Single(m_revoked);
+        }
+
+        [Fact]
+        public void LegacyFlagEightAccessListEntryStillAllowsOnParcelEntry()
+        {
+            UseSingleParcel();
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, YEngineExperienceMask);
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+            LandAtAvatar().ParcelAccessList.Add(new LandAccessEntry
+            {
+                AgentID = m_blocked,
+                Flags = (AccessList)ExperienceModule.ACCESS_LIST_ALLOWED,
+                Expires = 0
+            });
+
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(m_avatar, 1, m_scene.RegionInfo.RegionID);
+
+            AssertGrant(item, m_avatar.UUID, YEngineExperienceMask);
+            Assert.Empty(m_revoked);
+        }
+
+        [Fact]
+        public void IsExperienceAllowedAtFollowsEstateParcelAndConsent()
+        {
+            UseSingleParcel();
+            Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true));
+
+            // Consented, but no allow list names it anywhere.
+            Assert.False(m_module.IsExperienceAllowedAt(m_scene, m_avatar.UUID, m_blocked, m_avatar.AbsolutePosition));
+
+            // Estate allow admits.
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            Assert.True(m_module.IsExperienceAllowedAt(m_scene, m_avatar.UUID, m_blocked, m_avatar.AbsolutePosition));
+
+            // Parcel allow admits even with the estate list empty.
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = Array.Empty<UUID>();
+            LandAtAvatar().AllowedExperiences = new[] { m_blocked };
+            Assert.True(m_module.IsExperienceAllowedAt(m_scene, m_avatar.UUID, m_blocked, m_avatar.AbsolutePosition));
+
+            // A parcel block wins over the parcel allow.
+            LandAtAvatar().BlockedExperiences = new[] { m_blocked };
+            Assert.False(m_module.IsExperienceAllowedAt(m_scene, m_avatar.UUID, m_blocked, m_avatar.AbsolutePosition));
+
+            // Without the avatar's consent nothing admits.
+            LandAtAvatar().BlockedExperiences = Array.Empty<UUID>();
+            Assert.True(m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, false));
+            Assert.False(m_module.IsExperienceAllowedAt(m_scene, m_avatar.UUID, m_blocked, m_avatar.AbsolutePosition));
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
@@ -836,6 +973,116 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             });
         }
 
+        /// <summary>
+        /// The avatar allowed the Experience on another simulator, and comes back with what that put on it. What is known here
+        /// is from before, so it stays on until the service says otherwise.
+        /// </summary>
+        [Theory]
+        [InlineData(true, true, false)]
+        [InlineData(false, true, true)]
+        [InlineData(null, true, true)]
+        [InlineData("fails", true, false)]
+        [InlineData(true, false, true)]
+        public void WhatAnArrivingAvatarWearsWaitsForItsAnswers(object stored, bool land, bool comesOff)
+        {
+            if (land)
+                m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            m_scene.EventManager.TriggerOnMakeChildAgent(m_avatar);
+            int detached = 0, checks = 0;
+            void Detached(UUID experience) { if (experience == m_blocked) detached++; else checks++; }
+            Wear(m_blocked, Detached);
+            Wear(m_other, Detached);   // no land allows it, so it comes off in each check; the stub leaves it on the avatar
+            using var asked = new ManualResetEventSlim();
+            using var answer = new ManualResetEventSlim();
+            m_service.Fetch = _ =>
+            {
+                asked.Set();
+                Assert.True(answer.Wait(10000));
+                return stored switch
+                {
+                    bool allowed => new() { [m_blocked] = allowed },
+                    null => new(),
+                    _ => throw new InvalidOperationException("service down")
+                };
+            };
+
+            m_scene.EventManager.TriggerOnMakeRootAgent(m_avatar);
+            Assert.True(asked.Wait(10000));
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(m_avatar, 1, m_scene.RegionInfo.RegionID);
+            Assert.Equal((land ? 0 : 1, 1), (detached, checks));
+
+            answer.Set();
+            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref checks) == 2, 10000), "no check after the answer");
+            Assert.Equal(comesOff, detached > 0);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void WhatArrivesAfterTheAvatarComesOffWhereItCannotRun(bool allowed)
+        {
+            m_service.Fetch = _ => new() { [m_blocked] = true };
+            m_module.SetExperiencePermissions(m_avatar.UUID, m_blocked, true);
+            if (allowed)
+                m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            int detached = 0;
+            Wear(m_blocked, _ => detached++);
+
+            m_module.CheckAttachments(m_avatar);
+
+            Assert.Equal(allowed ? 0 : 1, detached);
+        }
+
+        /// <summary>
+        /// The check at the arrival and the one for the attachments that came later can run at once. While the first thing
+        /// comes off, another check begins: it leaves that one alone, and what it takes off is not taken off again.
+        /// </summary>
+        [Theory]
+        [InlineData("arrival")]
+        [InlineData("land")]
+        public void TwoChecksAtOnceTakeEachAttachmentOffOnce(string first)
+        {
+            var off = new List<UUID>();
+            Wear(m_blocked, null);
+            Wear(m_other, null);
+            m_scene.AttachmentsModule = StubProxy.Create<IAttachmentsModule>((method, args) =>
+            {
+                if (method.Name == nameof(IAttachmentsModule.DetachSingleAttachmentToInv) && off.Count < 5)
+                {
+                    var attachment = (SceneObjectGroup)args[1];
+                    off.Add(attachment.AttachedExperienceID);
+                    m_module.CheckAttachments(m_avatar);
+                    m_avatar.RemoveAttachment(attachment);
+                }
+                return (true, null);
+            });
+
+            if (first == "land")
+                m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
+            else
+                m_module.CheckAttachments(m_avatar);
+
+            Assert.Equal(new[] { m_blocked, m_other }, off);
+            Assert.Empty(m_avatar.GetAttachments());
+        }
+
+        [Fact]
+        public void AnAttachmentThatCannotComeOffDoesNotKeepTheOthersOn()
+        {
+            var off = new List<UUID>();
+            Wear(m_blocked, null);
+            Wear(m_other, experience =>
+            {
+                off.Add(experience);
+                if (experience == m_blocked)
+                    throw new InvalidOperationException("gone meanwhile");
+            });
+
+            m_module.CheckAttachments(m_avatar);
+
+            Assert.Equal(new[] { m_blocked, m_other }, off);
+        }
+
         private void Connect(UUID avatar) =>
             m_scene.EventManager.TriggerOnNewClient(StubProxy.Create<IClientAPI>((method, _) =>
                 method.Name == "get_AgentId" ? (true, (object)avatar) : (false, null)));
@@ -858,7 +1105,10 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
         [Fact]
         public void LeavingAllowedLandDetachesOnlyTheWearersScopedAttachmentInItsOwnRegion()
         {
+            m_module.RemoveRegion(m_scene);   // without the check at its arrival, which another thread does
             var otherAvatar = SceneHelpers.AddScenePresence(m_scene, UUID.Random());
+            m_module.AddRegion(m_scene);
+            m_module.RegionLoaded(m_scene);
             SceneObjectGroup Wear(ScenePresence wearer, UUID experience)
             {
                 var group = SceneHelpers.AddSceneObject(m_scene, "worn", wearer.UUID);
@@ -888,6 +1138,105 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             m_module.RegionLoaded(second);
             m_scene.EventManager.TriggerAvatarEnteringNewParcel(m_avatar, 1, m_scene.RegionInfo.RegionID);
             Assert.Same(mine, Assert.Single(detached));
+        }
+
+        /// <summary>The avatar is on the parcel at x 10, the script on the one at x 200.</summary>
+        private (LandData avatars, LandData scripts) TwoParcels()
+        {
+            LandData west = new LandData { LocalID = 1 }, east = new LandData { LocalID = 2 };
+            ILandObject Parcel(LandData land)
+                => StubProxy.Create<ILandObject>((method, _) => method.Name == "get_LandData" ? (true, (object)land) : (false, null));
+            ILandObject inWest = Parcel(west), inEast = Parcel(east);
+            m_scene.LandChannel = StubProxy.Create<ILandChannel>((method, args) =>
+                method.Name == nameof(ILandChannel.GetLandObject) && args[0] is Vector3 position
+                    ? (true, position.X < 128 ? inWest : inEast) : (false, null));
+            m_avatar.AbsolutePosition = new Vector3(10, 10, 30);
+            return (west, east);
+        }
+
+        /// <summary>The lists of the estate, or of one parcel, are edited while the avatar stands still.</summary>
+        [Theory]
+        [InlineData("estate withdraws", true)]
+        [InlineData("estate blocks", true)]
+        [InlineData("avatar's parcel blocks", true)]
+        [InlineData("script's parcel blocks", true)]
+        [InlineData("another Experience", false)]
+        public void AnEditOfTheLandsListsCountsAtOnce(string what, bool ends)
+        {
+            var (avatars, scripts) = TwoParcels();
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            var (part, item) = AddScript(m_blocked, m_avatar.UUID, YEngineExperienceMask);
+            part.ParentGroup.AbsolutePosition = new Vector3(200, 10, 30);
+            m_avatar.RegisterControlEventsToScript(1, 1, 0, part.LocalId, item.ItemID);
+            m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
+            AssertGrant(item, m_avatar.UUID, YEngineExperienceMask);
+
+            switch (what)
+            {
+                case "estate withdraws": m_scene.RegionInfo.EstateSettings.AllowedExperiences = Array.Empty<UUID>(); break;
+                case "estate blocks": m_scene.RegionInfo.EstateSettings.BlockedExperiences = new[] { m_blocked }; break;
+                case "avatar's parcel blocks": avatars.BlockedExperiences = new[] { m_blocked }; break;
+                case "script's parcel blocks": scripts.BlockedExperiences = new[] { m_blocked }; break;
+                default: scripts.BlockedExperiences = new[] { m_other }; break;
+            }
+            m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
+
+            AssertGrant(item, ends ? UUID.Zero : m_avatar.UUID, ends ? 0 : YEngineExperienceMask);
+            Assert.Equal(!ends, m_avatar.HasScriptControls(item.ItemID));
+            if (ends)
+                Assert.Equal(new object[] { m_avatar.UUID.ToString(), XP_ERROR_NOT_PERMITTED_LAND }, Assert.Single(m_engineA.Posts).args);
+            else
+                Assert.Empty(m_engineA.Posts);
+        }
+
+        /// <summary>An estate's edit reaches each of its regions as a reading of the settings.</summary>
+        [Fact]
+        public void TheEstateReadAgainCountsAtOnce()
+        {
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, YEngineExperienceMask);
+            m_scene.RegisterModuleInterface(StubProxy.Create<IEstateDataService>((method, _) =>
+                method.Name == nameof(IEstateDataService.LoadEstateSettings) ? (true, new EstateSettings { BlockedExperiences = new[] { m_blocked } }) : (false, null)));
+
+            m_scene.ReloadEstateData();
+
+            AssertGrant(item, UUID.Zero, 0);
+        }
+
+        /// <summary>Only what YEngine got from an Experience, whole or after the controls or the camera went.</summary>
+        [Theory]
+        [InlineData(YEngineExperienceMask, true)]
+        [InlineData(YEngineExperienceMask & ~0x4, true)]
+        [InlineData(YEngineExperienceMask & ~0x800, true)]
+        [InlineData(YEngineExperienceMask & ~0x804, true)]
+        [InlineData(0x14, false)]
+        [InlineData(SLExperienceMask, false)]
+        public void AnEditOfTheLandsListsEndsOnlyAnExperiencesGrant(int mask, bool ends)
+        {
+            var (_, item) = AddScript(m_blocked, m_avatar.UUID, mask);
+            UUID away = UUID.Random();
+            var (_, ofOneWhoLeft) = AddScript(m_blocked, away, mask);
+
+            m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
+
+            AssertGrant(item, ends ? UUID.Zero : m_avatar.UUID, ends ? 0 : mask);
+            AssertGrant(ofOneWhoLeft, ends ? UUID.Zero : away, ends ? 0 : mask);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AnEditOfTheLandsListsTakesOffWhatTheExperiencePutOn(bool blocks)
+        {
+            var (avatars, scripts) = TwoParcels();
+            m_scene.RegionInfo.EstateSettings.AllowedExperiences = new[] { m_blocked };
+            var detached = new List<UUID>();
+            Wear(m_blocked, detached.Add);
+
+            (blocks ? avatars : scripts).BlockedExperiences = new[] { m_blocked };
+            m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
+
+            Assert.Equal(blocks ? new[] { m_blocked } : Array.Empty<UUID>(), detached);
         }
 
         /// <summary>The service's database can't be asked for a list of none.</summary>

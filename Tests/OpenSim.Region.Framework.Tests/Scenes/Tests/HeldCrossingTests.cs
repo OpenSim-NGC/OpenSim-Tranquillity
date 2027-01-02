@@ -264,6 +264,7 @@ public abstract class HeldCrossingFixture : OpenSimTestCase
         private readonly HashSet<UUID> m_suspended = new();
 
         public Func<UUID, bool> ThrowOnSuspend { get; set; }
+        public Action<UUID> OnResume { get; set; }
         public List<UUID> Suspended { get; } = new();
         public List<UUID> Resumed { get; } = new();
         public IEnumerable<UUID> StillSuspended => m_suspended.ToArray();
@@ -293,6 +294,7 @@ public abstract class HeldCrossingFixture : OpenSimTestCase
         {
             m_suspended.Remove(itemID);
             Resumed.Add(itemID);
+            OnResume?.Invoke(itemID);
             return true;
         }
 

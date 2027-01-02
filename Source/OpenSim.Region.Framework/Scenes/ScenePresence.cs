@@ -2591,17 +2591,14 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
             }
             else
             {
-                if (m_attachments.Count > 0)
+                List<SceneObjectGroup> attachments = GetAttachments();
+                if (attachments.Count > 0)
                 {
-                    foreach (SceneObjectGroup sog in m_attachments)
-                        sog.RootPart.ParentGroup.CreateScriptInstances(0, false, m_scene.DefaultScriptEngine, GetStateSource());
+                    ForEachStillWorn(attachments, sog => sog.CreateScriptInstances(0, false, m_scene.DefaultScriptEngine, GetStateSource()));
 
                     // When an object that crossed with this avatar is held for it, the scripts start with that object
-                    if (!m_scene.DeferAttachmentScripts(UUID, m_attachments))
-                    {
-                        foreach (SceneObjectGroup sog in m_attachments)
-                            sog.ResumeScripts();
-                    }
+                    if (!m_scene.DeferAttachmentScripts(UUID, attachments))
+                        ForEachStillWorn(attachments, sog => sog.ResumeScripts());
 
                     foreach (ScenePresence p in allpresences)
                     {
@@ -6030,6 +6027,27 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
         IBakedTextureModule bakedModule = m_scene.RequestModuleInterface<IBakedTextureModule>();
         bakedModule?.UpdateMeshAvatar(m_uuid);
+    }
+
+    /// <summary>
+    /// For the scripts of the attachments at an arrival. One can come off on another thread meanwhile, where its Experience
+    /// can't run, and is then disposed. The arrival goes on with the others.
+    /// </summary>
+    private void ForEachStillWorn(List<SceneObjectGroup> attachments, Action<SceneObjectGroup> action)
+    {
+        foreach (SceneObjectGroup sog in attachments)
+        {
+            if (sog.IsDeleted)
+                continue;
+            try
+            {
+                action(sog);
+            }
+            catch (Exception e)
+            {
+                m_log.LogError(e, "[SCENE PRESENCE]: Problem with the scripts of {Attachment}, worn by {Name}", sog.Name, Name);
+            }
+        }
     }
 
     public int GetAttachmentsCount()

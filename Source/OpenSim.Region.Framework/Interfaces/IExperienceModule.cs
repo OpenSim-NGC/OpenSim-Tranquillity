@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using OpenMetaverse;
+using OpenSim.Region.Framework.Scenes;
 using OpenSim.Services.Interfaces;
 
 namespace OpenSim.Region.Framework.Interfaces;
@@ -39,6 +40,19 @@ public interface IExperienceModule
     UUID[] GetEstateAllowedExperiences();
     UUID[] GetEstateKeyExperiences();
     UUID[] GetEstateBlockedExperiences();
+
+    /// <summary>
+    /// Whether an Experience may run for an avatar at a position in a scene: estate allow or
+    /// trusted, or the parcel's allow list (legacy flag-8 entries included), minus estate and
+    /// parcel blocks, and the avatar's own consent. Used to keep Land-scope attachments off
+    /// parcels where their Experience cannot run.
+    /// </summary>
+    bool IsExperienceAllowedAt(Scene scene, UUID avatar_id, UUID experience_id, Vector3 position);
+
+    /// <summary>
+    /// What Experiences put on the avatar comes off where they can't run. For attachments that arrive after the avatar.
+    /// </summary>
+    void CheckAttachments(ScenePresence avatar);
 
     bool IsExperienceEnabled(UUID experience_id);
 

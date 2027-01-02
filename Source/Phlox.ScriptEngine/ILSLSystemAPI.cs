@@ -1030,6 +1030,10 @@ namespace Phlox.ScriptEngine
         void llRequestExperiencePermissions(string agent, string name);
         int llAgentInExperience(string agent);
         LSLList llGetExperienceDetails(string experienceId);
+        void llClearExperience(string agentid, string experienceid);
+        void llClearExperiencePermissions(string agentid);
+        LSLList llGetExperienceList(string agentid);
+        int llSetExperienceKey(string experienceid);
         LSLList llGetPayPrice();
         Quaternion llGetAgentRot();
         string llGetGroundTexture(int corner);

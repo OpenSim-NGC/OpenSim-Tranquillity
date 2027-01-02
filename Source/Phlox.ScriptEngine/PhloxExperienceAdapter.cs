@@ -279,6 +279,36 @@ namespace Phlox.ScriptEngine
             return blocked != null ? new List<UUID>(blocked) : new List<UUID>();
         }
 
+        // ────────────────────────── Parcel allow / block lists ──────────────────────────
+
+        private LandData LandAt(Vector3 pos)
+            => m_scene?.LandChannel?.GetLandObject(pos)?.LandData;
+
+        /// <summary>Experiences the parcel at <paramref name="pos"/> allows, on top of the estate lists.</summary>
+        public List<UUID> GetParcelAllowedExperiences(Vector3 pos)
+            => LandAt(pos)?.ExperiencesWith(LandData.ExperienceAllowedFlag) ?? new List<UUID>();
+
+        /// <summary>Experiences the parcel at <paramref name="pos"/> blocks; a parcel block wins over estate allow.</summary>
+        public List<UUID> GetParcelBlockedExperiences(Vector3 pos)
+            => LandAt(pos)?.ExperiencesWith(LandData.ExperienceBlockedFlag) ?? new List<UUID>();
+
+        /// <summary>Block-wins at a position: estate-blocked or parcel-blocked.</summary>
+        public bool IsBlockedAt(Vector3 pos, UUID experienceId)
+        {
+            UUID regionId = m_scene?.RegionInfo?.RegionID ?? UUID.Zero;
+            return GetBlockedExperiences(regionId).Contains(experienceId)
+                || GetParcelBlockedExperiences(pos).Contains(experienceId);
+        }
+
+        /// <summary>Admitted at a position: estate allow, estate trusted, or parcel allow.</summary>
+        public bool IsAdmittedAt(Vector3 pos, UUID experienceId)
+        {
+            UUID regionId = m_scene?.RegionInfo?.RegionID ?? UUID.Zero;
+            return GetAllowedExperiences(regionId).Contains(experienceId)
+                || GetTrustedExperiences(regionId).Contains(experienceId)
+                || GetParcelAllowedExperiences(pos).Contains(experienceId);
+        }
+
         // ────────────────────────── Experience metadata ──────────────────────────
 
         /// <summary>
@@ -325,6 +355,48 @@ namespace Phlox.ScriptEngine
             // call flushed. The NGC path reads permissions live, so there is nothing to invalidate.
             // Intentionally a no-op — must NOT call ForgetExperiencePermissions (that would REVOKE
             // the grant rather than just drop a cache entry).
+        }
+
+        // ────────────────────────── Admin functions (llClearExperience, llSetExperienceKey) ──────────────────────────
+
+        /// <summary>
+        /// Whether <paramref name="agentId"/> administers <paramref name="experienceId"/>; false without a module. A group's
+        /// power is read from the agent's presence, so in this region.
+        /// </summary>
+        public bool IsExperienceAdmin(UUID agentId, UUID experienceId)
+            => m_module is IRegionExperienceModule regional
+                ? regional.IsExperienceAdmin(m_scene.RegionInfo.RegionID, agentId, experienceId)
+                : m_module?.IsExperienceAdmin(agentId, experienceId) ?? false;
+
+        /// <summary>Whether <paramref name="experienceId"/> may run; false without a module.</summary>
+        public bool IsExperienceEnabled(UUID experienceId)
+            => m_module?.IsExperienceEnabled(experienceId) ?? false;
+
+        /// <summary>
+        /// The yes of <paramref name="avatarId"/> to <paramref name="experienceId"/> is forgotten, and the grants it gave
+        /// through it end. Its block is its own, and stays.
+        /// </summary>
+        public void ClearExperiencePermission(UUID avatarId, UUID experienceId)
+        {
+            if (m_module is IExperienceConsentModule consent)
+                consent.ForgetUnlessBlocked(m_scene.RegionInfo.RegionID, avatarId, experienceId);
+            else if (FetchExperiencePermissions(avatarId).TryGetValue(experienceId, out bool allowed) && allowed)
+                m_module.ForgetExperiencePermissions(avatarId, experienceId);
+        }
+
+        /// <summary>Every permission row for <paramref name="agentId"/>: experience to allowed or blocked. Empty without a
+        /// module, or when they can't be read. (GetAgentExperiences returns the experiences the avatar owns instead.)</summary>
+        public Dictionary<UUID, bool> FetchExperiencePermissions(UUID agentId)
+        {
+            try
+            {
+                return m_module?.FetchExperiencePermissions(agentId) ?? new Dictionary<UUID, bool>();
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[PhloxExperience]: Could not read the experience permissions of {Agent}: {Error}", agentId, e.Message);
+                return new Dictionary<UUID, bool>();
+            }
         }
     }
 }

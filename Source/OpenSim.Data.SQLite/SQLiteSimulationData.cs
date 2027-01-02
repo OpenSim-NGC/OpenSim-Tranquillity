@@ -1112,7 +1112,7 @@ public class SQLiteSimulationData : ISimulationDataStore
             // The access list can name an avatar twice with the same flags. Two identical rows would make the next
             // save's second delete affect no row; the load (select distinct) reads them as one anyway.
             HashSet<(UUID, AccessList)> stored = new HashSet<(UUID, AccessList)>();
-            foreach (LandAccessEntry entry in parcel.LandData.ParcelAccessList)
+            foreach (LandAccessEntry entry in parcel.LandData.StoredAccessList())
             {
                 if (!stored.Add((entry.AgentID, entry.Flags)))
                     continue;
@@ -1145,7 +1145,7 @@ public class SQLiteSimulationData : ISimulationDataStore
                 DataRow[] rawDataForLandAccessList = landaccesslist.Select(accessListSearchExp);
                 foreach (DataRow rawDataLandAccess in rawDataForLandAccessList)
                 {
-                    newLand.ParcelAccessList.Add(buildLandAccessData(rawDataLandAccess));
+                    newLand.AddStoredAccess(buildLandAccessData(rawDataLandAccess));
                 }
 
                 landDataForRegion.Add(newLand);

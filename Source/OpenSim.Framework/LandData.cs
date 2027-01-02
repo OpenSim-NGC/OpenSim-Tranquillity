@@ -89,6 +89,8 @@ public class LandData
     private bool _mediaLoop = false;
     private bool _obscureMusic = false;
     private bool _obscureMedia = false;
+    private UUID[] _allowedExperiences = Array.Empty<UUID>();
+    private UUID[] _blockedExperiences = Array.Empty<UUID>();
 
     private float m_dwell = 0;
     public double LastDwellTimeMS;
@@ -568,6 +570,67 @@ public class LandData
         }
     }
 
+    /// <summary>Experiences this parcel allows to run, regardless of the estate lists.</summary>
+    public UUID[] AllowedExperiences
+    {
+        get { return _allowedExperiences ?? Array.Empty<UUID>(); }
+        set { _allowedExperiences = value ?? Array.Empty<UUID>(); }
+    }
+
+    /// <summary>Experiences this parcel blocks; a parcel block wins over estate allow and trusted.</summary>
+    public UUID[] BlockedExperiences
+    {
+        get { return _blockedExperiences ?? Array.Empty<UUID>(); }
+        set { _blockedExperiences = value ?? Array.Empty<UUID>(); }
+    }
+
+    /// <summary>The access list's flags for entries that name an Experience, as the viewer sends them.</summary>
+    public const uint ExperienceAllowedFlag = 8, ExperienceBlockedFlag = 16;
+
+    /// <summary>
+    /// The Experiences this parcel allows (<see cref="ExperienceAllowedFlag"/>) or blocks
+    /// (<see cref="ExperienceBlockedFlag"/>), with those that older regions stored in the access list.
+    /// </summary>
+    public List<UUID> ExperiencesWith(uint flag)
+    {
+        List<UUID> result = new(flag == ExperienceBlockedFlag ? BlockedExperiences : AllowedExperiences);
+        // A copy: scripts add and remove bans on other threads
+        foreach (LandAccessEntry entry in ParcelAccessList?.ToArray() ?? Array.Empty<LandAccessEntry>())
+        {
+            if (entry != null && (uint)entry.Flags == flag && !entry.AgentID.IsZero() && !result.Contains(entry.AgentID))
+                result.Add(entry.AgentID);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// The access list as a region store keeps it: with an entry for each Experience the parcel allows or blocks.
+    /// </summary>
+    public List<LandAccessEntry> StoredAccessList()
+    {
+        List<LandAccessEntry> entries = ParcelAccessList.ToArray().Where(e => !IsExperience(e)).ToList();
+        foreach (uint flag in new[] { ExperienceAllowedFlag, ExperienceBlockedFlag })
+        {
+            foreach (UUID experience in ExperiencesWith(flag).Distinct().Where(id => id.IsNotZero()))
+                entries.Add(new LandAccessEntry { AgentID = experience, Flags = (AccessList)flag });
+        }
+        return entries;
+    }
+
+    /// <summary>Puts an entry from a region store (<see cref="StoredAccessList"/>) where it belongs.</summary>
+    public void AddStoredAccess(LandAccessEntry entry)
+    {
+        if (!IsExperience(entry))
+            ParcelAccessList.Add(entry);
+        else if ((uint)entry.Flags == ExperienceAllowedFlag)
+            AllowedExperiences = AllowedExperiences.Append(entry.AgentID).Distinct().ToArray();
+        else
+            BlockedExperiences = BlockedExperiences.Append(entry.AgentID).Distinct().ToArray();
+    }
+
+    private static bool IsExperience(LandAccessEntry entry)
+        => (uint)entry.Flags is ExperienceAllowedFlag or ExperienceBlockedFlag;
+
     /// <summary>
     /// List of access data for the parcel.  User data, some bitflags, and a time
     /// </summary>
@@ -800,6 +863,8 @@ public class LandData
             _mediaLoop = _mediaLoop,
             _obscureMusic = _obscureMusic,
             _obscureMedia = _obscureMedia,
+            _allowedExperiences = _allowedExperiences != null ? (UUID[])_allowedExperiences.Clone() : Array.Empty<UUID>(),
+            _blockedExperiences = _blockedExperiences != null ? (UUID[])_blockedExperiences.Clone() : Array.Empty<UUID>(),
             _simwideArea = _simwideArea,
             _simwidePrims = _simwidePrims,
             m_dwell = m_dwell,

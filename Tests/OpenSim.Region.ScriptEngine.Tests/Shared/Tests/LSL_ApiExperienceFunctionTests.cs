@@ -11,6 +11,7 @@ using System.Reflection;
 using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Framework;
+using OpenSim.Region.CoreModules.World.Land;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.ScriptEngine.Interfaces;
@@ -37,7 +38,19 @@ public class LSL_ApiExperienceFunctionTests
         public Scene World { get; }
         public IScriptModule ScriptModule => null;
         public IConfig Config => new IniConfigSource().AddConfig("XEngine");
-        public IConfigSource ConfigSource => new IniConfigSource();
+        /// <summary>OSSL_Api reads this once for all tests of the process, so it has to be what the others set.</summary>
+        public IConfigSource ConfigSource
+        {
+            get
+            {
+                var source = new IniConfigSource();
+                IConfig ossl = source.AddConfig("OSSL");
+                ossl.Set("DebuggerSafe", false);
+                ossl.Set("AllowOSFunctions", "true");
+                ossl.Set("OSFunctionThreatLevel", "Severe");
+                return source;
+            }
+        }
         public string ScriptEngineName => "Stub";
         public string ScriptEnginePath => "";
         public string ScriptClassName => typeof(LSL_Api).AssemblyQualifiedName;
@@ -76,6 +89,8 @@ public class LSL_ApiExperienceFunctionTests
         public readonly Dictionary<UUID, Dictionary<UUID, bool>> Permissions = new();
         public readonly Dictionary<UUID, ExperienceInfo> Infos = new();
         public bool FailReads, FailWrites;
+        /// <summary>Runs while a function asks whether the Experience still counts.</summary>
+        public Action DuringCheck;
 
         public ExperiencePermission GetExperiencePermission(UUID avatar_id, UUID experience_id)
             => !Permissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> rows) || !rows.TryGetValue(experience_id, out bool allowed) ? ExperiencePermission.None
@@ -103,6 +118,11 @@ public class LSL_ApiExperienceFunctionTests
         public UUID[] GetAdminExperiences(UUID agent_id) => Array.Empty<UUID>();
         public UUID[] GetConributorExperiences(UUID agent_id) => Array.Empty<UUID>();
         public ExperienceInfo GetExperienceInfo(UUID experience_id, bool fetch = false)
+        {
+            DuringCheck?.Invoke();
+            return Info(experience_id);
+        }
+        private ExperienceInfo Info(UUID experience_id)
             => FailReads ? throw new InvalidOperationException("no answer") : Infos.TryGetValue(experience_id, out ExperienceInfo info) ? info : null;
         public ExperienceInfo[] GetExperienceInfos(UUID[] experience_ids, bool fetch = false)
             => Array.ConvertAll(experience_ids, id => Infos.TryGetValue(id, out ExperienceInfo info) ? info : null);
@@ -111,9 +131,11 @@ public class LSL_ApiExperienceFunctionTests
         public ExperienceInfo UpdateExperienceInfo(ExperienceInfo info) => info;
         public virtual bool IsExperienceAdmin(UUID agent_id, UUID experience_id) => Admins.Contains((agent_id, experience_id));
         public bool IsExperienceContributor(UUID agent_id, UUID experience_id) => false;
+        public bool IsExperienceAllowedAt(Scene scene, UUID avatar_id, UUID experience_id, Vector3 position) => true;
         public UUID[] GetEstateAllowedExperiences() => Array.Empty<UUID>();
         public UUID[] GetEstateKeyExperiences() => Array.Empty<UUID>();
         public UUID[] GetEstateBlockedExperiences() => Array.Empty<UUID>();
+        public void CheckAttachments(ScenePresence avatar) { }
         public bool IsExperienceEnabled(UUID experience_id) => true;
         public string GetKeyValue(UUID experience, string key) => null;
         public string CreateKeyValue(UUID experience, string key, string value) => "success";
@@ -1015,6 +1037,172 @@ public class LSL_ApiExperienceFunctionTests
         r.Api.llClearExperiencePermissions(agent);
         r.Api.llClearExperience(agent, new LSL_String(r.Experience.ToString()));
         Assert.Empty(r.Module.Forgotten);
+    }
+
+    /// <summary>What an Experience puts on comes off where it can't run: the attachment has to say which one it was.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnAttachmentIsTheExperiencesWhenTheGrantIs(bool experience)
+    {
+        var r = new Rig();
+        r.Part.OwnerID = r.Client.AgentId;
+        if (experience)
+        {
+            r.Ask();
+            r.Answer(true);
+            r.AssertGranted();
+        }
+        else
+            (r.Item.PermsGranter, r.Item.PermsMask) = (r.Client.AgentId, 0x20 /* PERMISSION_ATTACH */);
+        var module = DispatchProxy.Create<IAttachmentsModule, Attached>();
+        r.Scene.AttachmentsModule = module;
+
+        r.Api.llAttachToAvatar(1);
+
+        Assert.Equal(experience ? r.Experience : UUID.Zero, Assert.Single(((Attached)(object)module).Experiences));
+    }
+
+    public class Attached : DispatchProxy
+    {
+        public readonly List<UUID> Experiences = new();
+
+        protected override object Invoke(MethodInfo method, object[] args)
+        {
+            if (method.Name != nameof(IAttachmentsModule.AttachObject))
+                throw new NotSupportedException(method.Name);
+            Experiences.Add((UUID)args[6]);
+            return true;
+        }
+    }
+
+    /// <summary>The avatar is on the parcel at x 10, the script on the one at x 200.</summary>
+    [Theory]
+    [InlineData("", true, 1, 1)]
+    [InlineData("avatar", true, 0, -7 /* ENV_NO_EXPERIENCE_LAND */)]
+    [InlineData("script", true, 0, -7)]
+    [InlineData("", false, 0, -2 /* ENV_NO_EXPERIENCE_PERMISSION */)]
+    public void TheExperienceNeedsTheLandOfTheAvatarAndOfTheScript(string blocks, bool allowed, int inExperience, int environment)
+    {
+        var r = new Rig();
+        var sent = DispatchProxy.Create<IEventQueue, SentEnvironments>();
+        r.Scene.RegisterModuleInterface(sent);
+        r.Api.Initialize(r.Engine, r.Part, r.Item);
+        UUID avatar = r.Client.AgentId;
+        r.Module.Permissions[avatar] = new Dictionary<UUID, bool> { [r.Experience] = allowed };
+        r.Part.ParentGroup.AbsolutePosition = new Vector3(200, 10, 30);
+        r.Scene.GetScenePresence(avatar).AbsolutePosition = new Vector3(10, 10, 30);
+        var land = DispatchProxy.Create<ILandChannel, TwoParcels>();
+        foreach (string who in new[] { "avatar", "script" })
+        {
+            var parcel = new LandObject(UUID.Zero, false, r.Scene);
+            if (blocks == who)
+                parcel.LandData.BlockedExperiences = new[] { r.Experience };
+            ((TwoParcels)(object)land).Parcels.Add(parcel);
+        }
+        r.Scene.LandChannel = land;
+        var agent = new LSL_String(avatar.ToString());
+
+        Assert.Equal(inExperience, r.Api.llAgentInExperience(avatar.ToString()).value);
+        Assert.Equal(environment, r.Api.llReplaceAgentEnvironment(agent, 0f, new LSL_String("")).value);
+        Assert.Equal(environment, r.Api.llSetAgentEnvironment(agent, 0f, new LSL_List()).value);
+        Assert.Equal(environment == 1 ? 2 : 0, ((SentEnvironments)(object)sent).Count);
+    }
+
+    /// <summary>The object with the script is moved onto land that blocks the Experience. The avatar stays where it was.</summary>
+    [Theory]
+    [InlineData("llSetAgentRot")]
+    [InlineData("llGetAgentRot")]
+    [InlineData("llGetCameraFOV")]
+    [InlineData("llGetCameraAspect")]
+    [InlineData("llWorldPosToHUD")]
+    [InlineData("llOpenFloater")]
+    [InlineData("osLocalTeleportAgent")]
+    [InlineData("DropAttachment")]
+    [InlineData("DropAttachmentAt")]
+    public void APermissionEndsWhenItIsUsedWhereTheExperienceMayNotRun(string function)
+    {
+        var r = new Rig();
+        r.Ask();
+        r.Answer(true);
+        r.AssertGranted();
+        ScenePresence avatar = r.Scene.GetScenePresence(r.Client.AgentId);
+        avatar.AbsolutePosition = new Vector3(10, 10, 30);
+        Quaternion facing = avatar.Rotation;
+        r.Part.ParentGroup.AbsolutePosition = new Vector3(200, 10, 30);
+        var land = DispatchProxy.Create<ILandChannel, TwoParcels>();
+        ((TwoParcels)(object)land).Parcels.Add(new LandObject(UUID.Zero, false, r.Scene));
+        var blocked = new LandObject(UUID.Zero, false, r.Scene);
+        blocked.LandData.BlockedExperiences = new[] { r.Experience };
+        ((TwoParcels)(object)land).Parcels.Add(blocked);
+        r.Scene.LandChannel = land;
+        var turned = new LSL_Types.Quaternion(0, 0, 1, 0);
+
+        object api = r.Api;
+        if (!function.StartsWith("ll"))
+        {
+            var ossl = new OSSL_Api();
+            ossl.Initialize(r.Engine, r.Part, r.Item);
+            api = ossl;
+        }
+        MethodInfo method = api.GetType().GetMethod(function, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        method.Invoke(api, Array.ConvertAll(method.GetParameters(), x => x.ParameterType == typeof(LSL_Types.Quaternion) ? turned
+            : x.ParameterType == typeof(LSL_String) ? new LSL_String(avatar.UUID.ToString())
+            : x.ParameterType == typeof(LSL_Types.Vector3) ? new LSL_Types.Vector3(50, 50, 30)
+            : x.ParameterType == typeof(LSL_List) ? new LSL_List()
+            : x.ParameterType == typeof(bool) ? true : Activator.CreateInstance(x.ParameterType)));
+
+        Assert.Equal(UUID.Zero, r.Item.PermsGranter);
+        Assert.Equal(0, r.Item.PermsMask);
+        Assert.Equal(facing, avatar.Rotation);
+        Assert.Equal(new Vector3(10, 10, 30), avatar.AbsolutePosition);
+    }
+
+    /// <summary>The Experience's permission ends, and another avatar allows the script to teleport it, during one call.</summary>
+    [Fact]
+    public void AnotherAvatarsPermissionDoesNotTeleportThisOne()
+    {
+        var r = new Rig();
+        r.Ask();
+        r.Answer(true);
+        TestClient other = r.AddAvatar();
+        ScenePresence avatar = r.Scene.GetScenePresence(r.Client.AgentId);
+        Vector3 before = avatar.AbsolutePosition;
+        r.Scene.RegionInfo.EstateSettings.BlockedExperiences = new[] { r.Experience };
+        r.Module.DuringCheck = () =>
+        {
+            r.Item.PermsGranter = other.AgentId;
+            r.Item.PermsMask = 0x1000;   // PERMISSION_TELEPORT
+        };
+        var ossl = new OSSL_Api();
+        ossl.Initialize(r.Engine, r.Part, r.Item);
+
+        ossl.osLocalTeleportAgent(new LSL_String(avatar.UUID.ToString()), new LSL_Types.Vector3(50, 50, 30), new LSL_Types.Vector3(),
+            new LSL_Types.Vector3(1, 0, 0), 0);
+
+        Assert.Equal(other.AgentId, r.Item.PermsGranter);
+        Assert.Equal(before, avatar.AbsolutePosition);
+    }
+
+    public class TwoParcels : DispatchProxy
+    {
+        public readonly List<ILandObject> Parcels = new();
+
+        protected override object Invoke(MethodInfo method, object[] args)
+            => method.Name == nameof(ILandChannel.GetLandObject) && args[0] is Vector3 position
+                ? Parcels[position.X < 128 ? 0 : 1] : throw new NotSupportedException(method.Name);
+    }
+
+    public class SentEnvironments : DispatchProxy
+    {
+        public int Count;
+
+        protected override object Invoke(MethodInfo method, object[] args)
+        {
+            if (method.Name == nameof(IEventQueue.SendEnvironmentUpdate))
+                Count++;
+            return method.ReturnType.IsValueType && method.ReturnType != typeof(void) ? Activator.CreateInstance(method.ReturnType) : null;
+        }
     }
 
     private static LSL_Api MakeApi()

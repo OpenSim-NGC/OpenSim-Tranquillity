@@ -503,7 +503,14 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
             if (over is null)
                 return;
 
+            // Arrival (login, teleport, region crossing) sets the parcel directly, bypassing the
+            // movement handler that raises OnAvatarEnteringNewParcel. Raise it here, so Experience
+            // grants and Land-scope attachments are re-checked for the parcel the avatar arrived
+            // on. (CompleteMovement already set currentParcelUUID, so the check cannot be a
+            // parcel-changed comparison; the handler above sees it as already current and only
+            // the experience checks run.)
             avatar.currentParcelUUID = over.LandData.GlobalID;
+            m_scene.EventManager.TriggerAvatarEnteringNewParcel(avatar, over.LandData.LocalID, m_scene.RegionInfo.RegionID);
             over.SendLandUpdateToClient(avatar.ControllingClient);
         }
         if (overlay)
@@ -724,6 +731,10 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
                 // UpdateAccessList changes the parcel's lists and flags in memory only; store it, or the
                 // change is lost on restart.
                 UpdateLandObject(land.LandData.LocalID, land.LandData);
+
+                // It takes effect at once, not only when an avatar moves on
+                if ((flags & (LandData.ExperienceAllowedFlag | LandData.ExperienceBlockedFlag)) != 0)
+                    m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
             }
         }
         else
@@ -1399,6 +1410,11 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
                 return;
         }
 
+        // Asked now, as the parcels that go lose their data
+        bool experienceLists = selectedLandObjects.Append(masterLandObject).Any(p =>
+            p.LandData.ExperiencesWith(LandData.ExperienceAllowedFlag).Count != 0
+            || p.LandData.ExperiencesWith(LandData.ExperienceBlockedFlag).Count != 0);
+
         lock (m_landList)
         {
             foreach (ILandObject slaveLandObject in selectedLandObjects)
@@ -1417,6 +1433,10 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
         m_scene.EventManager.TriggerParcelPrimCountTainted();
         masterLandObject.SendLandUpdateToAvatarsOverMe();
         m_scene.ForEachClient(SendParcelOverlay);
+
+        // Who stands on a parcel that is part of the other now is under that one's lists, without entering it
+        if (experienceLists)
+            m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
     }
     #endregion
 
@@ -2485,6 +2505,8 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
         land.LandData.ObscureMusic = false;
         land.LandData.OtherCleanTime = 0;
         land.LandData.ParcelAccessList = new List<LandAccessEntry>();
+        land.LandData.AllowedExperiences = Array.Empty<UUID>();
+        land.LandData.BlockedExperiences = Array.Empty<UUID>();
         land.LandData.PassHours = 0;
         land.LandData.PassPrice = 0;
         land.LandData.SalePrice = 0;
@@ -2509,6 +2531,7 @@ public class LandManagementModule : INonSharedRegionModule , ILandChannel
 
         land.LandData.Name = DefaultGodParcelName;
         UpdateLandObject(land.LandData.LocalID, land.LandData);
+        m_scene.EventManager.TriggerExperienceLandChanged(m_scene);
         //m_scene.EventManager.TriggerParcelPrimCountUpdate();
 
         m_scene.ForEachClient(SendParcelOverlay);

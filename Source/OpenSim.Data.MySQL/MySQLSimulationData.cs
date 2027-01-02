@@ -831,7 +831,7 @@ public class MySQLSimulationData : ISimulationDataStore
                             "AccessUUID, Flags, Expires) values (?LandUUID, ?AccessUUID, " +
                             "?Flags, ?Expires)";
 
-                    foreach (LandAccessEntry entry in parcel.LandData.ParcelAccessList)
+                    foreach (LandAccessEntry entry in parcel.LandData.StoredAccessList())
                     {
                         FillLandAccessCommand(cmd, entry, parcel.LandData.GlobalID);
                         ExecuteNonQuery(cmd);
@@ -1050,7 +1050,7 @@ public class MySQLSimulationData : ISimulationDataStore
                         {
                             while (reader.Read())
                             {
-                                land.ParcelAccessList.Add(BuildLandAccessData(reader));
+                                land.AddStoredAccess(BuildLandAccessData(reader));
                             }
                         }
                     }

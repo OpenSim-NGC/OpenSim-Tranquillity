@@ -56,6 +56,10 @@ public class ExperienceWithdrawnTests
     internal class ChangingEstate : DispatchProxy
     {
         public UUID Experience, Visitor;
+        /// <summary>A second Experience that is known here.</summary>
+        public UUID Other;
+        /// <summary>Where the Experience can't run, as the module says when something is attached; null: nowhere.</summary>
+        public Func<Vector3, bool> NotAllowedAt;
         public bool VisitorBlocked;
         /// <summary>Run each time the estate's blocked list is read.</summary>
         public Action BlockedRead;
@@ -89,7 +93,15 @@ public class ExperienceWithdrawnTests
                 if (m.Name == nameof(IExperienceModule.GetEstateKeyExperiences)) return Trusted.ToArray();
                 if (m.Name == nameof(IExperienceModule.GetEstateBlockedExperiences)) return Blocked.ToArray();
                 if (m.Name == nameof(IExperienceModule.GetExperienceInfo))   // known to the service, and enabled
-                    return (UUID)a[0] == Experience ? new ExperienceInfo { public_id = Experience, name = "Example Experience" } : null;
+                    return (UUID)a[0] == Experience || !Other.IsZero() && (UUID)a[0] == Other
+                        ? new ExperienceInfo { public_id = (UUID)a[0], name = "Example Experience" } : null;
+                // Everyone administers both
+                if (m.Name is nameof(IExperienceModule.IsExperienceAdmin) or nameof(IExperienceModule.IsExperienceEnabled)) return true;
+                if (m.Name == nameof(IExperienceModule.IsExperienceAllowedAt)) return !(NotAllowedAt?.Invoke((Vector3)a[3]) ?? false);
+                // A grant persists: the acceptance path reports denial 13 when the
+                // store returns false, and the default false would deny every grant.
+                if (m.Name == nameof(IExperienceModule.SetExperiencePermissions))
+                    return true;
             }
             var rt = m.ReturnType;
             return rt == typeof(void) || !rt.IsValueType ? null : Activator.CreateInstance(rt);
@@ -153,6 +165,61 @@ public class ExperienceWithdrawnTests
         Assert.Equal("perms=0 key=" + UUID.Zero, r.Report());
         Assert.Single(r.H.Said, s => s.StartsWith("xpdenied=", StringComparison.Ordinal));
         Assert.Equal(0, r.H.Prim.Inventory.GetInventoryItem(r.Item).PermsMask);
+    }
+
+    /// <summary>The estate's or a parcel's lists were edited: the avatar doesn't have to move for that.</summary>
+    [Fact]
+    public void TheGrantEndsAtOnceWhenTheLandsListsAreEdited()
+    {
+        using var r = new Rig();
+        r.Command("xp " + r.Visitor, "xp=" + r.Visitor);
+
+        r.H.Scene.EventManager.TriggerExperienceLandChanged(r.H.Scene);   // still allowed
+        r.H.PumpUntilIdle(TimeSpan.FromSeconds(2));
+        Assert.Equal("perms=" + ExperiencePerms + " key=" + r.Visitor, r.Report());
+
+        lock (r.Estate.Allowed) r.Estate.Blocked.Add(r.Experience);
+        r.H.Scene.EventManager.TriggerExperienceLandChanged(r.H.Scene);
+
+        Assert.True(r.H.PumpUntil(() => r.H.Said.Contains(Denied(r.Visitor))), SavedStateRig.SaidText(r.H));
+        Assert.Equal("perms=0 key=" + UUID.Zero, r.Report());
+    }
+
+    /// <summary>The avatar is on one parcel and the script on another: the Experience needs both.</summary>
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("avatar blocks", false)]
+    [InlineData("script blocks", false)]
+    [InlineData("avatar allows", false)]   // and the estate doesn't
+    [InlineData("script allows", false)]
+    [InlineData("avatar allows, script allows", true)]
+    public void TheParcelsOfTheAvatarAndOfTheScriptCount(string lists, bool runs)
+    {
+        using var r = new Rig();
+        var land = new StripLand(r.H.Scene, (128, UUID.Random()), (256, UUID.Random()));
+        r.Sp.AbsolutePosition = new Vector3(40, 128, 25);
+        r.H.Prim.ParentGroup.AbsolutePosition = new Vector3(210, 128, 25);
+        foreach (string list in lists.Split(", ", StringSplitOptions.RemoveEmptyEntries))
+        {
+            LandData parcel = land.Parcels[list.StartsWith("avatar", StringComparison.Ordinal) ? 0 : 1].LandData;
+            if (list.EndsWith("blocks", StringComparison.Ordinal))
+                parcel.BlockedExperiences = new[] { r.Experience };
+            else
+            {
+                parcel.AllowedExperiences = new[] { r.Experience };
+                lock (r.Estate.Allowed) r.Estate.Allowed.Clear();
+            }
+        }
+        r.H.Scene.LandChannel = land;
+
+        r.H.Scene.SimChat("xp " + r.Visitor, ChatTypeEnum.Region, 7, r.H.Prim.AbsolutePosition, "tester", UUID.Random(), false);
+        string answer = null;
+        Assert.True(r.H.PumpUntil(() => (answer = r.H.Said.FirstOrDefault(s => s.StartsWith("xp=", StringComparison.Ordinal)
+            || s.StartsWith("xpdenied=", StringComparison.Ordinal))) != null), SavedStateRig.SaidText(r.H));
+        Assert.Equal(runs ? "xp=" + r.Visitor : Denied(r.Visitor), answer);
+        Assert.Equal(runs ? 1 : 0, r.Api.llAgentInExperience(r.Visitor.ToString()));
+        const int noPermission = -2;   // ENV_NO_EXPERIENCE_PERMISSION
+        Assert.Equal(!runs, r.Api.llReplaceAgentEnvironment(r.Visitor.ToString(), 0f, "") == noPermission);
     }
 
     [Fact]

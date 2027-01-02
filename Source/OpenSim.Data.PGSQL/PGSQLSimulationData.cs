@@ -798,7 +798,7 @@ public class PGSQLSimulationData : ISimulationDataStore
                 {
                     while (readerAccessList.Read())
                     {
-                        LandData.ParcelAccessList.Add(BuildLandAccessData(readerAccessList));
+                        LandData.AddStoredAccess(BuildLandAccessData(readerAccessList));
                     }
                 }
             }
@@ -858,7 +858,7 @@ public class PGSQLSimulationData : ISimulationDataStore
 
         using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn, transaction))
         {
-            foreach (LandAccessEntry parcelAccessEntry in parcel.LandData.ParcelAccessList)
+            foreach (LandAccessEntry parcelAccessEntry in parcel.LandData.StoredAccessList())
             {
                 cmd.Parameters.AddRange(CreateLandAccessParameters(parcelAccessEntry, parcel.LandData.GlobalID));
 

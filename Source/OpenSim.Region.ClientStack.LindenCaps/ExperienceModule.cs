@@ -44,6 +44,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     /// again when they come.
     /// </summary>
     private readonly HashSet<UUID> m_away = new();
+    // Avatars that came, and whose permissions were not read since: what is known can be from an earlier visit
+    private readonly HashSet<UUID> m_unread = new();
+    // Attachments that a check is taking off now
+    private readonly HashSet<SceneObjectGroup> m_comingOff = new();
 
     // Held from the store's read or write until m_ExperiencePermissions has its result, so what an avatar just
     // blocked is not overwritten by a slower read that began before. One per avatar, as the store can be slow.
@@ -126,6 +130,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
             m_scene = scene;
             scene.EventManager.OnAvatarEnteringNewParcel += EventManager_OnAvatarEnteringNewParcel;
             scene.EventManager.OnMakeRootAgent += EventManager_OnMakeRootAgent;
+            scene.EventManager.OnExperienceLandChanged += EventManager_OnExperienceLandChanged;
             scene.EventManager.OnMakeChildAgent += EventManager_OnMakeChildAgent;
         }
     }
@@ -133,6 +138,40 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     private void EventManager_OnAvatarEnteringNewParcel(ScenePresence avatar, int localLandID, UUID regionID)
     {
         UpdateScriptExperiencePerms(avatar, false, UUID.Zero);
+    }
+
+    /// <summary>
+    /// The estate's or a parcel's lists were edited. A grant ends when its Experience can't run any more where the script
+    /// is or where the avatar is, and an attachment it put on comes off.
+    /// </summary>
+    private void EventManager_OnExperienceLandChanged(Scene scene)
+    {
+        var lists = new Dictionary<LandData, HashSet<UUID>>();
+        bool RunsAt(Vector3 position, UUID experience)
+        {
+            LandData land = scene.LandChannel?.GetLandObject(position)?.LandData;
+            if (land == null)
+                return true;   // crossing a border, or the parcels are being loaded
+            if (!lists.TryGetValue(land, out HashSet<UUID> allowed))
+                lists[land] = allowed = ExperiencesAllowedAt(scene, land);
+            return allowed.Contains(experience);
+        }
+
+        EndExperienceGrants(scene, false, (part, item) => GivenInYEngine(item)
+            && !(RunsAt(part.AbsolutePosition, item.ExperienceID)
+                && (!scene.TryGetScenePresence(item.PermsGranter, out ScenePresence avatar) || avatar.IsChildAgent
+                    || RunsAt(avatar.AbsolutePosition, item.ExperienceID))));
+
+        foreach (ScenePresence avatar in scene.GetScenePresences())
+        {
+            if (avatar.IsChildAgent)
+                continue;
+            foreach (SceneObjectGroup attachment in avatar.GetAttachments())
+            {
+                if (attachment.AttachedExperienceID.IsNotZero() && !RunsAt(avatar.AbsolutePosition, attachment.AttachedExperienceID))
+                    TakeOff(avatar, attachment);
+            }
+        }
     }
 
     /// <summary>
@@ -145,7 +184,15 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         if (avatar.IsNPC || ServiceFor(avatar.Scene) is not IExperienceService service)
             return;
         UUID agentId = avatar.UUID;
-        Util.FireAndForget(_ => ReadPermissions(service, agentId), null, "ExperienceModule.OnMakeRootAgent");
+        lock (m_permissionsLock)
+            m_unread.Add(agentId);
+        Util.FireAndForget(_ =>
+        {
+            ReadPermissions(service, agentId);
+            // When it entered the parcel, only what the land allows was known
+            if (!avatar.IsChildAgent)
+                CheckAttachments(avatar);
+        }, null, "ExperienceModule.OnMakeRootAgent");
     }
 
     // Noted when it leaves, as scripts see the avatar before the event that says it is back
@@ -180,6 +227,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     {
         scene.EventManager.OnAvatarEnteringNewParcel -= EventManager_OnAvatarEnteringNewParcel;
         scene.EventManager.OnMakeRootAgent -= EventManager_OnMakeRootAgent;
+        scene.EventManager.OnExperienceLandChanged -= EventManager_OnExperienceLandChanged;
         scene.EventManager.OnMakeChildAgent -= EventManager_OnMakeChildAgent;
 
         if (m_capsHandlers.TryGetValue(scene, out EventManager.RegisterCapsEvent capsHandler))
@@ -271,6 +319,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                 m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> known);
                 newBlocks = permissions?.Where(x => !x.Value && !(known != null && known.TryGetValue(x.Key, out bool allowed) && !allowed))
                     .Select(x => x.Key).ToHashSet();
+                if (permissions == null)
+                    m_unread.Add(avatar_id);
+                else if (!m_away.Contains(avatar_id))
+                    m_unread.Remove(avatar_id);
                 if (permissions != null)
                     m_ExperiencePermissions[avatar_id] = permissions;
                 else if (m_ExperiencePermissions.TryGetValue(avatar_id, out Dictionary<UUID, bool> old))
@@ -721,8 +773,13 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     /// What YEngine (408628) or Phlox (0x1C34) gets from an Experience, also after the script released the controls or the
     /// avatar stood up, which takes the camera away. Anything else is from llRequestPermissions.
     /// </summary>
-    private static bool GivenByExperience(TaskInventoryItem item)
-        => (item.PermsMask | 4 /*ScriptBaseClass.PERMISSION_TAKE_CONTROLS*/ | 0x800 /*PERMISSION_CONTROL_CAMERA*/) is 408628 or 0x1C34;
+    private static bool GivenByExperience(TaskInventoryItem item) => GivenInYEngine(item) || WholeGrant(item) == 0x1C34;
+
+    /// <summary>The same for YEngine only: where an Experience can run, Phlox looks after its own grants.</summary>
+    private static bool GivenInYEngine(TaskInventoryItem item) => WholeGrant(item) == 408628;
+
+    private static int WholeGrant(TaskInventoryItem item)
+        => item.PermsMask | 4 /*ScriptBaseClass.PERMISSION_TAKE_CONTROLS*/ | 0x800 /*PERMISSION_CONTROL_CAMERA*/;
 
     private void UncachePermission(UUID avatar_id, UUID experience_id)
     {
@@ -1126,8 +1183,10 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     }
 
 
-    // These need to be added to the existing AccessList enum!
-    public const int ACCESS_LIST_ALLOWED = 8;
+    // Legacy parcel allow marker: a ParcelAccessList entry whose AgentID is an Experience and whose
+    // Flags is 8 allowed that Experience on the parcel. Kept as a read-only alias alongside
+    // LandData.AllowedExperiences; new parcel lists live on LandData.
+    public const int ACCESS_LIST_ALLOWED = (int)LandData.ExperienceAllowedFlag;
 
     /// <summary>
     /// Ends the Experience grants the avatar gave that may no longer stand. via_agent is true when the avatar
@@ -1140,30 +1199,83 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         var scene = avatar.Scene;
 
         HashSet<UUID> allowedHere = null;
-        // What the avatar allows is looked up for each grant as it is found: it can allow an Experience again meanwhile,
-        // and a script be given a new grant.
-        bool Allowed(UUID experience)
-            => allowedHere.Contains(experience) && GetExperiencePermission(avatar.UUID, experience) == ExperiencePermission.Allowed;
         try
         {
             allowedHere = ExperiencesAllowedAround(avatar);
 
             // Todo: fix the enum and make a constant for the perm mask
             if (allowedHere != null)
-                EndExperienceGrants(scene, avatar.UUID, via_agent, item => item.PermsMask == 408628 && !Allowed(item.ExperienceID));
+                EndExperienceGrants(scene, avatar.UUID, via_agent, item => GivenInYEngine(item)
+                    && !AllowedHere(avatar.UUID, item.ExperienceID, allowedHere, blockedExperience));
         }
         finally
         {
             // Last, as a temporary attachment and its scripts are gone then.
-            // A shared module receives parcel events from every scene in the process.
-            // The presence owns the ordered snapshot, including temporary attachments.
-            foreach (var attachment in avatar.GetAttachments())
-            {
-                UUID experience = attachment.AttachedExperienceID;
-                if (experience != UUID.Zero && (allowedHere == null ? experience == blockedExperience : !Allowed(experience)))
-                    scene.AttachmentsModule?.DetachSingleAttachmentToInv(avatar, attachment);
-            }
+            TakeOffAttachments(avatar, allowedHere, blockedExperience);
         }
+    }
+
+    public void CheckAttachments(ScenePresence avatar) => TakeOffAttachments(avatar, ExperiencesAllowedAround(avatar), UUID.Zero);
+
+    /// <summary>
+    /// What Experiences put on the avatar comes off, unless they may run here. Without <paramref name="allowedHere"/> only
+    /// what the blocked one put on.
+    /// </summary>
+    private void TakeOffAttachments(ScenePresence avatar, HashSet<UUID> allowedHere, UUID blockedExperience)
+    {
+        // A shared module receives parcel events from every scene in the process.
+        // The presence owns the ordered snapshot, including temporary attachments.
+        foreach (var attachment in avatar.GetAttachments())
+        {
+            UUID experience = attachment.AttachedExperienceID;
+            if (experience != UUID.Zero && (allowedHere == null ? experience == blockedExperience
+                    : !AllowedHere(avatar.UUID, experience, allowedHere, blockedExperience)))
+                TakeOff(avatar, attachment);
+        }
+    }
+
+    /// <summary>
+    /// The attachment comes off once. The checks run on several threads, and taking it off waits for its scripts, so no
+    /// lock is held then: who finds it being taken off leaves it. One that fails doesn't keep the others on.
+    /// </summary>
+    private void TakeOff(ScenePresence avatar, SceneObjectGroup attachment)
+    {
+        lock (m_comingOff)
+        {
+            if (!m_comingOff.Add(attachment))
+                return;
+        }
+        try
+        {
+            if (avatar.GetAttachments().Contains(attachment))
+                avatar.Scene.AttachmentsModule?.DetachSingleAttachmentToInv(avatar, attachment);
+        }
+        catch (Exception e)
+        {
+            m_log.LogError(e, "[EXPERIENCE]: Can't take {Attachment} off {Avatar}", attachment.Name, avatar.Name);
+        }
+        finally
+        {
+            lock (m_comingOff)
+                m_comingOff.Remove(attachment);
+        }
+    }
+
+    /// <summary>
+    /// The land allows the Experience, and the avatar does. This is looked up each time: the avatar can allow it again
+    /// meanwhile, and a script be given a new grant. Of an avatar that just came, only the land counts until its permissions
+    /// are read: it can have allowed the Experience elsewhere, and a temporary attachment that comes off is gone.
+    /// </summary>
+    private bool AllowedHere(UUID avatar_id, UUID experience, HashSet<UUID> allowedHere, UUID blockedExperience)
+    {
+        if (!allowedHere.Contains(experience))
+            return false;
+        lock (m_permissionsLock)
+        {
+            if (experience != blockedExperience && m_unread.Contains(avatar_id))
+                return true;
+        }
+        return GetExperiencePermission(avatar_id, experience) == ExperiencePermission.Allowed;
     }
 
     /// <summary>
@@ -1177,12 +1289,7 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
         if (parcel == null)
             return null;
 
-        var estate_experiences = scene.RegionInfo.EstateSettings.AllowedExperiences.Union(scene.RegionInfo.EstateSettings.KeyExperiences);
-
-        var parcel_experiences = parcel.ParcelAccessList.Where(x => (int)x.Flags == ACCESS_LIST_ALLOWED).Select(x => x.AgentID);
-
-        // A block of the estate wins over every allow, as when a script asks for the permission
-        return estate_experiences.Union(parcel_experiences).Except(scene.RegionInfo.EstateSettings.BlockedExperiences).ToHashSet();
+        return ExperiencesAllowedAt(scene, parcel);
     }
 
     private Scene[] RegisteredScenes()
@@ -1199,6 +1306,9 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
     }
 
     private static void EndExperienceGrants(Scene scene, UUID avatar_id, bool via_agent, Func<TaskInventoryItem, bool> ends)
+        => EndExperienceGrants(scene, via_agent, (_, item) => item.PermsGranter == avatar_id && ends(item));
+
+    private static void EndExperienceGrants(Scene scene, bool via_agent, Func<SceneObjectPart, TaskInventoryItem, bool> ends)
     {
         var engines = scene.RequestModuleInterfaces<IScriptModule>();
 
@@ -1209,10 +1319,12 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                 foreach (TaskInventoryItem item in part.Inventory.GetInventoryItems())
                 {
                     int revokedMask;
+                    UUID granter;
                     // The engines write a script's grant under this lock: another avatar's new one is not taken for this one
                     lock (item)
                     {
-                        if (item.PermsGranter != avatar_id || !ends(item))
+                        granter = item.PermsGranter;
+                        if (granter.IsZero() || !ends(part, item))
                             continue;
                         revokedMask = item.PermsMask;
                         item.PermsGranter = UUID.Zero;
@@ -1220,11 +1332,39 @@ public class ExperienceModule : IExperienceModule, ISharedRegionModule, IRegionE
                     }
                     // Without the grant the script cannot let go of the controls any more, and would keep the avatar's movement keys
                     if ((revokedMask & 4 /*ScriptBaseClass.PERMISSION_TAKE_CONTROLS*/) != 0)
-                        scene.GetScenePresence(avatar_id)?.UnRegisterControlEventsToScript(part.LocalId, item.ItemID);
-                    TellGrantEnded(scene, engines, part, item, avatar_id, revokedMask, via_agent);
+                        scene.GetScenePresence(granter)?.UnRegisterControlEventsToScript(part.LocalId, item.ItemID);
+                    TellGrantEnded(scene, engines, part, item, granter, revokedMask, via_agent);
                 }
             });
         });
+    }
+
+    /// <summary>
+    /// The Experiences that the estate or the parcel allows, less those either blocks. On a parcel, entries of the access
+    /// list with an Experience's flag count as well: older viewers and regions stored them there.
+    /// </summary>
+    private static HashSet<UUID> ExperiencesAllowedAt(Scene scene, LandData land)
+    {
+        EstateSettings estate = scene.RegionInfo.EstateSettings;
+        IEnumerable<UUID> allowed = estate.AllowedExperiences.Union(estate.KeyExperiences);
+        IEnumerable<UUID> blocked = estate.BlockedExperiences;
+        if (land != null)
+        {
+            allowed = allowed.Union(land.ExperiencesWith(LandData.ExperienceAllowedFlag));
+            blocked = blocked.Union(land.ExperiencesWith(LandData.ExperienceBlockedFlag));
+        }
+
+        // A block wins over every allow, as when a script asks for the permission
+        return allowed.Except(blocked).ToHashSet();
+    }
+
+    public bool IsExperienceAllowedAt(Scene scene, UUID avatar_id, UUID experience_id, Vector3 position)
+    {
+        if (scene == null || experience_id.IsZero())
+            return false;
+        LandData land = scene.LandChannel?.GetLandObject(position)?.LandData;
+        return ExperiencesAllowedAt(scene, land).Contains(experience_id)
+            && GetExperiencePermission(avatar_id, experience_id) == ExperiencePermission.Allowed;
     }
 
     private static void TellGrantEnded(Scene scene, IScriptModule[] engines, SceneObjectPart part, TaskInventoryItem item, UUID agent, int revokedMask, bool via_agent)
