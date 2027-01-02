@@ -61,6 +61,10 @@ public class GloebitUser {
 
     private object userLock = new object();
 
+    // m_readFailed marks a blank stand-in that Get returned because the database read failed.
+    // It must stay non-public: the generic table handlers map public fields to columns.
+    private bool m_readFailed = false;
+
     public GloebitUser() {
     }
 
@@ -117,8 +121,14 @@ public class GloebitUser {
             try {
                 users = GloebitUserData.Instance.Get(keys, values);
             } catch(Exception e) {
-                m_log.LogWarning("[GLOEBITMONEYMODULE] failed GloebitUser.Get because {0}", e);
-                users = new GloebitUser[0];
+                // Return a blank stand-in so callers carry on as for an unauthorized user, but
+                // don't cache it: the next Get re-reads instead of treating this user as
+                // unauthorized for the rest of the process.  IsNewSession checks m_readFailed so
+                // it never stores the stand-in over the user's saved token.
+                m_log.LogError("[GLOEBITMONEYMODULE] failed GloebitUser.Get because {0}", e);
+                GloebitUser standIn = new GloebitUser(appKeyStr, agentIdStr, String.Empty, String.Empty, String.Empty);
+                standIn.m_readFailed = true;
+                return standIn;
             }
 
             switch(users.Length) {
@@ -174,6 +184,11 @@ public class GloebitUser {
         // Before we return true, Ensure our cache is up to date
         GloebitUser.InvalidateCache(UUID.Parse(this.PrincipalID));
         GloebitUser u_from_db = GloebitUser.Get(this.AppKey, UUID.Parse(this.PrincipalID));
+        if (u_from_db.m_readFailed) {
+            // We don't know the stored session or token, so storing would overwrite them with blanks.
+            m_log.LogWarning("[GLOEBITMONEYMODULE] GloebitUser.IsNewSession could not read user {0}; skipping new session messaging", this.PrincipalID);
+            return false;
+        }
         if (u_from_db.LastSessionID == newSessionIDStr) {
             m_log.LogDebug("[GLOEBITMONEYMODULE] User Cache was out of date.  Updated cache.  User is not new session");
             // cache was out of date.  update local user copy form db
