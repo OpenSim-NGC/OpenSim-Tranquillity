@@ -20299,6 +20299,24 @@ public void llDetachFromAvatar()
         else return new LSL_Integer(ScriptBaseClass.SIT_INVALID_AGENT);
     }
 
+    // The dataserver plugin drops what its actions throw. A store that cannot be reached throws, and the script would
+    // then wait for its dataserver event for good.
+    private Action<string> AlwaysAnswered(string function, Action<string> keyValueAction)
+    {
+        return eventID =>
+        {
+            try
+            {
+                keyValueAction(eventID);
+            }
+            catch (Exception e)
+            {
+                m_log.LogWarning("[LSL_Api]: {Function} failed: {Error}", function, e.Message);
+                m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, "0," + ScriptBaseClass.XP_ERROR_STORAGE_EXCEPTION);
+            }
+        };
+    }
+
     public LSL_Key llCreateKeyValue(string key, string value)
     {
         Action<string> act = eventID =>
@@ -20332,7 +20350,7 @@ public void llDetachFromAvatar()
             m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, response);
         };
 
-        UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
+        UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, AlwaysAnswered("llCreateKeyValue", act));
         return rq.ToString();
     }
 
@@ -20367,7 +20385,7 @@ public void llDetachFromAvatar()
             m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, response);
         };
 
-        UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
+        UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, AlwaysAnswered("llDeleteKeyValue", act));
         return rq.ToString();
     }
 
@@ -20400,7 +20418,7 @@ public void llDetachFromAvatar()
             m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, response);
         };
 
-        UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
+        UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, AlwaysAnswered("llReadKeyValue", act));
         return rq.ToString();
     }
 
@@ -20440,7 +20458,7 @@ public void llDetachFromAvatar()
             m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, response);
         };
 
-        UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
+        UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, AlwaysAnswered("llUpdateKeyValue", act));
         return rq.ToString();
     }
 
@@ -20470,7 +20488,7 @@ public void llDetachFromAvatar()
             m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, response);
         };
 
-        UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
+        UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, AlwaysAnswered("llKeyCountKeyValue", act));
         return rq.ToString();
     }
 
@@ -20599,7 +20617,7 @@ public void llDetachFromAvatar()
             m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, response);
         };
 
-        UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
+        UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, AlwaysAnswered("llKeysKeyValue", act));
         return rq.ToString();
     }
 
@@ -20632,7 +20650,7 @@ public void llDetachFromAvatar()
             m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, response);
         };
 
-        UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
+        UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, AlwaysAnswered("llDataSizeKeyValue", act));
         return rq.ToString();
     }
 
