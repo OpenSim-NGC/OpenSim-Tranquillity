@@ -334,10 +334,10 @@ public class TexturedMapTileRenderer : IMapTileTerrainRenderer
 
         for (int x = 0; x < hm.Width; x++)
         {
-            float columnRatio = x / (hm.Width - 1); // 0 - 1, for interpolation
+            float columnRatio = x / (float)(hm.Width - 1); // 0 - 1, for interpolation
             for (int y = 0; y < hm.Height; y++)
             {
-                float rowRatio = y / (hm.Height - 1); // 0 - 1, for interpolation
+                float rowRatio = y / (float)(hm.Height - 1); // 0 - 1, for interpolation
 
                 // Y flip the cordinates for the bitmap: hf origin is lower left, bm origin is upper left
                 int yr = (hm.Height - 1) - y;
